@@ -1,0 +1,27 @@
+# Build output and scratch
+/target/
+/dist/
+/web/dist/
+/web/node_modules/
+/web/test-results/
+/web/playwright-report/
+
+# Generated test certificates and keys (docker/gen-certs.sh): never commit, never use in production
+/docker/certs/
+
+# Local dev stack environment (holds the dev session key): never commit
+/docker/.env
+/docker/compose.local.yaml
+
+# Local development configs
+/dev.toml
+*.local.toml
+
+# Screenshots written by the e2e specs (regenerated on every run; the curated ones live in docs/img)
+/web/e2e/screenshots/
+
+# macOS Finder metadata
+.DS_Store
+
+# ReadonlyREST plugin archives for the optional test stacks (downloaded locally, never committed)
+/docker/ror/zips/
