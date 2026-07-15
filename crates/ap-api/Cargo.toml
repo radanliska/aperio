@@ -1,0 +1,11 @@
+[package]
+name = "ap-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1.0.154"
+serde = { version = "1.0", features = ["derive"] }
+ts-rs = "12.0.1"
