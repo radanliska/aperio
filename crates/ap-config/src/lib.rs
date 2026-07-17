@@ -1,0 +1,874 @@
+//! TOML configuration for aperio (see `docs/ARCHITECTURE.md` chapter 7).
+//!
+//! Every section has defaults, so an almost empty file is valid. Validation of
+//! cross-field rules lives in [`Config::validate`].
+
+use std::path::Path;
+use std::time::Duration;
+
+use ap_api::ClusterAuthMode;
+use serde::Deserialize;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read config file {path}: {source}")]
+    Read {
+        path: String,
+        source: std::io::Error,
+    },
+    #[error("invalid config: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("invalid config: {0}")]
+    Invalid(String),
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(default)]
+    pub server: ServerConfig,
+    #[serde(default)]
+    pub safeguards: Safeguards,
+    #[serde(default)]
+    pub session: SessionConfig,
+    #[serde(default)]
+    pub cache: CacheConfig,
+    #[serde(default)]
+    pub console: ConsoleConfig,
+    #[serde(default)]
+    pub debug: DebugConfig,
+    #[serde(default)]
+    pub auth: AuthConfig,
+    #[serde(default)]
+    pub clusters: Vec<ClusterConfig>,
+    /// Named CA bundles that a manually typed URL may reference by name.
+    #[serde(default)]
+    pub ca_bundles: Vec<CaBundle>,
+}
+
+impl Config {
+    pub fn from_toml(text: &str) -> Result<Self, ConfigError> {
+        let config: Config = toml::from_str(text)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.display().to_string(),
+            source,
+        })?;
+        Self::from_toml(&text)
+    }
+
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let base = &self.server.base_path;
+        if !base.starts_with('/') || !base.ends_with('/') {
+            return Err(ConfigError::Invalid(format!(
+                "server.base_path must start and end with '/', got {base:?}"
+            )));
+        }
+        if self.cache.refresh_interval < Duration::from_secs(1) {
+            return Err(ConfigError::Invalid(
+                "cache.refresh_interval must be at least 1s".into(),
+            ));
+        }
+        if self.cache.max_inflight_per_cluster == 0 || self.cache.max_inflight_per_cluster > 256 {
+            return Err(ConfigError::Invalid(
+                "cache.max_inflight_per_cluster must be between 1 and 256".into(),
+            ));
+        }
+        self.console.validate()?;
+        self.debug.validate()?;
+        if self.session.idle_timeout.is_zero() || self.session.max_age.is_zero() {
+            return Err(ConfigError::Invalid(
+                "session.idle_timeout and session.max_age must be greater than zero".into(),
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for cluster in &self.clusters {
+            if cluster.id.is_empty()
+                || !cluster
+                    .id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "cluster id {:?} must be non-empty and contain only letters, digits, '-' and '_'",
+                    cluster.id
+                )));
+            }
+            if !seen.insert(cluster.id.as_str()) {
+                return Err(ConfigError::Invalid(format!(
+                    "duplicate cluster id {:?}",
+                    cluster.id
+                )));
+            }
+            if !self.safeguards.allow_insecure && cluster.insecure {
+                return Err(ConfigError::Invalid(format!(
+                    "cluster {:?} sets insecure = true but safeguards.allow_insecure is false",
+                    cluster.id
+                )));
+            }
+        }
+        let mut bundle_names = std::collections::HashSet::new();
+        for bundle in &self.ca_bundles {
+            if bundle.name.is_empty() || !bundle_names.insert(bundle.name.as_str()) {
+                return Err(ConfigError::Invalid(format!(
+                    "ca_bundles name {:?} must be non-empty and unique",
+                    bundle.name
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The credentials mode of each predefined cluster, in config order, given whether an
+    /// application login exists (`login_available`: LDAP or `--dev-auth`). A cluster without an
+    /// `auth` key gets [`default_cluster_auth`]. A cluster that asks for `login` while there is
+    /// no application login is an error: its credentials would have nowhere to come from.
+    pub fn cluster_auth_modes(
+        &self,
+        login_available: bool,
+    ) -> Result<Vec<ClusterAuthMode>, ConfigError> {
+        self.clusters
+            .iter()
+            .map(|cluster| {
+                let mode = match cluster.auth {
+                    Some(ClusterAuthMode::Login) if !login_available => {
+                        return Err(ConfigError::Invalid(format!(
+                            "cluster {:?} sets auth = \"login\" but there is no application \
+                             login (auth.provider is \"none\"): use auth = \"basic\" or \
+                             \"none\" for it, or configure a login provider",
+                            cluster.id
+                        )));
+                    }
+                    Some(mode) => mode,
+                    None => default_cluster_auth(login_available),
+                };
+                if cluster.auth_check != CredentialCheck::Authenticate
+                    && mode != ClusterAuthMode::Basic
+                {
+                    return Err(ConfigError::Invalid(format!(
+                        "cluster {:?} sets auth_check but its authentication mode is not \
+                         \"basic\": the check only applies to an account typed for the cluster",
+                        cluster.id
+                    )));
+                }
+                Ok(mode)
+            })
+            .collect()
+    }
+}
+
+/// The credentials mode of a cluster that does not name one: the application login's
+/// credentials when a login exists, otherwise an account typed for the cluster.
+pub fn default_cluster_auth(login_available: bool) -> ClusterAuthMode {
+    if login_available {
+        ClusterAuthMode::Login
+    } else {
+        ClusterAuthMode::Basic
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ServerConfig {
+    pub listen: String,
+    pub base_path: String,
+    pub session_key_file: Option<String>,
+    /// Send `Strict-Transport-Security` on responses to requests that arrived over https
+    /// (`X-Forwarded-Proto: https` from the TLS-terminating proxy). Off by default.
+    pub hsts: bool,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            listen: "0.0.0.0:9000".into(),
+            base_path: "/".into(),
+            session_key_file: None,
+            hsts: false,
+        }
+    }
+}
+
+/// Defaults permit everything; operators tighten them.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Safeguards {
+    pub allow_custom_urls: bool,
+    pub allow_insecure: bool,
+    /// Host patterns (`*.example.com`, `10.0.0.0/8`); empty means no restriction.
+    pub custom_url_allowlist: Vec<String>,
+}
+
+impl Default for Safeguards {
+    fn default() -> Self {
+        Self {
+            allow_custom_urls: true,
+            allow_insecure: true,
+            custom_url_allowlist: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SessionConfig {
+    #[serde(with = "duration_str")]
+    pub idle_timeout: Duration,
+    #[serde(with = "duration_str")]
+    pub max_age: Duration,
+}
+
+impl Default for SessionConfig {
+    fn default() -> Self {
+        Self {
+            idle_timeout: Duration::from_secs(30 * 60),
+            max_age: Duration::from_secs(12 * 60 * 60),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CacheConfig {
+    #[serde(with = "duration_str")]
+    pub refresh_interval: Duration,
+    pub max_inflight_per_cluster: usize,
+}
+
+impl Default for CacheConfig {
+    fn default() -> Self {
+        Self {
+            refresh_interval: Duration::from_secs(10),
+            max_inflight_per_cluster: 4,
+        }
+    }
+}
+
+/// Limits of the REST console (ARCHITECTURE 5.17).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ConsoleConfig {
+    /// Largest request body the console forwards, in bytes.
+    pub max_request_bytes: usize,
+    /// Largest response body the console returns, in bytes; a longer one is cut.
+    pub max_response_bytes: usize,
+    /// Total time one console request may take, queueing for a connection included.
+    #[serde(with = "duration_str")]
+    pub timeout: Duration,
+}
+
+impl ConsoleConfig {
+    /// Smallest and largest accepted size limits.
+    pub const MIN_BYTES: usize = 1024;
+    pub const MAX_BYTES: usize = 256 * 1024 * 1024;
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        for (key, value) in [
+            ("console.max_request_bytes", self.max_request_bytes),
+            ("console.max_response_bytes", self.max_response_bytes),
+        ] {
+            if !(Self::MIN_BYTES..=Self::MAX_BYTES).contains(&value) {
+                return Err(ConfigError::Invalid(format!(
+                    "{key} must be between {} and {} bytes",
+                    Self::MIN_BYTES,
+                    Self::MAX_BYTES
+                )));
+            }
+        }
+        if self.timeout < Duration::from_secs(1) || self.timeout > Duration::from_secs(3600) {
+            return Err(ConfigError::Invalid(
+                "console.timeout must be between 1s and 1h".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Default for ConsoleConfig {
+    fn default() -> Self {
+        Self {
+            max_request_bytes: 10 * 1024 * 1024,
+            max_response_bytes: 8 * 1024 * 1024,
+            timeout: Duration::from_secs(60),
+        }
+    }
+}
+
+/// Verbosity of the extended debug mode (`debug.level`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DebugLevelSetting {
+    Debug,
+    Trace,
+}
+
+/// The extended debug mode (ARCHITECTURE 5.26): structured diagnostics, off by default.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DebugConfig {
+    /// Start with the debug mode on.
+    pub enabled: bool,
+    /// The level used when it is switched on without naming one.
+    pub level: DebugLevelSetting,
+    /// Whether `PUT /api/debug` may switch it on and off while the server runs.
+    pub allow_runtime_toggle: bool,
+    /// A runtime switch-on ends by itself after this many minutes; 0 means never. Does not
+    /// apply to `enabled = true`, `--debug`, or `APERIO_DEBUG`.
+    pub auto_off_minutes: u32,
+    /// Size of the in-memory ring buffer of events, in MiB (allocated only while it is on).
+    pub buffer_mb: u32,
+}
+
+impl DebugConfig {
+    /// Largest `auto_off_minutes`: one week.
+    pub const MAX_AUTO_OFF_MINUTES: u32 = 7 * 24 * 60;
+    /// Largest `buffer_mb`.
+    pub const MAX_BUFFER_MB: u32 = 256;
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        if !(1..=Self::MAX_BUFFER_MB).contains(&self.buffer_mb) {
+            return Err(ConfigError::Invalid(format!(
+                "debug.buffer_mb must be between 1 and {}",
+                Self::MAX_BUFFER_MB
+            )));
+        }
+        if self.auto_off_minutes > Self::MAX_AUTO_OFF_MINUTES {
+            return Err(ConfigError::Invalid(format!(
+                "debug.auto_off_minutes must be at most {} (one week); 0 means never",
+                Self::MAX_AUTO_OFF_MINUTES
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Default for DebugConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            level: DebugLevelSetting::Debug,
+            allow_runtime_toggle: true,
+            auto_off_minutes: 30,
+            buffer_mb: 8,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AuthConfig {
+    pub provider: String,
+    pub ldap: Option<LdapConfig>,
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self {
+            provider: "ldap".into(),
+            ldap: None,
+        }
+    }
+}
+
+/// The application login providers `auth.provider` can name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderKind {
+    Ldap,
+    /// No application login at all.
+    None,
+}
+
+impl ProviderKind {
+    /// Parses a provider name as written in `auth.provider`, `--auth`, or `APERIO_AUTH`.
+    pub fn parse(name: &str) -> Result<Self, ConfigError> {
+        match name {
+            "ldap" => Ok(Self::Ldap),
+            "none" => Ok(Self::None),
+            other => Err(ConfigError::Invalid(format!(
+                "unsupported auth.provider {other:?} (use \"ldap\" or \"none\")"
+            ))),
+        }
+    }
+}
+
+impl AuthConfig {
+    /// The configured provider.
+    pub fn kind(&self) -> Result<ProviderKind, ConfigError> {
+        ProviderKind::parse(&self.provider)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LdapConfig {
+    /// `ldaps://` or `ldap://`.
+    pub url: String,
+    /// There is no service account: the user DN is built from this template (`{username}`
+    /// is replaced) and bound with the submitted password.
+    pub user_dn_template: String,
+    /// Custom CA bundle for LDAPS (company or local certificate).
+    #[serde(default)]
+    pub ca_file: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaBundle {
+    pub name: String,
+    pub file: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClusterConfig {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    /// Like `curl --insecure`.
+    #[serde(default)]
+    pub insecure: bool,
+    #[serde(default)]
+    pub ca_file: String,
+    /// Where requests to this cluster get their credentials: `login`, `basic`, or `none`. When
+    /// absent: `login` with an application login, otherwise `basic` (see
+    /// [`default_cluster_auth`]).
+    #[serde(default)]
+    pub auth: Option<ClusterAuthMode>,
+    /// How the account typed for a `basic` cluster is verified at sign-in. Only for mode
+    /// `basic`; anything else with a non-default value is refused at start.
+    #[serde(default)]
+    pub auth_check: CredentialCheck,
+}
+
+/// How the credentials typed for a `basic` cluster are verified at sign-in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CredentialCheck {
+    /// `GET /_security/_authenticate`: Elasticsearch's own security answers who the account is.
+    #[default]
+    Authenticate,
+    /// `GET /`: for a cluster whose access control sits in front of Elasticsearch (the
+    /// ReadonlyREST plugin or a proxy) and that has no `_security` API. A 200 means the account
+    /// was accepted, a 401 means it was not. On a cluster with no access control at all this
+    /// accepts any password, because nothing there checks one.
+    Root,
+}
+
+/// Parses durations such as `"10s"`, `"30m"`, `"12h"`, `"1d"`.
+mod duration_str {
+    use std::time::Duration;
+
+    use serde::{Deserialize, Deserializer};
+
+    /// What `"never"` parses to: far beyond any real lifetime (u64::MAX / 2 seconds), still
+    /// safe in `saturating_add` arithmetic. `ap-auth` treats 100 years or more as "never".
+    pub const NEVER: Duration = Duration::from_secs(u64::MAX / 2);
+
+    pub fn parse(text: &str) -> Result<Duration, String> {
+        let text = text.trim();
+        if text.eq_ignore_ascii_case("never") {
+            return Ok(NEVER);
+        }
+        let split = text.find(|c: char| !c.is_ascii_digit()).ok_or_else(|| {
+            format!("duration {text:?} needs a unit (s, m, h, d) or the word \"never\"")
+        })?;
+        let (number, unit) = text.split_at(split);
+        let number: u64 = number
+            .parse()
+            .map_err(|_| format!("invalid duration {text:?}"))?;
+        let seconds = match unit {
+            "s" => 1,
+            "m" => 60,
+            "h" => 3600,
+            "d" => 86_400,
+            _ => {
+                return Err(format!(
+                    "unknown duration unit in {text:?} (use s, m, h, d)"
+                ));
+            }
+        };
+        number
+            .checked_mul(seconds)
+            .map(Duration::from_secs)
+            .ok_or_else(|| format!("duration {text:?} is too large"))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        parse(&text).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXAMPLE: &str = r#"
+[server]
+listen = "0.0.0.0:9000"
+base_path = "/aperio/"
+session_key_file = "/run/secrets/session_key"
+
+[safeguards]
+allow_custom_urls = true
+allow_insecure = true
+custom_url_allowlist = ["*.corp.example", "10.0.0.0/8"]
+
+[session]
+idle_timeout = "30m"
+max_age = "12h"
+
+[cache]
+refresh_interval = "10s"
+max_inflight_per_cluster = 4
+
+[auth]
+provider = "ldap"
+
+[auth.ldap]
+url = "ldaps://ad.example.com:636"
+user_dn_template = "cn={username},ou=users,dc=example,dc=com"
+ca_file = ""
+
+[[clusters]]
+id = "prod"
+name = "Production"
+url = "https://es-prod.example.com:9200"
+insecure = false
+ca_file = ""
+"#;
+
+    #[test]
+    fn parses_the_architecture_example() {
+        let config = Config::from_toml(EXAMPLE).unwrap();
+        assert_eq!(config.server.base_path, "/aperio/");
+        assert_eq!(config.session.idle_timeout, Duration::from_secs(1800));
+        assert_eq!(config.session.max_age, Duration::from_secs(43_200));
+        assert_eq!(config.cache.max_inflight_per_cluster, 4);
+        assert_eq!(config.clusters.len(), 1);
+        assert!(config.auth.ldap.is_some());
+    }
+
+    #[test]
+    fn debug_defaults_are_off_and_the_section_is_validated() {
+        let config = Config::from_toml("").unwrap();
+        assert!(!config.debug.enabled);
+        assert_eq!(config.debug.level, DebugLevelSetting::Debug);
+        assert!(config.debug.allow_runtime_toggle);
+        assert_eq!(
+            (config.debug.auto_off_minutes, config.debug.buffer_mb),
+            (30, 8)
+        );
+        let on = Config::from_toml(
+            "[debug]\nenabled = true\nlevel = \"trace\"\nauto_off_minutes = 0\nbuffer_mb = 16\nallow_runtime_toggle = false\n",
+        )
+        .unwrap();
+        assert!(on.debug.enabled && !on.debug.allow_runtime_toggle);
+        assert_eq!(on.debug.level, DebugLevelSetting::Trace);
+        for bad in [
+            "[debug]\nbuffer_mb = 0\n",
+            "[debug]\nbuffer_mb = 1000\n",
+            "[debug]\nauto_off_minutes = 100000\n",
+            "[debug]\nlevel = \"off\"\n",
+            "[debug]\nlevel = \"loud\"\n",
+        ] {
+            assert!(Config::from_toml(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn empty_file_gives_permissive_defaults() {
+        let config = Config::from_toml("").unwrap();
+        assert!(config.safeguards.allow_custom_urls);
+        assert!(config.safeguards.allow_insecure);
+        assert!(config.safeguards.custom_url_allowlist.is_empty());
+        assert_eq!(config.server.listen, "0.0.0.0:9000");
+        assert_eq!(config.cache.refresh_interval, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn hsts_is_off_by_default_and_configurable() {
+        assert!(!Config::from_toml("").unwrap().server.hsts);
+        assert!(
+            Config::from_toml("[server]\nhsts = true")
+                .unwrap()
+                .server
+                .hsts
+        );
+        assert!(Config::from_toml("[server]\nhsts = \"yes\"").is_err());
+    }
+
+    #[test]
+    fn rejects_degenerate_intervals_and_overflowing_durations() {
+        for bad in [
+            "[cache]\nrefresh_interval = \"0s\"",
+            "[cache]\nrefresh_interval = \"500s\"\nmax_inflight_per_cluster = 0",
+            "[cache]\nmax_inflight_per_cluster = 100000",
+            "[session]\nidle_timeout = \"0s\"",
+            "[session]\nmax_age = \"0m\"",
+            "[session]\nmax_age = \"99999999999999999d\"",
+        ] {
+            assert!(Config::from_toml(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn session_limits_accept_never() {
+        let c =
+            Config::from_toml("[session]\nidle_timeout = \"never\"\nmax_age = \"NEVER\"").unwrap();
+        assert!(c.session.idle_timeout.as_secs() > 100 * 365 * 86_400);
+        assert!(c.session.max_age.as_secs() > 100 * 365 * 86_400);
+        assert!(
+            c.session
+                .idle_timeout
+                .checked_add(c.session.max_age)
+                .is_some()
+        );
+        let c = Config::from_toml("[session]\nmax_age = \"7d\"\nidle_timeout = \"24h\"").unwrap();
+        assert_eq!(c.session.max_age.as_secs(), 7 * 86_400);
+    }
+
+    #[test]
+    fn console_limits_have_defaults_and_are_validated() {
+        let c = Config::from_toml("").unwrap().console;
+        assert_eq!(c.max_request_bytes, 10 * 1024 * 1024);
+        assert_eq!(c.max_response_bytes, 8 * 1024 * 1024);
+        assert_eq!(c.timeout, Duration::from_secs(60));
+        let c = Config::from_toml(
+            "[console]\nmax_request_bytes = 2048\nmax_response_bytes = 4096\ntimeout = \"5s\"\n",
+        )
+        .unwrap()
+        .console;
+        assert_eq!(
+            (c.max_request_bytes, c.max_response_bytes, c.timeout),
+            (2048, 4096, Duration::from_secs(5))
+        );
+        for bad in [
+            "max_request_bytes = 0",
+            "max_request_bytes = 1023",
+            "max_response_bytes = 0",
+            "max_response_bytes = 999999999999",
+            "timeout = \"0s\"",
+            "timeout = \"2h\"",
+            "timeout = \"fast\"",
+        ] {
+            assert!(
+                Config::from_toml(&format!("[console]\n{bad}\n")).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_keys() {
+        assert!(Config::from_toml("[server]\nlisen = \"x\"").is_err());
+    }
+
+    #[test]
+    fn rejects_bad_base_path() {
+        let err = Config::from_toml("[server]\nbase_path = \"aperio\"").unwrap_err();
+        assert!(err.to_string().contains("base_path"));
+    }
+
+    #[test]
+    fn rejects_duplicate_cluster_ids() {
+        let text = r#"
+[[clusters]]
+id = "a"
+name = "A"
+url = "https://a:9200"
+[[clusters]]
+id = "a"
+name = "B"
+url = "https://b:9200"
+"#;
+        assert!(Config::from_toml(text).is_err());
+    }
+
+    #[test]
+    fn insecure_cluster_conflicts_with_safeguard() {
+        let text = r#"
+[safeguards]
+allow_insecure = false
+[[clusters]]
+id = "a"
+name = "A"
+url = "https://a:9200"
+insecure = true
+"#;
+        assert!(Config::from_toml(text).is_err());
+    }
+
+    #[test]
+    fn ca_bundles_need_unique_names() {
+        let ok = "[[ca_bundles]]\nname = \"corp\"\nfile = \"/etc/ca.pem\"";
+        assert_eq!(Config::from_toml(ok).unwrap().ca_bundles.len(), 1);
+        let dup = format!("{ok}\n[[ca_bundles]]\nname = \"corp\"\nfile = \"/x.pem\"");
+        assert!(Config::from_toml(&dup).is_err());
+    }
+
+    #[test]
+    fn provider_names() {
+        assert_eq!(ProviderKind::parse("ldap").unwrap(), ProviderKind::Ldap);
+        assert_eq!(ProviderKind::parse("none").unwrap(), ProviderKind::None);
+        for bad in ["", "LDAP", "oidc", "None"] {
+            assert!(ProviderKind::parse(bad).is_err(), "{bad:?}");
+        }
+        // The default, without any file, is still LDAP.
+        assert_eq!(Config::default().auth.kind().unwrap(), ProviderKind::Ldap);
+        let none = Config::from_toml("[auth]\nprovider = \"none\"").unwrap();
+        assert_eq!(none.auth.kind().unwrap(), ProviderKind::None);
+        assert!(none.auth.ldap.is_none());
+    }
+
+    const TWO_CLUSTERS: &str = r#"
+[[clusters]]
+id = "a"
+name = "A"
+url = "https://a:9200"
+[[clusters]]
+id = "b"
+name = "B"
+url = "http://b:9200"
+auth = "none"
+[[clusters]]
+id = "c"
+name = "C"
+url = "https://c:9200"
+auth = "basic"
+[[clusters]]
+id = "d"
+name = "D"
+url = "https://d:9200"
+auth = "login"
+"#;
+
+    #[test]
+    fn cluster_auth_parses_and_defaults_follow_the_login_provider() {
+        let config = Config::from_toml(TWO_CLUSTERS).unwrap();
+        let declared: Vec<_> = config.clusters.iter().map(|c| c.auth).collect();
+        assert_eq!(
+            declared,
+            [
+                None,
+                Some(ClusterAuthMode::None),
+                Some(ClusterAuthMode::Basic),
+                Some(ClusterAuthMode::Login)
+            ]
+        );
+        // With a login: an unset mode is `login`.
+        assert_eq!(
+            config.cluster_auth_modes(true).unwrap(),
+            [
+                ClusterAuthMode::Login,
+                ClusterAuthMode::None,
+                ClusterAuthMode::Basic,
+                ClusterAuthMode::Login
+            ]
+        );
+        assert_eq!(default_cluster_auth(true), ClusterAuthMode::Login);
+        assert_eq!(default_cluster_auth(false), ClusterAuthMode::Basic);
+    }
+
+    #[test]
+    fn login_mode_without_an_application_login_is_an_error_that_names_the_cluster() {
+        let config = Config::from_toml(TWO_CLUSTERS).unwrap();
+        let err = config.cluster_auth_modes(false).unwrap_err().to_string();
+        assert!(
+            err.contains("\"d\"") && err.contains("auth = \"login\""),
+            "{err}"
+        );
+        assert!(err.contains("no application login"), "{err}");
+        // Without the explicit `login` cluster the unset one defaults to `basic`.
+        let ok = Config::from_toml(&TWO_CLUSTERS.replace("auth = \"login\"", "auth = \"basic\""))
+            .unwrap();
+        assert_eq!(
+            ok.cluster_auth_modes(false).unwrap(),
+            [
+                ClusterAuthMode::Basic,
+                ClusterAuthMode::None,
+                ClusterAuthMode::Basic,
+                ClusterAuthMode::Basic
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_cluster_auth_values_are_refused() {
+        for bad in ["\"Login\"", "\"ldap\"", "\"\"", "true", "1"] {
+            let text = format!(
+                "[[clusters]]\nid = \"a\"\nname = \"A\"\nurl = \"https://a:9200\"\nauth = {bad}"
+            );
+            assert!(Config::from_toml(&text).is_err(), "{bad}");
+        }
+    }
+
+    fn cluster_with_check(auth: &str, check: &str) -> String {
+        format!("[[clusters]]\nid = \"a\"\nname = \"A\"\nurl = \"https://a:9200\"\n{auth}{check}")
+    }
+
+    #[test]
+    fn auth_check_defaults_to_authenticate_and_accepts_root_for_basic_clusters() {
+        let plain = Config::from_toml(&cluster_with_check("auth = \"basic\"\n", "")).unwrap();
+        assert_eq!(plain.clusters[0].auth_check, CredentialCheck::Authenticate);
+
+        let root = Config::from_toml(&cluster_with_check(
+            "auth = \"basic\"\n",
+            "auth_check = \"root\"\n",
+        ))
+        .unwrap();
+        assert_eq!(root.clusters[0].auth_check, CredentialCheck::Root);
+        assert_eq!(
+            root.cluster_auth_modes(false).unwrap(),
+            [ClusterAuthMode::Basic]
+        );
+        // Without an `auth` key and without a login, the cluster is `basic`: still accepted.
+        let unset = Config::from_toml(&cluster_with_check("", "auth_check = \"root\"\n")).unwrap();
+        assert!(unset.cluster_auth_modes(false).is_ok());
+    }
+
+    #[test]
+    fn auth_check_root_is_refused_unless_the_mode_is_basic() {
+        for auth in ["login", "none"] {
+            let config = Config::from_toml(&cluster_with_check(
+                &format!("auth = \"{auth}\"\n"),
+                "auth_check = \"root\"\n",
+            ))
+            .unwrap();
+            let err = config.cluster_auth_modes(true).unwrap_err().to_string();
+            assert!(
+                err.contains("\"a\"") && err.contains("auth_check") && err.contains("\"basic\""),
+                "{auth}: {err}"
+            );
+        }
+        // An unset mode with a login available is `login`, so it is refused too.
+        let unset = Config::from_toml(&cluster_with_check("", "auth_check = \"root\"\n")).unwrap();
+        assert!(unset.cluster_auth_modes(true).is_err());
+    }
+
+    #[test]
+    fn unknown_auth_check_values_are_refused() {
+        for bad in ["\"Root\"", "\"none\"", "\"\"", "true", "1"] {
+            let text = cluster_with_check("auth = \"basic\"\n", &format!("auth_check = {bad}\n"));
+            assert!(Config::from_toml(&text).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn duration_parsing() {
+        assert_eq!(duration_str::parse("90s").unwrap(), Duration::from_secs(90));
+        assert_eq!(
+            duration_str::parse("2d").unwrap(),
+            Duration::from_secs(172_800)
+        );
+        assert_eq!(duration_str::parse("never").unwrap(), duration_str::NEVER);
+        assert_eq!(duration_str::parse(" Never ").unwrap(), duration_str::NEVER);
+        assert!(duration_str::parse("neverr").is_err());
+        assert!(duration_str::parse("10").is_err());
+        assert!(duration_str::parse("10w").is_err());
+    }
+}

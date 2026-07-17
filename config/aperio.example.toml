@@ -1,0 +1,109 @@
+# aperio configuration example (see docs/ARCHITECTURE.md chapter 7).
+# Every section is optional; an almost empty file is valid. Durations: "10s", "30m", "12h", "1d".
+
+[server]
+listen = "0.0.0.0:9000"     # overridden by --listen / APERIO_LISTEN
+base_path = "/"             # for running under a sub-path, e.g. "/aperio/" (must start and end with "/")
+# Key for the encrypted session cookie and signed manual-connection tokens: 32 raw bytes or
+# base64 text. APERIO_SESSION_KEY (base64) takes precedence. Without a key a random one is
+# generated at startup, with a warning (sessions then end at restart, and replicas do not share
+# them).
+# Generate one with: openssl rand -base64 32
+session_key_file = "/run/secrets/session_key"
+# Send "Strict-Transport-Security: max-age=31536000" on responses to requests that arrived over
+# https. The app itself speaks plain http behind a TLS-terminating proxy, so it relies on the
+# proxy's "X-Forwarded-Proto: https" header; without that header no HSTS is sent. Default: off.
+hsts = false
+
+[safeguards]                # defaults permit everything
+allow_custom_urls = true    # false: only the clusters below can be used
+allow_insecure = true       # false: certificate verification can never be disabled
+# Host allowlist for manually typed URLs; empty = no restriction. No DNS lookups are made:
+#   "*.corp.example"  matches host NAMES below corp.example (not corp.example itself)
+#   "10.0.0.0/8"   matches IP LITERALS typed in the URL (a host name never matches a CIDR)
+#   "es.example.com" / "192.168.1.5" match exactly
+custom_url_allowlist = []   # e.g. ["*.corp.example", "10.0.0.0/8"]
+
+[session]
+idle_timeout = "30m"        # sliding; the cookie is re-issued while the user is active
+max_age = "12h"             # absolute lifetime from login
+# Both accept s, m, h, d, or "never". Longer examples (a stolen cookie works until it expires):
+#   idle_timeout = "24h"
+#   max_age = "7d"
+# "never" for both: the cookie never expires. It holds the user's encrypted credentials and cannot
+# be revoked; set APERIO_SESSION_KEY or server.session_key_file or restarts end all sessions.
+#   idle_timeout = "never"
+#   max_age = "never"
+
+[cache]
+refresh_interval = "10s"    # snapshot interval; a refresh never starts sooner than 2x the last one took
+max_inflight_per_cluster = 4
+
+[console]                   # the REST console (one request at a time, as the signed-in user)
+max_request_bytes = 10485760    # largest request body (10 MiB)
+max_response_bytes = 8388608    # larger responses are cut and marked truncated (8 MiB)
+timeout = "60s"                 # total time of one request
+
+# Extended debug mode for troubleshooting: structured diagnostics (never credentials, cookies,
+# headers, or document data), off by default. Switch it on here, with --debug [debug|trace] /
+# APERIO_DEBUG=1|debug|trace, or at run time from the Diagnostics screen. See docs/CONFIGURATION.md.
+# [debug]
+# enabled = false               # start with it on
+# level = "debug"               # "debug", or "trace" for sanitized query strings and every stream message
+# allow_runtime_toggle = true   # false: only this file, the flag, or the variable can switch it
+# auto_off_minutes = 30         # a runtime switch-on ends by itself; 0 = never
+# buffer_mb = 8                 # ring buffer of events held in memory while it is on
+
+[auth]
+# Application login: "ldap" (below) or "none". "none" has no login screen: every cluster then
+# takes its own credentials (see `auth` of [[clusters]]), and anyone who can reach the server can
+# use it, so the start logs a warning. --auth / APERIO_AUTH override this key and need no file.
+provider = "ldap"
+
+[auth.ldap]
+url = "ldaps://ad.example.com:636"
+# No service account: the user DN is built from this template and bound with the typed password.
+user_dn_template = "cn={username},ou=users,dc=example,dc=com"
+ca_file = ""                # custom CA for LDAPS (company or local certificate)
+
+[[clusters]]
+id = "prod"                 # letters, digits, "-" and "_"
+name = "Production"
+url = "https://es-prod.example.com:9200"
+insecure = false            # like curl --insecure; flagged visibly in the UI
+ca_file = ""                # custom CA bundle (PEM) for this cluster
+# Where this cluster's credentials come from (default: "login" when an application login exists,
+# otherwise "basic"):
+#   "login"  the username and password of the application login are forwarded (needs LDAP)
+#   "basic"  the user types an Elasticsearch account for this cluster at sign-in
+#   "none"   no Authorization header at all (Elasticsearch without security)
+# auth = "login"
+# How an account typed for an auth = "basic" cluster is verified at sign-in: "authenticate"
+# (default, GET /_security/_authenticate) or "root" (GET /), for clusters whose access control is
+# ReadonlyREST or a proxy and that have no _security API.
+# auth_check = "root"
+
+# [[clusters]]
+# id = "dev"
+# name = "Development"
+# url = "https://es-dev.example.com:9200"
+# auth = "basic"            # native Elasticsearch accounts, typed per cluster
+
+# [[clusters]]
+# id = "lab"
+# name = "Lab (no security)"
+# url = "http://es-lab.example.com:9200"
+# auth = "none"
+
+[[ca_bundles]]              # named CAs that a manually typed URL can reference
+name = "corp"
+file = "/etc/aperio/corp-ca.pem"
+
+# Native Elasticsearch accounts without LDAP: set `provider = "none"` above (or run with
+# --auth none) and give the clusters auth = "basic" (the default then) or "none".
+#
+# Local development without LDAP, against the mock ES (see crates/ap-mockes/README.md):
+#   ap-server --dev-auth --insecure-cookies --listen 127.0.0.1:9100 --config dev.toml
+# --dev-auth (APERIO_DEV_AUTH=1, also accepted: true/yes/on) accepts ANY non-empty username and password. Never use it
+# on a reachable server. --insecure-cookies (APERIO_INSECURE_COOKIES=1) drops the Secure
+# attribute of the session cookie and is honored only for a loopback listen address.

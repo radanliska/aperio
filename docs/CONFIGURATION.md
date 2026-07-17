@@ -1,0 +1,244 @@
+# aperio Configuration Reference
+
+Everything that can be configured: the TOML file, the command line, and the environment. It is written from the code (`crates/ap-config/src/lib.rs`, `crates/ap-server/src/main.rs`, `crates/ap-auth/src/ldap.rs`) and kept honest by tests: `crates/ap-config/tests/docs.rs` fails when a key in a table below does not exist in the config structs, or a struct key is missing here, and `config/aperio.example.toml` is parsed by `crates/ap-server/tests/startup.rs`. An annotated example file is `config/aperio.example.toml`; running it is covered in `DEPLOYMENT.md`.
+
+## 1. The config file
+
+- TOML, given with `--config <file>` or `APERIO_CONFIG`. A path named only by `APERIO_CONFIG` that does not exist is not an error: the built-in defaults apply, with a warning that says the file was not found and that ALL safeguards (`allow_custom_urls`, `allow_insecure`, the allowlist) are at their permissive defaults (the Docker image sets the variable, so a one-line `docker run -e APERIO_AUTH=none ...` needs no file). The flip side: a misspelled mount path is not an error either. A path given with `--config`, and a file that exists but is invalid, always stop the start. Without a file the built-in defaults apply, which is enough only with `--dev-auth` or `--auth none` (there is no login method otherwise).
+- **Every section and key is optional**, except the keys marked "required" inside a section that is present. An empty file is valid.
+- **Unknown keys are an error** (a typo such as `lisen` stops the start with the offending name), so a misspelled safeguard can never silently mean "off".
+- The file is read once at start. Changing anything needs a restart. Files it points to (`session_key_file`, `ca_file`, `[[ca_bundles]] file`) are read at start too: a missing or invalid one stops the start with a message naming it.
+- **Durations** are a whole number and one unit: `s`, `m`, `h`, or `d` (`"10s"`, `"30m"`, `"12h"`, `"1d"`). No fractions, no `ms`, no combinations such as `1h30m`; a missing unit, an unknown unit, or a value that overflows is an error.
+- Passwords, cookies, and the session key never appear in the file: the key lives in a separate file or in the environment (section 5).
+
+## 2. Command line
+
+| Flag | Environment | Meaning |
+|---|---|---|
+| `-c`, `--config <file>` | `APERIO_CONFIG` | path of the TOML file (the Docker image sets it to `/etc/aperio/aperio.toml`; when only the variable names a file and it is missing, the defaults are used with a warning) |
+| `--listen <addr>` | `APERIO_LISTEN` | `host:port` to listen on; overrides `server.listen` (the flag wins over the variable, the variable over the file) |
+| `--auth <ldap\|none>` | `APERIO_AUTH` | application login provider; overrides `auth.provider` of the file (the flag wins over the variable, the variable over the file). `none` means no login screen and no application session: clusters then take their credentials themselves (section 4.8). Works without any config file: `docker run -e APERIO_AUTH=none ...`. Starts with a loud warning, because anyone who can reach the server can use it. Contradicts `--dev-auth` (start error) |
+| `--dev-auth` | `APERIO_DEV_AUTH` | DEVELOPMENT ONLY: accept any non-empty username and password instead of LDAP; the typed credentials are still forwarded to Elasticsearch, which validates them. Prints a loud warning at start. Never on a reachable server |
+| `--insecure-cookies` | `APERIO_INSECURE_COOKIES` | omit `Secure` from the session cookie so `http://localhost` works; honored only when the listen address is loopback, otherwise ignored with a warning |
+| `--debug [level]` | `APERIO_DEBUG` | switch the extended debug mode on at start (section 4.10): `--debug` or `--debug debug`, `--debug trace`; the variable takes `1`, `true`, `yes`, `on`, `debug`, `trace`, and `0`, `false`, `no`, `off` to force it off. Overrides `debug.enabled` and `debug.level` of the file (the flag wins over the variable, the variable over the file). Never ends by itself (`debug.auto_off_minutes` is for run-time switch-ons) |
+| `--healthcheck` | none | probe a running instance (`GET http://127.0.0.1:<port><base_path>healthz`, 2 s budget), exit code 0 only for `{"status":"ok"}`; port and base path come from `--listen`, `APERIO_LISTEN`, and the config. For the container `HEALTHCHECK` |
+| `-V`, `--version`, `-h`, `--help` | | |
+
+Boolean variables accept `1`, `0`, `true`, `false`, `yes`, `no`, `on`, `off` (clap's "boolish" parser), so `APERIO_DEV_AUTH=1` works. A flag given on the command line without a value means true.
+
+## 3. Environment variables
+
+| Variable | Meaning |
+|---|---|
+| `APERIO_CONFIG`, `APERIO_LISTEN`, `APERIO_AUTH`, `APERIO_DEV_AUTH`, `APERIO_INSECURE_COOKIES`, `APERIO_DEBUG` | the flag equivalents of section 2 |
+| `APERIO_SESSION_KEY` | the session key, base64, 32 bytes; takes precedence over `server.session_key_file`. Without any key a random one is used (section 5) |
+| `RUST_LOG` | log filter in `tracing` `EnvFilter` syntax; default `info,tower_http=warn`. Logs go to stdout, never contain passwords, cookies, authorization headers, request bodies, or index names. The extended debug mode writes its events to stderr (section 4.10) |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR` | alternative location of the platform trust store (read by `rustls-native-certs`; not tested in the image) |
+
+There is no variable for LDAP, cluster, safeguard, or cache settings: those live in the file.
+
+## 4. Keys
+
+Each table row is one key; the first column is `section.key`. Tables of arrays (`[[clusters]]`, `[[ca_bundles]]`) are written `clusters[].key`.
+
+### 4.1 `[server]`
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `server.listen` | string, `"0.0.0.0:9000"` | listen address, `ip:port` (a host name is not accepted). Overridden by `--listen` / `APERIO_LISTEN` |
+| `server.base_path` | string, `"/"` | URL prefix to serve under, for example `"/aperio/"`. Must start and end with `/`. Assets are relative and the API base comes from `document.baseURI`, so the proxy must pass the full path through unchanged (`DEPLOYMENT.md` section 8) |
+| `server.session_key_file` | string, unset | file with the session key: exactly 32 raw bytes, or base64 text (standard or URL-safe, padded or not). Used only when `APERIO_SESSION_KEY` is not set. Without any key a random one is generated at start with a warning: sessions then end at every restart and cannot be shared between replicas |
+| `server.hsts` | bool, `false` | send `Strict-Transport-Security: max-age=31536000` on responses to requests carrying `X-Forwarded-Proto: https`. The app speaks plain http behind the TLS-terminating proxy, so without that header from the proxy nothing is sent. No `includeSubDomains`, no `preload` |
+
+### 4.2 `[safeguards]` (defaults permit everything)
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `safeguards.allow_custom_urls` | bool, `true` | `false`: the "Connect to a URL" form is disabled and `POST /api/connect` is refused (403); only the predefined `[[clusters]]` can be used |
+| `safeguards.allow_insecure` | bool, `true` | `false`: certificate verification can never be disabled: manual connections with the toggle are refused, and a predefined cluster with `insecure = true` stops the start |
+| `safeguards.custom_url_allowlist` | array of strings, `[]` | patterns a manually typed URL's host must match; empty means no restriction. Does not apply to predefined clusters |
+
+Allowlist semantics (`crates/ap-server/src/allowlist.rs`, edge cases in `tests/security.rs`):
+
+- **No DNS is resolved.** A host *name* is matched only against name patterns: `es.example.com` (exact, case-insensitive) or `*.example.com` (names below the domain, not the domain itself). An *IP literal* in the URL is matched only against CIDR ranges (`10.0.0.0/8`, `fd00::/8`) and exact IPs (`192.168.1.5`); IPv4-mapped IPv6 counts as IPv4, and the decimal, octal, and hex spellings of an address are normalized before matching. A host name never matches a CIDR.
+- Because a name is not resolved, an allowlisted *name* can be re-pointed at another address by whoever controls its DNS (rebinding). For a hard boundary use CIDR patterns (IP literals cannot be re-pointed) together with an egress policy on the host. See `ARCHITECTURE.md` chapter 8 finding 14.
+- The safeguards are checked again every time a manual-connection token is used, so tightening them invalidates tokens that were issued before the restart.
+- The defaults (`true`, `true`, empty list) let any logged-in user make the server connect to any http(s) address it can reach, including loopback, private ranges, and cloud metadata addresses, and to turn certificate checks off. That is deliberate for a first deployment. For production set `allow_custom_urls = false`, or an allowlist of CIDR ranges, and `allow_insecure = false`.
+
+### 4.3 `[session]`
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `session.idle_timeout` | duration or `"never"`, `"30m"` | sliding idle timeout: the cookie is re-issued (same absolute end) when the last refresh is older than a quarter of it. Must be greater than zero. `"never"` (any case): no idle check and no sliding refresh. Does not apply to an open event stream (the cookie cannot be renewed on it) |
+| `session.max_age` | duration or `"never"`, `"12h"` | absolute lifetime from login; an open event stream is ended with `session_expired` when it passes. Must be greater than zero. `"never"` (any case): the session has no absolute end |
+
+Sessions are stateless (an encrypted cookie holding the user's credentials), so they cannot be revoked server-side: shorten `max_age` where that matters.
+
+Durations take the units `s`, `m`, `h`, `d`; the keyword `never` (both keys, case-insensitive) means no limit of that kind. Long windows are fine, for example `idle_timeout = "24h"` with `max_age = "7d"`, or `max_age = "never"`. While a tab is open the sliding idle window keeps renewing, so the practical limit is `max_age`; the idle window bites after the tab was closed or the computer slept longer than it. The cookie `Max-Age` is the time left until `max_age`, never more than 10 years (so `never` writes `Max-Age=315360000`, and a limit of 100 years or more counts as `never`). With `idle_timeout = "never"` the cookie is not re-issued on activity, and with both set to `never` it effectively never expires: the cookie holds the user's encrypted credentials, cannot be revoked (only a new session key invalidates all cookies), and stays valid until Elasticsearch rejects the credentials (changed password, removed account). The server prints a loud warning at startup in that case, and it needs a fixed session key (`APERIO_SESSION_KEY` or `server.session_key_file`), otherwise every restart ends all sessions. The startup log also shows the effective limits (`session limits`).
+
+When a presented cookie is rejected the server logs one `info` line per reason per minute: `session cookie rejected reason=expired|idle_timeout|invalid age_secs=...` (never the cookie, the user name, or credentials). `invalid` means undecryptable, for example after the session key changed. The same two values apply to the per-cluster cookie of clusters with their own credentials (section 4.8).
+
+### 4.4 `[cache]`
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `cache.refresh_interval` | duration, `"10s"` | how often a cluster snapshot is refreshed while somebody uses it. Minimum `1s`. A refresh never starts sooner than twice the duration of the previous one, so a slow cluster is not hammered. It is also the latency of live events (a change shows up within about one interval). Raise it for very large production clusters |
+| `cache.max_inflight_per_cluster` | integer, `4` | cap on concurrent requests to one cluster (shared by refreshes, detail reads, and bulk-operation batches). Allowed range 1 to 256 |
+
+### 4.5 `[auth]` and `[auth.ldap]`
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `auth.provider` | string, `"ldap"` | application login provider: `"ldap"` or `"none"`; anything else stops the start. `"none"` is no application login at all (no login screen, `GET /api/auth/me` always answers 200 with `login_required: false`, the login endpoints answer 404), for deployments where every cluster has its own credentials (section 4.8). Overridden by `--auth` / `APERIO_AUTH`; `--dev-auth` replaces the provider for local development |
+| `auth.ldap.url` | string, required in `[auth.ldap]` | `ldaps://host:port` or `ldap://host:port`; any other scheme stops the start. Plain `ldap://` sends passwords unencrypted (a warning is logged at start). **StartTLS is not implemented** |
+| `auth.ldap.user_dn_template` | string, required in `[auth.ldap]` | the bind identity, with `{username}` replaced by the typed name (see 6). Must contain `{username}` |
+| `auth.ldap.ca_file` | string, `""` | PEM file with extra CA certificates for `ldaps://`, added to the platform trust store. Ignored (with a warning) for `ldap://` |
+
+With provider `ldap`, without an `[auth.ldap]` section and without `--dev-auth` the server refuses to start ("no login method configured"). With provider `none` an `[auth.ldap]` section is ignored (with a warning). LDAP timeouts are fixed: 10 s to connect, 15 s for a whole login.
+
+### 4.6 `[[clusters]]` (predefined clusters, any number)
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `clusters[].id` | string, required | identifier used in URLs (`#/c/<id>/...`): non-empty, letters, digits, `-` and `_`, unique |
+| `clusters[].name` | string, required | display name |
+| `clusters[].url` | string, required | base URL of Elasticsearch, `http` or `https`, no user info, a path prefix is allowed (`https://es.example.com:9200`) |
+| `clusters[].insecure` | bool, `false` | do not verify the certificate, like `curl --insecure`; flagged visibly in the UI. Conflicts with `safeguards.allow_insecure = false` (start fails) |
+| `clusters[].ca_file` | string, `""` | PEM file with the CA(s) to trust for this cluster (added to the platform store, which stays trusted) |
+| `clusters[].auth` | string, unset | where the cluster's credentials come from: `"login"`, `"basic"`, or `"none"` (section 4.8). Unset: `login` when an application login exists (LDAP or `--dev-auth`), otherwise `basic`. `login` without an application login stops the start, naming the cluster |
+| `clusters[].auth_check` | string, `"authenticate"` | how the account typed for a `basic` cluster is verified at sign-in: `"authenticate"` calls `GET /_security/_authenticate` (Elasticsearch's own security); `"root"` calls `GET /` and treats a 200 as accepted and a 401 as refused, for a cluster whose access control sits in front of Elasticsearch (the ReadonlyREST plugin or a proxy) and that has no `_security` API. Any other value, or `"root"` on a cluster whose mode is not `basic`, stops the start. A typed URL chooses the same check in the Connect form ("Account check", sent as `auth_check` in `POST /api/connect`) |
+
+There is no cluster-level service account: requests run under a person's own Elasticsearch account (the application login's, or one typed for the cluster), and Elasticsearch enforces permissions; the UI shows a 403 with the missing privilege.
+
+### 4.7 `[[ca_bundles]]` (named CAs for manually typed URLs, any number)
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `ca_bundles[].name` | string, required | name the Connect form offers; non-empty, unique |
+| `ca_bundles[].file` | string, required | PEM file; read and validated at start |
+
+A CA bundle cannot be uploaded from the browser: a manual URL can only reference a bundle declared here, by name. The connection token carries just the name.
+
+### 4.8 Cluster authentication
+
+Credentials belong to the cluster, not to the application. Each cluster, predefined (`clusters[].auth`) or typed on the Connect form (the form's authentication choice, carried in the signed connection token), has one of three modes:
+
+| Mode | Where the credentials come from | Requests to Elasticsearch |
+|---|---|---|
+| `login` | the application login: the username and password typed at the login screen are forwarded to the cluster. Needs an application login (LDAP, or `--dev-auth`) | basic auth with the login's credentials |
+| `basic` | the user types an Elasticsearch account for this cluster. It is checked at sign-in (with `GET /_security/_authenticate`, or with `GET /` when the cluster sets `auth_check = "root"`, section 4.6) and kept in an encrypted cookie of that cluster only (name `ap_c_` plus a hash of the cluster address, `Path` limited to that cluster's API, bound to the cluster so it cannot be replayed on another one, same `session.*` lifetimes as the application cookie) | basic auth with that account |
+| `none` | nobody: Elasticsearch runs without security | no `Authorization` header at all |
+
+**The application login gates everything.** With an application login (LDAP or `--dev-auth`) every request needs the application session, whatever the cluster's mode; the cluster's own credentials are in addition to it. A `basic` cluster behind LDAP therefore means signing in twice (to the application, then to the cluster), and a `none` cluster is protected by the application login. Only with `auth.provider = "none"` is a `none` cluster open to every visitor.
+
+A typed URL is never probed: the user picks the mode explicitly, and for mode `basic` also the account check (`authenticate` by default, or `root` as `auth_check` above does; the form shows the select only for `basic`, and the server refuses `root` with another mode). Without a choice it is `login` when an application login exists, otherwise `basic`; `login` without an application login is refused. The snapshot cache of a `none` cluster is shared by all visitors (no identity is involved); `login` and `basic` keep one snapshot per account.
+
+Native Elasticsearch accounts without LDAP (every cluster signs in on its own, the server has no login screen):
+
+```toml
+[auth]
+provider = "none"          # or --auth none / APERIO_AUTH=none, with no config file at all
+
+[[clusters]]
+id = "prod"
+name = "Production"
+url = "https://es-prod.example.com:9200"
+auth = "basic"             # the default here; spelled out for clarity
+
+[[clusters]]
+id = "lab"
+name = "Lab (no security)"
+url = "http://es-lab.example.com:9200"
+auth = "none"
+```
+
+A cluster with its access control in ReadonlyREST (or behind a proxy) reports `security.enabled: false` and answers 405 on `_security/_authenticate`, so the default check cannot sign in to it, and mode `none` sends no credentials at all. For such a cluster use `auth = "basic"` with `auth_check = "root"`: the account is verified by `GET /`, which the access control answers with 401 for a wrong password. On a cluster with no access control at all that check accepts any password, because nothing there looks at one; use mode `none` for that.
+
+An account that `GET /` refuses but that Elasticsearch's own security knows (a native role without any cluster privilege is refused `cluster:monitor/main`) still signs in on such a cluster: when `GET /` answers 401 or 403, the sign-in asks `GET /_security/_authenticate` too and accepts the account when that answers (a ReadonlyREST cluster has no such API, so there a refused `GET /` stays a wrong password). A refusal of the data endpoints after sign-in never signs the user out: the screens show it (ARCHITECTURE 5.24).
+
+ReadonlyREST also refuses an action that no rule allows with the status it uses for a wrong password: 401 up to version 1.59 (verified), 403 `forbidden_response` in 1.72 (verified; unknown and missing credentials get that 403 too, so at sign-in a 403 of `GET /` is "wrong username or password", and an account must be allowed `GET /`, the action `cluster:monitor/main`, to sign in at all). So for a cluster with `auth_check = "root"` a 401, and a 403 of Elasticsearch, on a data request is tested again with the same `GET /` and the stored account: when the account still passes, the request was refused and the account was not, and the answer is a 403 (the user stays signed in and the UI shows the refusal, with the cluster's own message for a 403); when it is rejected, the UI asks for the credentials again as below. The extra `GET /` happens only for a refusal on a `root` cluster.
+
+With `provider = "none"` anyone who can reach the server can use it (a warning says so at start, and also whether `allow_custom_urls` and the allowlist let it connect anywhere): put it behind something that decides who may open it, or keep `allow_custom_urls = false`. An Elasticsearch that answers 401 to the stored credentials of a `basic` or `none` cluster (a changed password, a disabled account) makes the UI ask for them again.
+
+### 4.9 `[console]`
+
+Limits of the REST console (`ARCHITECTURE.md` 5.17); the console is one proxy endpoint, `POST /api/c/{c}/console`, that runs under the signed-in user's own account.
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `console.max_request_bytes` | integer, `10485760` (10 MiB) | largest request body the console forwards to Elasticsearch, in bytes; a larger one is refused with 413 before anything is sent. Allowed range 1024 to 268435456. The JSON envelope the browser sends (the body is a string inside it) is limited to twice this value plus 8 KiB |
+| `console.max_response_bytes` | integer, `8388608` (8 MiB) | largest response body the console returns, in bytes. Longer bodies are cut at this size (the response says `truncated: true`) and the rest of the answer is never read. Allowed range 1024 to 268435456 |
+| `console.timeout` | duration, `"60s"` | total time one console request may take, including waiting for a free connection (the per-cluster cap `cache.max_inflight_per_cluster` applies to the console too) and reading the body. At least `1s`, at most `1h`. A request that runs out of time is answered with 503 `unavailable` |
+
+Everything else about the console is fixed: methods `GET`, `POST`, `PUT`, `DELETE`, `HEAD`; a path of at most 8 KiB that stays on the cluster; redirects are never followed.
+
+### 4.10 `[debug]`
+
+The extended debug mode (`ARCHITECTURE.md` 5.26): structured diagnostics for troubleshooting, **off by default**. While it is on, the server writes one JSON object per event to **stderr** (so `docker logs` shows them next to the normal log on stdout) and keeps the newest ones in a bounded in-memory ring buffer; the Diagnostics screen (or `GET /api/debug/bundle`) downloads them as one redacted JSON document to attach to a bug report. It never records passwords, cookies, `Authorization` headers, session keys, connection tokens, login bodies, Elasticsearch response bodies (beyond a truncated error reason), or document data, and nothing is written to disk. Switches, strongest first: the run-time toggle (`PUT /api/debug`, the Diagnostics screen), `--debug` / `APERIO_DEBUG`, `debug.enabled`.
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `debug.enabled` | bool, `false` | start with the debug mode on. Overridden by `--debug` / `APERIO_DEBUG` (which can also force it off) |
+| `debug.level` | string, `"debug"` | `"debug"`: one event per API request, Elasticsearch call, snapshot phase, authentication step, and stream connection. `"trace"`: also the sanitized query strings and header names of requests, the processing steps of every call, and every message of the event streams. Anything else stops the start. Used when the mode is switched on without naming a level |
+| `debug.allow_runtime_toggle` | bool, `true` | whether `PUT /api/debug` (and so the Diagnostics screen) may switch the mode on and off. `false` refuses with 403 `forbidden`; only this file, the flag, or the variable then decide. Reading the status and downloading the bundle stay possible |
+| `debug.auto_off_minutes` | integer, `30` | a switch-on made at run time (`PUT /api/debug`) ends by itself after this many minutes and drops the buffers; `0` means never. At most 10080 (one week). Does not apply to `debug.enabled`, `--debug`, or `APERIO_DEBUG` |
+| `debug.buffer_mb` | integer, `8` | size of the ring buffer of server events, in MiB, between 1 and 256. Allocated when the mode goes on and dropped when it goes off; the browser events the Diagnostics screen posts get a second buffer of a quarter of this size (at least 256 KiB). A full buffer drops its oldest events and counts them |
+
+The effective configuration (secrets, host names, and paths removed) is the first event after the switch-on and a section of the bundle. With the mode off the only costs are one relaxed atomic load at each call site and an unused code path in the browser.
+
+## 5. The session key
+
+A 32-byte secret that encrypts the session cookie and the cluster cookies (XChaCha20-Poly1305) and, through derived sub-keys, signs manual-connection tokens and keys the per-user caches. Generate it with `openssl rand -base64 32`. Sources, first match wins: `APERIO_SESSION_KEY`, then `server.session_key_file`, then **a random key generated in memory at start, with a warning** ("no session key configured: using a random key; sessions end at restart and replicas will not share them"): fine for a one-line `docker run` or a single process, not for replicas or a service that restarts. A configured but malformed key stops the start. All replicas must share it; rotating it logs every user out once and invalidates cluster cookies and connection tokens (`DEPLOYMENT.md` section 5).
+
+## 6. LDAP and Active Directory login
+
+Login is a **simple bind as the user**: the server builds the identity from `auth.ldap.user_dn_template` by replacing `{username}` with the typed name and binds with the typed password. A successful bind is the whole login check. There is no service account, no search, and no group filter; authorization is Elasticsearch's job, so the same credentials must be valid there (an LDAP/AD realm in Elasticsearch). An empty password is refused before the directory is asked (a bind with an empty password is an anonymous bind that "succeeds"). Wrong password and unknown user are indistinguishable to the client (same 401), a directory outage is a 503, and failed logins are throttled (5 per user per 5 minutes).
+
+What the code does with the template (`LdapProvider::user_dn`):
+
+- It is **plain string substitution**; the template is not parsed as a DN. The only requirement is that it contains `{username}`.
+- The username is **escaped** for DN use (RFC 4514: `, + " \ < > ; =` and NUL are backslash-escaped, a leading space or `#` and a trailing space too, control characters become `\XX`), so a typed name cannot add RDNs or change the identity (`alice,ou=admins` becomes `alice\,ou\=admins`). Usernames that are empty, longer than 256 bytes, or contain control characters or `:` are refused.
+- The login throttle folds case and ignores characters directories ignore when comparing, so `Alice` and `alice` share one failure counter.
+
+Templates:
+
+| Directory | `user_dn_template` | Notes |
+|---|---|---|
+| OpenLDAP, 389-ds, glauth with users in one OU | `"uid={username},ou=people,dc=example,dc=com"` | |
+| Active Directory, user DNs under one OU | `"cn={username},ou=users,dc=example,dc=com"` | the `cn` of AD users is the display name ("Alice Smith"), not the login name, so this only works if your accounts are named that way |
+| Active Directory, UPN | `"{username}@example.com"` | AD accepts a UserPrincipalName as the bind identity, and this avoids knowing where the account lives in the tree. The users then type `alice`, not `alice@example.com` (that would produce `alice@example.com@example.com`). |
+| Active Directory, down-level name | `"EXAMPLE\\{username}"` | in TOML basic strings the backslash is doubled; a literal string `'EXAMPLE\{username}'` also works |
+
+Verified: the unit test `the_template_need_not_be_a_dn_so_upn_and_down_level_forms_pass_through` shows the UPN and down-level forms are passed to the bind unchanged, and the integration tests (`crates/ap-auth/tests/ldap.rs`, `crates/ap-server/tests/ldap_e2e.rs`) bind against glauth with a DN template, over `ldap://` and `ldaps://` with `ca_file`. **Not verified:** a bind against a real Active Directory, with a UPN or down-level template or otherwise. That AD accepts those identities in a simple bind is documented AD behavior, not something this repository has tested.
+
+Known limits:
+
+- **One template only.** All users must fit a single pattern. If users live in different OUs (glauth groups, some AD layouts) only one OU's users can log in; the UPN form is the usual way around it on AD. A list of candidate templates (tried in order) is not implemented.
+- **No StartTLS.** Use `ldaps://`. Plain `ldap://` is for labs.
+- **Certificates:** `ldaps://` verifies the server certificate against the platform trust store plus `ca_file`; there is no option to skip verification for LDAP.
+- No referral following, no paged search, no attribute lookup (group names are not shown anywhere).
+
+## 7. Clusters, TLS trust, and the CA settings
+
+- **Public CAs** come from the platform store (the image's `/etc/ssl/certs/ca-certificates.crt`, or the OS store on a workstation).
+- **A private CA for one cluster:** `clusters[].ca_file`. It must contain the CA that signed the cluster's HTTP certificate, and the certificate's names must match the host in `url` (a hostname mismatch fails verification even with the right CA; `insecure = true` is the escape hatch and is flagged in the UI).
+- **A private CA for LDAPS:** `auth.ldap.ca_file`.
+- **A private CA for manually typed URLs:** declare it in `[[ca_bundles]]`; the Connect form then offers it by name.
+- **`insecure`:** per cluster in the file, or the checkbox on the Connect form for a manual URL. It disables certificate and host name checks for that connection only. `safeguards.allow_insecure = false` forbids it everywhere.
+- Redirects from a cluster are never followed (a 3xx becomes a 502 for the client).
+
+## 8. Startup errors you may meet
+
+| Message (shortened) | Cause |
+|---|---|
+| `invalid config: unknown field ...` | a misspelled or unsupported key |
+| `server.base_path must start and end with '/'` | `base_path = "aperio"` |
+| `cache.refresh_interval must be at least 1s`, `cache.max_inflight_per_cluster must be between 1 and 256`, `session.idle_timeout and session.max_age must be greater than zero` | degenerate values |
+| `cluster id ... must be non-empty and contain only letters, digits, '-' and '_'`, `duplicate cluster id` | bad `clusters[].id` |
+| `cluster ... sets insecure = true but safeguards.allow_insecure is false` | contradictory settings |
+| `cannot read ca_file ... of cluster`, `cannot read CA bundle ...` | a referenced file is missing, or has no valid certificate |
+| `no login method configured` | provider `ldap` (the default) without an `[auth.ldap]` section and without `--dev-auth` or `--auth none` |
+| `cluster ... sets auth = "login" but there is no application login`, `--dev-auth and --auth none contradict each other`, `unsupported auth.provider ...` | cluster credentials without an application login to forward, contradicting flags, an unknown provider name |
+| `auth.ldap.url must start with ldap:// or ldaps://`, `auth.ldap.user_dn_template must contain {username}` | LDAP section mistakes |
+| `invalid listen address`, `cannot listen on ...` | bad `server.listen` / `--listen`, or the port is taken |
+| `... key ...` | `APERIO_SESSION_KEY` or the key file is not 32 bytes of base64 or raw data |
