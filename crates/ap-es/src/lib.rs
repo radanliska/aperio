@@ -5,14 +5,19 @@
 //! into a [`ClusterSnapshot`] on the blocking pool, [`ClusterCache`] keeps the latest snapshot per
 //! (cluster, user) with single-flight refresh, and [`query`] cuts windows out of it.
 
+pub mod cache;
 pub mod capabilities;
+pub mod cat;
 pub mod client;
 pub mod console;
 mod cores;
 pub mod debug;
+pub mod detail;
 pub mod diff;
 pub mod error;
+pub mod events;
 pub mod grid;
+pub mod nodestats;
 pub mod ops;
 pub mod overview;
 mod parse;
@@ -23,6 +28,7 @@ pub mod sort;
 pub mod tables;
 pub mod ttlcache;
 
+pub use cache::{CacheRegistry, CacheSettings, ClusterCache, SnapshotSource, SweepStats};
 pub use client::{
     BasicAuth, ClientOptions, ConsoleCall, ConsoleReply, EsClient, EsInfo, EsTarget, RawBody,
     WriteMethod,
