@@ -13,8 +13,38 @@ pub mod grid;
 pub use events::*;
 pub use grid::*;
 
+pub mod catalog;
+pub use catalog::*;
+
 pub mod detail;
 pub use detail::*;
+
+pub mod relocating;
+pub use relocating::*;
+
+pub mod console;
+pub use console::*;
+
+pub mod aliases;
+pub use aliases::*;
+
+pub mod create;
+pub use create::*;
+
+pub mod ilm;
+pub use ilm::*;
+
+pub mod analysis;
+pub use analysis::*;
+
+pub mod snapshots;
+pub use snapshots::*;
+
+pub mod templates;
+pub use templates::*;
+
+pub mod debug;
+pub use debug::*;
 
 /// Window request parameters shared by `indices` and `nodes` (query string).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
