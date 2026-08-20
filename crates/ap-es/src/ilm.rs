@@ -1,0 +1,1213 @@
+//! The ILM screen (ARCHITECTURE 5.20): the policy list and the explain table of indices, both kept
+//! in memory for a few seconds and served in sorted, searched windows; one policy and one index
+//! in full; and the validation and forwarding of every write (policy put and delete, retry,
+//! move to a step, remove the policy, assign a policy, start and stop).
+//!
+//! Nothing here reads `_cluster/state`. The explain call is filtered to the fields the table
+//! needs (`filter_path`) and limited to the managed indices by default, because the unfiltered
+//! answer of a cluster with tens of thousands of indices is huge.
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use ap_api::{
+    IlmAssignRequest, IlmInUse, IlmIndexDetail, IlmIndexQuery, IlmIndexRow, IlmIndexWindow,
+    IlmMoveRequest, IlmPhaseSummary, IlmPolicyDetail, IlmPolicyQuery, IlmPolicyRow,
+    IlmPolicyWindow, IlmStatus,
+};
+use bytes::Bytes;
+use serde::de::{IgnoredAny, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value, json};
+
+use crate::client::{BasicAuth, EsClient, WriteMethod};
+use crate::detail::{path_segment, validate_index_name};
+use crate::error::EsError;
+use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, NameMatcher, QueryError};
+use crate::snapshot::now_ms;
+use crate::ttlcache::TtlCache;
+
+/// Explain rows kept; more are dropped and the window says `truncated`.
+pub const MAX_ROWS: usize = 50_000;
+/// Names kept in each "in use by" list of one policy (the totals stay exact).
+pub const IN_USE_CAP: usize = 200;
+/// Characters of a step's reason or message kept in the table.
+pub const REASON_CAP: usize = 300;
+/// Tables with fewer rows are searched and sorted inline.
+const INLINE_ROWS: usize = 2_000;
+/// Answers shorter than this are parsed on the runtime thread.
+const INLINE_BYTES: usize = 64 * 1024;
+/// A long `stack_trace` in the explain of one index is cut to this many characters.
+const STACK_TRACE_CAP: usize = 6_000;
+/// Timeout of the writes.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long the policy list and the explain tables stay in memory.
+pub const TTL: Duration = Duration::from_secs(5);
+
+/// The phases of a policy, in the order they run, then the two pseudo phases an index shows.
+pub const PHASES: &[&str] = &[
+    "new",
+    "hot",
+    "warm",
+    "cold",
+    "frozen",
+    "delete",
+    "completed",
+];
+
+/// The caches behind the ILM screen, one table per (cluster, user): the policy list and one
+/// explain table per fetch key (name pattern and the two server-side flags).
+pub struct IlmCaches {
+    pub policies: TtlCache<PolicyTable>,
+    pub explain: TtlCache<ExplainTable>,
+}
+
+impl Default for IlmCaches {
+    fn default() -> Self {
+        Self {
+            policies: TtlCache::new(TTL),
+            explain: TtlCache::new(TTL),
+        }
+    }
+}
+
+impl IlmCaches {
+    /// A write changed what the tables show: the next read fetches again.
+    pub fn invalidate_cluster(&self, cluster: &str) {
+        self.policies.invalidate_cluster(cluster);
+        self.explain.invalidate_cluster(cluster);
+    }
+
+    pub fn sweep(&self) {
+        self.policies.sweep();
+        self.explain.sweep();
+    }
+}
+
+fn bad(message: impl Into<String>) -> QueryError {
+    QueryError::BadRequest(message.into())
+}
+
+fn blocking_failed(what: &str, e: tokio::task::JoinError) -> EsError {
+    tracing::error!(error = %e, "{what} task failed");
+    EsError::Invalid("internal parse task failed".to_owned())
+}
+
+fn cmp_ci(a: &str, b: &str) -> Ordering {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    for (x, y) in a.iter().zip(b) {
+        let o = x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase());
+        if o.is_ne() {
+            return o;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+fn parse_dir(dir: Option<&str>) -> Result<bool, QueryError> {
+    match dir {
+        None | Some("") | Some("asc") => Ok(false),
+        Some("desc") => Ok(true),
+        Some(other) => Err(bad(format!("invalid dir {other:?} (use asc or desc)"))),
+    }
+}
+
+fn check_q(q: &str) -> Result<(), QueryError> {
+    if q.bytes().any(|b| b.is_ascii_control()) {
+        return Err(bad("q must not contain control characters"));
+    }
+    Ok(())
+}
+
+// ---- time ----
+
+/// Epoch milliseconds of an ISO 8601 instant (`2026-11-05T10:20:30.123Z`, a numeric offset is
+/// honored). `None` when the text is not one. Elasticsearch answers `modified_date` this way
+/// (older versions with a number, which the caller handles).
+pub fn iso_to_ms(text: &str) -> Option<i64> {
+    let b = text.as_bytes();
+    let num = |from: usize, len: usize| -> Option<i64> {
+        let part = text.get(from..from + len)?;
+        if !part.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        part.parse().ok()
+    };
+    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || !(b[10] == b'T' || b[10] == b' ') {
+        return None;
+    }
+    if b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let (y, mo, d) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
+    let (h, mi, s) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 60 {
+        return None;
+    }
+    let mut pos = 19;
+    let mut millis = 0i64;
+    if b.get(pos) == Some(&b'.') {
+        pos += 1;
+        let start = pos;
+        while pos < b.len() && b[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        let digits = &text[start..pos];
+        if digits.is_empty() {
+            return None;
+        }
+        let first3: String = digits.chars().chain("000".chars()).take(3).collect();
+        millis = first3.parse().ok()?;
+    }
+    let offset_minutes = match b.get(pos) {
+        None | Some(b'Z') => 0,
+        Some(sign @ (b'+' | b'-')) => {
+            let (oh, om) = (
+                num(pos + 1, 2)?,
+                num(pos + 4, 2).or_else(|| num(pos + 3, 2))?,
+            );
+            let total = oh * 60 + om;
+            if *sign == b'+' { total } else { -total }
+        }
+        Some(_) => return None,
+    };
+    // Days from civil (Howard Hinnant's algorithm).
+    let y_adj = if mo <= 2 { y - 1 } else { y };
+    let era = y_adj.div_euclid(400);
+    let yoe = y_adj - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + h * 3_600 + mi * 60 + s - offset_minutes * 60;
+    Some(secs * 1000 + millis)
+}
+
+fn modified_ms(value: Option<&Value>) -> Option<i64> {
+    match value? {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => iso_to_ms(s).or_else(|| s.parse().ok()),
+        _ => None,
+    }
+}
+
+// ---- names and patterns ----
+
+const FORBIDDEN: &str = " \"\\<|,>/?#:%";
+
+/// The name of a policy: 1 to 255 bytes, no control or whitespace character, none of
+/// `* / \ , ? " < > | # : %`, and no leading `_`, `-`, or `+`. Elasticsearch has the last word;
+/// this only keeps the name safe as a URL segment.
+pub fn validate_policy_name(name: &str) -> Result<(), QueryError> {
+    let bad_name = |m: &str| Err(bad(format!("invalid policy name: {m}")));
+    if name.is_empty() {
+        return bad_name("empty");
+    }
+    if name.len() > 255 {
+        return bad_name("longer than 255 bytes");
+    }
+    if name == "." || name == ".." {
+        return bad_name("must not be . or ..");
+    }
+    if name.starts_with(['_', '-', '+']) {
+        return bad_name("must not start with _, - or +");
+    }
+    if name
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '*' || FORBIDDEN.contains(c))
+    {
+        return bad_name(
+            "spaces, wildcards, and the characters \\ / , ? \" < > | # : % are not allowed",
+        );
+    }
+    Ok(())
+}
+
+/// A step or phase or action name of the move request.
+fn validate_step_part(what: &str, value: &str) -> Result<(), QueryError> {
+    if value.is_empty() || value.len() > 128 {
+        return Err(bad(format!("{what} must be 1 to 128 characters")));
+    }
+    if !value
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+    {
+        return Err(bad(format!(
+            "{what} may only contain letters, digits, and the characters _ - ."
+        )));
+    }
+    Ok(())
+}
+
+fn validate_phase(what: &str, value: &str) -> Result<(), QueryError> {
+    if PHASES.contains(&value) {
+        Ok(())
+    } else {
+        Err(bad(format!("{what} must be one of {}", PHASES.join(", "))))
+    }
+}
+
+/// The index expression of the explain call from the name filter: nothing is `*`, a text
+/// without `*` is a substring (`*text*`), anything with `*` is used as typed. Lower-cased
+/// (index names are), and checked so it cannot change the meaning of the URL.
+pub fn explain_pattern(q: Option<&str>) -> Result<String, QueryError> {
+    let q = q.map(str::trim).unwrap_or("");
+    if q.is_empty() {
+        return Ok("*".to_owned());
+    }
+    check_q(q)?;
+    if q.len() > 255 {
+        return Err(bad("the name filter is longer than 255 bytes"));
+    }
+    if q.chars()
+        .any(|c| c.is_whitespace() || FORBIDDEN.contains(c))
+    {
+        return Err(bad(
+            "the name filter must not contain spaces or any of \\ / , ? \" < > | # : %",
+        ));
+    }
+    let q = q.to_lowercase();
+    let pattern = if q.contains('*') { q } else { format!("*{q}*") };
+    if pattern.starts_with(['_', '-', '+']) {
+        return Err(bad("the name filter must not start with _, - or +"));
+    }
+    Ok(pattern)
+}
+
+// ---- phase summary ----
+
+/// The order Elasticsearch runs the actions of a phase in; anything else goes after these.
+const ACTION_ORDER: &[&str] = &[
+    "set_priority",
+    "unfollow",
+    "rollover",
+    "readonly",
+    "downsample",
+    "shrink",
+    "forcemerge",
+    "searchable_snapshot",
+    "allocate",
+    "migrate",
+    "freeze",
+    "wait_for_snapshot",
+    "delete",
+];
+
+fn action_rank(name: &str) -> usize {
+    ACTION_ORDER
+        .iter()
+        .position(|a| *a == name)
+        .unwrap_or(ACTION_ORDER.len())
+}
+
+fn phase_rank(name: &str) -> usize {
+    PHASES
+        .iter()
+        .position(|p| *p == name)
+        .unwrap_or(PHASES.len())
+}
+
+/// Which phases a policy has, when each starts, and the names of its actions. Phases come in
+/// the order they run, actions in the order Elasticsearch runs them.
+pub fn phase_summaries(phases: &Value) -> Vec<IlmPhaseSummary> {
+    let Some(map) = phases.as_object() else {
+        return Vec::new();
+    };
+    let mut out: Vec<IlmPhaseSummary> = map
+        .iter()
+        .map(|(name, phase)| {
+            let min_age = phase
+                .get("min_age")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("0ms")
+                .to_owned();
+            let mut actions: Vec<String> = phase
+                .get("actions")
+                .and_then(Value::as_object)
+                .map(|a| a.keys().cloned().collect())
+                .unwrap_or_default();
+            actions.sort_by(|a, b| action_rank(a).cmp(&action_rank(b)).then_with(|| a.cmp(b)));
+            IlmPhaseSummary {
+                name: name.clone(),
+                min_age,
+                actions,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        phase_rank(&a.name)
+            .cmp(&phase_rank(&b.name))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    out
+}
+
+// ---- the policy list ----
+
+/// A sequence that is only counted: 50,000 index names in "in use by" cost no memory.
+#[derive(Default)]
+struct Count(u32);
+
+impl<'de> Deserialize<'de> for Count {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Count;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an array")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Count, A::Error> {
+                let mut n = 0u32;
+                while seq.next_element::<IgnoredAny>()?.is_some() {
+                    n = n.saturating_add(1);
+                }
+                Ok(Count(n))
+            }
+            fn visit_unit<E>(self) -> Result<Count, E> {
+                Ok(Count(0))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct InUseCounts {
+    #[serde(default)]
+    indices: Count,
+    #[serde(default)]
+    data_streams: Count,
+    #[serde(default)]
+    composable_templates: Count,
+}
+
+#[derive(Deserialize)]
+struct PolicyListItem {
+    #[serde(default)]
+    version: Option<u64>,
+    #[serde(default)]
+    modified_date: Option<Value>,
+    #[serde(default)]
+    policy: Option<PolicyBody>,
+    #[serde(default)]
+    in_use_by: InUseCounts,
+}
+
+#[derive(Deserialize, Default)]
+struct PolicyBody {
+    #[serde(default)]
+    phases: Value,
+}
+
+/// The policy list as an immutable table.
+pub struct PolicyTable {
+    rows: Vec<IlmPolicyRow>,
+    pub taken_at: i64,
+}
+
+impl std::fmt::Debug for PolicyTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PolicyTable")
+            .field("rows", &self.rows.len())
+            .finish()
+    }
+}
+
+/// `GET _ilm/policy` without `_meta` of the policies. The `in_use_by` lists stay: they are the
+/// only source of the counts.
+const POLICIES_PATH: &str =
+    "/_ilm/policy?filter_path=*.version,*.modified_date,*.policy.phases,*.in_use_by";
+
+/// Builds the table from the answer. Pure CPU: run it on the blocking pool.
+pub fn parse_policies(bytes: &[u8], taken_at: i64) -> Result<PolicyTable, EsError> {
+    let items: HashMap<String, PolicyListItem> =
+        serde_json::from_slice(bytes).map_err(|e| EsError::Invalid(e.to_string()))?;
+    let mut rows: Vec<IlmPolicyRow> = items
+        .into_iter()
+        .map(|(name, item)| IlmPolicyRow {
+            phases: item
+                .policy
+                .as_ref()
+                .map(|p| phase_summaries(&p.phases))
+                .unwrap_or_default(),
+            version: item.version,
+            modified_ms: modified_ms(item.modified_date.as_ref()),
+            in_use_indices: item.in_use_by.indices.0,
+            in_use_data_streams: item.in_use_by.data_streams.0,
+            in_use_templates: item.in_use_by.composable_templates.0,
+            name,
+        })
+        .collect();
+    rows.sort_by(|a, b| cmp_ci(&a.name, &b.name).then_with(|| a.name.cmp(&b.name)));
+    Ok(PolicyTable { rows, taken_at })
+}
+
+/// Fetches and parses the policy list (no caching).
+pub async fn fetch_policies(client: &EsClient, auth: &BasicAuth) -> Result<PolicyTable, EsError> {
+    let raw = client.get_raw(auth, POLICIES_PATH).await?;
+    let max = client.max_body_bytes();
+    let taken_at = now_ms();
+    tokio::task::spawn_blocking(move || {
+        let bytes = raw.decode(max)?;
+        parse_policies(&bytes, taken_at)
+    })
+    .await
+    .map_err(|e| blocking_failed("ilm policy parse", e))?
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PolicyColumn {
+    Name,
+    Version,
+    Modified,
+    Phases,
+    Indices,
+    DataStreams,
+    Templates,
+}
+
+impl PolicyColumn {
+    fn parse(name: &str) -> Result<Self, QueryError> {
+        Ok(match name {
+            "name" => Self::Name,
+            "version" => Self::Version,
+            "modified" => Self::Modified,
+            "phases" => Self::Phases,
+            "indices" => Self::Indices,
+            "data_streams" => Self::DataStreams,
+            "templates" => Self::Templates,
+            other => return Err(bad(format!("unknown sort column {other:?}"))),
+        })
+    }
+}
+
+impl PolicyTable {
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// Search, sort and cut one window. Pure CPU: see [`policy_window`].
+    pub fn window(&self, query: &IlmPolicyQuery) -> Result<IlmPolicyWindow, QueryError> {
+        let offset = query.offset.unwrap_or(0) as usize;
+        let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize;
+        let desc = parse_dir(query.dir.as_deref())?;
+        let sort = match query.sort.as_deref().filter(|s| !s.is_empty()) {
+            None => None,
+            Some(name) => Some(PolicyColumn::parse(name)?),
+        };
+        let q = query.q.as_deref().unwrap_or("");
+        check_q(q)?;
+        let matcher = NameMatcher::new(Some(q));
+        let mut ids: Vec<u32> = (0..self.rows.len() as u32)
+            .filter(|&i| {
+                matcher.is_any() || matcher.matches(&self.rows[i as usize].name.to_lowercase())
+            })
+            .collect();
+        if let Some(column) = sort {
+            self.sort_ids(&mut ids, column, desc);
+        } else if desc {
+            ids.reverse();
+        }
+        let matched = ids.len();
+        let end = matched.min(offset.saturating_add(limit));
+        let rows = ids[offset.min(end)..end]
+            .iter()
+            .map(|&i| self.rows[i as usize].clone())
+            .collect();
+        Ok(IlmPolicyWindow {
+            version: u64::try_from(self.taken_at).unwrap_or(0),
+            taken_at: self.taken_at,
+            total: self.rows.len() as u32,
+            matched: matched as u32,
+            offset: offset.min(u32::MAX as usize) as u32,
+            rows,
+        })
+    }
+
+    /// Stable sort; policies without a version or date come last in both directions, ties keep
+    /// the name order.
+    fn sort_ids(&self, ids: &mut [u32], column: PolicyColumn, desc: bool) {
+        let number = |r: &IlmPolicyRow| -> Option<i64> {
+            match column {
+                PolicyColumn::Version => r.version.map(|v| v as i64),
+                PolicyColumn::Modified => r.modified_ms,
+                PolicyColumn::Phases => Some(r.phases.len() as i64),
+                PolicyColumn::Indices => Some(i64::from(r.in_use_indices)),
+                PolicyColumn::DataStreams => Some(i64::from(r.in_use_data_streams)),
+                _ => Some(i64::from(r.in_use_templates)),
+            }
+        };
+        ids.sort_by(|&a, &b| {
+            let (ra, rb) = (&self.rows[a as usize], &self.rows[b as usize]);
+            let o = if column == PolicyColumn::Name {
+                cmp_ci(&ra.name, &rb.name)
+            } else {
+                match (number(ra), number(rb)) {
+                    (Some(x), Some(y)) => x.cmp(&y),
+                    (None, None) => Ordering::Equal,
+                    (None, Some(_)) => return Ordering::Greater,
+                    (Some(_), None) => return Ordering::Less,
+                }
+            };
+            if desc { o.reverse() } else { o }
+        });
+    }
+}
+
+/// Runs [`PolicyTable::window`], on the blocking pool when the table is big.
+pub async fn policy_window(
+    table: Arc<PolicyTable>,
+    query: IlmPolicyQuery,
+) -> Result<IlmPolicyWindow, QueryError> {
+    if table.len() <= INLINE_ROWS {
+        return table.window(&query);
+    }
+    tokio::task::spawn_blocking(move || table.window(&query))
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "ilm policy window task failed");
+            bad("internal error while reading the policies")
+        })?
+}
+
+// ---- one policy ----
+
+#[derive(Deserialize)]
+struct PolicyDetailItem {
+    #[serde(default)]
+    version: Option<u64>,
+    #[serde(default)]
+    modified_date: Option<Value>,
+    #[serde(default)]
+    policy: Value,
+    #[serde(default)]
+    in_use_by: InUseNames,
+}
+
+#[derive(Deserialize, Default)]
+struct InUseNames {
+    #[serde(default)]
+    indices: Vec<String>,
+    #[serde(default)]
+    data_streams: Vec<String>,
+    #[serde(default)]
+    composable_templates: Vec<String>,
+}
+
+fn capped(mut names: Vec<String>) -> (Vec<String>, u32) {
+    let total = names.len().min(u32::MAX as usize) as u32;
+    names.sort_by(|a, b| cmp_ci(a, b));
+    names.truncate(IN_USE_CAP);
+    (names, total)
+}
+
+/// Builds the detail from the answer of `GET _ilm/policy/{name}`.
+pub fn parse_policy_detail(name: &str, bytes: &[u8]) -> Result<IlmPolicyDetail, EsError> {
+    let mut root: HashMap<String, PolicyDetailItem> =
+        serde_json::from_slice(bytes).map_err(|e| EsError::Invalid(e.to_string()))?;
+    let item = root
+        .remove(name)
+        .or_else(|| root.into_values().next())
+        .ok_or_else(|| EsError::Invalid("the answer holds no policy".to_owned()))?;
+    let (indices, indices_total) = capped(item.in_use_by.indices);
+    let (data_streams, data_streams_total) = capped(item.in_use_by.data_streams);
+    let (templates, templates_total) = capped(item.in_use_by.composable_templates);
+    let phases = item
+        .policy
+        .get("phases")
+        .map(phase_summaries)
+        .unwrap_or_default();
+    Ok(IlmPolicyDetail {
+        name: name.to_owned(),
+        version: item.version,
+        modified_ms: modified_ms(item.modified_date.as_ref()),
+        policy: item.policy,
+        phases,
+        in_use_by: IlmInUse {
+            indices,
+            data_streams,
+            templates,
+            indices_total,
+            data_streams_total,
+            templates_total,
+        },
+    })
+}
+
+/// `GET _ilm/policy/{name}`: the policy in full with who uses it. A missing policy is the 404
+/// of Elasticsearch.
+pub async fn policy_detail(
+    client: &EsClient,
+    auth: &BasicAuth,
+    name: &str,
+) -> Result<IlmPolicyDetail, EsError> {
+    let bytes = client
+        .get_bytes(auth, &format!("/_ilm/policy/{}", path_segment(name)))
+        .await?;
+    let name = name.to_owned();
+    if bytes.len() <= INLINE_BYTES {
+        return parse_policy_detail(&name, &bytes);
+    }
+    tokio::task::spawn_blocking(move || parse_policy_detail(&name, &bytes))
+        .await
+        .map_err(|e| blocking_failed("ilm policy detail", e))?
+}
+
+// ---- the explain table ----
+
+/// What is asked of Elasticsearch: the part of the query it answers itself. Policy, phase,
+/// search, sort, and paging run on the table.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ExplainFetch {
+    pub pattern: String,
+    pub only_managed: bool,
+    pub only_errors: bool,
+}
+
+impl ExplainFetch {
+    /// From the query of the endpoint; validates the name filter.
+    pub fn from_query(query: &IlmIndexQuery) -> Result<Self, QueryError> {
+        Ok(Self {
+            pattern: explain_pattern(query.q.as_deref())?,
+            only_managed: query.only_managed.unwrap_or(true),
+            only_errors: query.only_errors.unwrap_or(false),
+        })
+    }
+
+    /// Part of the cache key that separates tables of one user.
+    pub fn key(&self) -> String {
+        format!(
+            "{}|{}|{}",
+            self.pattern, self.only_managed as u8, self.only_errors as u8
+        )
+    }
+
+    fn path(&self) -> String {
+        format!(
+            "/{}/_ilm/explain?only_managed={}&only_errors={}&expand_wildcards=open,hidden&filter_path={}",
+            path_segment(&self.pattern),
+            self.only_managed,
+            self.only_errors,
+            EXPLAIN_FILTER,
+        )
+    }
+}
+
+/// The fields of the table, nothing else (no `phase_execution`, no stack traces).
+const EXPLAIN_FILTER: &str = "indices.*.managed,indices.*.policy,indices.*.phase,indices.*.action,indices.*.step,indices.*.age,indices.*.lifecycle_date_millis,indices.*.phase_time_millis,indices.*.failed_step,indices.*.is_auto_retryable_error,indices.*.failed_step_retry_count,indices.*.step_info.reason,indices.*.step_info.message,indices.*.time_since_index_creation";
+
+#[derive(Deserialize, Default)]
+struct ExplainFile {
+    #[serde(default)]
+    indices: HashMap<String, ExplainEntry>,
+}
+
+#[derive(Deserialize, Default)]
+struct ExplainEntry {
+    #[serde(default)]
+    managed: Option<bool>,
+    #[serde(default)]
+    policy: Option<String>,
+    #[serde(default)]
+    phase: Option<String>,
+    #[serde(default)]
+    action: Option<String>,
+    #[serde(default)]
+    step: Option<String>,
+    #[serde(default)]
+    age: Option<String>,
+    #[serde(default)]
+    lifecycle_date_millis: Option<i64>,
+    #[serde(default)]
+    phase_time_millis: Option<i64>,
+    #[serde(default)]
+    failed_step: Option<String>,
+    #[serde(default)]
+    is_auto_retryable_error: Option<bool>,
+    #[serde(default)]
+    failed_step_retry_count: Option<u32>,
+    #[serde(default)]
+    step_info: Option<Value>,
+}
+
+fn cut(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
+impl ExplainEntry {
+    fn into_row(self, index: String) -> IlmIndexRow {
+        let managed = self.managed.unwrap_or(self.policy.is_some());
+        if !managed {
+            return IlmIndexRow {
+                index,
+                managed: false,
+                policy: None,
+                phase: None,
+                action: None,
+                step: None,
+                age: None,
+                lifecycle_ms: None,
+                phase_time_ms: None,
+                failed_step: None,
+                failed: false,
+                reason: None,
+                retryable: None,
+                retry_count: None,
+            };
+        }
+        let failed = self.failed_step.is_some() || self.step.as_deref() == Some("ERROR");
+        let reason = self.step_info.as_ref().and_then(|info| {
+            info.get("reason")
+                .or_else(|| info.get("message"))
+                .and_then(Value::as_str)
+                .map(|s| cut(s, REASON_CAP))
+        });
+        IlmIndexRow {
+            index,
+            managed: true,
+            policy: self.policy,
+            phase: self.phase,
+            action: self.action,
+            step: self.step,
+            age: self.age,
+            lifecycle_ms: self.lifecycle_date_millis,
+            phase_time_ms: self.phase_time_millis,
+            failed_step: self.failed_step,
+            failed,
+            reason,
+            retryable: self.is_auto_retryable_error,
+            retry_count: self.failed_step_retry_count,
+        }
+    }
+}
+
+/// The explain table of one fetch: rows by index name.
+pub struct ExplainTable {
+    rows: Vec<IlmIndexRow>,
+    pub truncated: bool,
+    pub taken_at: i64,
+}
+
+impl std::fmt::Debug for ExplainTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExplainTable")
+            .field("rows", &self.rows.len())
+            .field("truncated", &self.truncated)
+            .finish()
+    }
+}
+
+/// Builds the table from the (filtered) answer. Pure CPU: run it on the blocking pool.
+pub fn parse_explain(bytes: &[u8], taken_at: i64) -> Result<ExplainTable, EsError> {
+    let file: ExplainFile =
+        serde_json::from_slice(bytes).map_err(|e| EsError::Invalid(e.to_string()))?;
+    let truncated = file.indices.len() > MAX_ROWS;
+    let mut rows: Vec<IlmIndexRow> = file
+        .indices
+        .into_iter()
+        .map(|(index, entry)| entry.into_row(index))
+        .collect();
+    // The natural order, and the one the cap cuts at: by name.
+    rows.sort_by(|a, b| cmp_ci(&a.index, &b.index).then_with(|| a.index.cmp(&b.index)));
+    rows.truncate(MAX_ROWS);
+    Ok(ExplainTable {
+        rows,
+        truncated,
+        taken_at,
+    })
+}
+
+/// Fetches and parses the explain table of one fetch (no caching).
+pub async fn fetch_explain(
+    client: &EsClient,
+    auth: &BasicAuth,
+    fetch: &ExplainFetch,
+) -> Result<ExplainTable, EsError> {
+    let raw = client.get_raw(auth, &fetch.path()).await?;
+    let max = client.max_body_bytes();
+    let taken_at = now_ms();
+    tokio::task::spawn_blocking(move || {
+        let bytes = raw.decode(max)?;
+        parse_explain(&bytes, taken_at)
+    })
+    .await
+    .map_err(|e| blocking_failed("ilm explain parse", e))?
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IndexColumn {
+    Index,
+    Policy,
+    Phase,
+    Action,
+    Step,
+    Age,
+    Failed,
+}
+
+impl IndexColumn {
+    fn parse(name: &str) -> Result<Self, QueryError> {
+        Ok(match name {
+            "index" => Self::Index,
+            "policy" => Self::Policy,
+            "phase" => Self::Phase,
+            "action" => Self::Action,
+            "step" => Self::Step,
+            "age" => Self::Age,
+            "failed" => Self::Failed,
+            other => return Err(bad(format!("unknown sort column {other:?}"))),
+        })
+    }
+}
+
+/// Checks the filters of a query that run on the table, before anything is fetched.
+pub fn validate_index_query(query: &IlmIndexQuery) -> Result<(), QueryError> {
+    parse_dir(query.dir.as_deref())?;
+    if let Some(name) = query.sort.as_deref().filter(|s| !s.is_empty()) {
+        IndexColumn::parse(name)?;
+    }
+    if let Some(phase) = query.phase.as_deref().filter(|s| !s.is_empty()) {
+        validate_phase("phase", phase)?;
+    }
+    if let Some(policy) = query.policy.as_deref().filter(|s| !s.is_empty()) {
+        validate_policy_name(policy)?;
+    }
+    Ok(())
+}
+
+impl ExplainTable {
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// Phase and policy filter, sort and cut one window. Pure CPU: see [`index_window`].
+    pub fn window(&self, query: &IlmIndexQuery) -> Result<IlmIndexWindow, QueryError> {
+        validate_index_query(query)?;
+        let offset = query.offset.unwrap_or(0) as usize;
+        let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize;
+        let desc = parse_dir(query.dir.as_deref())?;
+        let sort = match query.sort.as_deref().filter(|s| !s.is_empty()) {
+            None => None,
+            Some(name) => Some(IndexColumn::parse(name)?),
+        };
+        let phase = query.phase.as_deref().filter(|s| !s.is_empty());
+        let policy = query.policy.as_deref().filter(|s| !s.is_empty());
+        let mut ids: Vec<u32> = (0..self.rows.len() as u32)
+            .filter(|&i| {
+                let r = &self.rows[i as usize];
+                phase.is_none_or(|p| r.phase.as_deref() == Some(p))
+                    && policy.is_none_or(|p| r.policy.as_deref() == Some(p))
+            })
+            .collect();
+        if let Some(column) = sort {
+            self.sort_ids(&mut ids, column, desc);
+        } else if desc {
+            ids.reverse();
+        }
+        let matched = ids.len();
+        let end = matched.min(offset.saturating_add(limit));
+        let rows = ids[offset.min(end)..end]
+            .iter()
+            .map(|&i| self.rows[i as usize].clone())
+            .collect();
+        Ok(IlmIndexWindow {
+            version: u64::try_from(self.taken_at).unwrap_or(0),
+            taken_at: self.taken_at,
+            total: self.rows.len() as u32,
+            matched: matched as u32,
+            offset: offset.min(u32::MAX as usize) as u32,
+            truncated: self.truncated,
+            rows,
+        })
+    }
+
+    /// Stable sort; rows without a value come last in both directions, ties keep the name
+    /// order. `age` ascending is the youngest first (the latest lifecycle date), and `failed`
+    /// ascending puts the failed ones first.
+    fn sort_ids(&self, ids: &mut [u32], column: IndexColumn, desc: bool) {
+        fn text(r: &IlmIndexRow, column: IndexColumn) -> Option<&str> {
+            match column {
+                IndexColumn::Policy => r.policy.as_deref(),
+                IndexColumn::Action => r.action.as_deref(),
+                IndexColumn::Step => r.step.as_deref(),
+                _ => None,
+            }
+        }
+        ids.sort_by(|&a, &b| {
+            let (ra, rb) = (&self.rows[a as usize], &self.rows[b as usize]);
+            let ordered: Ordering = match column {
+                IndexColumn::Index => cmp_ci(&ra.index, &rb.index),
+                IndexColumn::Policy | IndexColumn::Action | IndexColumn::Step => {
+                    match (text(ra, column), text(rb, column)) {
+                        (Some(x), Some(y)) => cmp_ci(x, y),
+                        (None, None) => Ordering::Equal,
+                        (None, Some(_)) => return Ordering::Greater,
+                        (Some(_), None) => return Ordering::Less,
+                    }
+                }
+                IndexColumn::Phase => match (ra.phase.as_deref(), rb.phase.as_deref()) {
+                    (Some(x), Some(y)) => phase_rank(x).cmp(&phase_rank(y)),
+                    (None, None) => Ordering::Equal,
+                    (None, Some(_)) => return Ordering::Greater,
+                    (Some(_), None) => return Ordering::Less,
+                },
+                IndexColumn::Age => match (ra.lifecycle_ms, rb.lifecycle_ms) {
+                    (Some(x), Some(y)) => y.cmp(&x),
+                    (None, None) => Ordering::Equal,
+                    (None, Some(_)) => return Ordering::Greater,
+                    (Some(_), None) => return Ordering::Less,
+                },
+                IndexColumn::Failed => rb.failed.cmp(&ra.failed),
+            };
+            if desc { ordered.reverse() } else { ordered }
+        });
+    }
+}
+
+/// Runs [`ExplainTable::window`], on the blocking pool when the table is big.
+pub async fn index_window(
+    table: Arc<ExplainTable>,
+    query: IlmIndexQuery,
+) -> Result<IlmIndexWindow, QueryError> {
+    if table.len() <= INLINE_ROWS {
+        return table.window(&query);
+    }
+    tokio::task::spawn_blocking(move || table.window(&query))
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "ilm explain window task failed");
+            bad("internal error while reading the indices")
+        })?
+}
+
+// ---- one index ----
+
+/// Cuts a long `step_info.stack_trace` of an explain object.
+fn trim_explain(explain: &mut Value) {
+    if let Some(trace) = explain
+        .get_mut("step_info")
+        .and_then(|s| s.get_mut("stack_trace"))
+        && let Some(text) = trace.as_str()
+        && text.chars().count() > STACK_TRACE_CAP
+    {
+        *trace = Value::String(cut(text, STACK_TRACE_CAP));
+    }
+}
+
+/// Builds the detail from the answer of `GET {index}/_ilm/explain`.
+pub fn parse_index_detail(index: &str, bytes: &[u8]) -> Result<IlmIndexDetail, EsError> {
+    let mut root: Value =
+        serde_json::from_slice(bytes).map_err(|e| EsError::Invalid(e.to_string()))?;
+    let mut explain = root
+        .get_mut("indices")
+        .and_then(|i| i.get_mut(index))
+        .map(Value::take)
+        .ok_or_else(|| EsError::Invalid("the answer does not describe the index".to_owned()))?;
+    trim_explain(&mut explain);
+    let entry: ExplainEntry =
+        serde_json::from_value(explain.clone()).map_err(|e| EsError::Invalid(e.to_string()))?;
+    Ok(IlmIndexDetail {
+        summary: entry.into_row(index.to_owned()),
+        explain,
+    })
+}
+
+/// `GET {index}/_ilm/explain`: the whole explain object of one concrete index.
+pub async fn index_detail(
+    client: &EsClient,
+    auth: &BasicAuth,
+    index: &str,
+) -> Result<IlmIndexDetail, EsError> {
+    let bytes = client
+        .get_bytes(auth, &format!("/{}/_ilm/explain", path_segment(index)))
+        .await?;
+    parse_index_detail(index, &bytes)
+}
+
+// ---- status ----
+
+/// `GET _ilm/status`.
+pub async fn status(client: &EsClient, auth: &BasicAuth) -> Result<IlmStatus, EsError> {
+    #[derive(Deserialize)]
+    struct Raw {
+        operation_mode: String,
+    }
+    let raw: Raw = client.get_json(auth, "/_ilm/status").await?;
+    Ok(IlmStatus {
+        operation_mode: raw.operation_mode,
+    })
+}
+
+// ---- writes ----
+
+/// What a write sends: a method, a path, and maybe a body. Built by the `*_call` functions
+/// below after validation, so the review step of the UI can show the same thing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WriteCall {
+    pub method: WriteMethod,
+    pub path: String,
+    pub body: Option<Value>,
+}
+
+/// Sends a write and returns the answer of Elasticsearch as it is. Bodies are never logged.
+pub async fn send(client: &EsClient, auth: &BasicAuth, call: &WriteCall) -> Result<Value, EsError> {
+    let body = match &call.body {
+        Some(v) => Some(Bytes::from(
+            serde_json::to_vec(v).map_err(|e| EsError::Invalid(e.to_string()))?,
+        )),
+        None => None,
+    };
+    let out = client
+        .send_write(auth, call.method, &call.path, body, WRITE_TIMEOUT)
+        .await?;
+    if out.is_empty() {
+        return Ok(json!({"acknowledged": true}));
+    }
+    serde_json::from_slice(&out).map_err(|e| EsError::Invalid(e.to_string()))
+}
+
+/// `POST _ilm/start` or `POST _ilm/stop`.
+pub fn mode_call(start: bool) -> WriteCall {
+    WriteCall {
+        method: WriteMethod::Post,
+        path: if start { "/_ilm/start" } else { "/_ilm/stop" }.to_owned(),
+        body: None,
+    }
+}
+
+/// Validates the body of a policy write: `{"policy": {"phases": {...}}}`.
+pub fn validate_policy_body(body: &Value) -> Result<(), QueryError> {
+    let Value::Object(root) = body else {
+        return Err(bad("the body must be a JSON object"));
+    };
+    if let Some(other) = root.keys().find(|k| *k != "policy") {
+        return Err(bad(format!(
+            "unexpected field {other:?}; the body is {{\"policy\": {{\"phases\": {{...}}}}}}"
+        )));
+    }
+    let Some(Value::Object(policy)) = root.get("policy") else {
+        return Err(bad("\"policy\" must be an object"));
+    };
+    match policy.get("phases") {
+        Some(Value::Object(_)) => Ok(()),
+        _ => Err(bad("\"policy.phases\" must be an object")),
+    }
+}
+
+/// `PUT _ilm/policy/{name}`.
+pub fn put_policy_call(name: &str, body: Value) -> Result<WriteCall, QueryError> {
+    validate_policy_name(name)?;
+    validate_policy_body(&body)?;
+    Ok(WriteCall {
+        method: WriteMethod::Put,
+        path: format!("/_ilm/policy/{}", path_segment(name)),
+        body: Some(body),
+    })
+}
+
+/// `DELETE _ilm/policy/{name}`. Elasticsearch refuses a policy that is in use and says why.
+pub fn delete_policy_call(name: &str) -> Result<WriteCall, QueryError> {
+    validate_policy_name(name)?;
+    Ok(WriteCall {
+        method: WriteMethod::Delete,
+        path: format!("/_ilm/policy/{}", path_segment(name)),
+        body: None,
+    })
+}
+
+/// `POST {index}/_ilm/retry`.
+pub fn retry_call(index: &str) -> Result<WriteCall, QueryError> {
+    validate_index_name(index)?;
+    Ok(WriteCall {
+        method: WriteMethod::Post,
+        path: format!("/{}/_ilm/retry", path_segment(index)),
+        body: None,
+    })
+}
+
+/// `POST {index}/_ilm/remove`.
+pub fn remove_call(index: &str) -> Result<WriteCall, QueryError> {
+    validate_index_name(index)?;
+    Ok(WriteCall {
+        method: WriteMethod::Post,
+        path: format!("/{}/_ilm/remove", path_segment(index)),
+        body: None,
+    })
+}
+
+/// Parses and validates the body of the move endpoint.
+pub fn parse_move(body: Value) -> Result<IlmMoveRequest, QueryError> {
+    let request: IlmMoveRequest =
+        serde_json::from_value(body).map_err(|e| bad(format!("invalid move request: {e}")))?;
+    let cur = &request.current_step;
+    validate_phase("current_step.phase", &cur.phase)?;
+    validate_step_part("current_step.action", &cur.action)?;
+    validate_step_part("current_step.name", &cur.name)?;
+    let next = &request.next_step;
+    validate_phase("next_step.phase", &next.phase)?;
+    if let Some(action) = &next.action {
+        validate_step_part("next_step.action", action)?;
+    }
+    if let Some(name) = &next.name {
+        validate_step_part("next_step.name", name)?;
+        if next.action.is_none() {
+            return Err(bad("next_step.name needs next_step.action"));
+        }
+    }
+    Ok(request)
+}
+
+/// `POST _ilm/move/{index}`.
+pub fn move_call(index: &str, request: &IlmMoveRequest) -> Result<WriteCall, QueryError> {
+    validate_index_name(index)?;
+    Ok(WriteCall {
+        method: WriteMethod::Post,
+        path: format!("/_ilm/move/{}", path_segment(index)),
+        body: Some(serde_json::to_value(request).map_err(|e| bad(e.to_string()))?),
+    })
+}
+
+/// Parses and validates the body of the assign endpoint.
+pub fn parse_assign(body: Value) -> Result<IlmAssignRequest, QueryError> {
+    let request: IlmAssignRequest =
+        serde_json::from_value(body).map_err(|e| bad(format!("invalid assign request: {e}")))?;
+    validate_policy_name(&request.policy)?;
+    if let Some(alias) = &request.rollover_alias {
+        crate::aliases::validate_name("rollover alias", alias, false, false)?;
+    }
+    Ok(request)
+}
+
+/// `PUT {index}/_settings` with `index.lifecycle.name` and optionally the rollover alias.
+pub fn assign_call(index: &str, request: &IlmAssignRequest) -> Result<WriteCall, QueryError> {
+    validate_index_name(index)?;
+    let mut settings = Map::new();
+    settings.insert("index.lifecycle.name".to_owned(), json!(request.policy));
+    if let Some(alias) = &request.rollover_alias {
+        settings.insert("index.lifecycle.rollover_alias".to_owned(), json!(alias));
+    }
+    Ok(WriteCall {
+        method: WriteMethod::Put,
+        path: format!("/{}/_settings", path_segment(index)),
+        body: Some(Value::Object(settings)),
+    })
+}
+
+#[cfg(test)]
+mod tests;

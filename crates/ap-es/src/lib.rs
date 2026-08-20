@@ -5,27 +5,35 @@
 //! into a [`ClusterSnapshot`] on the blocking pool, [`ClusterCache`] keeps the latest snapshot per
 //! (cluster, user) with single-flight refresh, and [`query`] cuts windows out of it.
 
+pub mod aliases;
+pub mod analysis;
 pub mod cache;
 pub mod capabilities;
 pub mod cat;
+pub mod catalog;
 pub mod client;
 pub mod console;
 mod cores;
+pub mod create;
 pub mod debug;
 pub mod detail;
 pub mod diff;
 pub mod error;
 pub mod events;
 pub mod grid;
+pub mod ilm;
 pub mod nodestats;
 pub mod ops;
 pub mod overview;
 mod parse;
 pub mod query;
+pub mod relocating;
 pub mod routing;
 pub mod snapshot;
+pub mod snapshots;
 pub mod sort;
 pub mod tables;
+pub mod templates;
 pub mod ttlcache;
 
 pub use cache::{CacheRegistry, CacheSettings, ClusterCache, SnapshotSource, SweepStats};
