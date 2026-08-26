@@ -1,0 +1,537 @@
+//! Shared application state and everything that is built once at startup.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ap_api::{AccountCheck, ClusterAuthMode};
+use ap_auth::{
+    AuthProvider, COOKIE_NAME, SessionCodec, clear_cookie_header, cluster_cookie_name,
+    is_cookie_path_safe, set_cookie_header,
+};
+use ap_config::{Config, CredentialCheck, default_cluster_auth};
+use ap_es::{BasicAuth, CacheRegistry, CacheSettings, ClientOptions, EsClient, EsTarget};
+use url::Url;
+
+use crate::allowlist::Allowlist;
+use crate::error::ApiErr;
+use crate::secret::{DerivedKey, MasterKey};
+use crate::throttle::LoginThrottle;
+use crate::token::{self, ConnectPayload, TokenSigner};
+
+/// Cap on cached clients of manually typed URLs; the least recently used one is evicted.
+const MAX_MANUAL_CLIENTS: usize = 64;
+/// Longest accepted manual URL.
+const MAX_URL_LEN: usize = 2048;
+
+/// A fatal problem found while starting up (bad config, unreadable file, bad key).
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct StartupError(pub String);
+
+/// Settings that do not come from the config file.
+pub struct StateOptions {
+    pub master_key: MasterKey,
+    /// Adds the `Secure` attribute to the session cookie (true unless explicitly disabled
+    /// for local development over plain http).
+    pub secure_cookies: bool,
+}
+
+struct ManualClients {
+    tick: u64,
+    map: HashMap<ConnectPayload, (EsClient, u64)>,
+}
+
+/// The client of a cluster and where its credentials come from.
+#[derive(Clone)]
+pub struct ResolvedCluster {
+    pub client: EsClient,
+    pub mode: ClusterAuthMode,
+    /// How an account typed for this cluster is verified at sign-in (mode `basic` only).
+    pub check: CredentialCheck,
+}
+
+/// Cache key of anonymous access (mode `none`): one shared snapshot for every visitor, which is
+/// safe because no identity is involved. It cannot equal a user key (those start with a
+/// non-empty user name; user names with control characters are refused).
+pub const ANONYMOUS_CACHE_KEY: &str = "\u{0}anonymous";
+
+/// Everything handlers need. Built once, shared as `Arc<AppState>`.
+pub struct AppState {
+    pub config: Config,
+    /// The application login provider; `None` when the server runs without one
+    /// (`auth.provider = "none"`).
+    pub auth: Option<Arc<dyn AuthProvider>>,
+    pub sessions: SessionCodec,
+    pub caches: CacheRegistry,
+    /// Short-lived `_cat` tables of the Cat browser (ARCHITECTURE 5.10).
+    pub cat_cache: ap_es::cat::CatCache,
+    /// The alias list of the Aliases screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.18).
+    pub alias_cache: ap_es::ttlcache::TtlCache<ap_es::aliases::AliasTable>,
+    /// The snapshot list of one repository per (cluster, user, repository), a few seconds (ARCHITECTURE 5.20).
+    pub snapshot_cache: ap_es::ttlcache::TtlCache<ap_es::snapshots::SnapshotTable>,
+    /// The policy list and the explain tables of the ILM screen, a few seconds (ARCHITECTURE 5.20).
+    pub ilm_cache: ap_es::ilm::IlmCaches,
+    /// The composable, component, and legacy template lists of the Templates screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.20).
+    pub template_cache: ap_es::ttlcache::TtlCache<ap_es::templates::TemplateTables>,
+    /// Active moves, planned moves, and throttling settings of the Relocating tab (ARCHITECTURE 5.16).
+    pub relocation_cache: ap_es::relocating::RelocationCache,
+    /// What the account may do at cluster level, one answer per (cluster, user), a minute (ARCHITECTURE 5.25).
+    pub capability_cache: ap_es::capabilities::CapabilityCache,
+    pub throttle: LoginThrottle,
+    /// Failed sign-ins to clusters with their own credentials, keyed by cluster address and user
+    /// name (never by the `{c}` string, which a user can multiply with manual connections).
+    pub cluster_throttle: LoginThrottle,
+    /// Permits for logins in flight ([`crate::api::auth::MAX_CONCURRENT_LOGINS`]).
+    pub login_slots: tokio::sync::Semaphore,
+    pub tokens: TokenSigner,
+    pub allowlist: Allowlist,
+    pub secure_cookies: bool,
+    /// State of the extended debug mode (ARCHITECTURE 5.26).
+    pub debug: crate::debug::DebugState,
+    /// The server's snapshot interval, reported in `summary`.
+    pub refresh_interval_ms: u64,
+    /// Period of the keepalive comment (and session check) of event streams, in milliseconds.
+    /// 15 s; tests shorten it.
+    pub sse_keepalive_ms: std::sync::atomic::AtomicU64,
+    shutdown: tokio::sync::watch::Sender<bool>,
+    client_options: ClientOptions,
+    clusters: HashMap<String, ResolvedCluster>,
+    ca_bundles: HashMap<String, Arc<Vec<u8>>>,
+    manual: Mutex<ManualClients>,
+    cache_key: DerivedKey,
+}
+
+impl AppState {
+    /// Builds the state: clients for the predefined clusters, CA bundles, allowlist, keys.
+    pub fn new(
+        config: Config,
+        auth: Option<Arc<dyn AuthProvider>>,
+        options: StateOptions,
+    ) -> Result<Self, StartupError> {
+        // Fails when a cluster asks for `login` and there is no application login.
+        let modes = config
+            .cluster_auth_modes(auth.is_some())
+            .map_err(|e| StartupError(e.to_string()))?;
+        let client_options = ClientOptions::from_cache_config(&config.cache);
+
+        let mut ca_bundles = HashMap::new();
+        for bundle in &config.ca_bundles {
+            let pem = std::fs::read(&bundle.file).map_err(|e| {
+                StartupError(format!(
+                    "cannot read CA bundle {:?} from {}: {e}",
+                    bundle.name, bundle.file
+                ))
+            })?;
+            // Build a throwaway client so a file without valid certificates fails now.
+            EsClient::new(
+                &EsTarget {
+                    base_url: "https://localhost".to_owned(),
+                    insecure: false,
+                    ca_pem: Some(pem.clone()),
+                },
+                client_options.clone(),
+            )
+            .map_err(|e| {
+                StartupError(format!(
+                    "CA bundle {:?} ({}): {e}",
+                    bundle.name, bundle.file
+                ))
+            })?;
+            ca_bundles.insert(bundle.name.clone(), Arc::new(pem));
+        }
+
+        let mut clusters = HashMap::new();
+        for (cluster, mode) in config.clusters.iter().zip(modes) {
+            let ca_pem = if cluster.ca_file.is_empty() {
+                None
+            } else {
+                Some(std::fs::read(&cluster.ca_file).map_err(|e| {
+                    StartupError(format!(
+                        "cannot read ca_file {} of cluster {:?}: {e}",
+                        cluster.ca_file, cluster.id
+                    ))
+                })?)
+            };
+            let client = EsClient::new(
+                &EsTarget {
+                    base_url: cluster.url.clone(),
+                    insecure: cluster.insecure,
+                    ca_pem,
+                },
+                client_options.clone(),
+            )
+            .map_err(|e| StartupError(format!("cluster {:?}: {e}", cluster.id)))?;
+            clusters.insert(
+                cluster.id.clone(),
+                ResolvedCluster {
+                    client,
+                    mode,
+                    check: cluster.auth_check,
+                },
+            );
+        }
+
+        let allowlist =
+            Allowlist::parse(&config.safeguards.custom_url_allowlist).map_err(StartupError)?;
+        let master = options.master_key;
+        let sessions = SessionCodec::new(
+            master.session_key(),
+            config.session.idle_timeout,
+            config.session.max_age,
+        );
+        let refresh_interval_ms =
+            u64::try_from(config.cache.refresh_interval.as_millis()).unwrap_or(u64::MAX);
+
+        Ok(Self {
+            caches: CacheRegistry::new(CacheSettings::from_config(&config.cache)),
+            cat_cache: ap_es::cat::CatCache::default(),
+            alias_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
+            snapshot_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
+            ilm_cache: ap_es::ilm::IlmCaches::default(),
+            template_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
+            relocation_cache: ap_es::relocating::RelocationCache::default(),
+            capability_cache: ap_es::capabilities::CapabilityCache::default(),
+            tokens: TokenSigner::new(&master),
+            cache_key: master.derive("aperio-cache-key-v1"),
+            sessions,
+            auth,
+            throttle: LoginThrottle::default(),
+            cluster_throttle: LoginThrottle::default(),
+            login_slots: tokio::sync::Semaphore::new(crate::api::auth::MAX_CONCURRENT_LOGINS),
+            allowlist,
+            debug: crate::debug::DebugState::new(&config),
+            secure_cookies: options.secure_cookies,
+            refresh_interval_ms,
+            sse_keepalive_ms: std::sync::atomic::AtomicU64::new(15_000),
+            shutdown: tokio::sync::watch::channel(false).0,
+            client_options,
+            clusters,
+            ca_bundles,
+            manual: Mutex::new(ManualClients {
+                tick: 0,
+                map: HashMap::new(),
+            }),
+            config,
+        })
+    }
+
+    /// Tells every long-lived stream to end: event streams close at once, bulk operations stop
+    /// starting batches (the running ones finish). Idempotent. See [`crate::serve`].
+    pub fn begin_shutdown(&self) {
+        self.shutdown.send_replace(true);
+    }
+
+    /// A receiver that turns `true` when [`AppState::begin_shutdown`] was called.
+    pub fn shutdown_rx(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.shutdown.subscribe()
+    }
+
+    /// Names of the configured CA bundles, sorted.
+    pub fn ca_bundle_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.ca_bundles.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
+    /// `Set-Cookie` value of a session cookie.
+    pub fn session_cookie(&self, value: &str, max_age: Duration) -> String {
+        set_cookie_header(
+            COOKIE_NAME,
+            value,
+            max_age,
+            &self.config.server.base_path,
+            self.secure_cookies,
+        )
+    }
+
+    /// `Set-Cookie` value that deletes the session cookie.
+    pub fn clear_session_cookie(&self) -> String {
+        clear_cookie_header(
+            COOKIE_NAME,
+            &self.config.server.base_path,
+            self.secure_cookies,
+        )
+    }
+
+    /// True when the server has an application login (LDAP or `--dev-auth`).
+    pub fn login_required(&self) -> bool {
+        self.auth.is_some()
+    }
+
+    /// The mode a cluster gets when its definition does not say.
+    pub fn default_cluster_auth(&self) -> ClusterAuthMode {
+        default_cluster_auth(self.login_required())
+    }
+
+    /// `Path` of the cookie of cluster `c`: its API prefix, so the browser sends the cookie to
+    /// that cluster's endpoints only (`/api/c/prod/` does not match `/api/c/prod2/`).
+    pub fn cluster_cookie_path(&self, c: &str) -> Result<String, ApiErr> {
+        let path = format!("{}api/c/{c}/", self.config.server.base_path);
+        if is_cookie_path_safe(&path) {
+            Ok(path)
+        } else {
+            Err(ApiErr::bad_request(
+                "this cluster address is too long to hold a session cookie",
+            ))
+        }
+    }
+
+    /// `Set-Cookie` value of the credentials cookie of cluster `c`.
+    pub fn cluster_cookie(
+        &self,
+        c: &str,
+        value: &str,
+        max_age: Duration,
+    ) -> Result<String, ApiErr> {
+        Ok(set_cookie_header(
+            &cluster_cookie_name(c),
+            value,
+            max_age,
+            &self.cluster_cookie_path(c)?,
+            self.secure_cookies,
+        ))
+    }
+
+    /// `Set-Cookie` value that deletes the credentials cookie of cluster `c`.
+    pub fn clear_cluster_cookie(&self, c: &str) -> Result<String, ApiErr> {
+        Ok(clear_cookie_header(
+            &cluster_cookie_name(c),
+            &self.cluster_cookie_path(c)?,
+            self.secure_cookies,
+        ))
+    }
+
+    /// Cache key of the identity behind `auth`: the username plus a keyed hash of the password.
+    /// Two sessions of the same user with different passwords never share a snapshot, so a stale
+    /// or wrong password is always checked against Elasticsearch instead of being served from
+    /// another session's cache. The hash is keyed with a server secret and never leaves memory.
+    /// Anonymous access (mode `none`) has one shared key: [`ANONYMOUS_CACHE_KEY`].
+    pub fn cache_key(&self, auth: &BasicAuth) -> String {
+        use std::fmt::Write as _;
+        if auth.is_anonymous() {
+            return ANONYMOUS_CACHE_KEY.to_owned();
+        }
+        let tag = self.cache_key.mac(auth.password.as_bytes());
+        let mut key = format!("{}\u{0}", auth.username);
+        for byte in &tag[..8] {
+            let _ = write!(key, "{byte:02x}");
+        }
+        key
+    }
+
+    /// Validates a manually typed target against the URL rules and the safeguards and returns
+    /// the normalized payload a token would carry.
+    pub fn check_manual_target(
+        &self,
+        url: &str,
+        insecure: bool,
+        ca_bundle: Option<&str>,
+        auth: Option<ClusterAuthMode>,
+    ) -> Result<ConnectPayload, ApiErr> {
+        self.check_manual_target_with(url, insecure, ca_bundle, auth, AccountCheck::default())
+    }
+
+    /// [`AppState::check_manual_target`] with the account check of the typed URL; `root` needs
+    /// the `basic` mode, as `auth_check` does in the config file.
+    pub fn check_manual_target_with(
+        &self,
+        url: &str,
+        insecure: bool,
+        ca_bundle: Option<&str>,
+        auth: Option<ClusterAuthMode>,
+        check: AccountCheck,
+    ) -> Result<ConnectPayload, ApiErr> {
+        let safeguards = &self.config.safeguards;
+        if !safeguards.allow_custom_urls {
+            return Err(ApiErr::forbidden(
+                "custom cluster URLs are disabled on this server",
+            ));
+        }
+        let url = url.trim();
+        if url.is_empty() || url.len() > MAX_URL_LEN {
+            return Err(ApiErr::bad_request("invalid URL"));
+        }
+        let parsed = Url::parse(url).map_err(|_| ApiErr::bad_request("invalid URL"))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(ApiErr::bad_request("URL scheme must be http or https"));
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err(ApiErr::bad_request("URL must not contain credentials"));
+        }
+        if parsed.query().is_some() || parsed.fragment().is_some() {
+            return Err(ApiErr::bad_request(
+                "URL must not contain a query or fragment",
+            ));
+        }
+        let Some(host) = parsed.host() else {
+            return Err(ApiErr::bad_request("URL has no host"));
+        };
+        if !self.allowlist.allows(&host) {
+            return Err(ApiErr::forbidden(
+                "host is not allowed by the server's allowlist",
+            ));
+        }
+        if insecure && !safeguards.allow_insecure {
+            return Err(ApiErr::forbidden(
+                "disabling certificate verification is not allowed on this server",
+            ));
+        }
+        if let Some(name) = ca_bundle
+            && !self.ca_bundles.contains_key(name)
+        {
+            return Err(ApiErr::bad_request("unknown ca_bundle"));
+        }
+        let auth = auth.unwrap_or_else(|| self.default_cluster_auth());
+        if auth == ClusterAuthMode::Login && !self.login_required() {
+            return Err(ApiErr::bad_request(
+                "auth mode \"login\" needs an application login, and this server has none; \
+                 use \"basic\" or \"none\"",
+            ));
+        }
+        if check != AccountCheck::Authenticate && auth != ClusterAuthMode::Basic {
+            return Err(ApiErr::bad_request(
+                "auth_check \"root\" only applies to the \"basic\" authentication mode: \
+                 the check is for an account typed for the cluster",
+            ));
+        }
+        Ok(ConnectPayload {
+            url: parsed.as_str().trim_end_matches('/').to_owned(),
+            insecure,
+            ca_bundle: ca_bundle.map(str::to_owned),
+            auth,
+            check,
+        })
+    }
+
+    /// Resolves `{c}`: a predefined cluster id, or `m.<token>`. The answer fixes the client and
+    /// the credentials mode.
+    pub fn resolve_target(&self, c: &str) -> Result<ResolvedCluster, ApiErr> {
+        let Some(token) = c.strip_prefix(token::PREFIX) else {
+            return self
+                .clusters
+                .get(c)
+                .cloned()
+                .ok_or_else(|| ApiErr::not_found("unknown cluster"));
+        };
+        let payload = self
+            .tokens
+            .verify(token)
+            .map_err(|_| ApiErr::bad_request("invalid cluster token"))?;
+        // Safeguards are checked again: the operator may have tightened them since the token
+        // was issued.
+        let payload = self.check_manual_target_with(
+            &payload.url,
+            payload.insecure,
+            payload.ca_bundle.as_deref(),
+            Some(payload.auth),
+            payload.check,
+        )?;
+        let mode = payload.auth;
+        let check = payload.check;
+        Ok(ResolvedCluster {
+            client: self.manual_client(payload)?,
+            mode,
+            check: match check {
+                AccountCheck::Authenticate => CredentialCheck::Authenticate,
+                AccountCheck::Root => CredentialCheck::Root,
+            },
+        })
+    }
+
+    /// The client of `{c}` (see [`AppState::resolve_target`]).
+    pub fn resolve_cluster(&self, c: &str) -> Result<EsClient, ApiErr> {
+        self.resolve_target(c).map(|target| target.client)
+    }
+
+    fn manual_client(&self, payload: ConnectPayload) -> Result<EsClient, ApiErr> {
+        if let Some(client) = self.touch_manual(&payload) {
+            return Ok(client);
+        }
+        // Built outside the lock: constructing a TLS client is not free.
+        let ca_pem = payload
+            .ca_bundle
+            .as_ref()
+            .and_then(|name| self.ca_bundles.get(name))
+            .map(|pem| pem.as_ref().clone());
+        let client = EsClient::new(
+            &EsTarget {
+                base_url: payload.url.clone(),
+                insecure: payload.insecure,
+                ca_pem,
+            },
+            self.client_options.clone(),
+        )?;
+        let mut manual = self.manual.lock().unwrap_or_else(|e| e.into_inner());
+        manual.tick += 1;
+        let tick = manual.tick;
+        if let Some((existing, used)) = manual.map.get_mut(&payload) {
+            // Somebody else built it meanwhile: share theirs.
+            *used = tick;
+            return Ok(existing.clone());
+        }
+        if manual.map.len() >= MAX_MANUAL_CLIENTS
+            && let Some(oldest) = manual
+                .map
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(k, _)| k.clone())
+        {
+            manual.map.remove(&oldest);
+        }
+        manual.map.insert(payload, (client.clone(), tick));
+        Ok(client)
+    }
+
+    fn touch_manual(&self, payload: &ConnectPayload) -> Option<EsClient> {
+        let mut manual = self.manual.lock().unwrap_or_else(|e| e.into_inner());
+        manual.tick += 1;
+        let tick = manual.tick;
+        let (client, used) = manual.map.get_mut(payload)?;
+        *used = tick;
+        Some(client.clone())
+    }
+
+    /// Number of cached manual clients (for tests and diagnostics).
+    pub fn manual_client_count(&self) -> usize {
+        self.manual
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map
+            .len()
+    }
+}
+
+/// Starts the periodic cleanup: releases idle snapshots and expired login-throttle records.
+pub fn spawn_background_tasks(state: &Arc<AppState>) {
+    let state = Arc::clone(state);
+    let period = state
+        .config
+        .cache
+        .refresh_interval
+        .max(Duration::from_secs(5));
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(period);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let stats = state.caches.sweep();
+            state.throttle.sweep();
+            state.cluster_throttle.sweep();
+            state.cat_cache.sweep();
+            state.alias_cache.sweep();
+            state.snapshot_cache.sweep();
+            state.ilm_cache.sweep();
+            state.template_cache.sweep();
+            state.relocation_cache.sweep();
+            state.capability_cache.sweep();
+            if stats.released + stats.removed > 0 {
+                tracing::debug!(
+                    released = stats.released,
+                    removed = stats.removed,
+                    "cache sweep"
+                );
+            }
+        }
+    });
+}

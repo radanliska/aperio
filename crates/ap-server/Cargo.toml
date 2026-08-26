@@ -1,0 +1,48 @@
+[package]
+name = "ap-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# mimalloc as the global allocator of the binary. Off by default: measured on macOS and on musl
+# it used 2 to 6 times more memory than the platform allocator while running and kept it after
+# the load was gone (docs/ARCHITECTURE.md 3.2, "Memory and allocator").
+mimalloc = ["dep:mimalloc"]
+
+[dependencies]
+async-trait = "0.1.92"
+axum = "0.8.9"
+base64 = "0.22"
+clap = { version = "4.6.7", features = ["derive", "env"] }
+ap-api = { version = "0.1.0", path = "../ap-api" }
+ap-auth = { version = "0.1.0", path = "../ap-auth" }
+ap-config = { version = "0.1.0", path = "../ap-config" }
+ap-debug = { version = "0.1.0", path = "../ap-debug" }
+ap-es = { version = "0.1.0", path = "../ap-es" }
+futures-util = { version = "0.3", default-features = false }
+hmac = "0.13.0"
+ipnet = "2.12.2"
+mimalloc = { version = "0.1.52", default-features = false, optional = true }
+rust-embed = { version = "8.13.0", features = ["include-exclude", "deterministic-timestamps"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
+tower-http = { version = "0.7.1", features = ["compression-gzip", "compression-zstd", "trace"] }
+tokio-stream = "0.1.19"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+url = "2.5.8"
+zeroize = "1.9.1"
+brotli-decompressor = "5"
+mime_guess = "2"
+
+[dev-dependencies]
+bytes = "1.12.1"
+ap-mockes = { version = "0.1.0", path = "../ap-mockes" }
+http-body-util = "0.1.5"
+tempfile = "3.27.0"
+tower = { version = "0.5.3", features = ["util"] }
