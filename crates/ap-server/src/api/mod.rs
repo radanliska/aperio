@@ -19,9 +19,18 @@ use crate::middleware;
 use crate::state::AppState;
 
 pub mod auth;
+pub mod capabilities;
+pub mod cat;
 pub mod cluster_session;
 pub mod clusters;
 pub mod detail;
+pub mod events;
+pub mod grid;
+pub mod node_detail;
+pub mod ops;
+pub mod settings;
+pub mod summary;
+pub mod windows;
 
 /// Body limit of the endpoints that take credentials or a URL.
 const SMALL_BODY_LIMIT: usize = 8 * 1024;
@@ -45,10 +54,40 @@ pub fn router(state: Arc<AppState>) -> Router {
     // Every route of a cluster goes through `cluster_layer`: it reads the cluster's credentials
     // cookie and answers Elasticsearch's own 401 as `cluster_unauthenticated` where that applies.
     let cluster_routes = Router::new()
+        .route("/c/{c}/summary", get(summary::summary))
+        .route("/c/{c}/capabilities", get(capabilities::cluster))
+        .route("/c/{c}/capabilities/indices", get(capabilities::indices))
+        .route("/c/{c}/indices", get(windows::indices))
+        .route("/c/{c}/nodes", get(windows::nodes))
+        .route("/c/{c}/grid", get(grid::grid))
+        .route("/c/{c}/overview", get(grid::overview))
+        .route("/c/{c}/shards", get(grid::shards))
+        .route(
+            "/c/{c}/shards/relocate",
+            post(ops::relocate).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/allocation",
+            get(ops::get_allocation)
+                .put(ops::put_allocation)
+                .layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
+        .route("/c/{c}/events", get(events::events))
+        // `ops` also matches the `{name}` route below: keep an index called "ops" readable.
+        .route("/c/{c}/nodes/{name}", get(node_detail::node_detail))
         .route(
             "/c/{c}/indices/{name}/settings",
             put(detail::put_settings).layer(DefaultBodyLimit::max(SETTINGS_BODY_LIMIT)),
         )
+        .route("/c/{c}/cat", get(cat::list))
+        .route("/c/{c}/cat/{api}", get(cat::table))
+        .route(
+            "/c/{c}/settings",
+            get(settings::get_settings)
+                .put(settings::put_settings)
+                .layer(DefaultBodyLimit::max(SETTINGS_BODY_LIMIT)),
+        )
+        .route("/c/{c}/settings/catalog", get(settings::get_catalog))
         .route(
             "/c/{c}/session",
             get(cluster_session::current)

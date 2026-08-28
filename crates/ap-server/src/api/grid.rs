@@ -1,0 +1,139 @@
+//! `GET /c/{c}/grid`, `GET /c/{c}/overview`, and `GET /c/{c}/shards` (ARCHITECTURE 5.2, 5.12, 5.14).
+
+use std::sync::Arc;
+
+use ap_api::{GridQuery, OverviewQuery, ShardsQuery};
+use ap_es::{ClusterSnapshot, etag, etag_matches};
+use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+
+use super::{etagged_json, load_snapshot};
+use crate::cluster_auth::ClusterCreds;
+use crate::error::ApiErr;
+use crate::extract::ApiQuery;
+use crate::state::AppState;
+
+/// `ETag` of this request, and whether the client already holds it.
+fn conditional(headers: &HeaderMap, uri: &Uri, version: u64) -> (String, bool) {
+    let tag = etag(
+        version,
+        &format!("{}?{}", uri.path(), uri.query().unwrap_or("")),
+    );
+    let fresh = headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|v| etag_matches(v, &tag));
+    (tag, fresh)
+}
+
+fn with_etag(mut response: Response, tag: &str) -> Response {
+    let out = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(tag) {
+        out.insert(header::ETAG, value);
+    }
+    out.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
+    response
+}
+
+/// The answer is computed and serialized on the blocking pool: an aggregate walks every shard of
+/// the selected rows and can be a few hundred KB of JSON.
+pub async fn grid(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<GridQuery>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Result<Response, ApiErr> {
+    let snapshot: Arc<ClusterSnapshot> = load_snapshot(&state, &creds).await?;
+    let (tag, fresh) = conditional(&headers, &uri, snapshot.version);
+    if fresh {
+        return Ok(with_etag(StatusCode::NOT_MODIFIED.into_response(), &tag));
+    }
+    let timed = ap_debug::on().then(std::time::Instant::now);
+    let body = tokio::task::spawn_blocking(move || {
+        let answer = ap_es::grid(&snapshot, &query)?;
+        serde_json::to_vec(&answer)
+            .map_err(|e| ApiErr::internal(format!("cannot serialize the grid: {e}")))
+    })
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "grid task failed");
+        ApiErr::internal("internal error while computing the grid")
+    })??;
+    note_compute(timed, body.len());
+    let mut response = Response::new(axum::body::Body::from(body));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    Ok(with_etag(response, &tag))
+}
+
+/// The shards of one index: small (one index), answered inline.
+pub async fn shards(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<ShardsQuery>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Result<Response, ApiErr> {
+    let index = query
+        .index
+        .filter(|i| !i.is_empty())
+        .ok_or_else(|| ApiErr::bad_request("the index query parameter is required"))?;
+    let snapshot = load_snapshot(&state, &creds).await?;
+    etagged_json(&headers, &uri, snapshot.version, || {
+        ap_es::shards_of(&snapshot, &index)
+            .ok_or_else(|| ApiErr::not_found("no such index in the current snapshot"))
+    })
+}
+
+/// A page of the Cerebro-style overview (5.14): the selection of up to 60 indices with their
+/// shards and all nodes. Computed and serialized on the blocking pool like the grid.
+pub async fn overview(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<OverviewQuery>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Result<Response, ApiErr> {
+    let snapshot: Arc<ClusterSnapshot> = load_snapshot(&state, &creds).await?;
+    let (tag, fresh) = conditional(&headers, &uri, snapshot.version);
+    if fresh {
+        return Ok(with_etag(StatusCode::NOT_MODIFIED.into_response(), &tag));
+    }
+    let timed = ap_debug::on().then(std::time::Instant::now);
+    let body = tokio::task::spawn_blocking(move || {
+        let answer = ap_es::overview(&snapshot, &query)?;
+        serde_json::to_vec(&answer)
+            .map_err(|e| ApiErr::internal(format!("cannot serialize the overview: {e}")))
+    })
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "overview task failed");
+        ApiErr::internal("internal error while computing the overview")
+    })??;
+    note_compute(timed, body.len());
+    let mut response = Response::new(axum::body::Body::from(body));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    Ok(with_etag(response, &tag))
+}
+
+/// What the debug layer reports about an answer computed on the blocking pool.
+fn note_compute(started: Option<std::time::Instant>, body_bytes: usize) {
+    if let Some(started) = started {
+        ap_debug::note(
+            "compute_ms",
+            (started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+        );
+        ap_debug::note("body_bytes", body_bytes as u64);
+    }
+}
