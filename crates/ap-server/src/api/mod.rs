@@ -18,18 +18,27 @@ use crate::error::ApiErr;
 use crate::middleware;
 use crate::state::AppState;
 
+pub mod aliases;
+pub mod analysis;
 pub mod auth;
 pub mod capabilities;
 pub mod cat;
 pub mod cluster_session;
 pub mod clusters;
+pub mod console;
+pub mod create;
+pub mod debug;
 pub mod detail;
 pub mod events;
 pub mod grid;
+pub mod ilm;
 pub mod node_detail;
 pub mod ops;
+pub mod relocating;
 pub mod settings;
+pub mod snapshots;
 pub mod summary;
+pub mod templates;
 pub mod windows;
 
 /// Body limit of the endpoints that take credentials or a URL.
@@ -74,11 +83,30 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/c/{c}/events", get(events::events))
         // `ops` also matches the `{name}` route below: keep an index called "ops" readable.
+        .route(
+            "/c/{c}/indices/ops",
+            post(ops::indices_ops)
+                .get(ops::index_named_ops)
+                .put(create::create_index_ops)
+                .layer(DefaultBodyLimit::max(OPS_BODY_LIMIT)),
+        )
         .route("/c/{c}/nodes/{name}", get(node_detail::node_detail))
+        .route(
+            "/c/{c}/indices/{name}",
+            get(detail::index_detail)
+                .put(create::create_index)
+                .layer(DefaultBodyLimit::max(create::CREATE_BODY_LIMIT)),
+        )
+        .route("/c/{c}/indices/{name}/definition", get(create::definition))
+        .route("/c/{c}/index-template-preview", get(create::preview))
         .route(
             "/c/{c}/indices/{name}/settings",
             put(detail::put_settings).layer(DefaultBodyLimit::max(SETTINGS_BODY_LIMIT)),
         )
+        .route("/c/{c}/relocations", get(relocating::active))
+        .route("/c/{c}/relocations/planned", get(relocating::planned))
+        .route("/c/{c}/relocations/settings", get(relocating::settings))
+        .route("/c/{c}/relocations/explain", get(relocating::explain))
         .route("/c/{c}/cat", get(cat::list))
         .route("/c/{c}/cat/{api}", get(cat::table))
         .route(
@@ -88,6 +116,104 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(SETTINGS_BODY_LIMIT)),
         )
         .route("/c/{c}/settings/catalog", get(settings::get_catalog))
+        .route(
+            "/c/{c}/console",
+            post(console::console).layer(DefaultBodyLimit::max(console_body_limit(&state))),
+        )
+        .route(
+            "/c/{c}/analyze",
+            post(analysis::analyze).layer(DefaultBodyLimit::max(analysis::ANALYZE_BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/analysis/{index}",
+            get(analysis::index_analysis_info),
+        )
+        .route(
+            "/c/{c}/aliases",
+            get(aliases::list)
+                .post(aliases::write)
+                .layer(DefaultBodyLimit::max(aliases::ACTIONS_BODY_LIMIT)),
+        )
+        .route("/c/{c}/indices/{name}/aliases", get(aliases::of_index))
+        .route("/c/{c}/repositories", get(snapshots::repositories))
+        .route(
+            "/c/{c}/repositories/{repo}",
+            put(snapshots::put_repo)
+                .delete(snapshots::delete_repo)
+                .layer(DefaultBodyLimit::max(snapshots::BODY_LIMIT)),
+        )
+        .route("/c/{c}/repositories/{repo}/verify", post(snapshots::verify))
+        .route(
+            "/c/{c}/repositories/{repo}/cleanup",
+            post(snapshots::cleanup),
+        )
+        .route("/c/{c}/repositories/{repo}/snapshots", get(snapshots::list))
+        .route(
+            "/c/{c}/repositories/{repo}/snapshots/_delete",
+            post(snapshots::delete).layer(DefaultBodyLimit::max(snapshots::BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/repositories/{repo}/snapshots/{snap}",
+            get(snapshots::detail)
+                .put(snapshots::create)
+                .layer(DefaultBodyLimit::max(snapshots::BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/repositories/{repo}/snapshots/{snap}/restore",
+            post(snapshots::restore).layer(DefaultBodyLimit::max(snapshots::BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/repositories/{repo}/snapshots/{snap}/restore-preview",
+            get(snapshots::restore_preview),
+        )
+        .route("/c/{c}/snapshot-status", get(snapshots::status))
+        .route("/c/{c}/restores", get(snapshots::restores))
+        .route("/c/{c}/ilm/status", get(ilm::get_status))
+        .route("/c/{c}/ilm/start", post(ilm::start))
+        .route("/c/{c}/ilm/stop", post(ilm::stop))
+        .route("/c/{c}/ilm/policies", get(ilm::policies))
+        .route(
+            "/c/{c}/ilm/policies/{name}",
+            get(ilm::policy)
+                .put(ilm::put_policy)
+                .delete(ilm::delete_policy)
+                .layer(DefaultBodyLimit::max(ilm::WRITE_BODY_LIMIT)),
+        )
+        .route("/c/{c}/ilm/indices", get(ilm::indices))
+        .route("/c/{c}/indices/{name}/ilm", get(ilm::of_index))
+        .route(
+            "/c/{c}/ilm/indices/{name}/retry",
+            post(ilm::retry).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/ilm/indices/{name}/move",
+            post(ilm::move_step).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/ilm/indices/{name}/remove",
+            post(ilm::remove).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/ilm/indices/{name}/assign",
+            post(ilm::assign).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
+        .route("/c/{c}/templates/{kind}", get(templates::list))
+        .route(
+            "/c/{c}/templates/{kind}/{name}",
+            get(templates::detail)
+                .put(templates::put)
+                .delete(templates::delete)
+                .layer(DefaultBodyLimit::max(templates::TEMPLATE_BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/templates/{kind}/{name}/simulate",
+            post(templates::simulate_named),
+        )
+        .route(
+            "/c/{c}/template-simulate",
+            post(templates::simulate_body)
+                .layer(DefaultBodyLimit::max(templates::TEMPLATE_BODY_LIMIT)),
+        )
         .route(
             "/c/{c}/session",
             get(cluster_session::current)
@@ -106,6 +232,17 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
         .route("/clusters", get(clusters::list))
+        .route(
+            "/debug",
+            get(debug::get_status)
+                .put(debug::put_toggle)
+                .layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
+        .route("/debug/bundle", get(debug::get_bundle))
+        .route(
+            "/debug/client",
+            post(debug::post_client).layer(DefaultBodyLimit::max(crate::debug::CLIENT_BODY_LIMIT)),
+        )
         .route(
             "/connect",
             post(clusters::connect).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
