@@ -1,0 +1,1537 @@
+//! Credentials that belong to the cluster (ARCHITECTURE 4.2 and 5.15): the three modes, the
+//! per-cluster cookie, the sign-in endpoint, and a server without an application login. Driven
+//! against the mock ES, which can require basic auth, answer 401 on demand, and pretend to run
+//! without security.
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ap_auth::session::unix_now;
+use ap_auth::{Session, SessionCodec, cluster_cookie_name};
+use ap_config::Config;
+use ap_es::BasicAuth;
+use ap_server::devauth::DevAuthProvider;
+use ap_server::secret::MasterKey;
+use axum::http::{Method, StatusCode};
+use common::sse::Stream;
+use common::{Harness, Resp, start_mock, start_mock_state, state_with, state_without_login};
+use serde_json::{Value, json};
+
+const PW: &str = "Tr0ub4dor&3-cluster";
+
+/// A config with one cluster per `(id, url, auth)`; an empty `auth` leaves the key out.
+fn cfg(clusters: &[(&str, &str, &str)], extra: &str) -> Config {
+    let mut text = format!("{extra}\n");
+    for (id, url, auth) in clusters {
+        text.push_str(&format!(
+            "[[clusters]]\nid = \"{id}\"\nname = \"{id}\"\nurl = \"{url}\"\n"
+        ));
+        if !auth.is_empty() {
+            text.push_str(&format!("auth = \"{auth}\"\n"));
+        }
+    }
+    Config::from_toml(&text).expect("config")
+}
+
+fn codec() -> SessionCodec {
+    SessionCodec::new(
+        MasterKey::from_bytes(common::MASTER).session_key(),
+        Duration::from_secs(30 * 60),
+        Duration::from_secs(12 * 3600),
+    )
+}
+
+async fn sign_in(h: &mut Harness, cluster: &str, user: &str, password: &str) -> Resp {
+    let resp = h
+        .post(
+            &format!("/api/c/{cluster}/session"),
+            &json!({"username": user, "password": password}),
+        )
+        .await;
+    h.absorb(&resp);
+    resp
+}
+
+/// A harness without an application login, one `basic` cluster `mock` on a mock that needs
+/// `elastic` / [`PW`].
+async fn basic_harness(extra: &str) -> Harness {
+    let url = start_mock(150, 5, Some(("elastic", PW))).await;
+    Harness::open(cfg(&[("mock", &url, "basic")], extra))
+}
+
+fn cookie_name(resp: &Resp) -> String {
+    resp.set_cookies()[0].split('=').next().unwrap().to_owned()
+}
+
+// ------------------------------------------------------------------ provider none
+
+#[tokio::test]
+async fn without_an_application_login_me_never_asks_for_one() {
+    let h = basic_harness("").await;
+    let r = h.get("/api/auth/me").await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(
+        r.value(),
+        json!({"username": null, "login_required": false})
+    );
+    assert!(r.set_cookies().is_empty());
+    // A leftover application cookie is ignored (and cleared), never a 401.
+    let r = h
+        .get_with("/api/auth/me", &[("cookie", "ap_session=garbage")])
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.value()["username"], Value::Null);
+    let cleared = r.set_cookies();
+    assert_eq!(cleared.len(), 1);
+    assert!(cleared[0].starts_with("ap_session=;") && cleared[0].contains("Max-Age=0"));
+}
+
+#[tokio::test]
+async fn without_an_application_login_the_login_endpoints_are_not_found() {
+    let h = basic_harness("").await;
+    let r = h.try_login("alice", "secret").await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.error_kind(), "not_found");
+    assert!(
+        r.value()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no application login")
+    );
+    assert!(r.set_cookies().is_empty());
+    let r = h.post("/api/auth/logout", &json!({})).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert!(r.set_cookies().is_empty());
+    // The CSRF rule still comes first.
+    let r = h
+        .raw(Method::POST, "/api/auth/login", Some(b"{}".to_vec()), &[])
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn clusters_list_reports_modes_and_needs_no_login_without_a_provider() {
+    let url = "http://127.0.0.1:1";
+    let h = Harness::open(cfg(
+        &[
+            ("unset", url, ""),
+            ("typed", url, "basic"),
+            ("open", url, "none"),
+        ],
+        "",
+    ));
+    let r = h.get("/api/clusters").await;
+    assert_eq!(r.status, StatusCode::OK);
+    let v = r.value();
+    assert_eq!(v["login_required"], false);
+    let by_id = |id: &str| {
+        v["clusters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    // Default without a provider: `basic`. Whether anybody is signed in is not part of the list
+    // (the cluster cookie never reaches this route): GET /c/{c}/session tells.
+    assert_eq!(by_id("unset")["auth"], "basic");
+    assert_eq!(by_id("typed")["auth"], "basic");
+    assert_eq!(by_id("open")["auth"], "none");
+    for c in v["clusters"].as_array().unwrap() {
+        assert!(c.get("signed_in").is_none(), "{c}");
+    }
+}
+
+#[tokio::test]
+async fn a_login_cluster_without_an_application_login_is_a_startup_error() {
+    let config = cfg(
+        &[
+            ("a", "http://127.0.0.1:1", ""),
+            ("b", "http://127.0.0.1:1", "login"),
+        ],
+        "",
+    );
+    let err = match ap_server::AppState::new(
+        config,
+        None,
+        ap_server::StateOptions {
+            master_key: MasterKey::from_bytes(common::MASTER),
+            secure_cookies: true,
+        },
+    ) {
+        Ok(_) => panic!("must not start"),
+        Err(e) => e,
+    };
+    let message = err.to_string();
+    assert!(
+        message.contains("\"b\"") && message.contains("auth = \"login\""),
+        "{message}"
+    );
+    assert!(message.contains("no application login"), "{message}");
+}
+
+#[tokio::test]
+async fn an_unset_mode_follows_the_login_provider() {
+    // With a login provider the default is `login`.
+    let url = "http://127.0.0.1:1";
+    let mut h = Harness::new(state_with(
+        cfg(&[("unset", url, ""), ("typed", url, "basic")], ""),
+        Arc::new(DevAuthProvider),
+    ));
+    assert_eq!(
+        h.get("/api/clusters").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    h.login("alice", "pw").await;
+    let v = h.get("/api/clusters").await.value();
+    assert_eq!(v["login_required"], true);
+    assert_eq!(v["clusters"][0]["auth"], "login");
+    assert_eq!(v["clusters"][1]["auth"], "basic");
+}
+
+// ------------------------------------------------------------------ mode none
+
+#[tokio::test]
+async fn mode_none_needs_no_credentials_and_all_visitors_share_one_snapshot() {
+    let url = start_mock(150, 5, None).await;
+    let h = Harness::open(cfg(&[("mock", &url, "none")], ""));
+    let r = h.get("/api/c/mock/summary").await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    assert_eq!(r.value()["counts"]["indices"], 150);
+    // Visitors with all sorts of cookies are the same anonymous caller: one cache entry.
+    for cookie in ["ap_session=junk", "ap_c_0123456789abcdef=junk", "x=y"] {
+        let r = h
+            .get_with("/api/c/mock/indices?limit=3", &[("cookie", cookie)])
+            .await;
+        assert_eq!(r.status, StatusCode::OK);
+    }
+    assert_eq!(h.state.caches.len(), 1);
+    let key = h.state.cache_key(&BasicAuth::anonymous());
+    assert_eq!(key, ap_server::state::ANONYMOUS_CACHE_KEY);
+    // No user, not even one named "anonymous", can land on that key.
+    for user in ["anonymous", "", "\u{0}anonymous"] {
+        assert_ne!(
+            h.state.cache_key(&BasicAuth::new(user, "pw")),
+            key,
+            "{user:?}"
+        );
+    }
+    // A sign-in makes no sense there.
+    let r = h
+        .post(
+            "/api/c/mock/session",
+            &json!({"username": "a", "password": "b"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn mode_none_against_a_cluster_that_wants_credentials_asks_for_them() {
+    // The mock requires a password but the cluster is configured as open: ES answers 401.
+    let url = start_mock(50, 3, Some(("elastic", PW))).await;
+    let h = Harness::open(cfg(&[("mock", &url, "none")], ""));
+    let r = h.get("/api/c/mock/summary").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+    assert!(r.value()["error"]["es"].is_null());
+}
+
+// ------------------------------------------------------------------ mode basic
+
+#[tokio::test]
+async fn basic_mode_without_a_cookie_is_cluster_unauthenticated() {
+    let h = basic_harness("").await;
+    for path in [
+        "/api/c/mock/summary",
+        "/api/c/mock/indices",
+        "/api/c/mock/cat",
+        "/api/c/mock/settings",
+    ] {
+        let r = h.get(path).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(r.error_kind(), "cluster_unauthenticated", "{path}");
+        assert_eq!(
+            r.value()["error"]["message"],
+            "this cluster needs credentials"
+        );
+    }
+    let r = h.get("/api/c/mock/events").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+}
+
+#[tokio::test]
+async fn basic_sign_in_with_a_wrong_password_is_invalid_credentials_and_sets_no_cookie() {
+    let mut h = basic_harness("").await;
+    let r = sign_in(&mut h, "mock", "elastic", "wrong").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "invalid_credentials");
+    assert_eq!(
+        r.value()["error"]["message"],
+        "wrong username or password for this cluster"
+    );
+    assert!(r.set_cookies().is_empty());
+    assert!(h.jar.is_empty());
+    assert_eq!(
+        h.get("/api/c/mock/summary").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn basic_sign_in_sets_a_hardened_cookie_scoped_to_the_cluster_and_data_flows() {
+    let mut h = basic_harness("").await;
+    let r = sign_in(&mut h, "mock", "elastic", PW).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    assert_eq!(r.value(), json!({"username": "elastic"}));
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let cookies = r.set_cookies();
+    assert_eq!(cookies.len(), 1);
+    let c = &cookies[0];
+    assert!(
+        c.starts_with(&format!("{}=", cluster_cookie_name("mock"))),
+        "{c}"
+    );
+    assert!(c.starts_with("ap_c_"));
+    for attr in [
+        "HttpOnly",
+        "SameSite=Strict",
+        "Secure",
+        "Path=/api/c/mock/",
+        "Max-Age=43200",
+    ] {
+        assert!(c.contains(attr), "{attr} missing from {c}");
+    }
+    // Neither the password nor the user name is readable in the cookie.
+    assert!(!c.contains(PW) && !c.contains("elastic"));
+
+    let r = h.get("/api/c/mock/summary").await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    assert_eq!(r.value()["counts"]["indices"], 150);
+    assert!(
+        r.set_cookies().is_empty(),
+        "a fresh cookie needs no re-issue"
+    );
+    assert_eq!(
+        h.get("/api/c/mock/indices?limit=2").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(h.get("/api/c/mock/cat/nodes").await.status, StatusCode::OK);
+
+    // The list of clusters only says how the cluster gets its credentials.
+    let v = h.get("/api/clusters").await.value();
+    assert_eq!(v["clusters"][0]["auth"], "basic");
+    assert!(v["clusters"][0].get("signed_in").is_none());
+}
+
+#[tokio::test]
+async fn the_cluster_cookie_path_includes_the_base_path() {
+    let mut h = basic_harness("[server]\nbase_path = \"/aperio/\"").await;
+    let r = sign_in(&mut h, "mock", "elastic", PW).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(
+        r.set_cookies()[0].contains("Path=/aperio/api/c/mock/;"),
+        "{}",
+        r.set_cookies()[0]
+    );
+    assert_eq!(h.get("/api/c/mock/summary").await.status, StatusCode::OK);
+    let out = h.delete("/api/c/mock/session").await;
+    assert!(out.set_cookies()[0].contains("Path=/aperio/api/c/mock/;"));
+}
+
+#[tokio::test]
+async fn sign_out_clears_the_cookie() {
+    let mut h = basic_harness("").await;
+    sign_in(&mut h, "mock", "elastic", PW).await;
+    assert_eq!(h.get("/api/c/mock/summary").await.status, StatusCode::OK);
+    let out = h.delete("/api/c/mock/session").await;
+    assert_eq!(out.status, StatusCode::NO_CONTENT);
+    let c = &out.set_cookies()[0];
+    assert!(c.starts_with(&format!("{}=;", cookie_name(&out))), "{c}");
+    for attr in [
+        "Max-Age=0",
+        "HttpOnly",
+        "SameSite=Strict",
+        "Path=/api/c/mock/",
+    ] {
+        assert!(c.contains(attr), "{attr} missing from {c}");
+    }
+    h.absorb(&out);
+    assert!(h.jar.is_empty());
+    assert_eq!(
+        h.get("/api/c/mock/summary").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    // Signing out when not signed in is fine too.
+    assert_eq!(
+        h.delete("/api/c/mock/session").await.status,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn the_session_endpoints_need_the_csrf_header_and_a_basic_cluster() {
+    let mut h = basic_harness("").await;
+    for m in [Method::POST, Method::DELETE] {
+        let r = h
+            .raw(
+                m,
+                "/api/c/mock/session",
+                Some(br#"{"username":"elastic","password":"x"}"#.to_vec()),
+                &[("content-type", "application/json")],
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN);
+    }
+    // Unknown cluster, and clusters that are not in mode basic.
+    let r = h
+        .post(
+            "/api/c/nope/session",
+            &json!({"username": "a", "password": "b"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let url = "http://127.0.0.1:1";
+    let mut other = Harness::new(state_with(
+        cfg(&[("l", url, "login"), ("n", url, "none")], ""),
+        Arc::new(DevAuthProvider),
+    ));
+    // (Signed in to the application: without that the sign-in is a 401, see further below.)
+    other.login("alice", "pw").await;
+    for cluster in ["l", "n"] {
+        let r = other
+            .post(
+                &format!("/api/c/{cluster}/session"),
+                &json!({"username": "a", "password": "b"}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{cluster}");
+        assert_eq!(r.error_kind(), "bad_request");
+    }
+    // Malformed input is refused before ES is asked.
+    for body in [
+        json!({"username": "", "password": "x"}),
+        json!({"username": "a", "password": ""}),
+        json!({"username": "a:b", "password": "x"}),
+        json!({"username": "a\nb", "password": "x"}),
+        json!({"username": "a"}),
+        json!({"username": "a", "password": 5}),
+    ] {
+        let r = sign_in_raw(&mut h, &body).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(r.set_cookies().is_empty());
+    }
+}
+
+async fn sign_in_raw(h: &mut Harness, body: &Value) -> Resp {
+    h.post("/api/c/mock/session", body).await
+}
+
+#[tokio::test]
+async fn two_clusters_with_different_credentials_stay_isolated() {
+    let url_a = start_mock(80, 3, Some(("alice", "pw-for-a"))).await;
+    let url_b = start_mock(90, 4, Some(("bob", "pw-for-b"))).await;
+    let mut h = Harness::open(cfg(&[("a", &url_a, "basic"), ("b", &url_b, "basic")], ""));
+
+    // Each cluster takes only its own account.
+    assert_eq!(
+        sign_in(&mut h, "a", "bob", "pw-for-b").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        sign_in(&mut h, "a", "alice", "pw-for-a").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        h.get("/api/c/a/summary").await.value()["counts"]["indices"],
+        80
+    );
+    // Signed in to A is not signed in to B.
+    let r = h.get("/api/c/b/summary").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+    // Who is signed in where is what each cluster's own session route says.
+    assert_eq!(h.get("/api/c/a/session").await.status, StatusCode::OK);
+    assert_eq!(
+        h.get("/api/c/b/session").await.error_kind(),
+        "cluster_unauthenticated"
+    );
+
+    assert_eq!(
+        sign_in(&mut h, "b", "bob", "pw-for-b").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        h.get("/api/c/b/summary").await.value()["counts"]["indices"],
+        90
+    );
+    assert_eq!(
+        h.get("/api/c/a/summary").await.value()["counts"]["indices"],
+        80
+    );
+    assert_eq!(h.jar.len(), 2);
+    assert_ne!(h.jar[0].0, h.jar[1].0);
+
+    // Signing out of one leaves the other.
+    let out = h.delete("/api/c/a/session").await;
+    h.absorb(&out);
+    assert_eq!(
+        h.get("/api/c/a/summary").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(h.get("/api/c/b/summary").await.status, StatusCode::OK);
+    // Two clusters, two snapshots: the caches are per cluster.
+    assert_eq!(h.state.caches.len(), 2);
+}
+
+#[tokio::test]
+async fn a_cluster_cookie_is_useless_on_another_cluster_even_when_replayed_by_hand() {
+    let url = start_mock(60, 3, Some(("elastic", PW))).await;
+    // Two clusters on the very same Elasticsearch with the very same account.
+    let mut h = Harness::open(cfg(&[("a", &url, "basic"), ("b", &url, "basic")], ""));
+    sign_in(&mut h, "a", "elastic", PW).await;
+    let (name_a, value_a) = h.jar[0].clone();
+    assert_eq!(name_a, cluster_cookie_name("a"));
+
+    // The value of A's cookie under B's cookie name, as an attacker with the cookie would send it.
+    let forged = format!("{}={value_a}", cluster_cookie_name("b"));
+    let r = h.get_with("/api/c/b/summary", &[("cookie", &forged)]).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+    // And the bad cookie is told to go away.
+    let cleared = r.set_cookies();
+    assert_eq!(cleared.len(), 1);
+    assert!(cleared[0].starts_with(&format!("{}=;", cluster_cookie_name("b"))));
+    assert!(cleared[0].contains("Path=/api/c/b/"));
+    // Under its own name for A it keeps working.
+    let own = format!("{name_a}={value_a}");
+    assert_eq!(
+        h.get_with("/api/c/a/summary", &[("cookie", &own)])
+            .await
+            .status,
+        StatusCode::OK
+    );
+    // The application session cookie is not a cluster cookie either.
+    let app = Harness::new(state_with(
+        cfg(&[("a", &url, "basic")], ""),
+        Arc::new(DevAuthProvider),
+    ));
+    let mut app = app;
+    app.login("elastic", PW).await;
+    let as_cluster = format!(
+        "{}={}",
+        cluster_cookie_name("a"),
+        app.cookie.clone().unwrap()
+    );
+    let r = app
+        .get_with("/api/c/a/summary", &[("cookie", &as_cluster)])
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+}
+
+#[tokio::test]
+async fn broken_expired_and_oversized_cluster_cookies_are_refused_and_cleared() {
+    let h = basic_harness("").await;
+    let name = cluster_cookie_name("mock");
+    let now = unix_now();
+    let c = codec();
+    let expired = c
+        .encode_scoped(&Session::new("elastic", PW, now - 13 * 3600), "mock")
+        .unwrap();
+    let idle = {
+        let mut s = Session::new("elastic", PW, now - 3600);
+        s = c.touch(&s, now - 3600);
+        c.encode_scoped(&s, "mock").unwrap()
+    };
+    let good = c
+        .encode_scoped(&Session::new("elastic", PW, now), "mock")
+        .unwrap();
+    let mut tampered = good.clone().into_bytes();
+    let last = tampered.len() - 2;
+    tampered[last] = if tampered[last] == b'A' { b'B' } else { b'A' };
+    let tampered = String::from_utf8(tampered).unwrap();
+    for value in [
+        expired,
+        idle,
+        tampered,
+        "garbage".to_owned(),
+        String::new(),
+        "A".repeat(4097),
+    ] {
+        let r = h
+            .get_with(
+                "/api/c/mock/summary",
+                &[("cookie", &format!("{name}={value}"))],
+            )
+            .await;
+        assert_eq!(
+            r.status,
+            StatusCode::UNAUTHORIZED,
+            "{}",
+            &value[..value.len().min(12)]
+        );
+        assert_eq!(r.error_kind(), "cluster_unauthenticated");
+        assert!(
+            r.set_cookies()
+                .iter()
+                .any(|s| s.starts_with(&format!("{name}=;")) && s.contains("Max-Age=0")),
+            "not cleared"
+        );
+    }
+    // The sound one works.
+    let r = h
+        .get_with(
+            "/api/c/mock/summary",
+            &[("cookie", &format!("{name}={good}"))],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_cluster_cookie_slides_but_keeps_its_absolute_end() {
+    let h = basic_harness("").await;
+    let name = cluster_cookie_name("mock");
+    let now = unix_now();
+    let c = codec();
+    // Issued 2 h ago, last used 20 min ago (more than a quarter of the 30 min idle timeout).
+    let mut s = Session::new("elastic", PW, now - 2 * 3600);
+    s = c.touch(&s, now - 20 * 60);
+    let value = c.encode_scoped(&s, "mock").unwrap();
+    let r = h
+        .get_with(
+            "/api/c/mock/summary",
+            &[("cookie", &format!("{name}={value}"))],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let cookies = r.set_cookies();
+    assert_eq!(cookies.len(), 1, "{cookies:?}");
+    let cookie = &cookies[0];
+    assert!(cookie.starts_with(&format!("{name}=")) && cookie.contains("Path=/api/c/mock/"));
+    // 12 h from login, 2 h are gone.
+    let max_age: u64 = cookie
+        .split("Max-Age=")
+        .nth(1)
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((10 * 3600 - 5..=10 * 3600).contains(&max_age), "{max_age}");
+    // The renewed cookie is a cluster cookie of the same cluster, with fresh activity.
+    let renewed = cookie.split(';').next().unwrap().split_once('=').unwrap().1;
+    let back = c.decode_scoped(renewed, unix_now(), "mock").unwrap();
+    assert_eq!(back.username(), "elastic");
+    assert_eq!(back.issued_at(), now - 2 * 3600);
+    assert!(back.last_activity() >= now);
+}
+
+#[tokio::test]
+async fn es_rejecting_the_stored_credentials_is_cluster_unauthenticated() {
+    let (url, mock) = start_mock_state(80, 3, Some(("elastic", PW))).await;
+    let mut h = Harness::open(cfg(&[("mock", &url, "basic")], ""));
+    sign_in(&mut h, "mock", "elastic", PW).await;
+    mock.faults().set_reject_auth(true);
+    for path in [
+        "/api/c/mock/summary",
+        "/api/c/mock/cat/nodes",
+        "/api/c/mock/settings",
+    ] {
+        let r = h.get(path).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(r.error_kind(), "cluster_unauthenticated", "{path}");
+        assert!(r.value()["error"]["es"].is_null(), "{path}");
+    }
+    // The stream refuses before it starts, with the same kind.
+    let s = h.get("/api/c/mock/events").await;
+    assert_eq!(s.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(s.error_kind(), "cluster_unauthenticated");
+    // A write endpoint answers the same (the bulk stream reports per index instead).
+    let r = h
+        .raw(
+            Method::PUT,
+            "/api/c/mock/allocation",
+            Some(br#"{"enable":"all"}"#.to_vec()),
+            &[
+                ("x-requested-with", "aperio"),
+                ("content-type", "application/json"),
+                (
+                    "cookie",
+                    &h.cookie_header_for("/api/c/mock/allocation").unwrap(),
+                ),
+            ],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+}
+
+#[tokio::test]
+async fn in_login_mode_es_rejecting_the_password_stays_as_before() {
+    let (url, mock) = start_mock_state(50, 3, Some(("alice", "pw"))).await;
+    let mut h = Harness::new(state_with(
+        cfg(&[("mock", &url, "login")], ""),
+        Arc::new(DevAuthProvider),
+    ));
+    h.login("alice", "pw").await;
+    mock.faults().set_reject_auth(true);
+    let r = h.get("/api/c/mock/summary").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "unauthorized");
+    assert_eq!(r.value()["error"]["es"]["status"], 401);
+}
+
+#[tokio::test]
+async fn the_event_stream_follows_the_cluster_credentials() {
+    let (url, _mock) = start_mock_state(60, 3, Some(("elastic", PW))).await;
+    let mut h = Harness::open(cfg(&[("mock", &url, "basic")], ""));
+    let denied = Stream::open(&h, None).await;
+    assert_eq!(denied.status, StatusCode::UNAUTHORIZED);
+    sign_in(&mut h, "mock", "elastic", PW).await;
+    let mut open = Stream::open(&h, None).await;
+    assert_eq!(open.status, StatusCode::OK);
+    assert!(
+        open.headers["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream")
+    );
+    let hello = open
+        .next_event(Duration::from_secs(5))
+        .await
+        .expect("hello");
+    assert_eq!(hello.event, "hello");
+}
+
+#[tokio::test]
+async fn sign_in_attempts_are_throttled_per_cluster_address_and_user() {
+    let url = start_mock(40, 3, Some(("elastic", PW))).await;
+    // Two cluster ids, one Elasticsearch: they share the counter.
+    let mut h = Harness::open(cfg(&[("a1", &url, "basic"), ("a2", &url, "basic")], ""));
+    for i in 0..5 {
+        let cluster = if i % 2 == 0 { "a1" } else { "a2" };
+        let r = sign_in(&mut h, cluster, "elastic", &format!("guess{i}")).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{i}");
+    }
+    for cluster in ["a1", "a2"] {
+        let r = sign_in(&mut h, cluster, "elastic", PW).await;
+        assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{cluster}");
+        assert!(r.header("retry-after").is_some());
+        assert!(r.set_cookies().is_empty());
+    }
+    // Another account is unaffected, and so is the application login throttle.
+    let r = sign_in(&mut h, "a1", "other", "x").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert!(h.state.throttle.is_empty());
+}
+
+#[tokio::test]
+async fn a_cluster_that_is_down_is_unavailable_and_does_not_use_up_attempts() {
+    let mut h = Harness::open(cfg(&[("mock", "http://127.0.0.1:1", "basic")], ""));
+    for _ in 0..8 {
+        let r = sign_in(&mut h, "mock", "elastic", "x").await;
+        assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(r.error_kind(), "unavailable");
+    }
+}
+
+#[tokio::test]
+async fn a_cluster_without_security_gets_the_hint_to_use_mode_none() {
+    let (url, mock) = start_mock_state(40, 3, None).await;
+    let mut h = Harness::open(cfg(&[("mock", &url, "basic")], ""));
+    mock.faults().set_security_disabled(true);
+    let r = sign_in(&mut h, "mock", "elastic", "x").await;
+    // Elasticsearch's own answer (405 here) and error envelope, plus the hint; no cookie.
+    assert_eq!(r.status, StatusCode::METHOD_NOT_ALLOWED);
+    let v = r.value();
+    assert_eq!(v["error"]["kind"], "es_error");
+    assert_eq!(v["error"]["es"]["status"], 405);
+    let message = v["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("security disabled") && message.contains("\"none\""),
+        "{message}"
+    );
+    assert!(r.set_cookies().is_empty());
+}
+
+/// A cluster whose access control is ReadonlyREST has no `_security` API (the mock answers 405
+/// there) but refuses a wrong account on every other path. `auth_check = "root"` verifies the
+/// account with `GET /` instead.
+#[tokio::test]
+async fn auth_check_root_signs_in_to_a_cluster_without_a_security_api() {
+    let (url, mock) = start_mock_state(40, 3, Some(("elastic", PW))).await;
+    mock.faults().set_security_disabled(true);
+    mock.faults().record_requests(true);
+    let config = Config::from_toml(&format!(
+        "[[clusters]]\nid = \"mock\"\nname = \"mock\"\nurl = \"{url}\"\nauth = \"basic\"\n\
+         auth_check = \"root\"\n"
+    ))
+    .expect("config");
+    let mut h = Harness::open(config);
+
+    // A wrong password is refused like on any basic cluster, and sets no cookie.
+    let r = sign_in(&mut h, "mock", "elastic", "wrong").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "invalid_credentials");
+    assert!(r.set_cookies().is_empty());
+
+    // The right one signs in, and the cluster then works under that account.
+    let r = sign_in(&mut h, "mock", "elastic", PW).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.value()["username"], "elastic");
+    assert_eq!(r.set_cookies().len(), 1);
+    assert_eq!(
+        h.get("/api/c/mock/summary").await.value()["counts"]["indices"],
+        40
+    );
+
+    // The credentials were checked with `GET /`; `_security/_authenticate` was never asked.
+    let seen = mock.faults().requests_seen();
+    assert!(seen.iter().any(|p| p == "GET /"), "{seen:?}");
+    assert!(
+        !seen.iter().any(|p| p == "GET /_security/_authenticate"),
+        "{seen:?}"
+    );
+}
+
+/// A native account without any cluster privilege is refused `GET /` (`cluster:monitor/main`) but
+/// `GET /_security/_authenticate` knows it: with `auth_check = "root"` it still signs in (the second
+/// check), stays in the app with a partial view, and a wrong password is still a wrong password.
+#[tokio::test]
+async fn auth_check_root_also_accepts_an_account_that_only_authenticate_answers() {
+    let (url, mock) = start_mock_state(60, 3, Some(("elastic", PW))).await;
+    mock.restrict().restrict_all_cluster();
+    let config = Config::from_toml(&format!(
+        "[[clusters]]\nid = \"mock\"\nname = \"mock\"\nurl = \"{url}\"\nauth = \"basic\"\n\
+         auth_check = \"root\"\n"
+    ))
+    .expect("config");
+    let mut h = Harness::open(config);
+    let r = sign_in(&mut h, "mock", "elastic", "wrong").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "invalid_credentials");
+    assert!(r.set_cookies().is_empty());
+    let r = sign_in(&mut h, "mock", "elastic", PW).await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    assert_eq!(r.set_cookies().len(), 1);
+    let r = h.get("/api/c/mock/summary").await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    assert_eq!(
+        r.value()["limits"]["unavailable"].as_array().map(Vec::len),
+        Some(4)
+    );
+    // and the cluster stays signed in when a data endpoint is refused
+    let r = h.get("/api/c/mock/ilm/policies").await;
+    assert_eq!(
+        r.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    assert_eq!(r.error_kind(), "forbidden");
+    assert_eq!(h.get("/api/c/mock/session").await.status, StatusCode::OK);
+}
+
+/// ReadonlyREST refuses an action that no rule allows with 401, the status of a wrong password.
+/// With `auth_check = "root"` a refused request is a 403 and the user stays signed in; a password
+/// that stopped being valid is still `cluster_unauthenticated`.
+#[tokio::test]
+async fn auth_check_root_tells_a_refused_action_from_rejected_credentials() {
+    let (url, mock) = start_mock_state(40, 3, Some(("elastic", PW))).await;
+    mock.faults().set_security_disabled(true);
+    let config = Config::from_toml(&format!(
+        "[[clusters]]\nid = \"mock\"\nname = \"mock\"\nurl = \"{url}\"\nauth = \"basic\"\n\
+         auth_check = \"root\"\n"
+    ))
+    .expect("config");
+    let mut h = Harness::open(config);
+    assert_eq!(
+        sign_in(&mut h, "mock", "elastic", PW).await.status,
+        StatusCode::OK
+    );
+
+    // The account may not read the cluster settings: refused with 401 like ReadonlyREST does.
+    mock.faults()
+        .refuse_paths_containing_with_401(Some("/_cluster/settings"));
+    let r = h.get("/api/c/mock/allocation").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.error_kind(), "forbidden");
+    assert!(r.set_cookies().is_empty());
+    // Still signed in, and the routes the account may use keep working.
+    assert_eq!(h.get("/api/c/mock/session").await.status, StatusCode::OK);
+    assert_eq!(
+        h.get("/api/c/mock/summary").await.value()["counts"]["indices"],
+        40
+    );
+
+    // The password stopped being valid: the account is tested again and rejected too.
+    mock.faults().set_reject_auth(true);
+    let r = h.get("/api/c/mock/allocation").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+}
+
+/// ReadonlyREST 1.72 answers unknown credentials with 403 `forbidden_response`, the status of a
+/// refused action (1.59 says 401 to both). With `auth_check = "root"` a 403 of `GET /` at sign-in
+/// is a wrong password, a refused request stays a 403 for a signed-in account that still passes
+/// `GET /`, and a password that stopped being valid is `cluster_unauthenticated` again.
+#[tokio::test]
+async fn auth_check_root_copes_with_a_cluster_that_answers_403_to_unknown_credentials() {
+    let (url, mock) = start_mock_state(40, 3, Some(("elastic", PW))).await;
+    mock.faults().set_security_disabled(true);
+    mock.faults().set_refusals_as_403(true);
+    let config = Config::from_toml(&format!(
+        "[[clusters]]\nid = \"mock\"\nname = \"mock\"\nurl = \"{url}\"\nauth = \"basic\"\n\
+         auth_check = \"root\"\n"
+    ))
+    .expect("config");
+    let mut h = Harness::open(config);
+
+    // A wrong password: 403 from the cluster, a wrong password for the user, no cookie.
+    let r = sign_in(&mut h, "mock", "elastic", "wrong").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{:?}", r.value());
+    assert_eq!(r.error_kind(), "invalid_credentials");
+    assert!(r.set_cookies().is_empty());
+    assert_eq!(
+        sign_in(&mut h, "mock", "elastic", PW).await.status,
+        StatusCode::OK
+    );
+
+    // A refused action: the cluster says 403, the account still passes `GET /`: shown as a refusal.
+    mock.faults()
+        .refuse_paths_containing_with_401(Some("/_cluster/settings"));
+    let r = h.get("/api/c/mock/allocation").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.error_kind(), "forbidden");
+    assert_eq!(h.get("/api/c/mock/session").await.status, StatusCode::OK);
+
+    // The password stopped being valid: the same 403, but `GET /` rejects the account too.
+    mock.faults().set_reject_auth(true);
+    let r = h.get("/api/c/mock/allocation").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+}
+
+/// The default check (`_security/_authenticate`) keeps a 403 as the refusal it is: nothing is
+/// tested again and nobody is asked for credentials.
+#[tokio::test]
+async fn the_authenticate_check_does_not_retest_a_403() {
+    let (url, mock) = start_mock_state(40, 3, Some(("elastic", PW))).await;
+    mock.faults().record_requests(true);
+    let config = cfg(&[("mock", &url, "basic")], "");
+    let mut h = Harness::open(config);
+    assert_eq!(
+        sign_in(&mut h, "mock", "elastic", PW).await.status,
+        StatusCode::OK
+    );
+    mock.faults().set_refusals_as_403(true);
+    mock.faults()
+        .refuse_paths_containing_with_401(Some("/_cluster/settings"));
+    let before = mock.faults().requests_seen().len();
+    let r = h.get("/api/c/mock/allocation").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let seen = mock.faults().requests_seen();
+    assert!(
+        !seen[before..].iter().any(|p| p == "GET /"),
+        "no extra GET / for the authenticate check: {seen:?}"
+    );
+}
+
+// ------------------------------------------------------------------ with an application login
+
+/// Two mocks behind a server WITH an application login: `nn` (mode none, open) and `bs` (mode
+/// basic, needs `elastic` / [`PW`]). Both record every request they receive.
+async fn gated_harness() -> (
+    Harness,
+    Arc<ap_mockes::server::AppState>,
+    Arc<ap_mockes::server::AppState>,
+) {
+    let (open_url, open_mock) = start_mock_state(60, 3, None).await;
+    let (basic_url, basic_mock) = start_mock_state(70, 3, Some(("elastic", PW))).await;
+    open_mock.faults().record_requests(true);
+    basic_mock.faults().record_requests(true);
+    let h = Harness::new(state_with(
+        cfg(
+            &[("nn", &open_url, "none"), ("bs", &basic_url, "basic")],
+            "",
+        ),
+        Arc::new(DevAuthProvider),
+    ));
+    (h, open_mock, basic_mock)
+}
+
+#[tokio::test]
+async fn with_an_application_login_a_stranger_reaches_no_cluster_in_any_mode() {
+    let (h, open_mock, basic_mock) = gated_harness().await;
+    let put_allocation = |cluster: &'static str, cookie: Option<String>| {
+        let h = &h;
+        async move {
+            let mut headers = vec![
+                ("x-requested-with", "aperio".to_owned()),
+                ("content-type", "application/json".to_owned()),
+            ];
+            if let Some(cookie) = cookie {
+                headers.push(("cookie", cookie));
+            }
+            let headers: Vec<(&str, &str)> =
+                headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            h.raw(
+                Method::PUT,
+                &format!("/api/c/{cluster}/allocation"),
+                Some(br#"{"enable":"all"}"#.to_vec()),
+                &headers,
+            )
+            .await
+        }
+    };
+    // A mode none cluster is NOT open to a visitor without the application session.
+    for path in [
+        "/api/c/nn/summary",
+        "/api/c/nn/indices",
+        "/api/c/nn/cat/nodes",
+        "/api/c/nn/settings",
+        "/api/c/nn/events",
+    ] {
+        let r = h.get(path).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(r.error_kind(), "unauthorized", "{path}");
+        assert!(r.value()["error"]["es"].is_null(), "{path}");
+    }
+    let r = put_allocation("nn", None).await;
+    assert_eq!(
+        (r.status, r.error_kind().as_str()),
+        (StatusCode::UNAUTHORIZED, "unauthorized")
+    );
+    let stream = Stream::open_cluster(&h, "nn", None, &[]).await;
+    assert_eq!(stream.status, StatusCode::UNAUTHORIZED);
+
+    // A valid cookie of a basic cluster does not stand in for the application session.
+    let name = cluster_cookie_name("bs");
+    let value = codec()
+        .encode_scoped(&Session::new("elastic", PW, unix_now()), "bs")
+        .unwrap();
+    let cookie = format!("{name}={value}");
+    for path in [
+        "/api/c/bs/summary",
+        "/api/c/bs/indices",
+        "/api/c/bs/cat/nodes",
+    ] {
+        let r = h.get_with(path, &[("cookie", &cookie)]).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(r.error_kind(), "unauthorized", "{path}");
+    }
+    let r = put_allocation("bs", Some(cookie.clone())).await;
+    assert_eq!(
+        (r.status, r.error_kind().as_str()),
+        (StatusCode::UNAUTHORIZED, "unauthorized")
+    );
+    let stream = Stream::open_cluster(&h, "bs", None, &[("cookie", &cookie)]).await;
+    assert_eq!(stream.status, StatusCode::UNAUTHORIZED);
+
+    // The sign-in is no password oracle for strangers: refused, no cookie, ES never asked.
+    let r = h
+        .post(
+            "/api/c/bs/session",
+            &json!({"username": "elastic", "password": PW}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "unauthorized");
+    assert!(r.set_cookies().is_empty());
+    let r = h
+        .post(
+            "/api/c/bs/session",
+            &json!({"username": "elastic", "password": "wrong"}),
+        )
+        .await;
+    assert_eq!(r.error_kind(), "unauthorized");
+
+    // Neither mock saw a single request, `_authenticate` included.
+    assert_eq!(
+        open_mock.faults().request_count(),
+        0,
+        "{:?}",
+        open_mock.faults().requests_seen()
+    );
+    assert_eq!(
+        basic_mock.faults().request_count(),
+        0,
+        "{:?}",
+        basic_mock.faults().requests_seen()
+    );
+    // Clearing a cookie stays open to everybody.
+    assert_eq!(
+        h.delete("/api/c/bs/session").await.status,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn with_an_application_session_the_modes_behave_as_before() {
+    let (mut h, open_mock, basic_mock) = gated_harness().await;
+    h.login("alice", "pw").await;
+
+    // none: anonymous toward ES, no cluster cookie needed.
+    let r = h.get("/api/c/nn/summary").await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    assert_eq!(r.value()["counts"]["indices"], 60);
+    assert!(open_mock.faults().request_count() > 0);
+
+    // basic: still needs the cluster's own cookie on top.
+    let r = h.get("/api/c/bs/summary").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+    let r = sign_in(&mut h, "bs", "elastic", "wrong").await;
+    assert_eq!(r.error_kind(), "invalid_credentials");
+    let r = sign_in(&mut h, "bs", "elastic", PW).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    assert!(
+        basic_mock
+            .faults()
+            .requests_seen()
+            .iter()
+            .any(|p| p == "GET /_security/_authenticate")
+    );
+    let r = h.get("/api/c/bs/summary").await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    assert_eq!(r.value()["counts"]["indices"], 70);
+
+    // The streams too, with both credentials.
+    let mut none_stream = Stream::open_cluster(&h, "nn", None, &[]).await;
+    assert_eq!(none_stream.status, StatusCode::OK);
+    assert_eq!(
+        none_stream
+            .next_event(Duration::from_secs(5))
+            .await
+            .expect("hello")
+            .event,
+        "hello"
+    );
+    let basic_stream = Stream::open_cluster(&h, "bs", None, &[]).await;
+    assert_eq!(basic_stream.status, StatusCode::OK);
+    // Without the cluster cookie the stream is refused by the cluster, not the application.
+    let out = h.delete("/api/c/bs/session").await;
+    h.absorb(&out);
+    let denied = Stream::open_cluster(&h, "bs", None, &[]).await;
+    assert_eq!(denied.status, StatusCode::UNAUTHORIZED);
+}
+
+// ------------------------------------------------------------------ who is signed in
+
+#[tokio::test]
+async fn a_cluster_cookie_is_sent_only_where_its_path_covers_like_a_browser_does() {
+    let url = start_mock(40, 3, Some(("elastic", PW))).await;
+    let mut h = Harness::open(cfg(
+        &[
+            ("a", &url, "basic"),
+            ("b", &url, "basic"),
+            ("ab", &url, "basic"),
+        ],
+        "",
+    ));
+    assert_eq!(
+        sign_in(&mut h, "a", "elastic", PW).await.status,
+        StatusCode::OK
+    );
+    let name = cluster_cookie_name("a");
+    let sent = |path: &str| {
+        h.cookie_header_for(path)
+            .is_some_and(|c| c.contains(&format!("{name}=")))
+    };
+    // Its own routes, and only those: not the list of clusters, not another cluster (a longer id
+    // that merely starts with the same letters included), not the API root.
+    assert!(sent("/api/c/a/summary"));
+    assert!(sent("/api/c/a/session"));
+    assert!(sent("/api/c/a/indices/logs-1/settings?x=1"));
+    for path in [
+        "/api/clusters",
+        "/api/connect",
+        "/api/auth/me",
+        "/api/c/b/summary",
+        "/api/c/ab/summary",
+        "/api/c/ab/session",
+        "/api/c/a",
+        "/",
+    ] {
+        assert!(!sent(path), "{path}");
+    }
+    // At the HTTP level: B and AB see nobody, and the list says nothing about sign-ins.
+    for cluster in ["b", "ab"] {
+        let r = h.get(&format!("/api/c/{cluster}/summary")).await;
+        assert_eq!(r.error_kind(), "cluster_unauthenticated", "{cluster}");
+    }
+    assert_eq!(h.get("/api/c/a/summary").await.status, StatusCode::OK);
+    let v = h.get("/api/clusters").await.value();
+    assert!(
+        v["clusters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c.get("signed_in").is_none())
+    );
+}
+
+#[tokio::test]
+async fn the_session_route_tells_who_is_signed_in_without_asking_elasticsearch() {
+    let (url, mock) = start_mock_state(40, 3, Some(("elastic", PW))).await;
+    let mut h = Harness::open(cfg(&[("mock", &url, "basic")], ""));
+    mock.faults().record_requests(true);
+
+    // Before: nobody.
+    let r = h.get("/api/c/mock/session").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+    assert!(r.set_cookies().is_empty());
+    // After the sign-in: the account, as a page reload would ask for it.
+    sign_in(&mut h, "mock", "elastic", PW).await;
+    let asked_es = mock.faults().request_count();
+    for _ in 0..3 {
+        let r = h.get("/api/c/mock/session").await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+        assert_eq!(r.value(), json!({"username": "elastic"}));
+        assert!(
+            r.set_cookies().is_empty(),
+            "a fresh cookie needs no re-issue"
+        );
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+    }
+    // It only reads the cookie: Elasticsearch saw nothing of these three calls.
+    assert_eq!(mock.faults().request_count(), asked_es);
+    // After the sign-out: nobody again.
+    let out = h.delete("/api/c/mock/session").await;
+    h.absorb(&out);
+    let r = h.get("/api/c/mock/session").await;
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+    assert_eq!(mock.faults().request_count(), asked_es);
+}
+
+#[tokio::test]
+async fn the_session_route_refuses_and_clears_unusable_cookies_and_renews_stale_ones() {
+    let (url, mock) = start_mock_state(40, 3, Some(("elastic", PW))).await;
+    let h = Harness::open(cfg(&[("mock", &url, "basic")], ""));
+    mock.faults().record_requests(true);
+    let name = cluster_cookie_name("mock");
+    let now = unix_now();
+    let c = codec();
+    let good = c
+        .encode_scoped(&Session::new("elastic", PW, now), "mock")
+        .unwrap();
+    let mut tampered = good.clone().into_bytes();
+    let last = tampered.len() - 2;
+    tampered[last] = if tampered[last] == b'A' { b'B' } else { b'A' };
+    let tampered = String::from_utf8(tampered).unwrap();
+    let idle = c
+        .encode_scoped(&Session::new("elastic", PW, now - 3600), "mock")
+        .unwrap();
+    let expired = c
+        .encode_scoped(&Session::new("elastic", PW, now - 13 * 3600), "mock")
+        .unwrap();
+    let other_cluster = c
+        .encode_scoped(&Session::new("elastic", PW, now), "other")
+        .unwrap();
+    for (what, value) in [
+        ("tampered", tampered),
+        ("idle window over", idle),
+        ("expired", expired),
+        ("made for another cluster", other_cluster),
+        ("garbage", "garbage".to_owned()),
+    ] {
+        let r = h
+            .get_with(
+                "/api/c/mock/session",
+                &[("cookie", &format!("{name}={value}"))],
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{what}");
+        assert_eq!(r.error_kind(), "cluster_unauthenticated", "{what}");
+        assert!(
+            r.set_cookies()
+                .iter()
+                .any(|s| s.starts_with(&format!("{name}=;")) && s.contains("Max-Age=0")),
+            "{what}: not cleared"
+        );
+    }
+    // A stale but valid cookie is renewed on the way, with the same absolute end.
+    let mut stale = Session::new("elastic", PW, now - 2 * 3600);
+    stale = c.touch(&stale, now - 20 * 60);
+    let value = c.encode_scoped(&stale, "mock").unwrap();
+    let r = h
+        .get_with(
+            "/api/c/mock/session",
+            &[("cookie", &format!("{name}={value}"))],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.value(), json!({"username": "elastic"}));
+    let cookies = r.set_cookies();
+    assert_eq!(cookies.len(), 1, "{cookies:?}");
+    assert!(
+        cookies[0].starts_with(&format!("{name}=")) && cookies[0].contains("Path=/api/c/mock/")
+    );
+    // Through all of this the cluster itself was never asked.
+    assert_eq!(mock.faults().request_count(), 0);
+}
+
+#[tokio::test]
+async fn the_session_route_is_for_basic_clusters_only() {
+    let url = "http://127.0.0.1:1";
+    let mut h = Harness::new(state_with(
+        cfg(&[("l", url, "login"), ("n", url, "none")], ""),
+        Arc::new(DevAuthProvider),
+    ));
+    h.login("alice", "pw").await;
+    for cluster in ["l", "n"] {
+        let r = h.get(&format!("/api/c/{cluster}/session")).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{cluster}");
+        assert_eq!(r.error_kind(), "bad_request");
+        assert!(
+            r.value()["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("no credentials of its own")
+        );
+    }
+    assert_eq!(
+        h.get("/api/c/nope/session").await.status,
+        StatusCode::NOT_FOUND
+    );
+    // Without an application login the same.
+    let open = Harness::open(cfg(&[("n", url, "none")], ""));
+    assert_eq!(
+        open.get("/api/c/n/session").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        open.get("/api/c/nope/session").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn with_an_application_login_the_session_route_needs_the_application_session() {
+    let (mut h, open_mock, basic_mock) = gated_harness().await;
+    // A valid cluster cookie in hand does not change that.
+    let name = cluster_cookie_name("bs");
+    let value = codec()
+        .encode_scoped(&Session::new("elastic", PW, unix_now()), "bs")
+        .unwrap();
+    for cluster in ["bs", "nn", "nosuchcluster"] {
+        let r = h
+            .get_with(
+                &format!("/api/c/{cluster}/session"),
+                &[("cookie", &format!("{name}={value}"))],
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{cluster}");
+        assert_eq!(r.error_kind(), "unauthorized", "{cluster}");
+        assert!(r.value()["error"]["es"].is_null());
+    }
+    assert_eq!(open_mock.faults().request_count(), 0);
+    assert_eq!(basic_mock.faults().request_count(), 0);
+    // Signed in to the application, the cookie is what counts.
+    h.login("alice", "pw").await;
+    let r = h
+        .get_with(
+            "/api/c/bs/session",
+            &[("cookie", &format!("{name}={value}"))],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    assert_eq!(r.value(), json!({"username": "elastic"}));
+    assert_eq!(
+        h.get("/api/c/bs/session").await.error_kind(),
+        "cluster_unauthenticated"
+    );
+    assert_eq!(
+        h.get("/api/c/nn/session").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(basic_mock.faults().request_count(), 0);
+}
+
+// ------------------------------------------------------------------ manual connections
+
+#[tokio::test]
+async fn a_manual_connection_carries_its_mode_in_the_token() {
+    let url = start_mock(70, 3, Some(("elastic", PW))).await;
+    let mut h = Harness::open(cfg(&[], ""));
+    // No `auth`: `basic` without an application login.
+    let r = h.post("/api/connect", &json!({"url": url})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    assert_eq!(r.value()["auth"], "basic");
+    let basic = r.value()["cluster"].as_str().unwrap().to_owned();
+    // Explicit null is the same as absent; `login` has nothing to forward.
+    let r = h
+        .post("/api/connect", &json!({"url": url, "auth": null}))
+        .await;
+    assert_eq!(r.value()["auth"], "basic");
+    let r = h
+        .post("/api/connect", &json!({"url": url, "auth": "login"}))
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.error_kind(), "bad_request");
+    let r = h
+        .post("/api/connect", &json!({"url": url, "auth": "bogus"}))
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = h
+        .post("/api/connect", &json!({"url": url, "auth": "none"}))
+        .await;
+    assert_eq!(r.value()["auth"], "none");
+    let none = r.value()["cluster"].as_str().unwrap().to_owned();
+    assert_ne!(none, basic, "the mode is part of the token");
+
+    // Mode basic: needs a sign-in, and the cookie is scoped to this very token.
+    let r = h.get(&format!("/api/c/{basic}/summary")).await;
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+    let r = sign_in(&mut h, &basic, "elastic", PW).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    assert!(r.set_cookies()[0].contains(&format!("Path=/api/c/{basic}/;")));
+    assert_eq!(
+        h.get(&format!("/api/c/{basic}/summary")).await.value()["counts"]["indices"],
+        70
+    );
+    // The same URL in mode none sends no credentials, which this mock refuses.
+    let r = h.get(&format!("/api/c/{none}/summary")).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+    // A token cannot be turned into another mode: the signature covers it.
+    let forged = basic.replace(&basic[basic.len() - 6..], "AAAAAA");
+    let r = h.get(&format!("/api/c/{forged}/summary")).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+/// A typed URL can use the `root` account check too (ReadonlyREST or a proxy in front).
+#[tokio::test]
+async fn a_typed_url_can_verify_the_account_with_get_root() {
+    let (url, mock) = start_mock_state(40, 3, Some(("elastic", PW))).await;
+    mock.faults().set_security_disabled(true);
+    mock.faults().record_requests(true);
+    let mut h = Harness::open(cfg(&[], ""));
+
+    // The default check asks `_security/_authenticate`, which this cluster does not have.
+    let r = h.post("/api/connect", &json!({"url": url})).await;
+    let plain = r.value()["cluster"].as_str().unwrap().to_owned();
+    let r = sign_in(&mut h, &plain, "elastic", PW).await;
+    assert_ne!(r.status, StatusCode::OK, "{:?}", r.value());
+    assert!(r.set_cookies().is_empty());
+    assert!(
+        r.value()["error"]["message"]
+            .as_str()
+            .is_some_and(|m| !m.is_empty()),
+        "{:?}",
+        r.value()
+    );
+
+    // With `auth_check: "root"` the token carries the check and the account signs in.
+    let r = h
+        .post(
+            "/api/connect",
+            &json!({"url": url, "auth": "basic", "auth_check": "root"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    let root = r.value()["cluster"].as_str().unwrap().to_owned();
+    assert_ne!(root, plain, "the check is part of the token");
+    let r = sign_in(&mut h, &root, "elastic", "wrong").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "invalid_credentials");
+    let r = sign_in(&mut h, &root, "elastic", PW).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    assert_eq!(
+        h.get(&format!("/api/c/{root}/summary")).await.value()["counts"]["indices"],
+        40
+    );
+
+    // The 401-retest rule of configured `root` clusters applies: a refused action is a 403.
+    mock.faults()
+        .refuse_paths_containing_with_401(Some("/_cluster/settings"));
+    let r = h.get(&format!("/api/c/{root}/allocation")).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.error_kind(), "forbidden");
+}
+
+#[tokio::test]
+async fn a_typed_url_refuses_the_root_check_unless_the_mode_is_basic() {
+    let url = start_mock(10, 3, None).await;
+    let h = Harness::open(cfg(&[], ""));
+    for auth in [json!("none"), json!("login"), Value::Null] {
+        // Null means the default mode, which is basic here (no application login): accepted.
+        let r = h
+            .post(
+                "/api/connect",
+                &json!({"url": url, "auth": auth, "auth_check": "root"}),
+            )
+            .await;
+        if auth.is_null() {
+            assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+        } else {
+            assert_eq!(r.status, StatusCode::BAD_REQUEST, "{auth}");
+            assert_eq!(r.error_kind(), "bad_request");
+        }
+    }
+    let r = h
+        .post(
+            "/api/connect",
+            &json!({"url": url, "auth": "none", "auth_check": "authenticate"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    let r = h
+        .post(
+            "/api/connect",
+            &json!({"url": url, "auth": "basic", "auth_check": "bogus"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn with_a_login_provider_a_manual_connection_defaults_to_login() {
+    let url = start_mock(30, 3, Some(("alice", "pw"))).await;
+    let mut h = Harness::new(state_with(cfg(&[], ""), Arc::new(DevAuthProvider)));
+    assert_eq!(
+        h.post("/api/connect", &json!({"url": url})).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    h.login("alice", "pw").await;
+    let r = h.post("/api/connect", &json!({"url": url})).await;
+    assert_eq!(r.value()["auth"], "login");
+    let token = r.value()["cluster"].as_str().unwrap().to_owned();
+    assert_eq!(
+        h.get(&format!("/api/c/{token}/summary")).await.status,
+        StatusCode::OK
+    );
+    let r = h
+        .post("/api/connect", &json!({"url": url, "auth": "basic"}))
+        .await;
+    assert_eq!(r.value()["auth"], "basic");
+}
+
+#[tokio::test]
+async fn a_server_without_login_still_applies_the_safeguards_to_manual_urls() {
+    let h = Harness::open(cfg(&[], "[safeguards]\nallow_custom_urls = false"));
+    let r = h
+        .post("/api/connect", &json!({"url": "http://127.0.0.1:1"}))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let state = state_without_login(cfg(&[], ""));
+    assert!(!state.login_required());
+}
