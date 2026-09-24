@@ -1,0 +1,102 @@
+import { storage } from './storage';
+
+export const REFRESH_OPTIONS: ReadonlyArray<{ ms: number; label: string }> = [
+  { ms: 0, label: 'Off' },
+  { ms: 5_000, label: '5 s' },
+  { ms: 10_000, label: '10 s' },
+  { ms: 30_000, label: '30 s' },
+  { ms: 60_000, label: '1 min' },
+  { ms: 300_000, label: '5 min' },
+];
+
+export const DEFAULT_REFRESH_MS = 10_000;
+
+const KEY_REFRESH = 'ap.refreshMs';
+const KEY_LAST_CLUSTER = 'ap.lastCluster';
+const KEY_MANUAL = 'ap.manualConnect';
+
+export function loadRefreshMs(): number {
+  const v = storage.getJson<unknown>(KEY_REFRESH, DEFAULT_REFRESH_MS);
+  return typeof v === 'number' && REFRESH_OPTIONS.some((o) => o.ms === v) ? v : DEFAULT_REFRESH_MS;
+}
+
+export function saveRefreshMs(ms: number): void {
+  storage.setJson(KEY_REFRESH, ms);
+}
+
+/** Last connected cluster id (a predefined id or `m.<token>`; tokens hold no credentials). */
+export function loadLastCluster(): string | null {
+  const v = storage.get(KEY_LAST_CLUSTER);
+  return v && v.length > 0 ? v : null;
+}
+
+export function saveLastCluster(id: string): void {
+  storage.set(KEY_LAST_CLUSTER, id);
+}
+
+export function clearLastCluster(): void {
+  storage.remove(KEY_LAST_CLUSTER);
+}
+
+export interface ManualForm {
+  url: string;
+  insecure: boolean;
+  ca_bundle: string;
+}
+
+export function loadManualForm(): ManualForm {
+  const v = storage.getJson<Partial<ManualForm> | null>(KEY_MANUAL, null);
+  return {
+    url: typeof v?.url === 'string' ? v.url : '',
+    insecure: v?.insecure === true,
+    ca_bundle: typeof v?.ca_bundle === 'string' ? v.ca_bundle : '',
+  };
+}
+
+export function saveManualForm(form: ManualForm): void {
+  storage.setJson(KEY_MANUAL, form);
+}
+
+// --- stage 5: Events tab ---
+const KEY_EVENT_GROUPS = 'ap.eventGroups';
+
+/** Enabled event groups of the Events tab (`index`, `node`, `cluster`, `shard`); unknown values are dropped. */
+export function loadEventGroups(all: readonly string[]): string[] {
+  const v = storage.getJson<unknown>(KEY_EVENT_GROUPS, null);
+  if (!Array.isArray(v)) return [...all];
+  return v.filter((g): g is string => typeof g === 'string' && all.includes(g));
+}
+
+export function saveEventGroups(groups: readonly string[]): void {
+  storage.setJson(KEY_EVENT_GROUPS, groups);
+}
+
+// --- Overview tab: which of its two views is shown ---
+const KEY_OVERVIEW_VIEW = 'ap.overviewView';
+
+/** `shards` is the Cerebro-style paged matrix, `density` the zoomable heat map for thousands of indices. */
+export type OverviewMode = 'shards' | 'density';
+
+export function loadOverviewMode(): OverviewMode {
+  const v = storage.getJson<unknown>(KEY_OVERVIEW_VIEW, 'shards');
+  return v === 'density' ? 'density' : 'shards';
+}
+
+export function saveOverviewMode(mode: OverviewMode): void {
+  storage.setJson(KEY_OVERVIEW_VIEW, mode);
+}
+
+// --- Nodes tab: percent or absolute figures ---
+const KEY_NODE_UNITS = 'ap.nodeUnits';
+
+/** `percent` shows the use as a percentage (default); `absolute` shows used / capacity. */
+export type NodeUnits = 'percent' | 'absolute';
+
+export function loadNodeUnits(): NodeUnits {
+  const v = storage.getJson<unknown>(KEY_NODE_UNITS, 'percent');
+  return v === 'absolute' ? 'absolute' : 'percent';
+}
+
+export function saveNodeUnits(units: NodeUnits): void {
+  storage.setJson(KEY_NODE_UNITS, units);
+}

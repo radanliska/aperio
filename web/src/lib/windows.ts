@@ -1,0 +1,236 @@
+import type { IndexRow } from '../api-types/IndexRow';
+import type { NodeRow } from '../api-types/NodeRow';
+import type { Window } from '../api-types/Window';
+import { api } from './api';
+import { zoneParams } from './nodeZones';
+
+export interface IndexQuery {
+  sort: string;
+  dir: 'asc' | 'desc';
+  q: string;
+  health: string[];
+  status: string[];
+  /**
+   * Shard state (one of `SHARD_STATES`, so the list has 0 or 1 entries): keep the indices that have
+   * a shard in it. The matching indices keep all their shards. Empty = no shard-state filter.
+   */
+  shardState: string[];
+}
+
+/** The shard-state chips, in display order; the names are what `shard_state=` accepts. */
+export const SHARD_STATES = ['unassigned', 'relocating', 'initializing', 'started'] as const;
+
+/** The health chips, in display order. */
+export const HEALTHS = ['green', 'yellow', 'red'] as const;
+
+/** The status chips, in display order. */
+export const STATUSES = ['open', 'close'] as const;
+
+/**
+ * The selection after a click on a chip of an exclusive group: the value alone, or nothing when it
+ * was the active one. A value outside `allowed` leaves the selection as it is. The selection stays
+ * a list (length 0 or 1) so the API and URL code is the same as for multi-value filters.
+ */
+export function toggleSingle(selected: readonly string[], value: string, allowed: readonly string[]): string[] {
+  if (!allowed.includes(value)) return [...selected];
+  return selected.length === 1 && selected[0] === value ? [] : [value];
+}
+
+/** The selection after a click on a shard-state chip (one state at most). */
+export function toggleShardState(selected: readonly string[], state: string): string[] {
+  return toggleSingle(selected, state, SHARD_STATES);
+}
+
+/** The selection after a click on a health chip (one value at most). */
+export function toggleHealth(selected: readonly string[], health: string): string[] {
+  return toggleSingle(selected, health, HEALTHS);
+}
+
+/** True while status `close` is selected: closed indices have no health and no shards. */
+export function closedSelected(v: Pick<IndexQuery, 'status'>): boolean {
+  return v.status.includes('close');
+}
+
+/** Click on a status chip. Selecting `close` clears the health and shard-state groups. */
+export function toggleStatus(v: Pick<IndexQuery, 'status' | 'health' | 'shardState'>, status: string): void {
+  v.status = toggleSingle(v.status, status, STATUSES);
+  if (closedSelected(v)) {
+    v.health = [];
+    v.shardState = [];
+  }
+}
+
+/** Click on a health chip; ignored while the group is disabled by `close`. */
+export function clickHealth(v: Pick<IndexQuery, 'status' | 'health'>, health: string): void {
+  if (!closedSelected(v)) v.health = toggleHealth(v.health, health);
+}
+
+/** Click on a shard-state chip; ignored while the group is disabled by `close`. */
+export function clickShardState(v: Pick<IndexQuery, 'status' | 'shardState'>, state: string): void {
+  if (!closedSelected(v)) v.shardState = toggleShardState(v.shardState, state);
+}
+
+/** True when anything narrows the index list. */
+export function hasIndexFilter(v: Pick<IndexQuery, 'q' | 'health' | 'status' | 'shardState'>): boolean {
+  return v.q.trim() !== '' || v.health.length > 0 || v.status.length > 0 || v.shardState.length > 0;
+}
+
+/** Clears the name filter, the chips, and the shard states (sorting stays). */
+export function resetIndexFilter(v: IndexQuery): void {
+  v.q = '';
+  v.health = [];
+  v.status = [];
+  v.shardState = [];
+}
+
+/**
+ * Shows the indices that have a shard in one of `states` on every tab that uses the shared index
+ * filter (Overview shards, density map, Indices): the other index filters are cleared so nothing
+ * hides a match. The caller navigates to the tab. Used by links such as the summary counters.
+ */
+export function presetShardStateFilter(
+  ctx: { indexView: IndexQuery; indexSelection?: { clear(): void } },
+  states: readonly string[],
+): void {
+  Object.assign(ctx.indexView, {
+    q: '',
+    health: [],
+    status: [],
+    shardState: SHARD_STATES.filter((s) => states.includes(s)).slice(0, 1),
+  });
+  ctx.indexSelection?.clear();
+}
+
+/** Filter of `GET overview`: the index filter plus the node rows filter (shared with the Nodes tab). */
+export interface OverviewFilter extends IndexQuery {
+  /** Node name, substring or glob (`NodeQuery.q`). */
+  node?: string;
+  role?: string[];
+  roleMode?: RoleMode;
+}
+
+export type RoleMode = 'or' | 'and';
+
+export interface NodeQuery {
+  sort: string;
+  dir: 'asc' | 'desc';
+  q: string;
+  /** Role names (a subset of `NODE_ROLES`); empty = no role filter. */
+  role: string[];
+  /** `or`: a node with any selected role; `and`: with all of them. */
+  roleMode: RoleMode;
+  /** Selected values of the `zone` node attribute (any of them); empty or absent = no zone filter. */
+  zone?: string[];
+}
+
+/** The role buttons of the Nodes tab, in display order; the names are what `GET nodes?role=` accepts. */
+export const NODE_ROLES = [
+  'hot',
+  'warm',
+  'cold',
+  'frozen',
+  'content',
+  'data',
+  'ingest',
+  'master',
+  'ml',
+  'transform',
+  'remote',
+  'coordinating',
+] as const;
+
+/** The selection after a click on a role button, kept in display order. */
+export function toggleRole(selected: readonly string[], role: string): string[] {
+  const next = selected.includes(role) ? selected.filter((r) => r !== role) : [...selected, role];
+  return NODE_ROLES.filter((r) => next.includes(r));
+}
+
+/** True when anything narrows the node list. */
+export function hasNodeFilter(v: Pick<NodeQuery, 'q' | 'role' | 'zone'>): boolean {
+  return v.q.trim() !== '' || v.role.length > 0 || (v.zone?.length ?? 0) > 0;
+}
+
+/** Clears the name filter, the roles, and the AND/OR switch (sorting stays). */
+export function resetNodeFilter(v: NodeQuery): void {
+  v.q = '';
+  v.role = [];
+  v.roleMode = 'or';
+  v.zone = [];
+}
+
+/** Sort fields whose natural first direction is descending (biggest first). */
+export const DESC_FIRST = new Set(['pri', 'rep', 'docs', 'store', 'created', 'heap', 'ram', 'cpu', 'load', 'disk']);
+
+export function fetchIndexWindow(apiBase: string) {
+  return (query: IndexQuery, offset: number, limit: number, signal: AbortSignal): Promise<Window<IndexRow>> =>
+    api.get<Window<IndexRow>>(
+      `${apiBase}/indices`,
+      {
+        offset,
+        limit,
+        sort: query.sort,
+        dir: query.dir,
+        q: query.q.trim() || undefined,
+        health: query.health.join(',') || undefined,
+        status: query.status.join(',') || undefined,
+        shard_state: query.shardState.join(',') || undefined,
+      },
+      signal,
+    );
+}
+
+export function fetchNodeWindow(apiBase: string) {
+  return (query: NodeQuery, offset: number, limit: number, signal: AbortSignal): Promise<Window<NodeRow>> =>
+    api.get<Window<NodeRow>>(
+      `${apiBase}/nodes`,
+      {
+        offset,
+        limit,
+        sort: query.sort,
+        dir: query.dir,
+        q: query.q.trim() || undefined,
+        role: query.role.join(',') || undefined,
+        // The mode only matters with at least two roles; `or` is the server default.
+        role_mode: query.role.length > 1 && query.roleMode === 'and' ? 'and' : undefined,
+        ...zoneParams(query.zone),
+      },
+      signal,
+    );
+}
+
+/** The next sort state after a click on a header. */
+export function nextSort(
+  current: { sort: string; dir: 'asc' | 'desc' },
+  field: string,
+): { sort: string; dir: 'asc' | 'desc' } {
+  if (current.sort === field) return { sort: field, dir: current.dir === 'asc' ? 'desc' : 'asc' };
+  return { sort: field, dir: DESC_FIRST.has(field) ? 'desc' : 'asc' };
+}
+
+/** Plain copies of the (reactive) view state. Reads every field, so effects that call these track them. */
+export function copyIndexQuery(v: IndexQuery): IndexQuery {
+  return {
+    sort: v.sort,
+    dir: v.dir,
+    q: v.q,
+    health: [...v.health],
+    status: [...v.status],
+    shardState: [...v.shardState],
+  };
+}
+
+/**
+ * The overview filter: the index view plus the node view's name filter. The role filter is the
+ * node view's own, or `roles` (the shard matrix keeps its own selection, separate from the Nodes tab).
+ */
+export function copyOverviewFilter(
+  v: IndexQuery,
+  nodes: Pick<NodeQuery, 'q' | 'role' | 'roleMode'>,
+  roles: Pick<NodeQuery, 'role' | 'roleMode'> = nodes,
+): OverviewFilter {
+  return { ...copyIndexQuery(v), node: nodes.q, role: [...roles.role], roleMode: roles.roleMode };
+}
+
+export function copyNodeQuery(v: NodeQuery): NodeQuery {
+  return { sort: v.sort, dir: v.dir, q: v.q, role: [...v.role], roleMode: v.roleMode, zone: [...(v.zone ?? [])] };
+}

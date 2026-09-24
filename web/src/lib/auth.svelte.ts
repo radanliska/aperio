@@ -1,0 +1,125 @@
+import type { LoginRequest } from '../api-types/LoginRequest';
+import type { Me } from '../api-types/Me';
+import { ApiError, api, request, setUnauthorizedHandler } from './api';
+import { access } from './access.svelte';
+import { loadLastCluster } from './prefs';
+import { clusterHash, loginHash, safeNext } from './route';
+import { navigate, router } from './router.svelte';
+
+export type AuthState = 'unknown' | 'anon' | 'authed' | 'error';
+
+class Auth {
+  state = $state<AuthState>('unknown');
+  user = $state<string | null>(null);
+  /**
+   * False when the server has no application login (`auth.provider = "none"`): everybody is an
+   * anonymous, signed-in user, there is no login screen, user menu, or application logout.
+   * Assumed true until `init` has heard from the server.
+   */
+  loginRequired = $state(true);
+  /** Set when `init` could not reach the server. */
+  error = $state.raw<unknown>(null);
+
+  /**
+   * A non-blocking message for the login screen: why the user is looking at it. Null for the
+   * plain login (first visit, own logout, a 401 while using the app).
+   */
+  notice = $state<'session_ended_inactive' | null>(null);
+  private checking: Promise<boolean> | null = null;
+
+  constructor() {
+    setUnauthorizedHandler(() => this.handleUnauthorized());
+  }
+
+  /** Asks the server who we are. A 401 sends us to the login screen via the global handler. */
+  async init(): Promise<void> {
+    this.state = 'unknown';
+    this.error = null;
+    try {
+      const me = await api.get<Me>('api/auth/me');
+      this.applyMe(me);
+    } catch (e) {
+      if (e instanceof ApiError && e.isUnauthorized) {
+        this.handleUnauthorized();
+      } else {
+        this.error = e;
+        this.state = 'error';
+      }
+    }
+  }
+
+  /**
+   * Called when the tab becomes visible again, before any data is refetched: asks the server
+   * whether our session still exists (`GET api/auth/me`). Resolves true when the caller may go on
+   * refetching. When the session is gone (our own 401, never an upstream Elasticsearch 401) the
+   * login screen is shown with a notice and the current route is kept for the return after login;
+   * resolves false. Other failures (network, 5xx) resolve true: the data requests report them.
+   * Concurrent calls share one request.
+   */
+  checkSession(): Promise<boolean> {
+    if (!this.loginRequired) return Promise.resolve(true);
+    if (this.state === 'anon') return Promise.resolve(false);
+    if (this.state !== 'authed') return Promise.resolve(true);
+    this.checking ??= this.runSessionCheck().finally(() => {
+      this.checking = null;
+    });
+    return this.checking;
+  }
+
+  private async runSessionCheck(): Promise<boolean> {
+    try {
+      const me = await request<Me>('api/auth/me', { noAuthRedirect: true });
+      this.applyMe(me);
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.isUnauthorized && e.es === undefined) {
+        this.notice = 'session_ended_inactive';
+        this.handleUnauthorized();
+        return false;
+      }
+      return true;
+    }
+  }
+
+  private applyMe(me: Me): void {
+    this.loginRequired = me.login_required !== false;
+    this.user = this.loginRequired ? me.username : null;
+    this.state = 'authed';
+  }
+
+  /** Throws the ApiError (401 wrong credentials, 429 throttled, 503 directory down). */
+  async login(username: string, password: string, next?: string): Promise<void> {
+    const body: LoginRequest = { username, password };
+    const me = await api.post<Me>('api/auth/login', body, undefined, true);
+    this.applyMe({ username: me.username, login_required: true });
+    this.notice = null;
+    access.resetAll();
+    const last = loadLastCluster();
+    navigate(safeNext(next) ?? (last ? clusterHash(last) : '#/connect'), true);
+  }
+
+  async logout(): Promise<void> {
+    if (!this.loginRequired) return; // there is no application session to end
+    try {
+      await api.post<void>('api/auth/logout', undefined, undefined, true);
+    } catch {
+      // The cookie may be gone already; the UI signs out regardless.
+    }
+    this.user = null;
+    this.state = 'anon';
+    this.notice = null;
+    access.resetAll();
+    navigate(loginHash(), true);
+  }
+
+  /** Any 401: remember where we were, show the login screen. */
+  handleUnauthorized(): void {
+    // Without an application login a 401 cannot mean "sign in to the application".
+    if (!this.loginRequired) return;
+    this.user = null;
+    this.state = 'anon';
+    if (router.route.name !== 'login') navigate(loginHash(router.hash), true);
+  }
+}
+
+export const auth = new Auth();

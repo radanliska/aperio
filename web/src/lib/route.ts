@@ -1,0 +1,64 @@
+/** Pure hash-route parsing. `#/login`, `#/connect`, `#/diagnostics`, `#/c/<cluster>/<tab>`. */
+
+export type Route =
+  | { name: 'login'; next: string | undefined }
+  | { name: 'connect' }
+  | { name: 'diagnostics' }
+  | { name: 'cluster'; cluster: string; tab: string; arg?: string }
+  | { name: 'notfound'; hash: string };
+
+/** A `next` target is only ever an in-app hash route, never the login page itself. */
+export function safeNext(next: string | null | undefined): string | undefined {
+  if (!next || !next.startsWith('#/') || next.startsWith('#/login')) return undefined;
+  return next;
+}
+
+export function parseHash(hash: string): Route {
+  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
+  const [pathPart = '', queryPart = ''] = splitOnce(raw, '?');
+  const segments = pathPart.split('/').filter((s) => s.length > 0);
+  const head = segments[0];
+  if (head === undefined || head === 'connect') {
+    return segments.length <= 1 ? { name: 'connect' } : { name: 'notfound', hash };
+  }
+  if (head === 'diagnostics') {
+    return segments.length === 1 ? { name: 'diagnostics' } : { name: 'notfound', hash };
+  }
+  if (head === 'login') {
+    return { name: 'login', next: safeNext(new URLSearchParams(queryPart).get('next')) };
+  }
+  if (head === 'c' && segments.length >= 2 && segments.length <= 4) {
+    try {
+      // `#/c/<cluster>/<tab>/<arg>`: detail views (`index/<name>`, `node/<name>`) carry the name in `arg`.
+      const route: Route = {
+        name: 'cluster',
+        cluster: decodeURIComponent(segments[1] ?? ''),
+        tab: decodeURIComponent(segments[2] ?? ''),
+      };
+      if (segments.length === 4) route.arg = decodeURIComponent(segments[3] ?? '');
+      return route;
+    } catch {
+      return { name: 'notfound', hash };
+    }
+  }
+  return { name: 'notfound', hash };
+}
+
+export function clusterHash(cluster: string, tab?: string, arg?: string): string {
+  const base = `#/c/${encodeURIComponent(cluster)}`;
+  if (!tab) return base;
+  const withTab = `${base}/${encodeURIComponent(tab)}`;
+  return arg === undefined ? withTab : `${withTab}/${encodeURIComponent(arg)}`;
+}
+
+export const DIAGNOSTICS_HASH = '#/diagnostics';
+
+export function loginHash(next?: string): string {
+  const safe = safeNext(next);
+  return safe ? `#/login?next=${encodeURIComponent(safe)}` : '#/login';
+}
+
+function splitOnce(s: string, sep: string): [string, string] {
+  const i = s.indexOf(sep);
+  return i < 0 ? [s, ''] : [s.slice(0, i), s.slice(i + 1)];
+}
