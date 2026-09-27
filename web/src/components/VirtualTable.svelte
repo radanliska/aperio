@@ -1,0 +1,304 @@
+<script lang="ts" module>
+  export interface Column {
+    key: string;
+    label: string;
+    /** Server sort field; omit for columns that cannot be sorted. */
+    sort?: string;
+    /** CSS grid track, e.g. `90px` or `minmax(240px, 1fr)`. */
+    width: string;
+    align?: 'right';
+  }
+
+  export interface TableSelection<Row> {
+    isSelected: (row: Row) => boolean;
+    /** True when individual rows cannot be toggled (select-all-matching mode). */
+    disabled: boolean;
+    headerState: 'none' | 'some' | 'all';
+    onToggle: (row: Row, index: number, shiftKey: boolean) => void;
+    /** Receives the exact visible index range (without overscan). */
+    onToggleAll: (firstIndex: number, lastIndex: number) => void;
+  }
+
+  export const ROW_HEIGHT = 28;
+  export const HEADER_HEIGHT = 32;
+</script>
+
+<script lang="ts" generics="Row, Q">
+  import { createVirtualizer } from '@tanstack/svelte-virtual';
+  import type { Snippet } from 'svelte';
+  import { untrack } from 'svelte';
+  import type { WindowedList } from '../lib/windowed.svelte';
+  import ErrorView from './ErrorView.svelte';
+
+  interface Props {
+    list: WindowedList<Row, Q>;
+    columns: Column[];
+    sort: string;
+    dir: 'asc' | 'desc';
+    onsort: (field: string) => void;
+    cell: Snippet<[Row, Column]>;
+    label: string;
+    minWidth?: number;
+    selection?: TableSelection<Row>;
+    emptyText?: string;
+  }
+
+  let { list, columns, sort, dir, onsort, cell, label, minWidth = 900, selection, emptyText = 'Nothing to show.' }: Props = $props();
+
+  let scroller = $state<HTMLDivElement>();
+
+  const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
+    count: 0,
+    getScrollElement: () => scroller ?? null,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 8,
+    scrollMargin: HEADER_HEIGHT,
+  });
+
+  const items = $derived($virtualizer.getVirtualItems());
+  const totalSize = $derived($virtualizer.getTotalSize());
+  const count = $derived(list.count);
+
+  // Keep the virtualizer in sync with the list size (and bind it to the scroll element once it exists).
+  $effect(() => {
+    const n = count;
+    void scroller;
+    untrack(() => $virtualizer.setOptions({ count: n }));
+  });
+
+  // Fetch what is on screen.
+  $effect(() => {
+    const first = items[0];
+    const last = items[items.length - 1];
+    void list.matched;
+    if (first && last) untrack(() => list.ensureRange(first.index, last.index));
+  });
+
+  // A new query starts at the top.
+  $effect(() => {
+    void list.resetCount;
+    untrack(() => scroller?.scrollTo({ top: 0 }));
+  });
+
+  const template = $derived(
+    `${selection ? '36px ' : ''}${columns.map((c) => c.width).join(' ')}`,
+  );
+
+  const firstLoaded = $derived(list.matched !== null);
+
+  function ariaSort(c: Column): 'ascending' | 'descending' | 'none' | undefined {
+    if (!c.sort) return undefined;
+    return c.sort === sort ? (dir === 'asc' ? 'ascending' : 'descending') : 'none';
+  }
+
+  let headerCheckbox = $state<HTMLInputElement>();
+  $effect(() => {
+    if (headerCheckbox) headerCheckbox.indeterminate = selection?.headerState === 'some';
+  });
+
+  function rowClick(e: MouseEvent, row: Row, index: number) {
+    if (!selection) return;
+    const input = e.currentTarget as HTMLInputElement;
+    selection.onToggle(row, index, e.shiftKey);
+    // The store may refuse (cap); keep the DOM in sync with the truth.
+    input.checked = selection.isSelected(row);
+  }
+</script>
+
+<div class="table-wrap">
+  <div class="scroller" bind:this={scroller} style:--cols={template}>
+    <div class="inner" role="table" aria-label={label} aria-rowcount={count + 1} style:min-width="{minWidth}px">
+      <div class="header row-grid" role="row" style:height="{HEADER_HEIGHT}px">
+        {#if selection}
+          <div class="cell check" role="columnheader">
+            <input
+              type="checkbox"
+              bind:this={headerCheckbox}
+              aria-label="Select visible rows, or clear the selection"
+              checked={selection.headerState === 'all'}
+              onclick={() => {
+                const r = $virtualizer.range;
+                selection.onToggleAll(r?.startIndex ?? 0, r?.endIndex ?? 0);
+              }}
+            />
+          </div>
+        {/if}
+        {#each columns as c (c.key)}
+          <div class="cell" class:right={c.align === 'right'} role="columnheader" aria-sort={ariaSort(c)}>
+            {#if c.sort}
+              <button type="button" class="sortbtn" onclick={() => onsort(c.sort!)}>
+                {c.label}
+                <span class="arrow" aria-hidden="true">{c.sort === sort ? (dir === 'asc' ? '▲' : '▼') : ''}</span>
+              </button>
+            {:else}
+              {c.label}
+            {/if}
+          </div>
+        {/each}
+      </div>
+
+      <div class="body" role="rowgroup" style:height="{totalSize}px">
+        {#each items as item (item.key)}
+          {@const row = list.getRow(item.index)}
+          <div
+            class="row row-grid"
+            class:odd={item.index % 2 === 1}
+            role="row"
+            aria-rowindex={item.index + 2}
+            style:height="{ROW_HEIGHT}px"
+            style:transform="translateY({item.start - HEADER_HEIGHT}px)"
+          >
+            {#if selection}
+              <div class="cell check" role="cell">
+                {#if row !== undefined}
+                  <input
+                    type="checkbox"
+                    aria-label="Select row {item.index + 1}"
+                    checked={selection.isSelected(row)}
+                    disabled={selection.disabled}
+                    onclick={(e) => rowClick(e, row, item.index)}
+                  />
+                {/if}
+              </div>
+            {/if}
+            {#if row !== undefined}
+              {#each columns as c (c.key)}
+                <div class="cell" class:right={c.align === 'right'} role="cell">{@render cell(row, c)}</div>
+              {/each}
+            {:else}
+              <div class="cell skeleton" role="cell" style:grid-column="{selection ? 2 : 1} / -1">&hellip;</div>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    </div>
+
+  </div>
+
+  {#if list.error}
+    <div class="overlay"><ErrorView error={list.error} onretry={() => list.retry()} /></div>
+  {:else if firstLoaded && count === 0}
+    <p class="overlay empty">{emptyText}</p>
+  {:else if !firstLoaded}
+    <p class="overlay empty" role="status">Loading&hellip;</p>
+  {/if}
+</div>
+
+<style>
+  .table-wrap {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    position: relative;
+  }
+  .scroller {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    position: relative;
+  }
+  .inner {
+    position: relative;
+  }
+  .row-grid {
+    display: grid;
+    grid-template-columns: var(--cols);
+    align-items: center;
+    width: 100%;
+  }
+  .header {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    font-weight: 600;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--text-muted);
+  }
+  .body {
+    position: relative;
+  }
+  .row {
+    position: absolute;
+    top: 0;
+    left: 0;
+    border-bottom: 1px solid var(--row-border);
+  }
+  .row.odd {
+    background: var(--row-alt);
+  }
+  .row:hover {
+    background: var(--row-hover);
+  }
+  .cell {
+    padding: 0 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .cell.right {
+    text-align: right;
+  }
+  .cell.check {
+    padding: 0;
+    display: flex;
+    justify-content: center;
+  }
+  .skeleton {
+    color: var(--text-muted);
+  }
+  .sortbtn {
+    all: unset;
+    position: relative;
+    cursor: pointer;
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    text-transform: inherit;
+    letter-spacing: inherit;
+    font-weight: inherit;
+    padding: 2px 0;
+  }
+  .sortbtn:hover {
+    color: var(--text);
+  }
+  .sortbtn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+  .arrow {
+    position: absolute;
+    left: 100%;
+    margin-left: 4px;
+    font-size: 9px;
+    color: var(--accent);
+  }
+  .overlay {
+    position: absolute;
+    top: 48px;
+    left: 0;
+    right: 0;
+    margin: 0;
+    text-align: center;
+    pointer-events: none;
+  }
+  .overlay :global(button) {
+    pointer-events: auto;
+  }
+  .overlay:not(.empty) {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+  }
+  .empty {
+    color: var(--text-muted);
+  }
+</style>
