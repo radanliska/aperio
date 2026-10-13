@@ -1,0 +1,308 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import type { PlannedMove } from '../api-types/PlannedMove';
+  import type { ClusterContext } from '../lib/cluster.svelte';
+  import { EM_DASH, formatInt } from '../lib/format';
+  import { MOVE_SIZE_UNKNOWN_HELP, moveSizeText, nextMoveSort, plannedStatsLine, type PanelTarget } from '../lib/relocating';
+  import { PlannedSource, relocatingViewFor } from '../lib/relocating.svelte';
+  import Hint from './Hint.svelte';
+  import PlannedTargets from './PlannedTargets.svelte';
+  import RelocationPanel from './RelocationPanel.svelte';
+  import VirtualTable, { type Column } from './VirtualTable.svelte';
+
+  let { ctx }: { ctx: ClusterContext } = $props();
+
+  const rv = untrack(() => relocatingViewFor(ctx));
+  const view = rv.planned;
+  const source = new PlannedSource(
+    untrack(() => ctx.apiBase),
+    { sort: view.sort, dir: view.dir, q: view.q },
+    undefined,
+    (available) => (rv.plannedAvailable = available),
+  );
+  const list = source.list;
+
+  let selected = $state.raw<PanelTarget | null>(null);
+
+  $effect(() => {
+    const unregister = ctx.register(list);
+    untrack(() => list.ensureRange(0, 0));
+    return () => {
+      unregister();
+      source.destroy();
+    };
+  });
+
+  $effect(() => {
+    const ms = ctx.refreshMs;
+    if (ms <= 0 || ctx.live.connection !== 'live') return;
+    const id = setInterval(() => {
+      if (!document.hidden) list.refresh();
+    }, ms);
+    return () => clearInterval(id);
+  });
+
+  $effect(() => {
+    const q = { sort: view.sort, dir: view.dir, q: view.q };
+    untrack(() => source.setQuery(q, q.q !== list.query.q ? 250 : 0));
+  });
+
+  const columns: Column[] = [
+    { key: 'index', label: 'Index', sort: 'index', width: 'minmax(240px, 1.4fr)' },
+    { key: 'shard', label: 'Shard', sort: 'shard', width: '90px', align: 'right' },
+    { key: 'from', label: 'From', sort: 'from', width: 'minmax(180px, 1fr)' },
+    { key: 'to', label: '→ To', sort: 'to', width: 'minmax(190px, 1fr)' },
+    { key: 'bytes', label: 'Size (est.)', sort: 'bytes', width: '120px', align: 'right' },
+  ];
+  // The biggest copies first on the first click on the size.
+  const onsort = (field: string) => Object.assign(view, nextMoveSort(view, field, new Set(['bytes'])));
+  const open = (move: PlannedMove) => (selected = { kind: 'planned', move });
+
+  const stats = $derived(
+    plannedStatsLine(source.stats, source.totalMoves, {
+      bytesTotal: source.movesBytesTotal,
+      unknown: source.movesUnknown,
+      truncated: source.truncated,
+    }),
+  );
+  const asOf = $derived(source.takenAt === null ? '' : new Date(source.takenAt).toLocaleTimeString([], { hour12: false }));
+  const countText = $derived(
+    list.matched === null ? ' ' : `${formatInt(list.matched)}${list.matched !== list.total ? ` of ${formatInt(list.total)}` : ''} planned moves`,
+  );
+</script>
+
+<div class="body">
+  <div class="main">
+    <p class="note" role="note" data-testid="planned-note">
+      <b>Internal API.</b> Planned moves come from Elasticsearch's internal desired-balance API
+      (<code>_internal/desired_balance</code>), which has no stability guarantee; the list may disappear or change with an
+      Elasticsearch upgrade.
+    </p>
+
+    {#if source.available === false}
+      <section class="unavailable" role="status" data-testid="planned-unavailable">
+        <h2>Planned moves are not available</h2>
+        <p>{source.reason ?? 'Elasticsearch did not answer in a shape this version of aperio understands.'}</p>
+        <p class="muted">
+          The Active tab does not depend on it. This is expected on an Elasticsearch version that does not have the API, for an
+          account without monitoring privileges, or when the answer changed.
+        </p>
+        <button type="button" onclick={() => void ctx.refreshNow()}>Try again</button>
+      </section>
+    {:else}
+      <div class="toolbar">
+        <div class="stats" data-testid="planned-stats" role="status" aria-live="polite">
+          {#if source.available === null}
+            <span class="muted">Loading&hellip;</span>
+          {:else}
+            {#each stats as s (s.label)}
+              <span class="stat {s.tone}" data-testid="planned-stat"
+                ><b>{s.value}</b> {s.label}{#if s.note}<span class="note-inline muted">({s.note})</span>{/if}<Hint text={s.help} label="About {s.label}" /></span
+              >
+            {/each}
+          {/if}
+        </div>
+        <label class="search">
+          <span class="sr">Filter planned moves</span>
+          <input
+            type="search"
+            placeholder="Filter by index or node"
+            bind:value={view.q}
+            autocomplete="off"
+            spellcheck="false"
+            data-testid="planned-filter"
+          />
+        </label>
+        <button type="button" onclick={() => void ctx.refreshNow()}>Refresh</button>
+        <span class="count" data-testid="planned-count">{countText}</span>
+        {#if asOf}<span class="asof" title="Elasticsearch is asked at most every 5 seconds">as of {asOf}</span>{/if}
+      </div>
+
+      {#if source.truncated}
+        <div class="trunc" role="status" data-testid="planned-truncated">
+          The master plans {formatInt(source.totalMoves)} moves; the list shows a sample of the first 5,000. The size
+          estimate and the per-node summary cover all of them.
+        </div>
+      {/if}
+
+      <PlannedTargets nodes={source.targetNodes} more={source.targetMore} />
+
+      <VirtualTable
+        {list}
+        {columns}
+        sort={view.sort}
+        dir={view.dir}
+        {onsort}
+        label="Planned shard moves"
+        minWidth={760}
+        emptyText={view.q.trim() ? 'No planned move matches the filter.' : 'The master plans no further moves: every shard is where it should be.'}
+      >
+        {#snippet cell(row: PlannedMove, col: Column)}
+          {#if col.key === 'index'}
+            <button
+              type="button"
+              class="link mono idx"
+              title="{row.index}: details"
+              aria-label="Details of {row.index} shard {row.shard}"
+              aria-pressed={selected?.kind === 'planned' && selected.move.index === row.index && selected.move.shard === row.shard}
+              onclick={() => open(row)}>{row.index}</button
+            >
+          {:else if col.key === 'shard'}
+            <span class="mono">{row.shard}</span>
+            {#if row.primary !== null}
+              <span class="pr" class:primary={row.primary} title={row.primary ? 'primary' : 'replica'}>{row.primary ? 'P' : 'R'}</span>
+            {/if}
+          {:else if col.key === 'from'}
+            {#if row.from}<span class="mono" title={row.from}>{row.from}</span>{:else}<span class="muted">{EM_DASH}</span>{/if}
+          {:else if col.key === 'to'}
+            <span class="arrow" aria-hidden="true">&rarr;</span>
+            {#if row.to}<span class="mono" title={row.to}>{row.to}</span>{:else}<span class="muted">{EM_DASH}</span>{/if}
+          {:else if col.key === 'bytes'}
+            <span class="mono size" class:unknown={row.bytes === null} title={row.bytes === null ? MOVE_SIZE_UNKNOWN_HELP : 'Estimated size of this copy (last snapshot)'}
+              >{moveSizeText(row.bytes)}</span
+            >
+          {/if}
+        {/snippet}
+      </VirtualTable>
+    {/if}
+  </div>
+
+  {#if selected}
+    <RelocationPanel {ctx} target={selected} onclose={() => (selected = null)} />
+  {/if}
+</div>
+
+<style>
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .note {
+    margin: 0;
+    padding: 7px 16px;
+    background: color-mix(in srgb, var(--g-initializing) 10%, var(--surface));
+    border-bottom: 1px solid var(--g-initializing);
+    font-size: 13px;
+  }
+  code,
+  .mono {
+    font-family: var(--mono);
+    font-size: 12.5px;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 16px;
+    flex-wrap: wrap;
+  }
+  .stats {
+    display: flex;
+    gap: 6px 18px;
+    flex-wrap: wrap;
+    align-items: baseline;
+  }
+  .note-inline {
+    margin-left: 4px;
+    font-size: 12px;
+  }
+  .size {
+    font-variant-numeric: tabular-nums;
+  }
+  .size.unknown {
+    color: var(--text-muted);
+  }
+  .stat b {
+    font-variant-numeric: tabular-nums;
+    font-size: 15px;
+  }
+  .stat.warn b {
+    color: var(--warn-text);
+  }
+  .stat.crit b {
+    color: var(--error);
+  }
+  .search input {
+    width: 280px;
+    max-width: 100%;
+  }
+  .count {
+    margin-left: auto;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .asof,
+  .muted {
+    color: var(--text-muted);
+    font-size: 12.5px;
+  }
+  .trunc {
+    padding: 6px 16px;
+    background: color-mix(in srgb, var(--warn) 14%, var(--surface));
+    border-top: 1px solid var(--warn);
+    border-bottom: 1px solid var(--warn);
+  }
+  .unavailable {
+    padding: 24px 16px;
+    max-width: 80ch;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .unavailable h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+  .unavailable p {
+    margin: 0;
+  }
+  .idx {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+    text-decoration: none;
+    color: var(--text);
+  }
+  .idx:hover,
+  .idx[aria-pressed='true'] {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .arrow {
+    color: var(--g-relocating);
+    font-weight: 700;
+    margin-right: 6px;
+  }
+  .pr {
+    display: inline-block;
+    margin-left: 6px;
+    width: 18px;
+    text-align: center;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .pr.primary {
+    border-color: var(--g-started);
+    color: var(--g-started);
+    font-weight: 700;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+</style>
