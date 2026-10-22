@@ -1,0 +1,359 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import type { NodeRow } from '../api-types/NodeRow';
+  import type { ClusterContext } from '../lib/cluster.svelte';
+  import { EM_DASH, formatInt, formatLoad, roleLabel } from '../lib/format';
+  import { resetRoleSelection } from '../lib/nodeRoleFilter';
+  import { resetZoneSelection, zoneValues } from '../lib/nodeZones';
+  import { formatCpuCores, formatUsedOfMax, pctOf } from '../lib/nodeUnits';
+  import { loadNodeUnits, saveNodeUnits, type NodeUnits } from '../lib/prefs';
+  import { api } from '../lib/api';
+  import { clusterHash } from '../lib/route';
+  import { WindowedList } from '../lib/windowed.svelte';
+  import {
+    copyNodeQuery,
+    fetchNodeWindow,
+    hasNodeFilter,
+    nextSort,
+    resetNodeFilter,
+    type NodeQuery,
+  } from '../lib/windows';
+  import { TEXT as LIMIT_TEXT, nodesView } from '../lib/restricted';
+  import Hint from './Hint.svelte';
+  import NodeRoleFilter from './NodeRoleFilter.svelte';
+  import ZoneFilter from './ZoneFilter.svelte';
+  import PercentCell from './PercentCell.svelte';
+  import RestrictedNote from './RestrictedNote.svelte';
+  import VirtualTable, { type Column } from './VirtualTable.svelte';
+
+  let { ctx }: { ctx: ClusterContext } = $props();
+
+  const view = untrack(() => ctx.nodeView);
+  // The node-type selection is per view and starts empty whenever the Nodes tab is entered (the
+  // name filter and the sort are kept).
+  untrack(() => {
+    resetRoleSelection(view);
+    resetZoneSelection(view);
+  });
+
+  // The zone values of the whole cluster (not only of the loaded window), read once when the tab
+  // opens. A failure, or an account that may not read the node attributes, leaves no zones: no
+  // column and no buttons.
+  let knownZones = $state<string[]>([]);
+  $effect(() => {
+    const ac = new AbortController();
+    api
+      .get<{ rows: NodeRow[] }>(`${untrack(() => ctx.apiBase)}/nodes`, { limit: 500, sort: 'name' }, ac.signal)
+      .then((w) => (knownZones = zoneValues(w.rows)))
+      .catch(() => {});
+    return () => ac.abort();
+  });
+  const zones = $derived(knownZones);
+
+  let units = $state<NodeUnits>(loadNodeUnits());
+  const absolute = $derived(units === 'absolute');
+  function chooseUnits(next: NodeUnits) {
+    units = next;
+    saveNodeUnits(next);
+  }
+  const UNITS: ReadonlyArray<{ id: NodeUnits; label: string }> = [
+    { id: 'percent', label: 'Percent' },
+    { id: 'absolute', label: 'Absolute' },
+  ];
+  const UNITS_HINT =
+    'Percent shows how full each node is. Absolute shows used / capacity: heap is the JVM heap, RAM is the memory of the machine, disk is the data path file system, and CPU is the cores in use ("1.2 of 4 cores", the CPU percentage times the processors allocated to the node). A dash means Elasticsearch did not report the figure. Sorting always uses the percentages.';
+  const ROLES_HINT =
+    'Show only nodes that have these roles. With several roles, OR keeps nodes that have any of them and AND only nodes that have all of them. "coordinating" means a node without data, master, ingest, ml, or transform roles.';
+
+  const ZONES_HINT =
+    'Show only nodes in these zones (the "zone" node attribute, as used for shard allocation awareness). With several zones, nodes in any of them are kept. Combines with the roles and the name filter.';
+
+  /** Cell content in absolute mode: the bar from the percentage (or the byte figures), the text from the bytes. */
+  function bytesCell(pct: number | null, used: number | null, max: number | null) {
+    const label = formatUsedOfMax(used, max);
+    return label === null ? { value: null, label: null } : { value: pct ?? pctOf(used, max), label };
+  }
+  function cpuCell(pct: number | null, cores: number | null) {
+    const label = formatCpuCores(pct, cores);
+    return label === null ? { value: null, label: null } : { value: pct, label };
+  }
+  const list = new WindowedList<NodeRow, NodeQuery>({
+    query: copyNodeQuery(view),
+    fetchPage: fetchNodeWindow(untrack(() => ctx.apiBase)),
+  });
+
+  $effect(() => {
+    // Mount/unmount only: nothing in here may be tracked, or the list would be destroyed on state changes.
+    const unregister = ctx.register(list, ['nodes']); // event-driven refresh only for this section
+    untrack(() => list.ensureRange(0, 0));
+    return () => {
+      unregister();
+      list.destroy();
+    };
+  });
+
+  $effect(() => {
+    const q = copyNodeQuery(view);
+    untrack(() => list.setQuery(q, q.q !== list.query.q ? 250 : 0));
+  });
+
+  // The figure columns are wider in absolute mode ("28.8 / 32 GB", "12.5 of 16 cores").
+  const columns = $derived<Column[]>([
+    { key: 'name', label: 'Name', sort: 'name', width: 'minmax(200px, 1fr)' },
+    { key: 'ip', label: 'IP', sort: 'ip', width: '130px' },
+    ...(zones.length > 0 ? [{ key: 'zone', label: 'Zone', width: '90px' }] : []),
+    { key: 'roles', label: 'Roles', width: '170px' },
+    { key: 'master', label: 'Master', sort: 'master', width: '84px' },
+    { key: 'heap', label: 'Heap', sort: 'heap', width: absolute ? '190px' : '120px' },
+    { key: 'ram', label: 'RAM', sort: 'ram', width: absolute ? '190px' : '120px' },
+    { key: 'cpu', label: 'CPU', sort: 'cpu', width: absolute ? '200px' : '120px' },
+    { key: 'load', label: 'Load', sort: 'load', width: '70px', align: 'right' },
+    { key: 'disk', label: 'Disk', sort: 'disk', width: absolute ? '210px' : '120px' },
+    { key: 'version', label: 'Version', sort: 'version', width: '90px' },
+  ]);
+
+  // What the account may see of the node list (ARCHITECTURE 5.24).
+  const nodes = $derived(nodesView(ctx.summary?.limits));
+  const namesOnly = $derived(nodes.kind === 'names');
+
+  const onsort = (field: string) => Object.assign(view, nextSort(view, field));
+  const matched = $derived(list.matched);
+  const countText = $derived(
+    matched === null
+      ? '\u00a0'
+      : `${formatInt(matched)}${matched !== list.total ? ` of ${formatInt(list.total)}` : ''} nodes`,
+  );
+</script>
+
+<div class="view">
+  {#if nodes.kind === 'none'}
+    <RestrictedNote panel testid="nodes-unavailable" text={LIMIT_TEXT.nodesNone} refusal={nodes.refusal} />
+  {:else}
+  {#if namesOnly}
+    <RestrictedNote testid="nodes-note" text={LIMIT_TEXT.nodesDerived} />
+  {/if}
+  <div class="toolbar">
+    <label class="search">
+      <span class="sr">Filter nodes by name</span>
+      <input
+        type="search"
+        placeholder="Filter by name (substring or * glob)"
+        bind:value={view.q}
+        autocomplete="off"
+        spellcheck="false"
+      />
+    </label>
+    <span class="count" role="status" aria-live="polite">
+      {countText}
+    </span>
+  </div>
+  <div class="toolbar rolebar">
+    <NodeRoleFilter selection={view} hint={ROLES_HINT}>
+      {#if zones.length > 0}
+        <span class="sep" aria-hidden="true"></span>
+        <ZoneFilter selection={view} {zones} hint={ZONES_HINT} />
+      {/if}
+      <span class="sep" aria-hidden="true"></span>
+      <span class="units" data-testid="nodes-units-group">
+      <span class="muted">Show as</span>
+      <fieldset class="seg" data-testid="nodes-units" aria-label="Show figures as">
+        {#each UNITS as u (u.id)}
+          <label class="segbtn" class:on={units === u.id}>
+            <input
+              type="radio"
+              name="nodes-units"
+              value={u.id}
+              data-units={u.id}
+              checked={units === u.id}
+              onchange={() => chooseUnits(u.id)}
+            />
+            {u.label}
+          </label>
+        {/each}
+      </fieldset>
+      <Hint text={UNITS_HINT} label="About percent and absolute figures" />
+      </span>
+      {#if hasNodeFilter(view)}
+        <button type="button" class="link" onclick={() => resetNodeFilter(view)}>Reset filters</button>
+      {/if}
+    </NodeRoleFilter>
+  </div>
+
+  <VirtualTable
+    {list}
+    {columns}
+    sort={view.sort}
+    dir={view.dir}
+    {onsort}
+    label="Nodes"
+    minWidth={1100}
+    emptyText={hasNodeFilter(view) ? 'No nodes match the filter.' : 'No nodes.'}
+  >
+    {#snippet cell(row: NodeRow, col: Column)}
+      {#if col.key === 'name'}
+        <a class="mono namelink" title={row.name} href={clusterHash(ctx.id, 'node', row.name)}>{row.name}</a>
+      {:else if col.key === 'ip'}
+        <span class="mono">{row.ip || EM_DASH}</span>
+      {:else if col.key === 'zone'}
+        <span class="mono" data-testid="node-zone">{row.zone || EM_DASH}</span>
+      {:else if col.key === 'roles'}
+        <span class="roles">
+          {#each row.roles.split('') as r, i (i)}
+            <abbr class="role" title={roleLabel(r)}>{r}</abbr>
+          {:else}
+            {EM_DASH}
+          {/each}
+        </span>
+      {:else if col.key === 'master'}
+        {#if row.master}<span class="star" title="Elected master" aria-label="Elected master">&#9733;</span>{/if}
+      {:else if col.key === 'heap'}
+        {#if absolute}
+          {@const c = bytesCell(row.heap_pct, row.heap_used_bytes, row.heap_max_bytes)}
+          <PercentCell value={c.value} label={c.label} />
+        {:else}
+          <PercentCell value={row.heap_pct} />
+        {/if}
+      {:else if col.key === 'ram'}
+        {#if absolute}
+          {@const c = bytesCell(row.ram_pct, row.ram_used_bytes, row.ram_max_bytes)}
+          <PercentCell value={c.value} label={c.label} />
+        {:else}
+          <PercentCell value={row.ram_pct} />
+        {/if}
+      {:else if col.key === 'cpu'}
+        {#if absolute}
+          {@const c = cpuCell(row.cpu_pct, row.cpu_count)}
+          <PercentCell value={c.value} label={c.label} />
+        {:else}
+          <PercentCell value={row.cpu_pct} />
+        {/if}
+      {:else if col.key === 'load'}
+        {formatLoad(row.load_1m)}
+      {:else if col.key === 'disk'}
+        {#if absolute}
+          {@const c = bytesCell(row.disk_pct, row.disk_used_bytes, row.disk_total_bytes)}
+          <PercentCell value={c.value} label={c.label} />
+        {:else}
+          <PercentCell value={row.disk_pct} />
+        {/if}
+      {:else if col.key === 'version'}
+        {row.version || EM_DASH}
+      {/if}
+    {/snippet}
+  </VirtualTable>
+  {/if}
+</div>
+
+<style>
+  .view {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 16px;
+    flex-wrap: wrap;
+  }
+  .search input {
+    width: 320px;
+    max-width: 100%;
+  }
+  .count {
+    margin-left: auto;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .toolbar.rolebar {
+    padding-top: 0;
+  }
+  .muted {
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+  .units {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sep {
+    align-self: stretch;
+    width: 1px;
+    background: var(--border);
+  }
+  .seg {
+    display: inline-flex;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .segbtn {
+    position: relative;
+    padding: 3px 14px;
+    background: var(--surface);
+    cursor: pointer;
+  }
+  .segbtn + .segbtn {
+    border-left: 1px solid var(--border);
+  }
+  .segbtn.on {
+    background: var(--accent-soft);
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .segbtn input {
+    position: absolute;
+    opacity: 0;
+    inset: 0;
+    margin: 0;
+    cursor: pointer;
+  }
+  .segbtn:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .mono {
+    font-family: var(--mono);
+    font-size: 12.5px;
+  }
+  .namelink {
+    color: inherit;
+    text-decoration: none;
+  }
+  .namelink:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .roles {
+    display: inline-flex;
+    gap: 2px;
+  }
+  .role {
+    text-decoration: none;
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 16px;
+    min-width: 16px;
+    text-align: center;
+    border-radius: 3px;
+    background: var(--accent-soft);
+    color: var(--text);
+    cursor: help;
+  }
+  .star {
+    color: var(--warn);
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+</style>
