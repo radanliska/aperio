@@ -1,0 +1,120 @@
+<script lang="ts">
+  import {
+    hasIndexFilter,
+    hasNodeFilter,
+    resetIndexFilter,
+    resetNodeFilter,
+    type IndexQuery,
+    type NodeQuery,
+  } from '../lib/windows';
+  import IndexChips from './IndexChips.svelte';
+
+  /**
+   * The shared filter state of the index list and the grid (`ctx.indexView`). Edits apply to both
+   * views. With `nodes` (`ctx.nodeView`, shared with the Nodes tab) a "Filter nodes by name" box is
+   * shown, which narrows the node rows of the shard matrix only.
+   */
+  let { view, nodes }: { view: IndexQuery; nodes?: NodeQuery } = $props();
+
+  const SORTS: ReadonlyArray<[string, string]> = [
+    ['name', 'Name'],
+    ['health', 'Health'],
+    ['status', 'Status'],
+    ['pri', 'Primaries'],
+    ['rep', 'Replicas'],
+    ['docs', 'Docs'],
+    ['store', 'Store size'],
+    ['created', 'Created'],
+  ];
+
+  const hasFilter = $derived(hasIndexFilter(view) || (nodes !== undefined && hasNodeFilter(nodes)));
+</script>
+
+<div class="bar">
+  <label class="search">
+    <span class="sr">Filter indices by name</span>
+    <input
+      type="search"
+      placeholder="Filter by name (substring or * glob)"
+      bind:value={view.q}
+      autocomplete="off"
+      spellcheck="false"
+      data-testid="grid-filter"
+    />
+  </label>
+  <IndexChips {view} />
+  {#if nodes}
+    <label class="search nodes">
+      <span class="sr">Filter nodes by name</span>
+      <input
+        type="search"
+        placeholder="Filter nodes by name"
+        title="Narrows the node rows only. Substring or * glob."
+        bind:value={nodes.q}
+        autocomplete="off"
+        spellcheck="false"
+        data-testid="node-filter"
+      />
+    </label>
+  {/if}
+  {#if hasFilter}
+    <button
+      type="button"
+      class="link"
+      data-testid="reset-filters"
+      onclick={() => {
+        resetIndexFilter(view);
+        if (nodes) resetNodeFilter(nodes);
+      }}>Reset filters</button
+    >
+  {/if}
+  <label class="sort">
+    <span class="muted">Order by</span>
+    <select bind:value={view.sort} aria-label="Order rows by">
+      {#each SORTS as [id, label] (id)}<option value={id}>{label}</option>{/each}
+    </select>
+  </label>
+  <button
+    type="button"
+    class="dir"
+    aria-label={view.dir === 'asc' ? 'Ascending, switch to descending' : 'Descending, switch to ascending'}
+    onclick={() => (view.dir = view.dir === 'asc' ? 'desc' : 'asc')}
+  >
+    <span aria-hidden="true">{view.dir === 'asc' ? '↑' : '↓'}</span>
+  </button>
+</div>
+
+<style>
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .search input {
+    width: 280px;
+    max-width: 100%;
+  }
+  .search.nodes input {
+    width: 190px;
+  }
+  .sort {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .muted {
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+  .dir {
+    padding: 2px 8px;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+</style>
