@@ -1,0 +1,110 @@
+<script lang="ts">
+  import { ApiError } from '../lib/api';
+  import { auth } from '../lib/auth.svelte';
+
+  let { next }: { next: string | undefined } = $props();
+
+  let username = $state('');
+  let password = $state('');
+  let busy = $state(false);
+  let error = $state<string | null>(null);
+
+  async function submit(e: SubmitEvent) {
+    e.preventDefault();
+    if (busy) return;
+    busy = true;
+    error = null;
+    try {
+      await auth.login(username.trim(), password, next);
+      password = '';
+    } catch (err) {
+      password = '';
+      if (err instanceof ApiError) {
+        error =
+          err.status === 401
+            ? 'Invalid username or password.'
+            : err.kind === 'network'
+              ? 'Cannot reach the server. Check your connection and try again.'
+              : err.message;
+      } else {
+        error = 'Unexpected error.';
+      }
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<main class="login">
+  <form onsubmit={submit} aria-labelledby="login-title">
+    <h1 id="login-title">aperio</h1>
+    <p class="sub">Sign in with your directory account. Elasticsearch runs under your own permissions.</p>
+    <label>
+      Username
+      <!-- svelte-ignore a11y_autofocus -->
+      <input bind:value={username} name="username" autocomplete="username" required autofocus />
+    </label>
+    <label>
+      Password
+      <input bind:value={password} name="password" type="password" autocomplete="current-password" required />
+    </label>
+    {#if auth.notice === 'session_ended_inactive' && !error}
+      <p class="notice" role="status">Your session ended while the tab was inactive. Sign in again to continue where you left off.</p>
+    {/if}
+    {#if error}
+      <p class="err" role="alert">{error}</p>
+    {/if}
+    <button type="submit" class="primary" disabled={busy || !username.trim() || !password}>
+      {busy ? 'Signing in…' : 'Sign in'}
+    </button>
+  </form>
+</main>
+
+<style>
+  .login {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    padding: 24px 16px;
+  }
+  form {
+    width: 360px;
+    max-width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 28px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  h1 {
+    color: var(--accent);
+    font-size: 22px;
+  }
+  .sub {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .notice {
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface-2, var(--surface));
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  .err {
+    margin: 0;
+    color: var(--error);
+  }
+</style>

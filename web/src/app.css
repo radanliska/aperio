@@ -1,0 +1,234 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f7f7f8;
+  --surface: #ffffff;
+  --surface-2: #f1f2f4;
+  --text: #1c1e21;
+  --text-muted: #5f6672;
+  --border: #d9dce1;
+  --accent: #d9480f;
+  --accent-soft: #fde8dc;
+  --ok: #2f9e44;
+  --warn: #f08c00;
+  --warn-text: #b35c00;
+  --error: #d6252b;
+  --row-border: #eceef1;
+  --row-alt: #fafbfc;
+  --row-hover: #f1f5fb;
+  --bar-bg: #e3e6ea;
+  --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  /* Syntax colors of the JSON editor (contrast 4.5:1 or better on --surface). */
+  --syn-key: #0b5cad;
+  --syn-string: #1a7f37;
+  --syn-number: #953800;
+  --syn-literal: #8250df;
+  --syn-punct: #5f6672;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a;
+    --surface: #1d2025;
+    --surface-2: #252930;
+    --text: #e6e8eb;
+    --text-muted: #9aa2ae;
+    --border: #2f343c;
+    --accent: #ff8a3d;
+    --accent-soft: #3a2a1f;
+    --ok: #51cf66;
+    --warn: #fcc419;
+    --warn-text: #fcc419;
+    --error: #ff6b6b;
+    --row-border: #262a31;
+    --row-alt: #1a1d22;
+    --row-hover: #232a35;
+    --bar-bg: #2f343c;
+    --syn-key: #79c0ff;
+    --syn-string: #7ee787;
+    --syn-number: #ffa657;
+    --syn-literal: #d2a8ff;
+    --syn-punct: #9aa2ae;
+  }
+}
+
+/* Shard colors shared by the density map (GridView) and the shard matrix (ShardMatrix). */
+.gridview,
+.g-tokens {
+  --g-bg: #ffffff;
+  --g-empty: #f1f3f5;
+  --g-line: #dfe3e8;
+  --g-select-row: rgba(217, 72, 15, 0.1);
+  --g-pseudo: rgba(224, 138, 0, 0.1);
+  --g-started: #1f6fb5;
+  --g-started-light: #b3d3ef;
+  --g-relocating: #d98200;
+  --g-relocating-light: #f7d594;
+  --g-initializing: #8e4f9a;
+  --g-initializing-light: #e2c9e8;
+  --g-unassigned: #c8400a;
+  --g-unassigned-light: #f4bfa8;
+  --g-ink-strong: #ffffff;
+  --g-ink-light: #10243a;
+  --g-ramp-0: #cfe3f6;
+  --g-ramp-1: #b5d3ee;
+  --g-ramp-2: #98c1e6;
+  --g-ramp-3: #7aade0;
+  --g-ramp-4: #5b96d3;
+  --g-ramp-5: #3f7fc2;
+  --g-ramp-6: #2a67a8;
+  --g-ramp-7: #184f88;
+  --g-amber: #f2b632;
+  --g-vermillion: #c8400a;
+  --g-hatch-on-light: rgba(20, 20, 20, 0.55);
+  --g-hatch-on-strong: rgba(255, 255, 255, 0.78);
+}
+
+@media (prefers-color-scheme: dark) {
+  .gridview,
+  .g-tokens {
+    --g-bg: #171a1f;
+    --g-empty: #20242b;
+    --g-line: #2f343c;
+    --g-select-row: rgba(255, 138, 61, 0.16);
+    --g-pseudo: rgba(252, 196, 25, 0.08);
+    --g-started: #4da3ee;
+    --g-started-light: #27496b;
+    --g-relocating: #f0a020;
+    --g-relocating-light: #5c4310;
+    --g-initializing: #c487d0;
+    --g-initializing-light: #4a2a54;
+    --g-unassigned: #ff7a45;
+    --g-unassigned-light: #5e2a14;
+    --g-ink-strong: #0b1520;
+    --g-ink-light: #e6eef8;
+    --g-ramp-0: #26384d;
+    --g-ramp-1: #2d4a68;
+    --g-ramp-2: #355f86;
+    --g-ramp-3: #3f77a6;
+    --g-ramp-4: #4d90c4;
+    --g-ramp-5: #64a8dc;
+    --g-ramp-6: #86bfec;
+    --g-ramp-7: #b0d7f7;
+    --g-amber: #fcc419;
+    --g-vermillion: #ff7a45;
+    --g-hatch-on-light: rgba(255, 255, 255, 0.5);
+    --g-hatch-on-strong: rgba(10, 10, 10, 0.6);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 var(--font);
+}
+
+#app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+h1,
+h2 {
+  margin: 0;
+  font-weight: 600;
+}
+
+a {
+  color: var(--accent);
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: var(--text);
+}
+
+button {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  padding: 6px 16px;
+  font-weight: 600;
+}
+
+button.link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+input[type='text'],
+input[type='search'],
+input[type='url'],
+input[type='password'],
+input:not([type]),
+select {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+
+input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: 4px;
+  background: var(--error);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 18px;
+}
+
+/* A search box label never grows past its row, so the input's own max-width can take effect. */
+label.search {
+  max-width: 100%;
+  min-width: 0;
+}

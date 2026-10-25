@@ -1,0 +1,121 @@
+<script lang="ts">
+  import { clusterAuth, describeSignInError, type SignInFailure } from '../lib/clusterauth.svelte';
+
+  /**
+   * Sign-in form of one cluster in mode `basic`: an Elasticsearch account of THAT cluster, not the
+   * application login. On success the server sets an HttpOnly cookie scoped to the cluster and
+   * `clusterAuth` clears the cluster's "needs sign-in" mark; the shell then reloads its data.
+   */
+  let { cluster, name, onsignedin }: { cluster: string; name: string; onsignedin?: () => void } = $props();
+
+  let username = $state('');
+  let password = $state('');
+  let busy = $state(false);
+  let failure = $state<SignInFailure | null>(null);
+  /** Epoch ms until which a throttled form stays disabled (0 = not throttled). */
+  let waitUntil = $state(0);
+  let now = $state(Date.now());
+
+  const waiting = $derived(waitUntil > now);
+
+  $effect(() => {
+    if (waitUntil === 0) return;
+    const timer = setInterval(() => {
+      now = Date.now();
+      if (now >= waitUntil) {
+        waitUntil = 0;
+        if (failure?.kind === 'throttled') failure = null;
+      }
+    }, 250);
+    return () => clearInterval(timer);
+  });
+
+  async function submit(e: SubmitEvent) {
+    e.preventDefault();
+    if (busy || waiting) return;
+    busy = true;
+    failure = null;
+    try {
+      await clusterAuth.signIn(cluster, username.trim(), password);
+      password = '';
+      onsignedin?.();
+    } catch (err) {
+      const f = describeSignInError(err);
+      failure = f;
+      password = ''; // keep the username, never keep a rejected password
+      if (f.kind === 'throttled') {
+        now = Date.now();
+        waitUntil = now + (f.retryAfterMs ?? 0);
+      }
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<main class="signin">
+  <form onsubmit={submit} aria-labelledby="signin-title" data-testid="cluster-signin" data-cluster={cluster}>
+    <h2 id="signin-title">Sign in to {name}</h2>
+    <p class="sub">
+      Enter an Elasticsearch account of this cluster. It is separate from the application login and is used only for
+      this cluster.
+    </p>
+    <label>
+      Cluster username
+      <!-- svelte-ignore a11y_autofocus -->
+      <input bind:value={username} name="cluster-username" autocomplete="username" required autofocus />
+    </label>
+    <label>
+      Cluster password
+      <input bind:value={password} name="cluster-password" type="password" autocomplete="current-password" required />
+    </label>
+    {#if failure}
+      <p class="err" role="alert" data-testid="cluster-signin-error">{failure.text}</p>
+    {/if}
+    <button type="submit" class="primary" disabled={busy || waiting || !username.trim() || !password}>
+      {busy ? 'Signing in…' : 'Sign in to cluster'}
+    </button>
+  </form>
+</main>
+
+<style>
+  .signin {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    padding: 24px 16px;
+  }
+  form {
+    width: 400px;
+    max-width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 28px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 18px;
+    overflow-wrap: anywhere;
+  }
+  .sub {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .err {
+    margin: 0;
+    color: var(--error);
+    overflow-wrap: anywhere;
+  }
+</style>
