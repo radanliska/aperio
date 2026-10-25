@@ -1,0 +1,69 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import Connect from './components/Connect.svelte';
+  import DiagnosticsPanel from './components/DiagnosticsPanel.svelte';
+  import ClusterShell from './components/ClusterShell.svelte';
+  import ErrorView from './components/ErrorView.svelte';
+  import Login from './components/Login.svelte';
+  import TopBar from './components/TopBar.svelte';
+  import { auth } from './lib/auth.svelte';
+  import { debug } from './lib/debug.svelte';
+  import { loginHash } from './lib/route';
+  import { navigate, router } from './lib/router.svelte';
+
+  $effect(() => {
+    void auth.init();
+  });
+
+  const route = $derived(router.route);
+
+  // Extended debug mode (a property of the server): learn its state once the session exists; forget it
+  // (and switch the browser recorder off) when the session ends. A failed load keeps everything off.
+  $effect(() => {
+    if (auth.state === 'authed') untrack(() => void debug.load());
+    else if (auth.state === 'anon') untrack(() => debug.reset());
+  });
+
+  // Anyone who is not signed in only sees the login screen and comes back afterwards. Without an
+  // application login (`auth.loginRequired` false) the state is never `anon`: there is no login screen.
+  $effect(() => {
+    if (auth.state === 'anon' && route.name !== 'login') navigate(loginHash(router.hash), true);
+  });
+  // A signed-in user (or anybody, without an application login) on the login route is sent on.
+  $effect(() => {
+    if (auth.state === 'authed' && route.name === 'login') navigate(route.next ?? '#/connect', true);
+  });
+</script>
+
+{#if auth.state === 'unknown'}
+  <p class="splash" role="status">Loading&hellip;</p>
+{:else if auth.state === 'error'}
+  <ErrorView error={auth.error} onretry={() => void auth.init()} />
+{:else if route.name === 'login' && auth.state !== 'authed'}
+  <Login next={route.next} />
+{:else if auth.state === 'authed'}
+  {#if route.name === 'login'}
+    <p class="splash" role="status">Loading&hellip;</p>
+  {:else if route.name === 'cluster'}
+    {#key route.cluster}
+      <ClusterShell cluster={route.cluster} tab={route.tab} arg={route.arg} />
+    {/key}
+  {:else if route.name === 'connect'}
+    <TopBar />
+    <Connect />
+  {:else if route.name === 'diagnostics'}
+    <TopBar />
+    <DiagnosticsPanel />
+  {:else}
+    <TopBar />
+    <p class="splash">Page not found. <a href="#/connect">Go to cluster selection</a>.</p>
+  {/if}
+{/if}
+
+<style>
+  .splash {
+    text-align: center;
+    padding: 64px 16px;
+    color: var(--text-muted);
+  }
+</style>
