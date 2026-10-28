@@ -1,0 +1,31 @@
+import { defineConfig } from '@playwright/test';
+
+/**
+ * E2E tests run against servers that are ALREADY running; this config starts nothing.
+ *
+ *   APERIO_E2E_URL      base URL of ap-server (default http://127.0.0.1:9150/)
+ *   APERIO_E2E_USER     login user (default "elastic": must be valid for the mock ES)
+ *   APERIO_E2E_PASS     login password (default "changeme")
+ *   APERIO_E2E_CLUSTER  predefined cluster id to open (default "mock"); must point at the
+ *                   synthetic ap-mockes cluster with 50k indices and 200 nodes
+ *   APERIO_E2E_CHANNEL  browser channel (default "chrome", the installed system Chrome);
+ *                   set to "" to use Playwright's bundled chromium
+ *
+ * See web/README.md for the full recipe.
+ */
+const channel = process.env['APERIO_E2E_CHANNEL'] ?? 'chrome';
+
+export default defineConfig({
+  testDir: './e2e',
+  timeout: 120_000,
+  expect: { timeout: 15_000 },
+  workers: 1,
+  fullyParallel: false,
+  reporter: [['list']],
+  use: {
+    baseURL: process.env['APERIO_E2E_URL'] ?? 'http://127.0.0.1:9150/',
+    viewport: { width: 1440, height: 900 },
+    ...(channel ? { channel } : {}),
+    launchOptions: { args: ['--js-flags=--expose-gc'] },
+  },
+});
