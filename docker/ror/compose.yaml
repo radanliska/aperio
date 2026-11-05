@@ -1,0 +1,76 @@
+# Test stacks with ReadonlyREST instead of X-Pack security: one single-node Elasticsearch each,
+#   ror8: Elasticsearch 8.15.1 + ReadonlyREST 1.59.0 on https://localhost:9201
+#   ror9: Elasticsearch 9.4.8  + ReadonlyREST 1.72.0 on https://localhost:9202
+# They use the SAME host ports and the same `elastic` / `changeme` account as the native dev
+# stack (docker/compose.yaml), so the real tests run unchanged. Test accounts (readonlyrest.yml):
+# elastic / changeme (everything), reader / secret (read only), limited / secret (indices aplimited-*), dataadmin / secret (indices apda-a-* and apda-b-*, almost no cluster action).
+#
+# MEMORY: never run two stacks at once (the Docker VM has 11 GB). Use scripts/stack.sh, which stops
+# every other stack first: `scripts/stack.sh ror8|ror9|native|down|status`.
+# The plugin archives are not in the repository: put readonlyrest-1.59.0_es8.15.1.zip and
+# readonlyrest-1.72.0_es9.4.8.zip into docker/ror/zips/ (git-ignored). The services are behind
+# profiles; the images are built on the first start.
+name: aperio-ror
+
+x-ror-common: &ror-common
+  ulimits:
+    memlock: { soft: -1, hard: -1 }
+  environment: &ror-env
+    discovery.type: single-node
+    ES_JAVA_OPTS: -Xms1g -Xmx1g
+    # Snapshot repositories of type fs live below this directory (a volume).
+    path.repo: /usr/share/elasticsearch/backups
+  healthcheck:
+    test: ["CMD-SHELL", "curl -sk -u elastic:changeme https://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+    interval: 10s
+    timeout: 5s
+    retries: 30
+
+services:
+  ror-backups-init:
+    profiles: ["ror8", "ror9"]
+    image: busybox:1.37
+    user: root
+    volumes:
+      - ror8-backups:/b8
+      - ror9-backups:/b9
+    command: ["sh", "-c", "chown 1000:0 /b8 /b9 && chmod 775 /b8 /b9"]
+    restart: "no"
+
+  ror8:
+    <<: *ror-common
+    profiles: ["ror8"]
+    build:
+      context: .
+      args:
+        ES_VERSION: 8.15.1
+        ROR_ZIP: readonlyrest-1.59.0_es8.15.1.zip
+    image: aperio-ror8:dev
+    depends_on:
+      ror-backups-init: { condition: service_completed_successfully }
+    ports: ["127.0.0.1:9201:9200"]
+    volumes:
+      - ror8-data:/usr/share/elasticsearch/data
+      - ror8-backups:/usr/share/elasticsearch/backups
+
+  ror9:
+    <<: *ror-common
+    profiles: ["ror9"]
+    build:
+      context: .
+      args:
+        ES_VERSION: 9.4.8
+        ROR_ZIP: readonlyrest-1.72.0_es9.4.8.zip
+    image: aperio-ror9:dev
+    depends_on:
+      ror-backups-init: { condition: service_completed_successfully }
+    ports: ["127.0.0.1:9202:9200"]
+    volumes:
+      - ror9-data:/usr/share/elasticsearch/data
+      - ror9-backups:/usr/share/elasticsearch/backups
+
+volumes:
+  ror8-data:
+  ror8-backups:
+  ror9-data:
+  ror9-backups:

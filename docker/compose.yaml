@@ -1,0 +1,225 @@
+# Local development stack: Elasticsearch 8 (one node) and Elasticsearch 9 (eight nodes in data
+# tiers: four hot, two warm, two cold, so shards can really relocate), both with security and a
+# trial license for the LDAP realm, plus a small LDAP server (glauth). The Docker VM needs about
+# 11 GB (colima: `colima stop && colima start --memory 11`). Start with
+# `docker compose -f docker/compose.yaml up -d`, then run `docker/setup.sh` once to
+# create the LDAP role mapping.
+# An extra Elasticsearch 8 without security lives in the profile `open` (see es8-open below).
+# Two single-node test stacks with ReadonlyREST (docker/ror/compose.yaml) use the same host ports 9201 and
+# 9202: switch between all stacks with scripts/stack.sh (never run two at once).
+# Memory is tight in that VM: building the image (scripts/build-linux.sh) runs a Rust build in the same VM
+# and most likely got es8 killed by the kernel once. Stop the stack first, or watch `docker ps` afterwards.
+name: aperio-dev
+
+x-es-common: &es-common
+  environment: &es-env
+    discovery.type: single-node
+    ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-changeme}
+    ES_JAVA_OPTS: -Xms1g -Xmx1g
+    # Snapshot repositories of type fs live below this directory (a volume, see the end of the file).
+    path.repo: /usr/share/elasticsearch/backups
+    xpack.license.self_generated.type: trial
+    xpack.security.authc.realms.ldap.ldap1.order: "1"
+    xpack.security.authc.realms.ldap.ldap1.url: ldap://ldap:3893
+    # A list setting: a bare comma-separated value would be split into one template per RDN.
+    # One template per glauth primary group (the user's OU).
+    xpack.security.authc.realms.ldap.ldap1.user_dn_templates: '["cn={0},ou=admins,dc=example,dc=com", "cn={0},ou=users,dc=example,dc=com"]'
+    xpack.security.authc.realms.ldap.ldap1.unmapped_groups_as_roles: "false"
+  ulimits:
+    memlock: { soft: -1, hard: -1 }
+  depends_on:
+    ldap: { condition: service_started }
+    es-backups-init: { condition: service_completed_successfully }
+  healthcheck:
+    test: ["CMD-SHELL", "curl -sk -u elastic:$${ELASTIC_PASSWORD} https://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+    interval: 10s
+    timeout: 5s
+    retries: 30
+
+# The Elasticsearch 9 nodes besides es9: no published ports (use es9 on :9202), joined through
+# es9, started from a copy of its transport TLS setup (es9-config-init).
+x-es9-node: &es9-node
+  <<: *es-common
+  image: docker.elastic.co/elasticsearch/elasticsearch:9.3.4
+  # Not "es9 healthy": after a restart es9 alone has no quorum and becomes healthy only once the
+  # other master eligible nodes are up as well.
+  depends_on:
+    ldap: { condition: service_started }
+    es-backups-init: { condition: service_completed_successfully }
+    es9-config-init: { condition: service_completed_successfully }
+
+x-es9-node-env: &es9-node-env
+  <<: *es-env
+  discovery.type: multi-node
+  discovery.seed_hosts: es9
+  ES_JAVA_OPTS: -Xms512m -Xmx512m
+  node.roles: master,data_content,data_hot,ingest,remote_cluster_client   # hot tier
+
+# Warm and cold nodes: never master, only their own data tier, smaller heap.
+x-es9-warm-env: &es9-warm-env
+  <<: *es9-node-env
+  ES_JAVA_OPTS: -Xms384m -Xmx384m
+  node.roles: data_warm,remote_cluster_client
+
+x-es9-cold-env: &es9-cold-env
+  <<: *es9-node-env
+  ES_JAVA_OPTS: -Xms384m -Xmx384m
+  node.roles: data_cold,remote_cluster_client
+
+services:
+  es8:
+    <<: *es-common
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.12
+    ports: ["127.0.0.1:9201:9200"]
+    # The config volume keeps the auto-generated TLS setup, which would otherwise be lost
+    # (while the data volume survives) whenever the container is recreated.
+    volumes:
+      - es8-data:/usr/share/elasticsearch/data
+      - es8-config:/usr/share/elasticsearch/config
+      - es8-backups:/usr/share/elasticsearch/backups
+
+  # Elasticsearch 8 WITHOUT security (no authentication, plain HTTP) for the "none" cluster auth
+  # mode. Not started by default. It does NOT fit next to the whole stack in the 11 GiB Docker VM
+  # (the kernel then kills an ES 9 node), so swap it in for es8 while you need it:
+  #   docker stop aperio-dev-es8-1
+  #   docker compose -f docker/compose.yaml --profile open up -d es8-open     # http://localhost:9203
+  # and the other way round afterwards:
+  #   docker stop aperio-dev-es8-open-1 && docker start aperio-dev-es8-1
+  es8-open:
+    profiles: ["open"]
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.12
+    environment:
+      discovery.type: single-node
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+      xpack.security.enabled: "false"
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+    ports: ["127.0.0.1:9203:9200"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # Hot tier: es9 (published on :9202) and es9b, es9c, es9d. The hot nodes hold the default
+  # (data_content) indices and are master eligible.
+  es9:
+    <<: *es-common
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.3.4
+    ports: ["127.0.0.1:9202:9200"]
+    environment:
+      <<: *es-env
+      discovery.type: multi-node   # overrides the single-node default above
+      node.name: es9-hot-1
+      node.roles: master,data_content,data_hot,ingest,remote_cluster_client
+      discovery.seed_hosts: es9,es9b,es9c,es9d,es9warm1,es9warm2,es9cold1,es9cold2
+      # Only used when the data volume is brand new; ignored by an already formed cluster.
+      cluster.initial_master_nodes: es9-hot-1
+    # The config volume keeps the auto-generated TLS setup, which would otherwise be lost
+    # (while the data volume survives) whenever the container is recreated. The other nodes
+    # start from a copy of it (es9-config-init), so all share the transport CA.
+    volumes:
+      - es9-data:/usr/share/elasticsearch/data
+      - es9-config:/usr/share/elasticsearch/config
+      - es9-backups:/usr/share/elasticsearch/backups
+
+  # One-shot: gives every other es9 node its own copy of the transport TLS setup of es9.
+  es9-config-init:
+    image: busybox:1.37
+    depends_on:
+      es9: { condition: service_started }
+    volumes:
+      - es9-config:/src:ro
+      - es9b-config:/dst/b
+      - es9c-config:/dst/c
+      - es9d-config:/dst/d
+      - es9warm1-config:/dst/warm1
+      - es9warm2-config:/dst/warm2
+      - es9cold1-config:/dst/cold1
+      - es9cold2-config:/dst/cold2
+    command:
+      - sh
+      - -c
+      # On a brand new stack es9 creates its TLS setup while starting: wait for it (max 5 min).
+      - |
+        i=0; until [ -f /src/certs/transport.p12 ] && [ -f /src/elasticsearch.keystore ]; do
+          i=$$((i+1)); [ $$i -gt 150 ] && echo "es9 TLS setup not found" && exit 1; sleep 2; done
+        for n in b c d warm1 warm2 cold1 cold2; do
+          [ -f /dst/$$n/certs/transport.p12 ] || cp -a /src/. /dst/$$n/
+        done
+    restart: "no"
+
+  es9b:
+    <<: *es9-node
+    environment: { <<: *es9-node-env, node.name: es9-hot-2 }
+    volumes: [es9b-data:/usr/share/elasticsearch/data, es9b-config:/usr/share/elasticsearch/config, es9-backups:/usr/share/elasticsearch/backups]
+
+  es9c:
+    <<: *es9-node
+    environment: { <<: *es9-node-env, node.name: es9-hot-3 }
+    volumes: [es9c-data:/usr/share/elasticsearch/data, es9c-config:/usr/share/elasticsearch/config, es9-backups:/usr/share/elasticsearch/backups]
+
+  es9d:
+    <<: *es9-node
+    environment: { <<: *es9-node-env, node.name: es9-hot-4 }
+    volumes: [es9d-data:/usr/share/elasticsearch/data, es9d-config:/usr/share/elasticsearch/config, es9-backups:/usr/share/elasticsearch/backups]
+
+  es9warm1:
+    <<: *es9-node
+    environment: { <<: *es9-warm-env, node.name: es9-warm-1 }
+    volumes: [es9warm1-data:/usr/share/elasticsearch/data, es9warm1-config:/usr/share/elasticsearch/config, es9-backups:/usr/share/elasticsearch/backups]
+
+  es9warm2:
+    <<: *es9-node
+    environment: { <<: *es9-warm-env, node.name: es9-warm-2 }
+    volumes: [es9warm2-data:/usr/share/elasticsearch/data, es9warm2-config:/usr/share/elasticsearch/config, es9-backups:/usr/share/elasticsearch/backups]
+
+  es9cold1:
+    <<: *es9-node
+    environment: { <<: *es9-cold-env, node.name: es9-cold-1 }
+    volumes: [es9cold1-data:/usr/share/elasticsearch/data, es9cold1-config:/usr/share/elasticsearch/config, es9-backups:/usr/share/elasticsearch/backups]
+
+  es9cold2:
+    <<: *es9-node
+    environment: { <<: *es9-cold-env, node.name: es9-cold-2 }
+    volumes: [es9cold2-data:/usr/share/elasticsearch/data, es9cold2-config:/usr/share/elasticsearch/config, es9-backups:/usr/share/elasticsearch/backups]
+
+  # One-shot: the backup volumes are created owned by root, Elasticsearch runs as uid 1000 (group 0)
+  # and must be able to write there. es8 has its own volume, every es9 node shares one, because
+  # an fs repository needs the same directory on every node.
+  es-backups-init:
+    image: busybox:1.37
+    volumes:
+      - es8-backups:/backups8
+      - es9-backups:/backups9
+    command: ["sh", "-c", "chown 1000:0 /backups8 /backups9 && chmod 770 /backups8 /backups9"]
+    restart: "no"
+
+  # Test LDAP server. Users: alice / secret (member of "admins"), bob / secret (member of "users").
+  ldap:
+    image: glauth/glauth:latest
+    command: ["/app/glauth", "-c", "/app/config/config.cfg"]
+    ports: ["127.0.0.1:3893:3893"]
+    volumes: ["./glauth/config.cfg:/app/config/config.cfg:ro"]
+
+volumes:
+  es8-backups:
+  es9-backups:
+  es8-data:
+  es9-data:
+  es8-config:
+  es9-config:
+  es9b-data:
+  es9c-data:
+  es9d-data:
+  es9b-config:
+  es9c-config:
+  es9d-config:
+  es9warm1-data:
+  es9warm2-data:
+  es9cold1-data:
+  es9cold2-data:
+  es9warm1-config:
+  es9warm2-config:
+  es9cold1-config:
+  es9cold2-config:

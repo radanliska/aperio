@@ -1,0 +1,37 @@
+# LDAPS variant of aperio.docker.toml (profile "ldaps" of compose.app.yaml): aperio configuration for the dev stack of compose.yaml (see compose.app.yaml).
+# The session key comes from APERIO_SESSION_KEY.
+
+[server]
+listen = "0.0.0.0:9000"
+
+# Login: a direct bind as the typed user against glauth (users alice and bob, password
+# "secret"). glauth builds the DN from the user's primary group, alice is in "admins".
+[auth.ldap]
+url = "ldaps://ldaps:3894"
+ca_file = "/etc/aperio/certs/ldaps-ca.pem"
+user_dn_template = "cn={username},ou=admins,dc=example,dc=com"
+
+# The Elasticsearch HTTP certificates of the dev stack are self-signed AND do not list the
+# compose service names (SAN: container id, localhost, container IP), so verifying
+# https://es8:9200 against the exported CA fails on the host name. Hence insecure = true here
+# (flagged in the UI). The CA bundles below are for manual connections by IP, see
+# docs/DEPLOYMENT.md.
+[[clusters]]
+id = "es8"
+name = "Elasticsearch 8 (dev)"
+url = "https://es8:9200"
+insecure = true
+
+[[clusters]]
+id = "es9"
+name = "Elasticsearch 9 (dev)"
+url = "https://es9:9200"
+insecure = true
+
+[[ca_bundles]]
+name = "es8"
+file = "/etc/aperio/certs/es8-ca.pem"
+
+[[ca_bundles]]
+name = "es9"
+file = "/etc/aperio/certs/es9-ca.pem"

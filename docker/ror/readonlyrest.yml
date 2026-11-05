@@ -1,0 +1,60 @@
+# ReadonlyREST rules of the test stacks (test accounts only, never use these in production).
+# HTTPS is configured in elasticsearch.yml (see the Dockerfile). The first matching block decides. Passwords are plain text on purpose (test data).
+readonlyrest:
+  access_control_rules:
+    # Full access: the same account as the native dev stack.
+    - name: "admin"
+      auth_key: elastic:changeme
+      verbosity: error
+
+    # Reads and searches only: no document writes, no index or cluster changes.
+    - name: "reader"
+      auth_key: reader:secret
+      actions:
+        - "cluster:monitor/*"
+        - "indices:monitor/*"
+        - "indices:data/read/*"
+        - "indices:admin/get"
+        - "indices:admin/*/get*"
+        - "indices:admin/resolve/*"
+        - "indices:admin/analyze"
+        - "indices:admin/refresh*"
+        - "cluster:admin/*/get*"
+        - "cluster:admin/*/status*"
+        - "cluster:admin/ilm/get"
+        - "cluster:admin/ilm/operation_mode/get"
+        - "cluster:admin/snapshot/get"
+        - "cluster:admin/repository/get"
+        - "cluster:admin/component_template/get"
+        - "indices:admin/index_template/get"
+        - "indices:admin/template/get"
+      verbosity: error
+
+    # Three indices only; every cluster-level, ILM, snapshot and node action is refused.
+    - name: "limited"
+      auth_key: limited:secret
+      indices: ["aplimited-*"]
+      actions:
+        - "cluster:monitor/main"   # GET /, the account check at sign-in
+        - "indices:data/read/*"
+        - "indices:admin/get"
+        - "indices:admin/mappings/get*"
+        - "indices:admin/aliases/get"
+        - "indices:monitor/*"
+      verbosity: error
+
+    # A data administrator: broad index actions on two prefixes, and almost no cluster action.
+    # `cluster:monitor/main` (GET /) is the account check at sign-in; the cluster-level reads that
+    # the overview needs (`cluster:monitor/state`, `cluster:monitor/health`, nodes) are refused, so
+    # the application shows what the account can reach (the indices screens by name, aliases,
+    # settings, mappings) and says why the rest is missing.
+    - name: "dataadmin"
+      auth_key: dataadmin:secret
+      indices: ["apda-a-*", "apda-b-*"]
+      actions:
+        - "cluster:monitor/main"
+        - "indices:data/read/*"
+        - "indices:data/write/*"
+        - "indices:admin/*"
+        - "indices:monitor/*"
+      verbosity: error

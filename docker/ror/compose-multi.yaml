@@ -1,0 +1,127 @@
+# Multi-node ReadonlyREST test clusters that mirror the company topology (10 nodes each):
+#   3 dedicated masters (master-1, master-2 normal; master-3 voting-only, `_cat/nodes` shows `mv`),
+#   2 hot (data_hot + data_content), 2 warm, 2 cold, 1 coordinating-only node.
+#   Zones: node.attr.zone = dc1 / dc2, one node of every data tier in each zone (hot-1, warm-1,
+#   cold-1 in dc1; hot-2, warm-2, cold-2 in dc2); masters: master-1 and master-3 in dc1, master-2 in
+#   dc2; the coordinating node has no zone. Allocation awareness on `zone` is forced (dc1,dc2), so a
+#   replica never lands in the zone of its primary.
+# Not included: ingest-only, transform, ml and frozen nodes (memory and licensing).
+#
+# One variant at a time, selected by the V environment variable (scripts/stack.sh sets everything):
+#   ror8m: V=8  Elasticsearch 8.15.1 + ReadonlyREST 1.59.0 on https://localhost:9201
+#   ror9m: V=9  Elasticsearch 9.4.8  + ReadonlyREST 1.72.0 on https://localhost:9202
+# Only the coordinating node (coord-1) publishes the host port; every other node is internal. The
+# transport between the nodes is plain (test data only). The image is the one of docker/ror/compose.yaml
+# (Dockerfile with the plugin and the patch on every node, same readonlyrest.yml and test accounts).
+# MEMORY: never run two stacks at once; use scripts/stack.sh (`ror8m`, `ror9m`, `down`, `status`).
+# Run it by hand (V=8 shown; the project name keeps the volumes of both variants apart):
+#   V=8 ES_VERSION=8.15.1 ROR_ZIP=readonlyrest-1.59.0_es8.15.1.zip HOST_PORT=9201 \
+#     docker compose -p aperio-ror8m -f docker/ror/compose-multi.yaml up -d --build
+# Heaps: masters 256 MB, data nodes 512 MB, coordinating 384 MB (override with HEAP_MASTER, HEAP_DATA, HEAP_COORD).
+name: aperio-rorm
+
+x-node: &node
+  image: aperio-ror${V:-8}:dev
+  pull_policy: never
+  ulimits:
+    memlock: { soft: -1, hard: -1 }
+  healthcheck:
+    test: ["CMD-SHELL", "curl -sk -u elastic:changeme https://localhost:9200/ | grep -q cluster_name"]
+    interval: 10s
+    timeout: 5s
+    retries: 60
+
+x-env: &env
+  cluster.name: rorm${V:-8}
+  discovery.seed_hosts: master-1,master-2,master-3
+  cluster.initial_master_nodes: master-1,master-2,master-3
+  cluster.routing.allocation.awareness.attributes: zone
+  cluster.routing.allocation.awareness.force.zone.values: dc1,dc2
+  path.repo: /usr/share/elasticsearch/backups
+
+services:
+  backups-init:
+    image: busybox:1.37
+    user: root
+    volumes: [backups:/b]
+    command: ["sh", "-c", "chown 1000:0 /b && chmod 775 /b"]
+    restart: "no"
+
+  master-1:
+    <<: *node
+    build:
+      context: .
+      args:
+        ES_VERSION: ${ES_VERSION:-8.15.1}
+        ROR_ZIP: ${ROR_ZIP:-readonlyrest-1.59.0_es8.15.1.zip}
+    environment: { <<: *env, node.name: master-1, node.roles: master, node.attr.zone: dc1, ES_JAVA_OPTS: "-Xms${HEAP_MASTER:-256m} -Xmx${HEAP_MASTER:-256m}" }
+    volumes: [m1-data:/usr/share/elasticsearch/data, backups:/usr/share/elasticsearch/backups]
+    depends_on: { backups-init: { condition: service_completed_successfully } }
+
+  master-2:
+    <<: *node
+    environment: { <<: *env, node.name: master-2, node.roles: master, node.attr.zone: dc2, ES_JAVA_OPTS: "-Xms${HEAP_MASTER:-256m} -Xmx${HEAP_MASTER:-256m}" }
+    volumes: [m2-data:/usr/share/elasticsearch/data, backups:/usr/share/elasticsearch/backups]
+    depends_on: { backups-init: { condition: service_completed_successfully } }
+
+  master-3:
+    <<: *node
+    environment: { <<: *env, node.name: master-3, "node.roles": "master,voting_only", node.attr.zone: dc1, ES_JAVA_OPTS: "-Xms${HEAP_MASTER:-256m} -Xmx${HEAP_MASTER:-256m}" }
+    volumes: [m3-data:/usr/share/elasticsearch/data, backups:/usr/share/elasticsearch/backups]
+    depends_on: { backups-init: { condition: service_completed_successfully } }
+
+  hot-1:
+    <<: *node
+    environment: { <<: *env, node.name: hot-1, "node.roles": "data_hot,data_content", node.attr.zone: dc1, ES_JAVA_OPTS: "-Xms${HEAP_DATA:-512m} -Xmx${HEAP_DATA:-512m}" }
+    volumes: [hot1-data:/usr/share/elasticsearch/data, backups:/usr/share/elasticsearch/backups]
+    depends_on: { backups-init: { condition: service_completed_successfully } }
+
+  hot-2:
+    <<: *node
+    environment: { <<: *env, node.name: hot-2, "node.roles": "data_hot,data_content", node.attr.zone: dc2, ES_JAVA_OPTS: "-Xms${HEAP_DATA:-512m} -Xmx${HEAP_DATA:-512m}" }
+    volumes: [hot2-data:/usr/share/elasticsearch/data, backups:/usr/share/elasticsearch/backups]
+    depends_on: { backups-init: { condition: service_completed_successfully } }
+
+  warm-1:
+    <<: *node
+    environment: { <<: *env, node.name: warm-1, node.roles: data_warm, node.attr.zone: dc1, ES_JAVA_OPTS: "-Xms${HEAP_DATA:-512m} -Xmx${HEAP_DATA:-512m}" }
+    volumes: [warm1-data:/usr/share/elasticsearch/data, backups:/usr/share/elasticsearch/backups]
+    depends_on: { backups-init: { condition: service_completed_successfully } }
+
+  warm-2:
+    <<: *node
+    environment: { <<: *env, node.name: warm-2, node.roles: data_warm, node.attr.zone: dc2, ES_JAVA_OPTS: "-Xms${HEAP_DATA:-512m} -Xmx${HEAP_DATA:-512m}" }
+    volumes: [warm2-data:/usr/share/elasticsearch/data, backups:/usr/share/elasticsearch/backups]
+    depends_on: { backups-init: { condition: service_completed_successfully } }
+
+  cold-1:
+    <<: *node
+    environment: { <<: *env, node.name: cold-1, node.roles: data_cold, node.attr.zone: dc1, ES_JAVA_OPTS: "-Xms${HEAP_DATA:-512m} -Xmx${HEAP_DATA:-512m}" }
+    volumes: [cold1-data:/usr/share/elasticsearch/data, backups:/usr/share/elasticsearch/backups]
+    depends_on: { backups-init: { condition: service_completed_successfully } }
+
+  cold-2:
+    <<: *node
+    environment: { <<: *env, node.name: cold-2, node.roles: data_cold, node.attr.zone: dc2, ES_JAVA_OPTS: "-Xms${HEAP_DATA:-512m} -Xmx${HEAP_DATA:-512m}" }
+    volumes: [cold2-data:/usr/share/elasticsearch/data, backups:/usr/share/elasticsearch/backups]
+    depends_on: { backups-init: { condition: service_completed_successfully } }
+
+  coord-1:
+    <<: *node
+    environment: { <<: *env, node.name: coord-1, "node.roles": "[]", ES_JAVA_OPTS: "-Xms${HEAP_COORD:-384m} -Xmx${HEAP_COORD:-384m}" }
+    ports: ["127.0.0.1:${HOST_PORT:-9201}:9200"]
+    volumes: [coord1-data:/usr/share/elasticsearch/data, backups:/usr/share/elasticsearch/backups]
+    depends_on: { backups-init: { condition: service_completed_successfully } }
+
+volumes:
+  backups:
+  m1-data:
+  m2-data:
+  m3-data:
+  hot1-data:
+  hot2-data:
+  warm1-data:
+  warm2-data:
+  cold1-data:
+  cold2-data:
+  coord1-data:
