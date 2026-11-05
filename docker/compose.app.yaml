@@ -1,0 +1,47 @@
+# The aperio container on top of the dev stack in compose.yaml (same project, so it joins
+# the network of es8, es9 and ldap). The services below are behind profiles, so the plain
+# `docker compose -f docker/compose.yaml up -d` is unaffected.
+#
+#   docker compose -f docker/compose.yaml up -d
+#   docker/setup.sh                       # once: map LDAP users to the superuser role
+#   docker/gen-certs.sh                   # once: export the ES CAs, make the LDAPS test certs
+#   scripts/build-linux.sh                        # builds aperio:dev
+#   export APERIO_SESSION_KEY=$(openssl rand -base64 32)
+#   docker compose -f docker/compose.yaml -f docker/compose.app.yaml --profile app up -d app
+#   open http://localhost:9100                   # log in as alice / secret
+#
+# LDAPS variant (glauth with TLS on ldaps://ldaps:3894, verified through auth.ldap.ca_file):
+#   APERIO_CONFIG_FILE=./aperio.docker-ldaps.toml docker compose -f docker/compose.yaml \
+#     -f docker/compose.app.yaml --profile app --profile ldaps up -d app ldaps
+name: aperio-dev
+
+services:
+  app:
+    profiles: ["app"]
+    image: ${APERIO_IMAGE:-aperio:dev}
+    platform: linux/amd64        # the build output; emulated on Apple Silicon, native on x86_64
+    ports: ["127.0.0.1:${APERIO_PORT:-9100}:9000"]
+    environment:
+      APERIO_SESSION_KEY: "${APERIO_SESSION_KEY:?set it: export APERIO_SESSION_KEY=$$(openssl rand -base64 32)}"
+    volumes:
+      - ${APERIO_CONFIG_FILE:-./aperio.docker.toml}:/etc/aperio/aperio.toml:ro
+      - ./certs:/etc/aperio/certs:ro
+    depends_on:
+      es8: { condition: service_healthy }
+      es9: { condition: service_healthy }
+      ldap: { condition: service_started }
+    # Hardened runtime: nothing is written, no capabilities, non-root numeric user.
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  # glauth serving ldaps:// with the certificate from gen-certs.sh.
+  ldaps:
+    profiles: ["ldaps"]
+    image: glauth/glauth:latest
+    command: ["/app/glauth", "-c", "/app/config/config.cfg"]
+    volumes:
+      - ./glauth/config-ldaps.cfg:/app/config/config.cfg:ro
+      - ./certs:/app/certs:ro

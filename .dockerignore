@@ -1,0 +1,18 @@
+# Keep the build context small and the build reproducible: everything below is either built
+# inside the Dockerfile (web/dist, target) or irrelevant to it.
+.git
+target
+dist
+web/node_modules
+web/dist
+web/e2e
+web/test-results
+web/playwright-report
+web/playwright.config.ts
+**/.DS_Store
+docs
+docker
+scripts
+config
+*.md
+!crates/**/*.md
