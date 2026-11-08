@@ -1,0 +1,185 @@
+# aperio
+
+A server-side web admin UI for Elasticsearch 8 and 9, written as a modern replacement for [Cerebro](https://github.com/lmenezes/cerebro), which has had no release since 2021. It keeps Cerebro's feature set and is built to stay small, fast, and snappy on huge clusters: it was designed and measured against a synthetic cluster of **50,000 indices, 329,000 shards, and 200 nodes**, where a browser tab stays at a few MB of JavaScript heap and the whole server process needs tens of MB per user.
+
+The backend is a single static Rust binary (axum, rustls, 8.4 MB on macOS arm64 and 10.3 MB for Linux x86_64) with the Svelte 5 frontend embedded. There is no database: clusters live in a TOML file, UI preferences in `localStorage`, and the session in an encrypted cookie.
+
+| | |
+|---|---|
+| ![Overview: nodes by indices, shard squares](docs/img/overview-shards.png) | ![Overview: density map](docs/img/overview-grid.png) |
+| *Overview, "Shards" view (the default, like Cerebro): nodes down the side, a page of indices across with arrows to page, every shard a numbered square; here the red indices of the 50,000-index mock with their unassigned shards in the first row* | *Overview, "Density map" view for thousands of indices: the index x node grid on a canvas, 50,000 indices zoomed out into aggregate tiles* |
+| ![Index list](docs/img/indices.png) | ![Index settings review](docs/img/index-settings-review.png) |
+| *Indices: a virtualized, server-filtered and server-sorted list with bulk selection and operations* | *Index settings: edits are staged, shown as a diff in a review dialog, and sent only after confirmation* |
+| ![Cluster changes](docs/img/events.png) | |
+| *Events: the live list of cluster changes (new and deleted indices, joined and left nodes, relocations) over SSE; shown with one of every kind, from the e2e test with a scripted stream* |
+
+## Features
+
+Defined in [docs/SCOPE.md](docs/SCOPE.md); how each one was verified is in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md). Reads are served from an in-memory snapshot of the cluster, and the browser only ever gets the window it shows.
+
+**Navigation.** A top bar with first-level links (Overview, Nodes, Settings, REST console, Events) and three menus: **Data inspect** (Indices, Cat, Analysis), **Data work** (Create index, Aliases, Templates, ILM, Snapshots), **Cluster operations** (Relocating). Ctrl+K (Cmd+K) opens a quick switcher over all screens. The refresh interval selector (Off, 5 s, 10 s, 30 s, 1 min, 5 min) and a refresh button sit at the top right.
+
+**Screens**
+- **Overview** has two views behind a toggle. *Shards* (the default, like Cerebro): node cards down the side (master, roles, heap, disk, CPU), a page of index cards across (docs, size, shards, an actions menu), every shard a numbered square (primary solid and bold, replica light), arrows and keys to page, the page size following the window width. *Density map* for thousands of indices: the index x node grid on a canvas, with zoom, aggregation when zoomed out, colors by health and shard state, a tooltip, and a side panel with the shards of a cell. Both share the filters of the Indices screen (name or glob, health, status, shard state) and have a node filter (name, role with AND/OR); a shard can be relocated from the side panel.
+- **Indices:** virtualized, server-filtered and server-sorted list with bulk selection; open, close, delete, refresh, flush, force merge, and clear cache on a selection or on a whole filter, with explicit confirmation of destructive steps and streamed progress. **Index detail:** settings (dynamic ones editable through a review step), mappings (a lazy tree, 40,000+ fields), stats, shards, aliases, and ILM.
+- **Nodes:** list with roles, master, heap, RAM, CPU, load, disk, and version; role filter buttons; a Percent / Absolute switch (used and maximum heap, RAM, and disk, CPU in cores); node detail (JVM, OS, thread pools, breakers).
+- **Relocating** (Cluster operations): the shards moving right now (progress bars, source to target, per-node incoming and outgoing counts) and the throttling limits, which can be edited in place; a second sub-tab, **Planned**, with the master's planned moves from Elasticsearch's internal desired-balance API (marked as unsupported, hidden gracefully where it is missing) and an estimate of the data they move; the allocation explain of a shard on demand.
+- **Cat:** the 21 read-only `_cat` APIs as a table, paged and sorted on the server (for `recovery`, "Active only" is on by default).
+- **Settings:** every cluster setting with the source of its effective value, from a curated catalog of the dynamic ones; edits are staged, reviewed, and written to **persistent** or **transient** settings (the UI warns that transient is discouraged).
+- **Events:** the live list of cluster changes (new and deleted indices, joined and left nodes, master and health changes, relocations), computed from snapshot diffs and delivered over SSE with replay and reconnect.
+- **REST console:** one request at a time as the signed-in user, a JSON/NDJSON editor with live validation, history and saved requests in the browser, copy as curl; `DELETE` and `_delete_by_query` need confirmation, which the server enforces too.
+- **Create index:** a form with a validated name, typed settings, a mappings editor, aliases, "start from" an existing index or the template that would apply, and an "Edit as JSON" mode.
+- **Aliases:** list of all aliases (server paged and searched), add, edit, remove, a guided atomic move, and a JSON editor for several actions at once.
+- **Templates:** composable and component templates (list, view, edit, clone, create, delete, simulate); legacy templates read-only.
+- **Analysis:** test an analyzer, a field, or a custom chain on a text, with the tokens, a highlighted strip, and a stage-by-stage explain.
+- **ILM:** status with Start and Stop, policies (list, JSON editor with a phase view, starters, delete with the in-use warning), and the lifecycle state of managed indices with Retry, Move to step, Remove policy, and Assign policy.
+- **Snapshots:** repositories (`fs`, `s3`, any other type as JSON; verify, clean up), the snapshot list with detail, create, delete (wildcards need the exact names confirmed), and restore with a preview; running snapshots and restores.
+- **Restricted accounts:** an account with few cluster privileges, or rights on some index prefixes only, gets a partial view instead of an error: the lists show what Elasticsearch (or ReadonlyREST) lets it see, node names come from the shard list and the health from the visible indices when the cluster endpoints are refused (labeled as such), every control it may not use stays visible but disabled with the reason, a "Limited access" indicator lists what is missing and why in Elasticsearch's own words, and the app never signs the user out because of missing permissions. What each screen needs is in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (section 10.1).
+- Every screen that writes shows the exact request first and needs an explicit confirmation; Elasticsearch's own errors, including a 403 with the missing privilege, are shown as they came.
+
+**Connecting and signing in**
+- Predefined clusters from the config, or a typed URL (HTTPS, optional "do not verify the certificate" with a visible warning, named custom CA bundles).
+- Authentication is chosen **per cluster**: `login` (the application login, LDAP/AD, forwarded to the cluster), `basic` (an Elasticsearch account typed for that cluster, no LDAP needed; `auth_check = "root"` verifies it with `GET /` for ReadonlyREST or a proxy that has no `_security` API), or `none` (Elasticsearch without security). The application login itself is optional (`--auth none`). Requests run under the user's own account, so Elasticsearch enforces permissions.
+- Sessions are encrypted stateless cookies: `session.idle_timeout` (sliding) and `session.max_age` accept durations or `"never"`; per-cluster sign-ins are separate cookies bound to their cluster.
+- Safeguards: `allow_custom_urls`, host allowlist, `allow_insecure` (defaults permit everything), hardened response headers and CSP, CSRF protection, login throttling.
+
+**Performance.** The web assets are precompressed with Brotli at build time and served as they are (clients without Brotli get decompressed bytes), API answers are gzip- or zstd-compressed, concurrent identical requests share one call to Elasticsearch, and changes travel as deltas.
+
+Not implemented: SLM, console autocomplete, several requests in one console editor, legacy template writes, translations (the UI is English only); see `docs/SCOPE.md` section 4. Elasticsearch 7 and OpenSearch are not supported.
+
+## Quick start
+
+### Try it with one command (Docker)
+
+Build the image once (`scripts/build-linux.sh`, needs Docker), then:
+
+```bash
+docker run --rm --read-only --cap-drop ALL --user 10001:10001 -p 127.0.0.1:9000:9000 \
+  -e APERIO_AUTH=none aperio:dev
+```
+
+Open http://localhost:9000, type the URL of your Elasticsearch, and pick how to authenticate to it: **no authentication** (Elasticsearch without security) or **username and password** (a native Elasticsearch account, no LDAP involved). The address must be reachable from the container.
+
+- `APERIO_AUTH=none` means aperio itself has no login: anyone who can reach the port can use it, which is why the example publishes the port on `127.0.0.1` only. For a shared server configure the LDAP login (`docs/CONFIGURATION.md`).
+- No configuration file and no session key are needed: the defaults apply and a random key is generated, so sign-ins to clusters end when the container restarts. The log says so with warnings.
+- Sign-ins are kept in `Secure` cookies. Chrome accepts them over plain http on `localhost` and `127.0.0.1` (checked); on any other host name put a TLS-terminating reverse proxy in front, because browsers refuse `Secure` cookies on other plain-http origins.
+
+With a config file (one cluster, long sessions, a stable key):
+
+```bash
+cat > aperio.toml <<'EOF'
+[server]
+session_key_file = "/run/secrets/session_key"
+[auth]
+provider = "none"
+[session]
+idle_timeout = "24h"
+max_age = "7d"
+[[clusters]]
+id = "prod"
+name = "Production"
+url = "https://es.example.com:9200"
+auth = "basic"            # add auth_check = "root" for ReadonlyREST or a proxy
+EOF
+openssl rand -base64 32 > session_key
+docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 -p 127.0.0.1:9000:9000 \
+  -v "$PWD/aperio.toml:/etc/aperio/aperio.toml:ro" -v "$PWD/session_key:/run/secrets/session_key:ro" aperio:dev
+```
+
+The image is `linux/amd64`; on Apple Silicon Docker runs it emulated. An Elasticsearch on the host machine is `https://host.docker.internal:9200` from inside the container. `docs/DEPLOYMENT.md` section 3.1 covers that and SSH tunnels, and section 3.5 publishing the image to a registry and handing it to a colleague.
+
+### Development: mock cluster, server, and Vite
+
+Needs Rust (stable) and Node. On macOS with brew's keg-only rustup: `export PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
+
+```bash
+npm --prefix web install
+npm --prefix web run build                   # the frontend is embedded in the server binary
+
+# 1. a synthetic Elasticsearch with 50,000 indices and 200 nodes (see crates/ap-mockes/README.md)
+cargo run --release -p ap-mockes -- --listen 127.0.0.1:9250 --user elastic --password changeme
+
+# 2. the server, with the mock as a predefined cluster and a development login (any non-empty credentials)
+cat > dev.toml <<'EOF'
+[[clusters]]
+id = "mock"
+name = "Mock 50k"
+url = "http://127.0.0.1:9250"
+EOF
+cargo run --release -p ap-server -- --dev-auth --insecure-cookies --listen 127.0.0.1:9100 --config dev.toml
+# open http://127.0.0.1:9100 and sign in as elastic / changeme (the mock checks them)
+
+# 3. (optional, for frontend work) Vite with hot reload, proxying /api to the server
+APERIO_BACKEND=http://127.0.0.1:9100 npm --prefix web run dev      # http://localhost:5173
+```
+
+`--dev-auth` accepts any credentials and must never be used on a reachable server.
+
+### Against real Elasticsearch 8 and 9 and LDAP
+
+A Docker Compose stack with ES 8.19 (one node), ES 9.3 (eight nodes in data tiers; security on, trial license) and an LDAP server (glauth):
+
+```bash
+colima start                                          # macOS, once per boot
+docker compose -f docker/compose.yaml up -d
+docker/setup.sh                                # once: maps the LDAP users to the superuser role
+```
+
+ES 8 is on https://localhost:9201, ES 9 on https://localhost:9202 (self-signed certificate, user `elastic`, password `changeme`), LDAP on ldap://localhost:3893 (users `alice` and `bob`, password `secret`). Point a config at them (`insecure = true` for the self-signed certificates) or run the app container on top of the stack: `docs/DEPLOYMENT.md` section 3.2.
+
+Two more single-node stacks put the access control in the ReadonlyREST plugin instead of X-Pack security (`ror8`: Elasticsearch 8.15.1 with ReadonlyREST 1.59.0, `ror9`: 9.4.8 with 1.72.0; `docker/ror/`, the plugin archives are downloaded by hand). They use the same ports, so only one stack runs at a time: `scripts/stack.sh native|ror8|ror9|down`, and `scripts/real-matrix.sh ror8 ror9` runs the real tests per stack and prints one table (`docs/DEPLOYMENT.md` section 3.2.1). The same two version pairs also run as 10-node, two-zone clusters (`ror8m`, `ror9m`: three masters with a voting-only one, two hot, two warm and two cold nodes, one coordinating node, 1,000 seeded indices; section 3.2.2) for the tests that need tiers, zones and several nodes.
+
+An optional Elasticsearch 8 **without security** (profile `open`, http://localhost:9203) is there to try the no-authentication mode against a real cluster. It does not fit in the Docker VM next to the whole stack, so stop `es8` first; the commands are in the comment of `docker/compose.yaml`.
+
+### Production: Docker image or standalone binary
+
+```bash
+scripts/build-linux.sh                      # image aperio:dev (linux/amd64, distroless) + dist/aperio-linux-x86_64
+openssl rand -base64 32 > session_key
+docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 -p 127.0.0.1:9000:9000 \
+  -v "$PWD/aperio.toml:/etc/aperio/aperio.toml:ro" -v "$PWD/session_key:/run/secrets/session_key:ro" \
+  --stop-timeout 15 aperio:dev
+```
+
+Put it behind a TLS-terminating reverse proxy (the session cookie is `Secure`). The full guide, with the proxy settings for SSE, sub-path hosting, sizing, and key rotation, is [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Build without Docker: `npm --prefix web ci && npm --prefix web run build && cargo build --release -p ap-server`.
+
+### Tests
+
+```bash
+cargo test --workspace                     # unit and integration tests (real ES and LDAP tests skip when the stack is down)
+cargo clippy --all-targets -- -D warnings && cargo fmt --check
+npm --prefix web run check && npm --prefix web test
+scripts/e2e.sh                              # builds, starts mock + server per group, runs every Playwright spec in Chrome (about 5 minutes)
+scripts/e2e.sh --only aliases --skip-build  # one group, reusing the binaries
+scripts/e2e.sh --real                       # plus the real-ES specs against the running stack (native, ror8, or ror9)
+```
+
+### Troubleshooting: diagnostics
+
+When something fails and the cause is not obvious, switch on the extended debug mode and attach what it collects to the bug report. It is off by default and costs next to nothing while off. Turn it on without a restart from the **Diagnostics** screen (the Diagnostics tab, Ctrl+K, or `#/diagnostics`), or at start with `--debug` (`--debug trace` for more), `APERIO_DEBUG=1`, or `[debug] enabled = true` in the config file. It records what each request and each Elasticsearch call did (route, status, timings, sizes), the phases of the snapshot refresh, the authentication steps, error types, the effective configuration, and the errors and API timings of the browser. It **never** records passwords, cookies, `Authorization` headers, session keys, connection tokens, login bodies, document data, or index names in request paths; the events go to stderr (`docker logs`) and into a bounded in-memory buffer, nothing is written to disk. Reproduce the problem, press **Download diagnostic bundle** (or `GET /api/debug/bundle`), skim the JSON, and attach it to the issue. A run-time switch-on ends by itself after 30 minutes. What is and is not collected, the switches, and the overhead are in [docs/CONFIGURATION.md](docs/CONFIGURATION.md) section 4.10 and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) section 5.26.
+
+## License
+
+Aperio is **source-available**: the code is public and licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). It is free for personal use and for noncommercial organizations (charities, schools, public research, government). Companies get a 14-day free evaluation; continued commercial use needs a license from IT Bay, s.r.o. Details and contact: [COMMERCIAL.md](COMMERCIAL.md). Contributions are welcome under the [CLA](CLA.md); see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Docker image and compose, hand-over recipe, test stacks, standalone binary, reverse proxy, sub-path, sizing, key rotation, shutdown |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | every config key, CLI flag, and environment variable; safeguards; LDAP and AD templates |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | design, the API contract (frozen and additive sections), caches and limits, performance numbers, security review |
+| [docs/SCOPE.md](docs/SCOPE.md) | scope per screen, what is not built, and the acceptance criteria |
+| [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | the acceptance criteria with measured values, evidence, and what is not verified |
+| [docs/PLAN.md](docs/PLAN.md) | stages and their status |
+| [web/README.md](web/README.md) | frontend structure, how to add a screen, the JSON editor, and the end-to-end test recipe |
+| [crates/ap-mockes/README.md](crates/ap-mockes/README.md) | the synthetic Elasticsearch used for development and performance tests |
+| [config/aperio.example.toml](config/aperio.example.toml) | an annotated example config |
+
+## Repository layout
+
+`crates/` holds the Rust workspace (`ap-api` types, `ap-config`, `ap-debug`, `ap-auth`, `ap-es`, `ap-server`, `ap-mockes`), `web/` the Svelte frontend, `docker/` the Dockerfile, the dev stack (compose files, test certificates, sample configs), and the ReadonlyREST stacks (`docker/ror/`), `scripts/` the build, end-to-end, stack-switching, and benchmark scripts, `config/` the annotated example config, and `docs/` the documents above. Details: `docs/ARCHITECTURE.md` chapter 2.
+
+## Known limits
+
+LDAP StartTLS is not implemented (use `ldaps://`) and there is one `user_dn_template`; the mock's data is built from documentation, not captured from a real large cluster; no run against a real 50k-index cluster has been made; no real Active Directory was tried; the Linux x86_64 binary and image were exercised under emulation only; ReadonlyREST was verified as 1.59.0 on Elasticsearch 8.15.1 and 1.72.0 on 9.4.8, on single nodes only; only Chrome was tested (including the CodeMirror editor in its shadow-DOM mode). The complete list, with the reasons, is in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) section 3.

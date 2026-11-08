@@ -1,0 +1,43 @@
+# Contributing to Aperio
+
+Thank you for helping. Pull requests are welcome.
+
+## Before you start
+
+- Aperio is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE); commercial terms are in [COMMERCIAL.md](COMMERCIAL.md).
+- Every contributor signs the [CLA](CLA.md) (one comment in the first pull request).
+- For larger changes, open an issue first and describe the idea. This avoids work that cannot be merged.
+- Read `docs/ARCHITECTURE.md`, `docs/SCOPE.md`, and the performance rules there: the target is 50,000 indices and 200 nodes, and the browser never receives the whole snapshot.
+
+## Build and test
+
+```bash
+npm --prefix web install
+npm --prefix web run build          # required before compiling ap-server
+cargo build
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test --workspace
+npm --prefix web run check          # svelte-check, 0 warnings required
+npm --prefix web test
+scripts/e2e.sh                      # Playwright against the synthetic 50k/200 mock
+```
+
+Tests against real Elasticsearch need the Docker stacks; see `docs/DEPLOYMENT.md` and `scripts/stack.sh`. They skip themselves when nothing listens.
+
+## Rules
+
+- **Language:** American English in source code, comments, documentation, commit messages, UI strings, and error messages.
+- **Security:** never log or return passwords, cookies, Authorization headers, or login bodies. The diagnostics code (`crates/ap-debug`) redacts everything it emits; keep it that way and extend its canary test when you add a data path.
+- **Performance:** when the data path changes, measure latency and memory on the 50k/200 mock and put the numbers in the pull request.
+- **Tests:** add tests for new behavior; keep clippy and svelte-check at zero warnings.
+- **Commits:** small, one logical change each, imperative subject line (for example "Add a zone filter to the nodes list").
+- **Dependencies:** permissive licenses only (MIT, Apache-2.0, BSD, ISC, and similar). No OpenSSL, no macOS-only APIs.
+
+## Reporting a bug
+
+Turn on diagnostics (see the README, "Troubleshooting: diagnostics"), reproduce the problem, download the diagnostic bundle, and attach it to the issue. The bundle is redacted, but please read it before you attach it.
+
+## Security issues
+
+Do not open a public issue. Write to **aperio@it-bay.cz**.
