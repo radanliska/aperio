@@ -68,7 +68,7 @@ fn clamp(n: usize) -> u32 {
 /// `q`: a case-insensitive substring, or a glob over the whole name when it contains `*`.
 pub(crate) enum NameMatcher {
     Any,
-    Substring(memmem::Finder<'static>),
+    Substring(Box<memmem::Finder<'static>>),
     Glob(Glob),
 }
 
@@ -87,7 +87,7 @@ impl NameMatcher {
         }
         let q = q.to_lowercase();
         if !q.contains('*') {
-            return Self::Substring(memmem::Finder::new(q.as_bytes()).into_owned());
+            return Self::Substring(Box::new(memmem::Finder::new(q.as_bytes()).into_owned()));
         }
         let parts: Vec<Vec<u8>> = q
             .split('*')
