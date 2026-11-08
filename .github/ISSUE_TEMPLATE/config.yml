@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/radanliska/aperio/security/policy
+    about: Do not open a public issue. Follow the instructions in the security policy.
+  - name: Commercial use and licensing
+    url: https://github.com/radanliska/aperio/blob/main/COMMERCIAL.md
+    about: Companies and organizations need a commercial license after the 14-day evaluation.

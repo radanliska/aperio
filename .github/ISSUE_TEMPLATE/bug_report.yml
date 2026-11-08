@@ -1,0 +1,42 @@
+name: Bug report
+description: Something does not work as described.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Sign in to ...
+        2. Open ...
+        3. Click ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Aperio version or commit
+    validations:
+      required: true
+  - type: input
+    id: es
+    attributes:
+      label: Elasticsearch version and security plugin
+      description: For example 8.19 with X-Pack, or 9.3 with ReadonlyREST.
+  - type: dropdown
+    id: run
+    attributes:
+      label: How you run Aperio
+      options: [Docker image, Linux binary, Built from source]
+  - type: textarea
+    id: diag
+    attributes:
+      label: Diagnostics
+      description: Turn on diagnostics (see the README, "Troubleshooting: diagnostics"), reproduce the problem, download the bundle, read it, and attach it here. Never attach it to a security report.
