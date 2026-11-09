@@ -193,10 +193,8 @@
     --sev-warning: var(--warn);
     --sev-error: var(--error);
   }
-  @media (prefers-color-scheme: dark) {
-    .events {
-      --sev-info: #74a7f0;
-    }
+  :global(:root[data-theme='dark']) .events {
+    --sev-info: #74a7f0;
   }
   .toolbar {
     display: flex;

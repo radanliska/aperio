@@ -38,6 +38,8 @@ pub struct Config {
     #[serde(default)]
     pub debug: DebugConfig,
     #[serde(default)]
+    pub ui: UiConfig,
+    #[serde(default)]
     pub auth: AuthConfig,
     #[serde(default)]
     pub clusters: Vec<ClusterConfig>,
@@ -298,6 +300,48 @@ impl Default for ConsoleConfig {
     }
 }
 
+/// The color theme the browser starts with when its user has not chosen one (`ui.theme`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeSetting {
+    /// Follow the operating system (`prefers-color-scheme`).
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeSetting {
+    /// Parses a theme name as written in `ui.theme`, `--ui-theme`, or `APERIO_UI_THEME`.
+    pub fn parse(name: &str) -> Result<Self, ConfigError> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "system" => Ok(Self::System),
+            "light" => Ok(Self::Light),
+            "dark" => Ok(Self::Dark),
+            other => Err(ConfigError::Invalid(format!(
+                "unknown theme `{other}`: use system, light, or dark"
+            ))),
+        }
+    }
+}
+
+/// Defaults of the browser UI (`[ui]`). Everything here reaches the browser through
+/// `GET /api/ui` before anybody has signed in, so a key of this section must not be sensitive.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UiConfig {
+    /// The theme of a browser whose user has not picked one; each user's own choice stays in
+    /// that browser.
+    pub theme: ThemeSetting,
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            theme: ThemeSetting::System,
+        }
+    }
+}
+
 /// Verbosity of the extended debug mode (`debug.level`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -551,6 +595,20 @@ ca_file = ""
         assert_eq!(config.cache.max_inflight_per_cluster, 4);
         assert_eq!(config.clusters.len(), 1);
         assert!(config.auth.ldap.is_some());
+    }
+
+    #[test]
+    fn ui_theme_defaults_to_system_and_is_validated() {
+        assert_eq!(
+            Config::from_toml("").unwrap().ui.theme,
+            ThemeSetting::System
+        );
+        let dark = Config::from_toml("[ui]\ntheme = \"dark\"\n").unwrap();
+        assert_eq!(dark.ui.theme, ThemeSetting::Dark);
+        assert!(Config::from_toml("[ui]\ntheme = \"blue\"\n").is_err());
+        assert!(Config::from_toml("[ui]\nzz = 1\n").is_err());
+        assert_eq!(ThemeSetting::parse(" Light ").unwrap(), ThemeSetting::Light);
+        assert!(ThemeSetting::parse("blue").is_err());
     }
 
     #[test]

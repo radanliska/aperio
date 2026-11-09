@@ -9,6 +9,7 @@
   import HealthDot from './HealthDot.svelte';
   import LimitsIndicator from './LimitsIndicator.svelte';
   import StreamIndicator from './StreamIndicator.svelte';
+  import ThemeSwitch from './ThemeSwitch.svelte';
 
   let { ctx }: { ctx?: ClusterContext } = $props();
 
@@ -122,6 +123,8 @@
       </button>
     </div>
   {/if}
+
+  <ThemeSwitch />
 </header>
 
 <style>

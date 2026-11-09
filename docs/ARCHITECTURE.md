@@ -217,6 +217,7 @@ Status of this chapter: **frozen, and every endpoint below is implemented.** The
 | Method and path | Status | Purpose |
 |---|---|---|
 | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` | frozen | login (`login` takes `{username, password}`); `me` answers `{username, login_required}` (5.15); without an application login `login` and `logout` are 404 |
+| `GET /api/ui` | additive | the `[ui]` defaults for the browser, `{"theme": "system"\|"light"\|"dark"}` (5.27); public, no session |
 | `GET /healthz`, `GET /api/healthz` | frozen | probe; `{"status":"ok","version":"x.y.z"}`, no authentication |
 | `GET /api/clusters` | frozen | predefined clusters (`id`, `name`, `insecure`, `auth`) without secrets, safeguard flags, and `login_required` (requires the application session when the server has a login; 5.15) |
 | `POST /api/connect` | frozen | manual URL and credentials mode, returns `{"cluster": "m.<token>", "auth"}` (see 5.4) |
@@ -889,6 +890,12 @@ The documented stage 6 figure for the cold snapshot is 227 to 240 ms (3.2); the 
 Memory (`--memory 1`, a fresh server, one user who loads no snapshot, so that the 25 MB snapshot and the 100 MB refresh transient do not hide the buffer; MB): off 12 RSS and 4 footprint; **debug with the 8 MiB buffer full (35,000 events) 22 RSS and 14 footprint; trace with it full (16,500 events) 17 footprint**, so the buffer costs about 10 MB, as configured. Building the bundle of a full buffer takes 283 to 298 ms and needs a transient of about 70 MB of footprint (the events are parsed to build the summary and are redacted once more; about 200 MB of RSS before the allocator gives it back); it ends with the request. After switching off the buffers are dropped; the footprint measured 3 s later was 40 MB, which is the allocator keeping what the bundle build had grown to (the process is otherwise idle), not the buffer. Not measured: a Linux build, and more than one user at the same time.
 
 **Deviations from the first design, recorded.** The switches are in one place (`ap_debug`), the query values are an allowlist (not "everything except secret-looking names"), a cluster URL and host names are hash ids in the bundle, and the Diagnostics screen is its own screen and tab: the application has no settings page of its own (the Settings tab is the Elasticsearch cluster settings editor). The normal log's request span (`TraceLayer`) now carries the method and the path with connection tokens masked, never the query string.
+
+### 5.27 UI defaults and the theme (additive)
+
+`GET /api/ui` answers the `[ui]` section of the configuration as `UiSettings` (`crates/ap-api/src/ui.rs`; server: `crates/ap-server/src/api/ui.rs`). It is **public**: it needs no application session, because the login screen already needs it, so nothing sensitive may ever be added to it. Today it holds one key, `theme` (`ui.theme`, `--ui-theme`, `APERIO_UI_THEME`): the default color theme of a browser whose user has not picked one. A new `[ui]` key is added as a field of `UiConfig` (`ap-config`), a field of `UiSettings`, and a row in `docs/CONFIGURATION.md` (the docs test enforces the last one).
+
+The browser (`web/src/lib/theme.ts`, `theme.svelte.ts`) keeps the user's choice (`system`, `light`, `dark`) in `localStorage` under `ap.theme` only: it is per browser and never sent to the server. The effective theme is written to `<html data-theme="light|dark">`, and all CSS variables key off that attribute (app.css); `system` resolves through `prefers-color-scheme` and follows its changes. The canvas density map and the code editor read the same effective theme and redraw when it changes. A blocking script in `index.html` (`theme-init.js`) sets the attribute before the first paint from the user's choice, else from the last server default the browser saw (`ap.theme.default`), else from the OS, so there is no flash; the first visit of a browser with a non-`system` server default can flash once.
 
 ## 6. Frontend
 

@@ -69,3 +69,16 @@ async fn api_conventions() {
     let r = h.get("/api/auth/login").await;
     assert_eq!(r.status, StatusCode::METHOD_NOT_ALLOWED);
 }
+
+#[tokio::test]
+async fn ui_defaults_are_public_and_follow_the_config() {
+    // Without a session, with an application login: the login screen needs the theme.
+    let h = harness("/");
+    let r = h.get("/api/ui").await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.value(), serde_json::json!({ "theme": "system" }));
+
+    let cfg = ap_config::Config::from_toml("[ui]\ntheme = \"dark\"").unwrap();
+    let h = Harness::new(state_with(cfg, Arc::new(DevAuthProvider)));
+    assert_eq!(h.get("/api/ui").await.value()["theme"], "dark");
+}

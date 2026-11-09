@@ -5,7 +5,7 @@
  * main bundle.
  *
  * Everything is themed through the app's CSS variables (`--surface`, `--text`, `--accent`,
- * `--syn-*` in app.css), so light and dark follow `prefers-color-scheme` with no reconfiguration
+ * `--syn-*` in app.css), so light and dark follow the app theme (`data-theme`) with no reconfiguration
  * except CodeMirror's own `dark` flag (its fallback colors), which is updated on a change.
  * No network access and no web workers.
  *
@@ -18,6 +18,7 @@
  * 101, Safari 16.4) gets the plain text area instead: `createEditor` throws and the caller keeps
  * its fallback.
  */
+import { isDark, watchTheme } from './themeDom';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { json } from '@codemirror/lang-json';
@@ -171,13 +172,6 @@ function languageFor(mode: LintMode): Extension {
   return mode === 'text' ? [] : json();
 }
 
-function prefersDark(): boolean {
-  try {
-    return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
-  } catch {
-    return false;
-  }
-}
 
 /** True when the browser can adopt a constructed stylesheet into a shadow root. */
 function supportsAdoptedStyles(): boolean {
@@ -223,7 +217,7 @@ export function createEditor(opts: EditorOptions): EditorHandle {
       syntaxHighlighting(highlight),
       search({ top: true }),
       EditorView.lineWrapping,
-      themeSlot.of(theme(prefersDark())),
+      themeSlot.of(theme(isDark())),
       language.of(languageFor(opts.mode)),
       editable.of([EditorView.editable.of(!opts.readOnly), EditorState.readOnly.of(opts.readOnly)]),
       attrs.of(contentAttrs({ invalid: false, describedBy: undefined })),
@@ -262,14 +256,7 @@ export function createEditor(opts: EditorOptions): EditorHandle {
   shadow.replaceChildren(mount);
   const view = new EditorView({ state, parent: mount, root: shadow });
 
-  let media: MediaQueryList | undefined;
-  const onScheme = () => view.dispatch({ effects: themeSlot.reconfigure(theme(prefersDark())) });
-  try {
-    media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : undefined;
-    media?.addEventListener('change', onScheme);
-  } catch {
-    media = undefined;
-  }
+  const stopTheme = watchTheme(() => view.dispatch({ effects: themeSlot.reconfigure(theme(isDark())) }));
 
   return {
     getValue: () => view.state.doc.toString(),
@@ -321,7 +308,7 @@ export function createEditor(opts: EditorOptions): EditorHandle {
     },
     focus: () => view.focus(),
     destroy() {
-      media?.removeEventListener('change', onScheme);
+      stopTheme();
       view.destroy();
     },
   };

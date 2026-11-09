@@ -377,6 +377,20 @@ MOCK_EXTRA="--relocating 300 --planned 400" group relocating 10s
 MOCK_EXTRA="--relocating 3000 --planned 4000" group relocating-perf 10s
 MOCK_EXTRA="--relocating 300 --planned 400" group summary-strip 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group nav 10s
+# The theme switch: default `system`, then the same spec against a server started with --ui-theme dark.
+MOCK_EXTRA="--indices 300 --nodes 12" group theme 10s
+group_theme_dark() {
+  wanted theme || return 0
+  echo ">> theme.spec.ts (server default dark: --ui-theme dark)"
+  local MOCK_EXTRA="--indices 300 --nodes 12"
+  start_mock theme-dark
+  write_mock_config 10s
+  start_server "${WORK}/mock.toml" "${SERVER_PORT}" app "--dev-auth --insecure-cookies --ui-theme dark"
+  run_spec theme-dark theme.spec.ts APERIO_E2E_URL="${SERVER_URL}" APERIO_E2E_THEME_DEFAULT=dark
+  stop_server app
+  stop_mock
+}
+group_theme_dark
 # The Diagnostics screen (extended debug mode): off at start-up, switched on and off from the screen, then the bundle is downloaded.
 MOCK_EXTRA="--indices 300 --nodes 12" group diagnostics 10s
 # The REST console (backlog item 17): the mock answers the console helpers (echo, sizes, statuses, warnings).

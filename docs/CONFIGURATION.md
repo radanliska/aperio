@@ -21,6 +21,7 @@ Everything that can be configured: the TOML file, the command line, and the envi
 | `--dev-auth` | `APERIO_DEV_AUTH` | DEVELOPMENT ONLY: accept any non-empty username and password instead of LDAP; the typed credentials are still forwarded to Elasticsearch, which validates them. Prints a loud warning at start. Never on a reachable server |
 | `--insecure-cookies` | `APERIO_INSECURE_COOKIES` | omit `Secure` from the session cookie so `http://localhost` works; honored only when the listen address is loopback, otherwise ignored with a warning |
 | `--debug [level]` | `APERIO_DEBUG` | switch the extended debug mode on at start (section 4.10): `--debug` or `--debug debug`, `--debug trace`; the variable takes `1`, `true`, `yes`, `on`, `debug`, `trace`, and `0`, `false`, `no`, `off` to force it off. Overrides `debug.enabled` and `debug.level` of the file (the flag wins over the variable, the variable over the file). Never ends by itself (`debug.auto_off_minutes` is for run-time switch-ons) |
+| `--ui-theme <system\|light\|dark>` | `APERIO_UI_THEME` | default color theme of browsers whose user has not picked one; overrides `ui.theme` of the file (the flag wins over the variable, the variable over the file). Unknown values stop the start |
 | `--healthcheck` | none | probe a running instance (`GET http://127.0.0.1:<port><base_path>healthz`, 2 s budget), exit code 0 only for `{"status":"ok"}`; port and base path come from `--listen`, `APERIO_LISTEN`, and the config. For the container `HEALTHCHECK` |
 | `-V`, `--version`, `-h`, `--help` | | |
 
@@ -30,7 +31,7 @@ Boolean variables accept `1`, `0`, `true`, `false`, `yes`, `no`, `on`, `off` (cl
 
 | Variable | Meaning |
 |---|---|
-| `APERIO_CONFIG`, `APERIO_LISTEN`, `APERIO_AUTH`, `APERIO_DEV_AUTH`, `APERIO_INSECURE_COOKIES`, `APERIO_DEBUG` | the flag equivalents of section 2 |
+| `APERIO_CONFIG`, `APERIO_LISTEN`, `APERIO_AUTH`, `APERIO_DEV_AUTH`, `APERIO_INSECURE_COOKIES`, `APERIO_DEBUG`, `APERIO_UI_THEME` | the flag equivalents of section 2 |
 | `APERIO_SESSION_KEY` | the session key, base64, 32 bytes; takes precedence over `server.session_key_file`. Without any key a random one is used (section 5) |
 | `RUST_LOG` | log filter in `tracing` `EnvFilter` syntax; default `info,tower_http=warn`. Logs go to stdout, never contain passwords, cookies, authorization headers, request bodies, or index names. The extended debug mode writes its events to stderr (section 4.10) |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR` | alternative location of the platform trust store (read by `rustls-native-certs`; not tested in the image) |
@@ -185,6 +186,14 @@ The extended debug mode (`ARCHITECTURE.md` 5.26): structured diagnostics for tro
 | `debug.buffer_mb` | integer, `8` | size of the ring buffer of server events, in MiB, between 1 and 256. Allocated when the mode goes on and dropped when it goes off; the browser events the Diagnostics screen posts get a second buffer of a quarter of this size (at least 256 KiB). A full buffer drops its oldest events and counts them |
 
 The effective configuration (secrets, host names, and paths removed) is the first event after the switch-on and a section of the bundle. With the mode off the only costs are one relaxed atomic load at each call site and an unused code path in the browser.
+
+### 4.11 `[ui]`
+
+Defaults of the browser UI. The section is read by the browser through `GET /api/ui`, which needs **no session** (the login screen uses it before anybody has signed in), so a key of this section is never a secret.
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `ui.theme` | string, `"system"` | the color theme of a browser whose user has not picked one: `"system"` follows the operating system (light or dark, and it changes with it), `"light"`, or `"dark"`. Anything else stops the start. Overridden by `--ui-theme` / `APERIO_UI_THEME`. Each user can change it with the switch at the right end of the top bar; that choice is kept in the browser (`localStorage`) and wins over this default |
 
 ## 5. The session key
 

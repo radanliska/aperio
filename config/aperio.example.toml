@@ -46,13 +46,18 @@ timeout = "60s"                 # total time of one request
 
 # Extended debug mode for troubleshooting: structured diagnostics (never credentials, cookies,
 # headers, or document data), off by default. Switch it on here, with --debug [debug|trace] /
-# APERIO_DEBUG=1|debug|trace, or at run time from the Diagnostics screen. See docs/CONFIGURATION.md.
+# APERIO_DEBUG=1|debug|trace, or at run time with Ctrl+K ("Switch on debug mode"). See docs/CONFIGURATION.md.
 # [debug]
 # enabled = false               # start with it on
 # level = "debug"               # "debug", or "trace" for sanitized query strings and every stream message
 # allow_runtime_toggle = true   # false: only this file, the flag, or the variable can switch it
 # auto_off_minutes = 30         # a runtime switch-on ends by itself; 0 = never
 # buffer_mb = 8                 # ring buffer of events held in memory while it is on
+
+# Defaults of the browser UI, readable without a login (so nothing secret belongs here).
+# [ui]
+# theme = "system"              # "system" (follow the OS), "light", or "dark"; each user can still switch in the top bar.
+#                               # --ui-theme / APERIO_UI_THEME override it. See docs/CONFIGURATION.md.
 
 [auth]
 # Application login: "ldap" (below) or "none". "none" has no login screen: every cluster then

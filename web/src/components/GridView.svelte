@@ -51,6 +51,7 @@
   import IndexFilterBar from './IndexFilterBar.svelte';
   import NodeRoleFilter from './NodeRoleFilter.svelte';
   import ShardPanel from './ShardPanel.svelte';
+  import { isDark, watchTheme } from '../lib/themeDom';
 
   let { ctx }: { ctx: ClusterContext } = $props();
 
@@ -149,7 +150,7 @@
 
   function currentPalette(): Palette | null {
     if (!scroller) return null;
-    const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const dark = isDark();
     if (!palette || paletteDark !== dark) {
       palette = readPalette(scroller);
       paletteDark = dark;
@@ -783,12 +784,10 @@
     ro.observe(el);
     cw = el.clientWidth;
     ch = el.clientHeight;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onTheme = () => {
+    const stopTheme = watchTheme(() => {
       palette = null;
       scheduleDraw();
-    };
-    mq.addEventListener('change', onTheme);
+    });
     const stop = ctx.onInvalidate((changed) => {
       if (changed.includes('grid')) store.refresh();
     });
@@ -811,7 +810,7 @@
     return () => {
       el.removeEventListener('wheel', onWheel);
       ro.disconnect();
-      mq.removeEventListener('change', onTheme);
+      stopTheme();
       stop();
       cancelAnimationFrame(raf);
       cancelAnimationFrame(hoverRaf);

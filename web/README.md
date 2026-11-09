@@ -31,6 +31,10 @@ Notes:
 
 `src/lib/tabs.ts` is the only registry. Bar order and groups: Overview (`grid`), Nodes, **Data inspect** (Indices, Cat, Analysis), **Data work** (Create index, Aliases, Templates, ILM, Snapshots), **Cluster operations** (Relocating), Settings, REST console, Events, Diagnostics (`debugOnly`: listed only while debug mode is on, see `visibleTabs`); the hidden detail routes are `index` and `node`. The Ctrl+K switcher lists the same entries.
 
+## Theme
+
+`ThemeSwitch` (top bar, far right) picks `system`, `light`, or `dark`. The choice is kept in `localStorage` (`ap.theme`) only; the server's `[ui] theme` (`GET api/ui`, public) is the default for a browser without a choice and is cached in `ap.theme.default`. `lib/theme.svelte.ts` writes the effective theme to `<html data-theme>`, `public/theme-init.js` does the same before the first paint, `app.css` keys every variable off the attribute, and `lib/themeDom.ts` (`isDark`, `watchTheme`) serves the canvas and the code editor. Tests: `theme.test.ts`, `themeStore.test.ts`; e2e: `e2e/theme.spec.ts` (`scripts/e2e.sh --only theme`, which also runs it against `--ui-theme dark`).
+
 ## Diagnostics (extended debug mode)
 
 Debug mode is a property of the aperio server, not an Elasticsearch privilege, so no `can(actionId)` gate is involved. `DiagnosticsPanel` (status, level selector, switch on and off, "Download diagnostic bundle", and what is and is not collected) is shown twice: as the route `#/diagnostics` (`App.svelte`, outside a cluster) and as the flat cluster tab `diagnostics` after Events (`DiagnosticsTab`). Both are reachable only while the mode is on (the tab, the top bar link and the Connect page link are not rendered while off; a direct visit shows `diag-off-hint`). The mode is switched on by the Ctrl+K palette commands (`debugCommands` in `nav.ts`, handled in `QuickSwitcher`, also mounted by `App.svelte` outside a cluster), absent when `allow_runtime_toggle` is false. While the mode is on, the top bar shows a `DEBUG` or `TRACE` badge (`data-testid="debug-badge"`) that opens the screen; it is not rendered at all while off.
