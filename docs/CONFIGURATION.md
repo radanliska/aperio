@@ -22,6 +22,7 @@ Everything that can be configured: the TOML file, the command line, and the envi
 | `--insecure-cookies` | `APERIO_INSECURE_COOKIES` | omit `Secure` from the session cookie so `http://localhost` works; honored only when the listen address is loopback, otherwise ignored with a warning |
 | `--debug [level]` | `APERIO_DEBUG` | switch the extended debug mode on at start (section 4.10): `--debug` or `--debug debug`, `--debug trace`; the variable takes `1`, `true`, `yes`, `on`, `debug`, `trace`, and `0`, `false`, `no`, `off` to force it off. Overrides `debug.enabled` and `debug.level` of the file (the flag wins over the variable, the variable over the file). Never ends by itself (`debug.auto_off_minutes` is for run-time switch-ons) |
 | `--ui-theme <system\|light\|dark>` | `APERIO_UI_THEME` | default color theme of browsers whose user has not picked one; overrides `ui.theme` of the file (the flag wins over the variable, the variable over the file). Unknown values stop the start |
+| `--ui-public-cluster-list <true\|false>` | `APERIO_UI_PUBLIC_CLUSTER_LIST` | overrides `ui.public_cluster_list` of the file: `false` keeps the application login in front of the cluster list and every cluster |
 | `--healthcheck` | none | probe a running instance (`GET http://127.0.0.1:<port><base_path>healthz`, 2 s budget), exit code 0 only for `{"status":"ok"}`; port and base path come from `--listen`, `APERIO_LISTEN`, and the config. For the container `HEALTHCHECK` |
 | `-V`, `--version`, `-h`, `--help` | | |
 
@@ -31,7 +32,7 @@ Boolean variables accept `1`, `0`, `true`, `false`, `yes`, `no`, `on`, `off` (cl
 
 | Variable | Meaning |
 |---|---|
-| `APERIO_CONFIG`, `APERIO_LISTEN`, `APERIO_AUTH`, `APERIO_DEV_AUTH`, `APERIO_INSECURE_COOKIES`, `APERIO_DEBUG`, `APERIO_UI_THEME` | the flag equivalents of section 2 |
+| `APERIO_CONFIG`, `APERIO_LISTEN`, `APERIO_AUTH`, `APERIO_DEV_AUTH`, `APERIO_INSECURE_COOKIES`, `APERIO_DEBUG`, `APERIO_UI_THEME`, `APERIO_UI_PUBLIC_CLUSTER_LIST` | the flag equivalents of section 2 |
 | `APERIO_SESSION_KEY` | the session key, base64, 32 bytes; takes precedence over `server.session_key_file`. Without any key a random one is used (section 5) |
 | `RUST_LOG` | log filter in `tracing` `EnvFilter` syntax; default `info,tower_http=warn`. Logs go to stdout, never contain passwords, cookies, authorization headers, request bodies, or index names. The extended debug mode writes its events to stderr (section 4.10) |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR` | alternative location of the platform trust store (read by `rustls-native-certs`; not tested in the image) |
@@ -130,7 +131,7 @@ Credentials belong to the cluster, not to the application. Each cluster, predefi
 | `basic` | the user types an Elasticsearch account for this cluster. It is checked at sign-in (with `GET /_security/_authenticate`, or with `GET /` when the cluster sets `auth_check = "root"`, section 4.6) and kept in an encrypted cookie of that cluster only (name `ap_c_` plus a hash of the cluster address, `Path` limited to that cluster's API, bound to the cluster so it cannot be replayed on another one, same `session.*` lifetimes as the application cookie) | basic auth with that account |
 | `none` | nobody: Elasticsearch runs without security | no `Authorization` header at all |
 
-**The application login gates everything.** With an application login (LDAP or `--dev-auth`) every request needs the application session, whatever the cluster's mode; the cluster's own credentials are in addition to it. A `basic` cluster behind LDAP therefore means signing in twice (to the application, then to the cluster), and a `none` cluster is protected by the application login. Only with `auth.provider = "none"` is a `none` cluster open to every visitor.
+**What the application login gates.** With an application login (LDAP or `--dev-auth`) and the default `ui.public_cluster_list = true`, the cluster names (never URLs) are visible before sign-in and each cluster is gated by its own mode: a `login` cluster needs the application session (the LDAP form appears when it is picked), a `basic` cluster asks for an account of its own and is protected by that account only, and a `none` cluster is open to everybody who can reach Aperio. This is intended: it makes a cluster picker the first screen. Failed sign-ins to a `basic` cluster are throttled per cluster address and user name. Typing an address (the manual connection) still needs the application session. With `ui.public_cluster_list = false` the application login gates every request again, whatever the mode, the cluster list stays hidden until sign-in, and a `basic` cluster behind LDAP means signing in twice. Only with `auth.provider = "none"` is a `none` cluster open to every visitor whatever this key says. If a `none` cluster must be protected by the LDAP login, set `ui.public_cluster_list = false`.
 
 A typed URL is never probed: the user picks the mode explicitly, and for mode `basic` also the account check (`authenticate` by default, or `root` as `auth_check` above does; the form shows the select only for `basic`, and the server refuses `root` with another mode). The browser remembers the account check with the rest of the Connect form (`localStorage`, one choice for all typed URLs, not per cluster). Without a choice it is `login` when an application login exists, otherwise `basic`; `login` without an application login is refused. The snapshot cache of a `none` cluster is shared by all visitors (no identity is involved); `login` and `basic` keep one snapshot per account.
 
@@ -193,6 +194,7 @@ Defaults of the browser UI. The section is read by the browser through `GET /api
 
 | Key | Type, default | Meaning |
 |---|---|---|
+| `ui.public_cluster_list` | bool, `true` | with an application login: `true` shows the cluster names before sign-in and lets `basic` and `none` clusters be used without the application session (see "What the application login gates" in section 4); `false` keeps the application login in front of everything and hides the list until sign-in. No effect without an application login. Overridden by `--ui-public-cluster-list` / `APERIO_UI_PUBLIC_CLUSTER_LIST`. Not sent to the browser: the browser learns it by asking for the list |
 | `ui.theme` | string, `"system"` | the color theme of a browser whose user has not picked one: `"system"` follows the operating system (light or dark, and it changes with it), `"light"`, or `"dark"`. Anything else stops the start. Overridden by `--ui-theme` / `APERIO_UI_THEME`. Each user can change it with the switch at the right end of the top bar; that choice is kept in the browser (`localStorage`) and wins over this default |
 
 ## 5. The session key

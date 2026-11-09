@@ -332,12 +332,19 @@ pub struct UiConfig {
     /// The theme of a browser whose user has not picked one; each user's own choice stays in
     /// that browser.
     pub theme: ThemeSetting,
+    /// With an application login: `true` (default) lets anybody see the names of the predefined
+    /// clusters before signing in and gates each cluster by its own authentication mode (only
+    /// `login` clusters need the application session); `false` keeps the application login in
+    /// front of everything, so the cluster list stays hidden until sign-in. Without an
+    /// application login the key has no effect.
+    pub public_cluster_list: bool,
 }
 
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
             theme: ThemeSetting::System,
+            public_cluster_list: true,
         }
     }
 }

@@ -446,7 +446,8 @@ fn is_public(template: &str, method: &str) -> bool {
 
 #[tokio::test]
 async fn every_route_but_the_public_ones_requires_a_session() {
-    let h = dev_harness("").await;
+    // The application login in front of everything (the cluster list hidden until sign-in).
+    let h = dev_harness("[ui]\npublic_cluster_list = false").await;
     for (template, methods) in ROUTES {
         for m in *methods {
             let path = fill(template);
@@ -496,8 +497,14 @@ async fn every_route_but_the_public_ones_requires_a_session() {
 /// A harness whose only cluster `mock` has the given credentials mode; `login` decides whether
 /// the server has an application login (dev auth) or none.
 fn mode_harness(auth: &str, login: bool) -> Harness {
+    // With an application login the list is hidden: these tests are about the full gate.
+    let hidden = if login {
+        "[ui]\npublic_cluster_list = false\n"
+    } else {
+        ""
+    };
     let config = ap_config::Config::from_toml(&format!(
-        "[[clusters]]\nid = \"mock\"\nname = \"Mock\"\nurl = \"http://127.0.0.1:1\"\nauth = \"{auth}\"\n"
+        "{hidden}[[clusters]]\nid = \"mock\"\nname = \"Mock\"\nurl = \"http://127.0.0.1:1\"\nauth = \"{auth}\"\n"
     ))
     .expect("config");
     if login {
@@ -513,11 +520,15 @@ fn mode_harness(auth: &str, login: bool) -> Harness {
 /// One cluster of each mode (all unreachable: a request that gets through shows as a 5xx, not
 /// as a 401 from us) behind an application login.
 fn all_modes_harness() -> Harness {
-    let config = ap_config::Config::from_toml(
-        "[[clusters]]\nid = \"lg\"\nname = \"L\"\nurl = \"http://127.0.0.1:1\"\nauth = \"login\"\n\
+    all_modes_harness_with("[ui]\npublic_cluster_list = false\n")
+}
+
+fn all_modes_harness_with(extra: &str) -> Harness {
+    let config = ap_config::Config::from_toml(&format!(
+        "{extra}[[clusters]]\nid = \"lg\"\nname = \"L\"\nurl = \"http://127.0.0.1:1\"\nauth = \"login\"\n\
          [[clusters]]\nid = \"bs\"\nname = \"B\"\nurl = \"http://127.0.0.1:1\"\nauth = \"basic\"\n\
-         [[clusters]]\nid = \"nn\"\nname = \"N\"\nurl = \"http://127.0.0.1:1\"\nauth = \"none\"\n",
-    )
+         [[clusters]]\nid = \"nn\"\nname = \"N\"\nurl = \"http://127.0.0.1:1\"\nauth = \"none\"\n"
+    ))
     .expect("config");
     Harness::new(state_with(
         config,
@@ -1512,4 +1523,43 @@ async fn no_cors_headers_are_ever_sent() {
         "a pre-flight is never approved"
     );
     assert!(r.header("access-control-allow-origin").is_none());
+}
+
+#[tokio::test]
+async fn a_public_cluster_list_gates_only_the_clusters_that_use_the_application_login() {
+    // The default: GET /clusters is open, a `login` cluster and the routes that always need the
+    // application session (typed address, debug) still answer 401, a `basic` cluster asks for its
+    // own account (401 `cluster_unauthenticated`), a `none` cluster is reached (the cluster is
+    // down here, so 503 from Elasticsearch is the proof that no credentials were asked for).
+    let h = all_modes_harness_with("");
+    let r = h.get("/api/clusters").await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.value()["clusters"].as_array().map(Vec::len), Some(3));
+    let r = h.get("/api/c/lg/summary").await;
+    assert_eq!(
+        (r.status, r.error_kind().as_str()),
+        (StatusCode::UNAUTHORIZED, "unauthorized")
+    );
+    assert!(r.value()["error"]["es"].is_null());
+    let r = h.get("/api/c/bs/summary").await;
+    assert_eq!(
+        (r.status, r.error_kind().as_str()),
+        (StatusCode::UNAUTHORIZED, "cluster_unauthenticated")
+    );
+    let r = h.get("/api/c/nn/summary").await;
+    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+    // An unknown cluster is a plain 404 (its name is not secret when the list is public).
+    let r = h.get("/api/c/nosuchcluster/summary").await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    for path in ["/api/debug", "/api/auth/me"] {
+        let r = h.get(path).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+    let r = h
+        .post(
+            "/api/connect",
+            &serde_json::json!({"url": "https://es.example.com:9200"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }

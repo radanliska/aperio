@@ -49,8 +49,9 @@ pub struct ClusterCreds {
     /// The session whose lifetime bounds an event stream: the application session in mode
     /// `login`, the cluster cookie in mode `basic`, none in mode `none`.
     pub session: Option<Arc<Session>>,
-    /// The application session, when the server has an application login (it gates every
-    /// route, so it is present then); an event stream ends with it too.
+    /// The application session, when the caller has one (always, for a `login` cluster; a
+    /// `basic` or `none` cluster may be used without it when the cluster list is public); an
+    /// event stream ends with it too.
     pub app_session: Option<Arc<Session>>,
 }
 
@@ -62,15 +63,17 @@ impl FromRequestParts<Arc<AppState>> for ClusterCreds {
             .extensions
             .get::<CurrentSession>()
             .map(|s| s.0.clone());
-        // The application login gates every route, in every mode: the cluster's own credentials
-        // come in addition to it, never instead of it. It is checked first, before `{c}` is
-        // looked at, so a stranger learns nothing about which clusters exist.
-        if state.login_required() && app_session.is_none() {
+        // With `[ui] public_cluster_list = false` the application login gates every route first,
+        // before `{c}` is looked at, so a stranger learns nothing about which clusters exist.
+        // With the default `true` the cluster names are public and only a `login` cluster needs
+        // the application session (below: `AppState::check_cluster_gate`).
+        if state.login_required() && app_session.is_none() && !state.config.ui.public_cluster_list {
             return Err(ApiErr::unauthorized("authentication required"));
         }
         let ApiPath(ClusterParam { c: cluster }) =
             ApiPath::<ClusterParam>::from_request_parts(parts, state).await?;
         ap_debug::set_cluster(&cluster);
+        state.check_cluster_gate(&cluster, app_session.is_some())?;
         let target = state.resolve_target(&cluster)?;
         let (auth, session) = match target.mode {
             ClusterAuthMode::Login => {
@@ -105,6 +108,27 @@ impl FromRequestParts<Arc<AppState>> for ClusterCreds {
             session,
             app_session,
         })
+    }
+}
+
+/// The application-session gate of a route of cluster `{c}` that does not use [`ClusterCreds`]
+/// (the cluster sign-in and its check): an extractor, so it answers 401 before the body is read
+/// (a bad body must not be told apart from a missing session). The rule is
+/// [`AppState::check_cluster_gate`].
+pub struct ClusterGate;
+
+impl FromRequestParts<Arc<AppState>> for ClusterGate {
+    type Rejection = ApiErr;
+
+    async fn from_request_parts(parts: &mut Parts, state: &Arc<AppState>) -> Result<Self, ApiErr> {
+        let has_session = parts.extensions.get::<CurrentSession>().is_some();
+        if state.login_required() && !has_session && !state.config.ui.public_cluster_list {
+            return Err(ApiErr::unauthorized("authentication required"));
+        }
+        let ApiPath(ClusterParam { c: cluster }) =
+            ApiPath::<ClusterParam>::from_request_parts(parts, state).await?;
+        state.check_cluster_gate(&cluster, has_session)?;
+        Ok(Self)
     }
 }
 

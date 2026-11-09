@@ -49,6 +49,24 @@ impl FromRequestParts<Arc<AppState>> for AppGate {
     }
 }
 
+/// The application session when there is one, without requiring it: a handler using this one
+/// applies its own gate ([`AppState::check_cluster_gate`], the cluster list), because what an
+/// anonymous caller may do depends on the cluster.
+pub struct MaybeSession(pub Option<Arc<Session>>);
+
+impl<S: Send + Sync> FromRequestParts<S> for MaybeSession {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self(
+            parts
+                .extensions
+                .get::<CurrentSession>()
+                .map(|s| s.0.clone()),
+        ))
+    }
+}
+
 /// Like `axum::extract::Query`, but a bad value is a 400 `bad_request` envelope.
 pub struct ApiQuery<T>(pub T);
 

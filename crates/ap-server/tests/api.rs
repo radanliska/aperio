@@ -16,19 +16,55 @@ async fn logged_in(extra: &str) -> Harness {
 
 #[tokio::test]
 async fn data_endpoints_require_a_session() {
+    // A hidden cluster list: the application login is in front of everything.
     let url = start_mock(50, 3, None).await;
-    let h = Harness::dev(&url, "");
+    let h = Harness::dev(&url, "[ui]\npublic_cluster_list = false");
     for path in [
         "/api/clusters",
         "/api/c/mock/summary",
         "/api/c/mock/indices",
         "/api/c/mock/nodes",
         "/api/c/mock/indices?offset=abc",
+        "/api/c/nope/summary",
     ] {
         let r = h.get(path).await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{path}");
         assert_eq!(r.error_kind(), "unauthorized");
     }
+    let r = h
+        .post(
+            "/api/connect",
+            &json!({"url": "https://es.example.com:9200"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn public_cluster_list_shows_names_and_gates_login_clusters() {
+    // The default: the names are public (no URLs, no CA bundle names), a `login` cluster still
+    // needs the application session, an unknown cluster is a 404, the manual connection needs it.
+    let url = start_mock(50, 3, None).await;
+    let h = Harness::dev(&url, "");
+    let r = h.get("/api/clusters").await;
+    assert_eq!(r.status, StatusCode::OK);
+    let body: ClustersResponse = r.json();
+    assert_eq!(body.clusters.len(), 1);
+    assert_eq!(body.clusters[0].name, "Mock");
+    assert!(body.login_required);
+    assert!(body.safeguards.ca_bundles.is_empty());
+    assert!(!String::from_utf8_lossy(&r.body).contains("127.0.0.1"));
+    for path in [
+        "/api/c/mock/summary",
+        "/api/c/mock/indices",
+        "/api/c/mock/events",
+    ] {
+        let r = h.get(path).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(r.error_kind(), "unauthorized");
+    }
+    let r = h.get("/api/c/nope/summary").await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
     let r = h
         .post(
             "/api/connect",

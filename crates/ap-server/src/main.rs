@@ -65,6 +65,10 @@ struct Cli {
     /// `dark`. Overrides `ui.theme` of the file.
     #[arg(long, env = "APERIO_UI_THEME", value_name = "THEME")]
     ui_theme: Option<String>,
+    /// Whether the cluster names are visible before the application login (`true`, the default)
+    /// or only after it (`false`). Overrides `ui.public_cluster_list` of the file.
+    #[arg(long, env = "APERIO_UI_PUBLIC_CLUSTER_LIST", value_name = "BOOL")]
+    ui_public_cluster_list: Option<bool>,
 }
 
 /// `--debug` / `APERIO_DEBUG`: absent or empty means "not given" (the file decides).
@@ -122,6 +126,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(text) = cli.ui_theme.as_deref().filter(|s| !s.trim().is_empty()) {
         config.ui.theme = ThemeSetting::parse(text)
             .map_err(|e| StartupError(format!("--ui-theme / APERIO_UI_THEME: {e}")))?;
+    }
+    if let Some(public) = cli.ui_public_cluster_list {
+        config.ui.public_cluster_list = public;
     }
     let listen: SocketAddr = cli
         .listen
