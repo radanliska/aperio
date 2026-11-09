@@ -377,6 +377,7 @@ MOCK_EXTRA="--relocating 300 --planned 400" group relocating 10s
 MOCK_EXTRA="--relocating 3000 --planned 4000" group relocating-perf 10s
 MOCK_EXTRA="--relocating 300 --planned 400" group summary-strip 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group nav 10s
+MOCK_EXTRA="--indices 300 --nodes 12" group ui-polish 10s
 # The theme switch: default `system`, then the same spec against a server started with --ui-theme dark.
 MOCK_EXTRA="--indices 300 --nodes 12" group theme 10s
 group_theme_dark() {

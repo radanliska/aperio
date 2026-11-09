@@ -67,7 +67,17 @@
   let notice = $state('');
 
   const ROW_H = 60;
+  /** At phone width a row has three lines of cells (key, value, source and actions), see the CSS. */
+  const ROW_H_NARROW = 118;
   const GROUP_H = 32;
+  let narrow = $state(false);
+  $effect(() => {
+    const mq = window.matchMedia('(max-width: 480px)');
+    narrow = mq.matches;
+    const on = (e: MediaQueryListEvent) => (narrow = e.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  });
 
   // A key that exists only because an edit was staged (an added setting) still needs a row.
   const baseKeys = $derived(new Set([...Object.keys(defaults ?? {}), ...Object.keys(persistent), ...Object.keys(transient)]));
@@ -92,7 +102,7 @@
   const changeByKey = $derived(new Map(changes.map((c) => [c.key, c])));
   const unverified = $derived(changes.filter((c) => c.kind !== 'reset' && rowByKey.get(c.key)?.dynamic === false).map((c) => c.key));
 
-  const itemHeight = (it: ListItem): number => (it.kind === 'group' ? GROUP_H : ROW_H);
+  const itemHeight = (it: ListItem): number => (it.kind === 'group' ? GROUP_H : narrow ? ROW_H_NARROW : ROW_H);
 
   function baseText(r: ClusterRow): string {
     return editText(r.entry, r.raw, r.value);
@@ -596,6 +606,42 @@
       grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 78px 60px;
       column-gap: 6px;
       padding: 0 8px;
+    }
+  }
+  @media (max-width: 480px) {
+    /* A row becomes three lines: the key (the whole width, so it is readable), the value, then the
+       source with the actions. The column header would not line up with that, and every cell
+       carries its own label. */
+    .head {
+      display: none;
+    }
+    .line.grid {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas:
+        'key key'
+        'val val'
+        'src acts';
+      align-items: start;
+      row-gap: 4px;
+      padding-top: 4px;
+      padding-bottom: 4px;
+    }
+    .line .keycell {
+      grid-area: key;
+    }
+    .line .val {
+      grid-area: val;
+    }
+    .line .src {
+      grid-area: src;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 6px;
+    }
+    .line .acts {
+      grid-area: acts;
+      align-self: start;
     }
   }
   .head {
