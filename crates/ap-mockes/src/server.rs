@@ -351,8 +351,9 @@ async fn product_header_layer(req: Request, next: Next) -> Response {
 }
 
 /// Logs method, path, status and latency. Headers (Authorization) are never logged.
-async fn log_layer(req: Request, next: Next) -> Response {
+async fn log_layer(State(st): Shared, req: Request, next: Next) -> Response {
     let start = Instant::now();
+    let _in_flight = (req.uri().path() != "/_ap_mock/stats").then(|| st.faults.enter());
     let method = req.method().clone();
     let uri: Uri = req.uri().clone();
     let resp = next.run(req).await;
@@ -432,7 +433,10 @@ pub fn app(state: Arc<AppState>) -> Router {
         ))
         .layer(CompressionLayer::new())
         .layer(middleware::from_fn(product_header_layer))
-        .layer(middleware::from_fn(log_layer))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            log_layer,
+        ))
         .with_state(state)
 }
 

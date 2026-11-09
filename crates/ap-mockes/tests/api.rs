@@ -702,3 +702,22 @@ async fn gzip_is_applied_and_decodes() {
     .await;
     assert!(headers.get("content-encoding").is_some_and(|v| v == "gzip"));
 }
+
+#[tokio::test]
+async fn stats_count_the_requests_and_the_writes_that_arrived() {
+    let (app, _) = router(small(6), None);
+    call(&app, "GET", "/_cluster/health", &[], "").await;
+    call(&app, "POST", "/_flush", &[], "").await;
+    let (status, _, body) = call(&app, "GET", "/_ap_mock/stats", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let stats: Value = serde_json::from_slice(&body).unwrap();
+    // The stats request counts itself.
+    assert_eq!(stats["requests"], 3);
+    assert_eq!(stats["writes"], 1);
+    // The requests ran one after the other, and the stats request is not counted.
+    assert_eq!(stats["max_in_flight"], 1);
+    call(&app, "GET", "/_ap_mock/stats?reset=true", &[], "").await;
+    let (_, _, body) = call(&app, "GET", "/_ap_mock/stats", &[], "").await;
+    let stats: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(stats["max_in_flight"], 0);
+}

@@ -1,7 +1,7 @@
 //! Test controls of the mock: artificial latency and injected failures for write requests, plus
 //! a log of the write requests that reached the server. Reads are never delayed or failed.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,6 +19,8 @@ pub struct Faults {
     reject_auth: AtomicBool,
     refusals_as_403: AtomicBool,
     requests: AtomicU64,
+    in_flight: AtomicUsize,
+    max_in_flight: AtomicUsize,
     record_requests: AtomicBool,
     seen: Mutex<Vec<String>>,
     security_disabled: AtomicBool,
@@ -44,6 +46,25 @@ impl Faults {
     /// Number of requests of every kind that reached the mock so far (before authentication).
     pub fn request_count(&self) -> u64 {
         self.requests.load(Ordering::Relaxed)
+    }
+
+    /// The largest number of requests that were being handled at the same time since the start or
+    /// the last [`Faults::reset_max_in_flight`] (a load test reads it to see the effect of the
+    /// client's cap on concurrent requests; `/_ap_mock/stats` is not counted).
+    pub fn max_in_flight(&self) -> usize {
+        self.max_in_flight.load(Ordering::Relaxed)
+    }
+
+    /// Restarts the maximum at the number of requests being handled right now.
+    pub fn reset_max_in_flight(&self) {
+        self.max_in_flight
+            .store(self.in_flight.load(Ordering::Relaxed), Ordering::Relaxed);
+    }
+
+    pub(super) fn enter(&self) -> InFlight<'_> {
+        let now = self.in_flight.fetch_add(1, Ordering::Relaxed) + 1;
+        self.max_in_flight.fetch_max(now, Ordering::Relaxed);
+        InFlight(self)
     }
 
     /// Starts or stops keeping the method and decoded path of every request for
@@ -136,8 +157,22 @@ impl Faults {
         self.log.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Number of write requests logged so far, without copying the log.
+    pub fn write_request_count(&self) -> usize {
+        self.log.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
     pub fn clear_log(&self) {
         self.log.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+/// Counts a request as being handled until it is dropped.
+pub(super) struct InFlight<'a>(&'a Faults);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.in_flight.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
