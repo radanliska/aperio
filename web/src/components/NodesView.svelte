@@ -4,7 +4,7 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatInt, formatLoad, roleLabel } from '../lib/format';
   import { resetRoleSelection } from '../lib/nodeRoleFilter';
-  import { resetZoneSelection, zoneValues } from '../lib/nodeZones';
+  import { loadKnownZones, resetZoneSelection } from '../lib/nodeZones';
   import { formatCpuCores, formatUsedOfMax, pctOf } from '../lib/nodeUnits';
   import { loadNodeUnits, saveNodeUnits, type NodeUnits } from '../lib/prefs';
   import { api } from '../lib/api';
@@ -42,10 +42,9 @@
   let knownZones = $state<string[]>([]);
   $effect(() => {
     const ac = new AbortController();
-    api
-      .get<{ rows: NodeRow[] }>(`${untrack(() => ctx.apiBase)}/nodes`, { limit: 500, sort: 'name' }, ac.signal)
-      .then((w) => (knownZones = zoneValues(w.rows)))
-      .catch(() => {});
+    void loadKnownZones(untrack(() => ctx.apiBase), ac.signal).then((z) => {
+      if (!ac.signal.aborted) knownZones = z;
+    });
     return () => ac.abort();
   });
   const zones = $derived(knownZones);

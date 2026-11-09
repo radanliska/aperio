@@ -8,10 +8,11 @@
 import type { OverviewResponse } from '../api-types/OverviewResponse';
 import { api } from './api';
 import { clampOffset, decodeOverview, type OverviewModel } from './overview';
+import { zoneParams } from './nodeZones';
 import { type OverviewFilter } from './windows';
 
 function copyOverviewQuery(q: OverviewFilter): OverviewFilter {
-  return { ...q, health: [...q.health], status: [...q.status], shardState: [...q.shardState], role: q.role ? [...q.role] : undefined };
+  return { ...q, health: [...q.health], status: [...q.status], shardState: [...q.shardState], role: q.role ? [...q.role] : undefined, zone: q.zone ? [...q.zone] : undefined };
 }
 
 export function fetchOverview(apiBase: string) {
@@ -31,6 +32,7 @@ export function fetchOverview(apiBase: string) {
         role: query.role?.join(',') || undefined,
         // The mode only matters with at least two roles; `or` is the server default.
         role_mode: (query.role?.length ?? 0) > 1 && query.roleMode === 'and' ? 'and' : undefined,
+        ...zoneParams(query.zone),
       },
       signal,
     );

@@ -43,6 +43,10 @@ pub struct GridQuery {
     pub role: Option<String>,
     /// `or` (default: any listed role) or `and` (all listed roles).
     pub role_mode: Option<String>,
+    /// Node attribute filter, as on `GET nodes`: `name:value,...` (values of one name are
+    /// alternatives, different names all have to match), for example `zone:dc1,zone:dc2`. Narrows
+    /// the node columns like `role` does, with the same effect on the index rows.
+    pub attr: Option<String>,
     /// Only meaningful with `role`: `false` (default) hides the index rows that have no shard on
     /// the shown nodes and none unassigned; `true` keeps every row. `matched` counts the rows
     /// that are kept.
@@ -250,6 +254,8 @@ pub struct OverviewQuery {
     pub role: Option<String>,
     /// `or` (default) or `and`.
     pub role_mode: Option<String>,
+    /// Node attribute filter, as on `GET nodes`: `name:value,...` (for example `zone:dc1`).
+    pub attr: Option<String>,
 }
 
 /// A node card of the overview: every node of the cluster, sorted by name. A shard refers to a

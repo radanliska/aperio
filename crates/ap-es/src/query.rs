@@ -546,21 +546,27 @@ pub fn nodes_window(s: &ClusterSnapshot, q: &WindowQuery) -> Result<NodeWindow, 
 }
 
 /// Keep-mask over the node table for the overview's node rows: `node` (substring or glob, like
-/// `q`) and `role`/`role_mode` (the filter of `GET nodes`). `None` when nothing is filtered.
+/// `q`), `role`/`role_mode`, and `attr` (the filters of `GET nodes`). `None` when nothing is
+/// filtered.
 pub(crate) fn node_row_mask(
     s: &ClusterSnapshot,
     node: Option<&str>,
     role: Option<&str>,
     role_mode: Option<&str>,
+    attr: Option<&str>,
 ) -> Result<Option<Vec<bool>>, QueryError> {
     let matcher = NameMatcher::new(node);
     let roles = RoleFilter::parse(role, role_mode)?;
-    Ok((!matcher.is_any() || roles.is_some()).then(|| {
-        mask(s.nodes.len(), |i| {
-            (matcher.is_any() || matcher.matches(s.nodes.names_lc.get(i)))
-                && roles.is_none_or(|r| r.accepts(s.nodes.role_mask[i]))
-        })
-    }))
+    let attrs = AttrFilter::parse(attr)?;
+    Ok(
+        (!matcher.is_any() || roles.is_some() || attrs.is_some()).then(|| {
+            mask(s.nodes.len(), |i| {
+                (matcher.is_any() || matcher.matches(s.nodes.names_lc.get(i)))
+                    && roles.is_none_or(|r| r.accepts(s.nodes.role_mask[i]))
+                    && attrs.as_ref().is_none_or(|a| a.accepts(&s.nodes, i))
+            })
+        }),
+    )
 }
 
 // ------------------------------------------------------------------ ETag

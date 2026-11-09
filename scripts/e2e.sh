@@ -367,6 +367,7 @@ group nodes-roles 10s
 group nodes-units 10s
 # Node-type filter on the density map and the shard matrix (backlog items 11 and 16); the perf spec needs the pristine 50k / 200 mock.
 group node-type-filter 10s
+group zone-filter 10s
 group node-type-perf 10s
 group cat-recovery 10s
 # Cluster settings editor (backlog item 5): a small mock is enough (it lists about 900 settings regardless).

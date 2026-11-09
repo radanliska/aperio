@@ -128,6 +128,8 @@ export interface OverviewFilter extends IndexQuery {
   node?: string;
   role?: string[];
   roleMode?: RoleMode;
+  /** Values of the `zone` node attribute (any of them), as `NodeQuery.zone`. */
+  zone?: string[];
 }
 
 export type RoleMode = 'or' | 'and';
@@ -248,8 +250,9 @@ export function copyOverviewFilter(
   v: IndexQuery,
   nodes: Pick<NodeQuery, 'q' | 'role' | 'roleMode'>,
   roles: Pick<NodeQuery, 'role' | 'roleMode'> = nodes,
+  zone: readonly string[] = [],
 ): OverviewFilter {
-  return { ...copyIndexQuery(v), node: nodes.q, role: [...roles.role], roleMode: roles.roleMode };
+  return { ...copyIndexQuery(v), node: nodes.q, role: [...roles.role], roleMode: roles.roleMode, zone: [...zone] };
 }
 
 export function copyNodeQuery(v: NodeQuery): NodeQuery {

@@ -4,6 +4,7 @@
  * empty whenever the tab is entered (see `ZoneFilter.svelte`).
  */
 import type { NodeRow } from '../api-types/NodeRow';
+import { api } from './api';
 
 /** The node attribute the Zone column and the filter use. */
 export const ZONE_ATTR = 'zone';
@@ -35,4 +36,23 @@ export function resetZoneSelection(v: ZoneSelection): void {
 /** Request parameter of a selection: `attr=zone:dc1,zone:dc2` (values are alternatives). */
 export function zoneParams(zone: readonly string[] | undefined): { attr?: string } {
   return zone && zone.length > 0 ? { attr: zone.map((z) => `${ZONE_ATTR}:${z}`).join(',') } : {};
+}
+
+/** True while at least one zone is selected. */
+export function hasZoneSelection(v: ZoneSelection | undefined): boolean {
+  return (v?.zone?.length ?? 0) > 0;
+}
+
+/**
+ * The zone values of the whole cluster, read from `GET nodes` (the first 500 nodes). Resolves to an
+ * empty list when the account may not read the node attributes or the request fails: the views then
+ * show no zone buttons.
+ */
+export async function loadKnownZones(apiBase: string, signal?: AbortSignal): Promise<string[]> {
+  try {
+    const w = await api.get<{ rows: NodeRow[] }>(`${apiBase}/nodes`, { limit: 500, sort: 'name' }, signal);
+    return zoneValues(w.rows);
+  } catch {
+    return [];
+  }
 }
