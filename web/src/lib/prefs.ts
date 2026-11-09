@@ -100,3 +100,18 @@ export function loadNodeUnits(): NodeUnits {
 export function saveNodeUnits(units: NodeUnits): void {
   storage.setJson(KEY_NODE_UNITS, units);
 }
+
+// --- ILM policies: retention as one bar column or as one column per tier ---
+const KEY_RETENTION_VIEW = 'ap.ilmRetention';
+
+/** `bar` is one Retention column (a proportional bar and the durations), `tiers` is Hot, Warm, Cold, Frozen, and Delete after. */
+export type RetentionView = 'bar' | 'tiers';
+
+export function loadRetentionView(): RetentionView {
+  const v = storage.getJson<unknown>(KEY_RETENTION_VIEW, 'bar');
+  return v === 'tiers' ? 'tiers' : 'bar';
+}
+
+export function saveRetentionView(view: RetentionView): void {
+  storage.setJson(KEY_RETENTION_VIEW, view);
+}

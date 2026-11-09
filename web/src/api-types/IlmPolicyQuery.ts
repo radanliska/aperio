@@ -9,8 +9,10 @@ export type IlmPolicyQuery = { offset: number | null,
  */
 limit: number | null, 
 /**
- * `name` (default), `version`, `modified`, `phases`, `indices`, `data_streams`, or
- * `templates`; unknown is a 400.
+ * `name` (default), `version`, `modified`, `phases`, `indices`, `data_streams`,
+ * `templates`, `retention` (total time until delete), `hot`, `warm`, `cold`, `frozen`,
+ * or `delete` (the duration in that tier; a policy that never deletes sorts as the
+ * longest); unknown is a 400.
  */
 sort: string | null, 
 /**

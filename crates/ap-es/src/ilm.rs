@@ -15,7 +15,7 @@ use std::time::Duration;
 use ap_api::{
     IlmAssignRequest, IlmInUse, IlmIndexDetail, IlmIndexQuery, IlmIndexRow, IlmIndexWindow,
     IlmMoveRequest, IlmPhaseSummary, IlmPolicyDetail, IlmPolicyQuery, IlmPolicyRow,
-    IlmPolicyWindow, IlmStatus,
+    IlmPolicyWindow, IlmRetention, IlmStatus, IlmTierSpan,
 };
 use bytes::Bytes;
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
@@ -345,6 +345,91 @@ pub fn phase_summaries(phases: &Value) -> Vec<IlmPhaseSummary> {
     out
 }
 
+// ---- retention ----
+
+/// Milliseconds of an ILM time value: a number (a decimal one is fine) and a unit, `d`, `h`,
+/// `m`, `s`, `ms`, `micros`, or `nanos`. Rounded to the millisecond; `None` for anything else.
+pub fn age_to_ms(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let split = text.find(|c: char| c.is_ascii_alphabetic())?;
+    let (number, unit) = text.split_at(split);
+    let number: f64 = number.trim().parse().ok()?;
+    let per_unit_ms = match unit {
+        "d" => 86_400_000.0,
+        "h" => 3_600_000.0,
+        "m" => 60_000.0,
+        "s" => 1_000.0,
+        "ms" => 1.0,
+        "micros" => 0.001,
+        "nanos" => 0.000_001,
+        _ => return None,
+    };
+    let ms = (number * per_unit_ms).round();
+    (ms.is_finite() && ms.abs() < 9.0e15).then_some(ms as i64)
+}
+
+/// How long a policy keeps an index in each tier, from the `min_age` of its phases (the
+/// `phases` object of the policy). The duration in a tier is the start of the next phase the
+/// policy has minus the start of this one, and the hot phase starts at 0. A negative result
+/// (a later phase that starts earlier) is 0, and a tier with no later phase has no end
+/// (`None`). The delete phase is not a tier: `delete_after_ms` is its `min_age`, the total age
+/// at deletion. A phase whose `min_age` cannot be read counts as absent.
+pub fn retention(phases: &Value) -> IlmRetention {
+    let Some(map) = phases.as_object() else {
+        return IlmRetention::default();
+    };
+    // (name, start in ms) of the phases the policy has, in run order.
+    let present: Vec<(&str, i64)> = ["hot", "warm", "cold", "frozen", "delete"]
+        .into_iter()
+        .filter_map(|name| {
+            let phase = map.get(name)?;
+            let start = match phase.get("min_age").and_then(Value::as_str) {
+                None | Some("") => 0,
+                Some(text) => age_to_ms(text)?,
+            };
+            Some((name, if name == "hot" { 0 } else { start.max(0) }))
+        })
+        .collect();
+    let tiers = present
+        .iter()
+        .enumerate()
+        .filter(|(_, (name, _))| *name != "delete")
+        .map(|(i, (name, start))| IlmTierSpan {
+            name: (*name).to_owned(),
+            duration_ms: present.get(i + 1).map(|(_, next)| (next - start).max(0)),
+        })
+        .collect();
+    let delete_after_ms = present
+        .iter()
+        .find(|(name, _)| *name == "delete")
+        .map(|(_, start)| *start);
+    IlmRetention {
+        tiers,
+        delete_after_ms,
+    }
+}
+
+/// The sort key of one tier or of `delete` and `retention`: the milliseconds, the longest
+/// possible for a span with no end, `None` when the policy has nothing to say.
+fn retention_sort_key(r: &IlmRetention, column: PolicyColumn) -> Option<i64> {
+    let tier = |name: &str| {
+        r.tiers
+            .iter()
+            .find(|t| t.name == name)
+            .map(|t| t.duration_ms.unwrap_or(i64::MAX))
+    };
+    match column {
+        PolicyColumn::Hot => tier("hot"),
+        PolicyColumn::Warm => tier("warm"),
+        PolicyColumn::Cold => tier("cold"),
+        PolicyColumn::Frozen => tier("frozen"),
+        PolicyColumn::Delete => r.delete_after_ms,
+        // The total time until delete; a policy with phases that never deletes is forever.
+        _ => (!r.tiers.is_empty() || r.delete_after_ms.is_some())
+            .then(|| r.delete_after_ms.unwrap_or(i64::MAX)),
+    }
+}
+
 // ---- the policy list ----
 
 /// A sequence that is only counted: 50,000 index names in "in use by" cost no memory.
@@ -433,6 +518,11 @@ pub fn parse_policies(bytes: &[u8], taken_at: i64) -> Result<PolicyTable, EsErro
                 .as_ref()
                 .map(|p| phase_summaries(&p.phases))
                 .unwrap_or_default(),
+            retention: item
+                .policy
+                .as_ref()
+                .map(|p| retention(&p.phases))
+                .unwrap_or_default(),
             version: item.version,
             modified_ms: modified_ms(item.modified_date.as_ref()),
             in_use_indices: item.in_use_by.indices.0,
@@ -467,6 +557,12 @@ enum PolicyColumn {
     Indices,
     DataStreams,
     Templates,
+    Retention,
+    Hot,
+    Warm,
+    Cold,
+    Frozen,
+    Delete,
 }
 
 impl PolicyColumn {
@@ -479,6 +575,12 @@ impl PolicyColumn {
             "indices" => Self::Indices,
             "data_streams" => Self::DataStreams,
             "templates" => Self::Templates,
+            "retention" => Self::Retention,
+            "hot" => Self::Hot,
+            "warm" => Self::Warm,
+            "cold" => Self::Cold,
+            "frozen" => Self::Frozen,
+            "delete" => Self::Delete,
             other => return Err(bad(format!("unknown sort column {other:?}"))),
         })
     }
@@ -541,7 +643,8 @@ impl PolicyTable {
                 PolicyColumn::Phases => Some(r.phases.len() as i64),
                 PolicyColumn::Indices => Some(i64::from(r.in_use_indices)),
                 PolicyColumn::DataStreams => Some(i64::from(r.in_use_data_streams)),
-                _ => Some(i64::from(r.in_use_templates)),
+                PolicyColumn::Templates => Some(i64::from(r.in_use_templates)),
+                _ => retention_sort_key(&r.retention, column),
             }
         };
         ids.sort_by(|&a, &b| {

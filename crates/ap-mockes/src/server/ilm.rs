@@ -153,6 +153,21 @@ impl Default for Ilm {
             &[],
             &[],
         );
+        // All five phases with mixed units (36h is 1.5d): the retention columns of the policy table.
+        put(
+            "ap-full-retention",
+            20,
+            1,
+            json!({"phases": {
+                "hot": {"min_age": "0ms", "actions": {"rollover": {"max_age": "1d"}}},
+                "warm": {"min_age": "36h", "actions": {"set_priority": {"priority": 50}}},
+                "cold": {"min_age": "14d", "actions": {"set_priority": {"priority": 0}}},
+                "frozen": {"min_age": "90d", "actions": {"set_priority": {"priority": 0}}},
+                "delete": {"min_age": "365d", "actions": {"delete": {}}}
+            }}),
+            &[],
+            &[],
+        );
         put(
             "ap-unused",
             200,

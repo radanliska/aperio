@@ -23,8 +23,10 @@ pub struct IlmPolicyQuery {
     pub offset: Option<u32>,
     /// Defaults to 200, capped at 500.
     pub limit: Option<u32>,
-    /// `name` (default), `version`, `modified`, `phases`, `indices`, `data_streams`, or
-    /// `templates`; unknown is a 400.
+    /// `name` (default), `version`, `modified`, `phases`, `indices`, `data_streams`,
+    /// `templates`, `retention` (total time until delete), `hot`, `warm`, `cold`, `frozen`,
+    /// or `delete` (the duration in that tier; a policy that never deletes sorts as the
+    /// longest); unknown is a 400.
     pub sort: Option<String>,
     /// `asc` (default) or `desc`.
     pub dir: Option<String>,
@@ -45,6 +47,33 @@ pub struct IlmPhaseSummary {
     pub actions: Vec<String>,
 }
 
+/// How long a policy keeps an index in one tier (hot, warm, cold, or frozen).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "IlmTierSpan.ts")]
+pub struct IlmTierSpan {
+    /// `hot`, `warm`, `cold`, or `frozen`.
+    pub name: String,
+    /// Milliseconds from the start of this phase to the start of the next phase the policy
+    /// has (the delete phase counts); never negative. Null when no later phase exists: the
+    /// index stays in this tier for good.
+    #[ts(type = "number | null")]
+    pub duration_ms: Option<i64>,
+}
+
+/// What a policy keeps and for how long, worked out from the `min_age` of its phases. Ages
+/// count from the rollover when the policy rolls over, from the creation of the index
+/// otherwise.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "IlmRetention.ts")]
+pub struct IlmRetention {
+    /// The tiers the policy has, in run order; a phase the policy lacks is absent.
+    pub tiers: Vec<IlmTierSpan>,
+    /// The total age of an index when the delete phase starts (its `min_age`); null when the
+    /// policy never deletes.
+    #[ts(type = "number | null")]
+    pub delete_after_ms: Option<i64>,
+}
+
 /// One row of the policy list.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "IlmPolicyRow.ts")]
@@ -56,6 +85,7 @@ pub struct IlmPolicyRow {
     #[ts(type = "number | null")]
     pub modified_ms: Option<i64>,
     pub phases: Vec<IlmPhaseSummary>,
+    pub retention: IlmRetention,
     /// Indices that use the policy.
     pub in_use_indices: u32,
     pub in_use_data_streams: u32,

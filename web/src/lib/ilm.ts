@@ -57,7 +57,7 @@ export interface PolicyListQuery {
   q: string;
 }
 
-export const POLICY_SORT_FIELDS: readonly string[] = ['name', 'version', 'modified', 'phases', 'indices', 'data_streams', 'templates'];
+export const POLICY_SORT_FIELDS: readonly string[] = ['name', 'version', 'modified', 'phases', 'indices', 'data_streams', 'templates', 'retention', 'hot', 'warm', 'cold', 'frozen', 'delete'];
 
 type Params = Record<string, string | number | boolean | undefined>;
 
