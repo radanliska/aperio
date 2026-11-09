@@ -164,7 +164,7 @@ Put it behind a TLS-terminating reverse proxy (the session cookie is `Secure`). 
 
 ### Troubleshooting: sign-in works, then every request is 401
 
-If sign-in succeeds but the following requests fail with 401 `cluster_unauthenticated`, the browser dropped the `Secure` cookie: Aperio is open over plain http on a name other than `localhost` or `127.0.0.1`. Open it as `http://localhost:...` (an SSH tunnel works) or put HTTPS in front (`scripts/aperio-setup.sh`, see [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)). `--insecure-cookies` does not help in Docker, because it is honored only for loopback listen addresses.
+If sign-in succeeds but the following requests fail with 401 `cluster_unauthenticated` (the sign-in form then says "The browser did not keep the sign-in cookie"), the browser dropped the `Secure` cookie: Aperio is open over plain http on a name other than `localhost` or `127.0.0.1`. Open it as `http://localhost:...` (an SSH tunnel works) or put HTTPS in front (`scripts/aperio-setup.sh`, see [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)). `--insecure-cookies` does not help in Docker, because it is honored only for loopback listen addresses.
 
 ### Tests
 

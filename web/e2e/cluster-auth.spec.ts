@@ -230,6 +230,36 @@ test.describe('server without an application login (--auth none)', () => {
     expect(seen, 'calls to basic-a before any sign-in').toEqual(['401 GET /api/c/basic-a/session']);
   });
 
+  test('2d. the browser drops the cluster cookie: the sign-in is accepted, the next call is 401, and one clear hint appears', async ({ page }) => {
+    // Simulates a Secure cookie that a plain-http page never sends back: the check right after a
+    // sign-in answers 401 cluster_unauthenticated although the POST was accepted.
+    let posted = false;
+    let checks = 0;
+    await page.route('**/api/c/basic-a/session', async (route) => {
+      const method = route.request().method();
+      if (method === 'POST') {
+        posted = true;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ username: A_USER }) });
+      } else if (method === 'GET' && posted) {
+        checks++;
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { kind: 'cluster_unauthenticated', message: 'Sign in to this cluster' } }),
+        });
+      } else await route.fallback();
+    });
+    await open(page, './', 'basic-a');
+    await signInToCluster(page, A_USER, A_PASS);
+    await expect(formError(page)).toContainText('The browser did not keep the sign-in cookie');
+    await expect(formError(page)).toContainText('http://localhost');
+    await expect(formError(page)).toContainText('GETTING-STARTED.md');
+    await expect(formError(page)).toHaveAttribute('data-kind', 'cookie');
+    await expect(form(page)).toBeVisible();
+    await page.waitForTimeout(1200);
+    expect(checks, 'one check per sign-in, no loop').toBe(1);
+  });
+
   test('3. isolation: the cluster credentials of one cluster do not open another, and sign-outs are independent', async ({ page }) => {
     await open(page, './', 'basic-a');
     await signInToCluster(page, A_USER, A_PASS);
