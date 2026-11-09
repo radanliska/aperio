@@ -259,6 +259,27 @@ impl AppState {
         self.auth.is_some()
     }
 
+    /// The gate of a request to cluster `cluster` for a caller with (`has_session`) or without an
+    /// application session. Without an application login, or with a session, nothing is
+    /// required. Otherwise `[ui] public_cluster_list = false` keeps the application login in
+    /// front of every route (401); with the default `true` only a cluster in mode `login` needs
+    /// it, and a `basic` or `none` cluster (or one that does not exist, which its handler
+    /// reports) is let through to its own authentication.
+    pub fn check_cluster_gate(&self, cluster: &str, has_session: bool) -> Result<(), ApiErr> {
+        if !self.login_required() || has_session {
+            return Ok(());
+        }
+        if !self.config.ui.public_cluster_list {
+            return Err(ApiErr::unauthorized("authentication required"));
+        }
+        match self.resolve_target(cluster) {
+            Ok(target) if target.mode == ClusterAuthMode::Login => {
+                Err(ApiErr::unauthorized("authentication required"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The mode a cluster gets when its definition does not say.
     pub fn default_cluster_auth(&self) -> ClusterAuthMode {
         default_cluster_auth(self.login_required())

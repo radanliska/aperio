@@ -58,6 +58,9 @@ timeout = "60s"                 # total time of one request
 # [ui]
 # theme = "system"              # "system" (follow the OS), "light", or "dark"; each user can still switch in the top bar.
 #                               # --ui-theme / APERIO_UI_THEME override it. See docs/CONFIGURATION.md.
+# public_cluster_list = true    # with LDAP: cluster names are visible before sign-in and only "login" clusters need the
+#                               # LDAP session ("none" clusters are then open to everybody who reaches Aperio). false: the LDAP
+#                               # login comes first and hides everything. --ui-public-cluster-list / APERIO_UI_PUBLIC_CLUSTER_LIST override it.
 
 [auth]
 # Application login: "ldap" (below) or "none". "none" has no login screen: every cluster then

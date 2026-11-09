@@ -14,9 +14,9 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use super::detail::ApiPath;
-use crate::cluster_auth::ClusterSession;
+use crate::cluster_auth::{ClusterGate, ClusterSession};
 use crate::error::ApiErr;
-use crate::extract::{ApiJson, AppGate};
+use crate::extract::ApiJson;
 use crate::state::AppState;
 
 /// Appended to the message when the cluster answers the credentials check with a client error
@@ -96,8 +96,10 @@ async fn check_account(
 }
 
 pub async fn sign_in(
-    // The application login gates the sign-in too (no password oracle for strangers).
-    _gate: AppGate,
+    // The application login gates the sign-in too when the list is not public (no password
+    // oracle for strangers); with a public list a `basic` cluster is signed in to directly,
+    // and the failed attempts are throttled per cluster address and user name.
+    _gate: ClusterGate,
     State(state): State<Arc<AppState>>,
     ApiPath(cluster): ApiPath<String>,
     ApiJson(request): ApiJson<ClusterSignInRequest>,
@@ -171,7 +173,7 @@ pub async fn sign_in(
 /// reload, whether it must show the sign-in form. It never asks Elasticsearch; the sliding renewal
 /// of the cookie is done by the cluster layer like on any other route of the cluster.
 pub async fn current(
-    _gate: AppGate,
+    _gate: ClusterGate,
     ApiPath(cluster): ApiPath<String>,
     State(state): State<Arc<AppState>>,
     session: Option<Extension<ClusterSession>>,

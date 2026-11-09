@@ -178,7 +178,10 @@ async fn an_unset_mode_follows_the_login_provider() {
     // With a login provider the default is `login`.
     let url = "http://127.0.0.1:1";
     let mut h = Harness::new(state_with(
-        cfg(&[("unset", url, ""), ("typed", url, "basic")], ""),
+        cfg(
+            &[("unset", url, ""), ("typed", url, "basic")],
+            "[ui]\npublic_cluster_list = false",
+        ),
         Arc::new(DevAuthProvider),
     ));
     assert_eq!(
@@ -970,7 +973,7 @@ async fn gated_harness() -> (
     let h = Harness::new(state_with(
         cfg(
             &[("nn", &open_url, "none"), ("bs", &basic_url, "basic")],
-            "",
+            "[ui]\npublic_cluster_list = false",
         ),
         Arc::new(DevAuthProvider),
     ));
@@ -1534,4 +1537,51 @@ async fn a_server_without_login_still_applies_the_safeguards_to_manual_urls() {
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     let state = state_without_login(cfg(&[], ""));
     assert!(!state.login_required());
+}
+
+#[tokio::test]
+async fn with_a_public_cluster_list_a_basic_cluster_is_used_without_the_application_login() {
+    // The default: the application login (LDAP) is not asked for a `basic` or a `none` cluster.
+    // A stranger signs in to the `basic` cluster with its own account, then reads its data;
+    // a wrong password is refused and stays throttled; the `login` cluster stays locked.
+    let (open_url, _open_mock) = start_mock_state(60, 3, None).await;
+    let (basic_url, _basic_mock) = start_mock_state(70, 3, Some(("elastic", PW))).await;
+    let mut h = Harness::new(state_with(
+        cfg(
+            &[
+                ("nn", &open_url, "none"),
+                ("bs", &basic_url, "basic"),
+                ("lg", &open_url, "login"),
+            ],
+            "",
+        ),
+        Arc::new(DevAuthProvider),
+    ));
+    assert_eq!(h.get("/api/c/nn/summary").await.status, StatusCode::OK);
+    let r = h.get("/api/c/bs/summary").await;
+    assert_eq!(r.error_kind(), "cluster_unauthenticated");
+    let r = h
+        .post(
+            "/api/c/bs/session",
+            &json!({"username": "elastic", "password": "wrong"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.error_kind(), "invalid_credentials");
+    let r = h
+        .post(
+            "/api/c/bs/session",
+            &json!({"username": "elastic", "password": PW}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.value());
+    h.absorb(&r);
+    assert_eq!(h.get("/api/c/bs/session").await.status, StatusCode::OK);
+    assert_eq!(h.get("/api/c/bs/summary").await.status, StatusCode::OK);
+    // The login cluster still needs the application session, with or without a cluster cookie.
+    let r = h.get("/api/c/lg/summary").await;
+    assert_eq!(
+        (r.status, r.error_kind().as_str()),
+        (StatusCode::UNAUTHORIZED, "unauthorized")
+    );
 }

@@ -39,6 +39,12 @@
   <form onsubmit={submit} aria-labelledby="login-title">
     <h1 id="login-title">aperio</h1>
     <p class="sub">Sign in with your directory account. Elasticsearch runs under your own permissions.</p>
+    {#if auth.browse}
+      <p class="sub">
+        Clusters that ask for their own account need no application sign-in:
+        <a href="#/connect" data-testid="login-back">back to the cluster list</a>.
+      </p>
+    {/if}
     <label>
       Username
       <!-- svelte-ignore a11y_autofocus -->

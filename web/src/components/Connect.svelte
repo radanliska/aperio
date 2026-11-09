@@ -5,12 +5,13 @@
   import type { ConnectRequest } from '../api-types/ConnectRequest';
   import type { ConnectResponse } from '../api-types/ConnectResponse';
   import { api } from '../lib/api';
+  import { auth } from '../lib/auth.svelte';
   import { clusterAuth } from '../lib/clusterauth.svelte';
   import { accountCheckApplies, accountCheckForRequest, authBadge, effectiveAuthChoice } from '../lib/authmode';
   import { clusters } from '../lib/clusters.svelte';
   import { debug } from '../lib/debug.svelte';
   import { loadLastCluster, loadManualForm, saveLastCluster, saveManualForm } from '../lib/prefs';
-  import { clusterHash } from '../lib/route';
+  import { clusterHash, loginHash } from '../lib/route';
   import { navigate } from '../lib/router.svelte';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
@@ -38,6 +39,9 @@
   const loginRequired = $derived(data?.login_required ?? false);
   const authMode = $derived(effectiveAuthChoice(authPick, loginRequired));
   const bundles = $derived(data?.safeguards.ca_bundles ?? []);
+
+  /** Not signed in to the application: only the clusters that do not use its login can be opened. */
+  const signedOut = $derived(auth.state === 'anon');
 
   function open(id: string) {
     saveLastCluster(id);
@@ -111,6 +115,10 @@
       <h3 id="manual">Connect to a URL</h3>
       {#if !allowCustom}
         <p class="muted">Custom URLs are disabled by the administrator. Pick one of the predefined clusters.</p>
+      {:else if signedOut}
+        <p class="muted" data-testid="connect-signin-note">
+          Sign in to the application to connect to an address. <a href={loginHash('#/connect')}>Sign in</a>
+        </p>
       {:else}
         <form onsubmit={connect}>
           <label>

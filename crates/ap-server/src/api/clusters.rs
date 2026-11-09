@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::State;
 
 use crate::error::ApiErr;
-use crate::extract::{ApiJson, AppGate};
+use crate::extract::{ApiJson, AppGate, MaybeSession};
 use crate::state::AppState;
 use crate::token::PREFIX;
 
@@ -16,9 +16,15 @@ use crate::token::PREFIX;
 /// reported: the cluster's cookie is scoped to that cluster's own routes, so this route never
 /// receives it (see `GET /c/{c}/session`).
 pub async fn list(
-    _gate: AppGate,
+    MaybeSession(session): MaybeSession,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ClustersResponse>, ApiErr> {
+    // `[ui] public_cluster_list = false` hides the names until sign-in. By default they are
+    // public (names, ids, and modes only; never a URL).
+    if state.login_required() && session.is_none() && !state.config.ui.public_cluster_list {
+        return Err(ApiErr::unauthorized("authentication required"));
+    }
+    let signed_in = session.is_some() || !state.login_required();
     let safeguards = &state.config.safeguards;
     let mut clusters = Vec::with_capacity(state.config.clusters.len());
     for cluster in &state.config.clusters {
@@ -34,7 +40,12 @@ pub async fn list(
         safeguards: SafeguardFlags {
             allow_custom_urls: safeguards.allow_custom_urls,
             allow_insecure: safeguards.allow_insecure,
-            ca_bundles: state.ca_bundle_names(),
+            // The names of the CA bundles are for the manual connection, which needs a sign-in.
+            ca_bundles: if signed_in {
+                state.ca_bundle_names()
+            } else {
+                Vec::new()
+            },
         },
         login_required: state.login_required(),
     }))

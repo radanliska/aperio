@@ -1,7 +1,9 @@
+import type { ClustersResponse } from '../api-types/ClustersResponse';
 import type { LoginRequest } from '../api-types/LoginRequest';
 import type { Me } from '../api-types/Me';
 import { ApiError, api, request, setUnauthorizedHandler } from './api';
 import { access } from './access.svelte';
+import { clusters } from './clusters.svelte';
 import { loadLastCluster } from './prefs';
 import { clusterHash, loginHash, safeNext } from './route';
 import { navigate, router } from './router.svelte';
@@ -17,6 +19,12 @@ class Auth {
    * Assumed true until `init` has heard from the server.
    */
   loginRequired = $state(true);
+  /**
+   * True while the user is not signed in to the application but the server shows the cluster list
+   * anyway (`[ui] public_cluster_list`, the default): the cluster picker is the first screen and
+   * only a `login` cluster asks for the application login. Meaningful in the state `anon`.
+   */
+  browse = $state(false);
   /** Set when `init` could not reach the server. */
   error = $state.raw<unknown>(null);
 
@@ -36,15 +44,36 @@ class Auth {
     this.state = 'unknown';
     this.error = null;
     try {
-      const me = await api.get<Me>('api/auth/me');
+      // Not `api.get`: the global 401 handler would go to the login screen before the cluster list
+      // has been asked for (a public list keeps the visitor on the picker).
+      const me = await request<Me>('api/auth/me', { noAuthRedirect: true });
       this.applyMe(me);
     } catch (e) {
       if (e instanceof ApiError && e.isUnauthorized) {
-        this.handleUnauthorized();
+        // Not signed in: the cluster list decides where to start (picker or login screen).
+        // `state` stays `unknown` until the answer is in: an `anon` state with `browse` still
+        // false would send the app to the login screen at once.
+        this.user = null;
+        this.browse = await this.probeBrowse();
+        this.state = 'anon';
+        if (!this.browse) this.handleUnauthorized();
       } else {
         this.error = e;
         this.state = 'error';
       }
+    }
+  }
+
+  /**
+   * Whether the server shows the cluster list to somebody who is not signed in. The answer is
+   * kept in `clusters`, so the picker needs no second request. Any failure counts as "no".
+   */
+  private async probeBrowse(): Promise<boolean> {
+    try {
+      clusters.data = await request<ClustersResponse>('api/clusters', { noAuthRedirect: true });
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -92,8 +121,10 @@ class Auth {
     const body: LoginRequest = { username, password };
     const me = await api.post<Me>('api/auth/login', body, undefined, true);
     this.applyMe({ username: me.username, login_required: true });
+    this.browse = false;
     this.notice = null;
     access.resetAll();
+    clusters.data = null; // what an anonymous caller saw (no CA bundle names) is not the signed-in list
     const last = loadLastCluster();
     navigate(safeNext(next) ?? (last ? clusterHash(last) : '#/connect'), true);
   }
@@ -106,10 +137,12 @@ class Auth {
       // The cookie may be gone already; the UI signs out regardless.
     }
     this.user = null;
-    this.state = 'anon';
     this.notice = null;
     access.resetAll();
-    navigate(loginHash(), true);
+    clusters.data = null;
+    this.browse = await this.probeBrowse();
+    this.state = 'anon';
+    navigate(this.browse ? '#/connect' : loginHash(), true);
   }
 
   /** Any 401: remember where we were, show the login screen. */
