@@ -67,18 +67,18 @@ auth = "basic"
 
 [[clusters]]
 id = "test"
-name = "Test"
-url = "https://es-test.example.com:9200"
-auth = "login"
+name = "Test (no security)"
+url = "http://es-test.example.com:9200"
+auth = "none"
 ```
 
 Add one `[[clusters]]` block per cluster. Per cluster:
 
 - `auth` is how users authenticate to Elasticsearch:
-  - `login`: they sign in with their Aperio login (the `[auth]` provider, for example LDAP) and Aperio reuses those credentials toward the cluster.
-  - `basic`: each user types an Elasticsearch username and password for that cluster the first time.
-  - `none`: no credentials are sent (Elasticsearch without security).
-- `auth_check = "root"` checks the sign-in with `GET /` instead of the `_security` API. Use it with ReadonlyREST or a proxy in front of Elasticsearch, where `_security/_authenticate` is not available.
+  - `login`: users sign in to Aperio with LDAP or AD and the same account is used toward the cluster. It needs an application login (`provider = "ldap"`); with `provider = "none"` Aperio refuses to start.
+  - `basic`: each user types an Elasticsearch username and password for that cluster at sign-in.
+  - `none`: no credentials are sent (Elasticsearch without security); anyone who can open Aperio can use that cluster.
+- `auth_check = "root"` (only with `auth = "basic"`) checks the sign-in with `GET /` instead of the `_security` API. Use it with ReadonlyREST or a proxy in front of Elasticsearch, where `_security/_authenticate` is not available.
 - `ca_file` trusts a private CA for that cluster. Mount the PEM file into the container (the commented volume in the compose file) and point `ca_file` at the path inside the container.
 - `insecure = true` skips certificate verification for that cluster, like `curl --insecure`. The UI flags it. Prefer `ca_file`.
 
