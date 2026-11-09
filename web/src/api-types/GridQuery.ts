@@ -59,6 +59,12 @@ role: string | null,
  */
 role_mode: string | null, 
 /**
+ * Node attribute filter, as on `GET nodes`: `name:value,...` (values of one name are
+ * alternatives, different names all have to match), for example `zone:dc1,zone:dc2`. Narrows
+ * the node columns like `role` does, with the same effect on the index rows.
+ */
+attr: string | null, 
+/**
  * Only meaningful with `role`: `false` (default) hides the index rows that have no shard on
  * the shown nodes and none unassigned; `true` keeps every row. `matched` counts the rows
  * that are kept.
