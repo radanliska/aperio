@@ -47,6 +47,17 @@ Defined in [docs/SCOPE.md](docs/SCOPE.md); how each one was verified is in [docs
 
 Not implemented: SLM, console autocomplete, several requests in one console editor, legacy template writes, translations (the UI is English only); see `docs/SCOPE.md` section 4. Elasticsearch 7 and OpenSearch are not supported.
 
+## Platforms
+
+| Platform | Status |
+|---|---|
+| Linux x86_64 | Primary target. Runs as the Docker image or the static binary (`scripts/build-linux.sh`, `docs/DEPLOYMENT.md`). Checked under emulation on Apple Silicon only; a run on a native x86_64 host is still open. |
+| macOS arm64 | Where Aperio is developed and tested: run it from source or with Docker (for example colima). |
+| Linux arm64, Intel Mac | Not built or tested. Building from source should work, because the code is portable (no OpenSSL, no OS-specific APIs). |
+| Windows | Not supported and not tested. The suggested route is WSL2 with Docker and the Linux image; this is untried. |
+
+Commands in this document that mention `brew` or `colima` are the macOS way to get Rust and a Docker engine; on Linux install the tools with your package manager and see `docs/DEPLOYMENT.md` section 2.1.
+
 ## Quick start
 
 ### Try it with one command (Docker)
@@ -90,7 +101,7 @@ The image is `linux/amd64`; on Apple Silicon Docker runs it emulated. An Elastic
 
 ### Development: mock cluster, server, and Vite
 
-Needs Rust (stable) and Node. On macOS with brew's keg-only rustup: `export PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
+Needs Rust (stable) and Node 24. On macOS with brew's keg-only rustup: `export PATH=/opt/homebrew/opt/rustup/bin:$PATH`. On Linux install Rust with rustup, Node from your distribution or nodejs.org, and a C toolchain (on Debian and Ubuntu: `build-essential`). The end-to-end specs drive the installed Chrome (set `APERIO_E2E_CHANNEL` for another Playwright channel).
 
 ```bash
 npm --prefix web install
@@ -120,7 +131,7 @@ APERIO_BACKEND=http://127.0.0.1:9100 npm --prefix web run dev      # http://loca
 A Docker Compose stack with ES 8.19 (one node), ES 9.3 (eight nodes in data tiers; security on, trial license) and an LDAP server (glauth):
 
 ```bash
-colima start                                          # macOS, once per boot
+colima start                                          # macOS, once per boot (Linux: sudo sysctl -w vm.max_map_count=262144, once per boot; Elasticsearch needs it)
 docker compose -f docker/compose.yaml up -d
 docker/setup.sh                                # once: maps the LDAP users to the superuser role
 ```

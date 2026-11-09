@@ -33,6 +33,26 @@ Known limit: the binary is not bit-for-bit reproducible. Two builds of the same 
 
 Building without Docker (any host with Rust and Node): `npm --prefix web ci && npm --prefix web run build && cargo build --release -p ap-server`, giving a binary for the host platform in `target/release/ap-server`.
 
+### 2.1 Building and developing on Linux
+
+The image build needs only a Docker engine with BuildKit; no `colima` and nothing installed on the host. For a native build or for development you need Rust (stable, via rustup), Node 24 and a C toolchain (Debian and Ubuntu: `build-essential`):
+
+```bash
+npm --prefix web ci
+npm --prefix web run build              # required first: the frontend is embedded in the binary
+cargo build --release --locked -p ap-server    # target/release/ap-server
+```
+
+The test stacks (`docker/compose.yaml`, `docker/ror/`) run Elasticsearch, which needs on the Linux host:
+
+- `sudo sysctl -w vm.max_map_count=262144` (add `vm.max_map_count=262144` to `/etc/sysctl.d/99-elasticsearch.conf` to keep it after a reboot); without it the nodes stop at start with a bootstrap check error;
+- about 11 GB of free memory for the Docker engine (the stacks are sized for an 11 GB VM; the compose header says how much each needs); only one stack should run at a time;
+- `--add-host host.docker.internal:host-gateway` for a container that must reach a service on the host (section 3.1).
+
+`scripts/e2e.sh` runs Playwright in the installed Chrome (`APERIO_E2E_CHANNEL` selects another channel). Nothing of this was run on a native Linux host yet; the Linux x86_64 binary and image were exercised under emulation (section 11).
+
+**Windows** is not supported and untested. The suggested route is WSL2 with a Docker engine inside it and the Linux image; the native build and the scripts (`scripts/*.sh`) assume a POSIX shell.
+
 ## 3. Running
 
 ### 3.1 Docker
@@ -409,3 +429,4 @@ Accounts do not have to be administrators. The application runs every request as
 - LDAP StartTLS is not available; use `ldaps://`.
 - Builds are not bit-reproducible until `rust-embed` gets `deterministic-timestamps` (section 2).
 - The Linux x86_64 binary and image have been run under QEMU emulation on an Apple Silicon Mac only; no native x86_64 host was available.
+- Windows is not supported and nothing was tried there; Linux arm64 and Intel Mac have no builds.
