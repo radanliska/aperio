@@ -42,7 +42,8 @@ impl SnapshotSource for EsClient {
         &'a self,
         auth: &'a BasicAuth,
     ) -> Pin<Box<dyn Future<Output = Result<ClusterSnapshot, EsError>> + Send + 'a>> {
-        Box::pin(fetch_snapshot(self, auth))
+        // A refresh is background work: it may not take every in-flight slot of the cluster.
+        Box::pin(async move { fetch_snapshot(&self.for_background(), auth).await })
     }
 }
 

@@ -149,7 +149,7 @@ Every cache is in memory, per cluster and user (key = cluster + user + a keyed p
 
 API answers carry `Cache-Control: no-store`, except the ETag reads (windows, grid, overview, cat, lists), which are `private, no-cache`.
 
-Limits and timeouts: requests to Elasticsearch time out after 30 s (10 s to connect) and a response is capped at 1 GiB; the console, create index, and analyze have their own totals (60 s, 60 s, 30 s); at most `cache.max_inflight_per_cluster` (4) requests per cluster run at once; a user may hold 16 event streams per cluster (the anonymous visitors of a cluster in mode `none` share 512), with a keepalive every 15 s; LDAP connects in 10 s and a whole login takes at most 15 s; shutdown takes at most 10 s (chapter 9). Body, target, and header limits are in 5.1.
+Limits and timeouts: requests to Elasticsearch time out after 30 s (10 s to connect) and a response is capped at 1 GiB; the console, create index, and analyze have their own totals (60 s, 60 s, 30 s); at most `cache.max_inflight_per_cluster` (4) requests per cluster run at once, and the snapshot refreshes of all users together take at most one fewer of those slots (`EsClient::for_background`; with a cap of 1 there is no reserve), so that a detail read, a `_cat` table, or an ILM page never queues behind every refresh (measured in PERFORMANCE.md); a user may hold 16 event streams per cluster (the anonymous visitors of a cluster in mode `none` share 512), with a keepalive every 15 s; LDAP connects in 10 s and a whole login takes at most 15 s; shutdown takes at most 10 s (chapter 9). Body, target, and header limits are in 5.1.
 
 ## 4. Login and identity
 
