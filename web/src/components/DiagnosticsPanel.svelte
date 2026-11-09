@@ -25,6 +25,9 @@
     loading: 'Loading the debug status…',
     loadFailed: 'The debug status is not available on this server.',
     retry: 'Retry',
+    offHint: 'Extended debug mode is off, so there is nothing to show here yet.',
+    offHowTo: 'Press Ctrl+K (Cmd+K on a Mac) and choose "Switch on debug mode", or start the server with debug enabled ([debug] enabled in the configuration, APERIO_DEBUG, or --debug). This screen is listed in the navigation while debug mode is on.',
+    offFixed: 'Switching it on from the browser is disabled on this server (debug.allow_runtime_toggle is false). Start the server with debug enabled ([debug] enabled in the configuration, APERIO_DEBUG, or --debug).',
     controlsHeading: 'Switch',
     level: 'Level',
     levelDebug: 'debug: requests, calls to Elasticsearch, phases',
@@ -121,6 +124,12 @@
         </dl>
       </section>
 
+      {#if !status.enabled}
+        <section class="note" data-testid="diag-off-hint">
+          <p><strong>{TEXT.offHint}</strong></p>
+          <p class="small">{canToggle ? TEXT.offHowTo : TEXT.offFixed}</p>
+        </section>
+      {:else}
       <section aria-labelledby="diag-switch-h">
         <h3 id="diag-switch-h">{TEXT.controlsHeading}</h3>
         <div class="controls">
@@ -151,6 +160,7 @@
           <p class="note" data-testid="diag-readonly-note">{TEXT.toggleBlocked}</p>
         {/if}
       </section>
+      {/if}
     {/if}
 
     {#if status && errorText}

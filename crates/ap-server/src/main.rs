@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ap_auth::{AuthProvider, LdapProvider};
-use ap_config::{Config, ProviderKind};
+use ap_config::{Config, ProviderKind, ThemeSetting};
 use ap_server::devauth::DevAuthProvider;
 use ap_server::secret::MasterKey;
 use ap_server::state::{AppState, StartupError, StateOptions, spawn_background_tasks};
@@ -61,6 +61,10 @@ struct Cli {
         value_name = "LEVEL"
     )]
     debug: Option<String>,
+    /// Default color theme of browsers whose user has not chosen one: `system`, `light`, or
+    /// `dark`. Overrides `ui.theme` of the file.
+    #[arg(long, env = "APERIO_UI_THEME", value_name = "THEME")]
+    ui_theme: Option<String>,
 }
 
 /// `--debug` / `APERIO_DEBUG`: absent or empty means "not given" (the file decides).
@@ -96,7 +100,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let matches = Cli::command().get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
-    let config = match &cli.config {
+    let mut config = match &cli.config {
         // A path that only the environment named (the Docker image sets one) and that does not
         // exist means "no file": `docker run -e APERIO_AUTH=none ...` needs none. A path
         // given with `--config`, and a file that exists but is bad, are still errors.
@@ -115,6 +119,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(path) => Config::load(path)?,
         None => Config::default(),
     };
+    if let Some(text) = cli.ui_theme.as_deref().filter(|s| !s.trim().is_empty()) {
+        config.ui.theme = ThemeSetting::parse(text)
+            .map_err(|e| StartupError(format!("--ui-theme / APERIO_UI_THEME: {e}")))?;
+    }
     let listen: SocketAddr = cli
         .listen
         .as_deref()

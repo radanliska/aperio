@@ -70,7 +70,7 @@
       <input bind:value={password} name="cluster-password" type="password" autocomplete="current-password" required />
     </label>
     {#if failure}
-      <p class="err" role="alert" data-testid="cluster-signin-error">{failure.text}</p>
+      <p class="err" role="alert" data-testid="cluster-signin-error" data-kind={failure.kind}>{failure.text}</p>
     {/if}
     <button type="submit" class="primary" disabled={busy || waiting || !username.trim() || !password}>
       {busy ? 'Signing in…' : 'Sign in to cluster'}

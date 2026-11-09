@@ -39,6 +39,7 @@ pub mod settings;
 pub mod snapshots;
 pub mod summary;
 pub mod templates;
+pub mod ui;
 pub mod windows;
 
 /// Body limit of the endpoints that take credentials or a URL.
@@ -225,6 +226,7 @@ pub fn router(state: Arc<AppState>) -> Router {
 
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/ui", get(ui::get))
         .route(
             "/auth/login",
             post(auth::login).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),

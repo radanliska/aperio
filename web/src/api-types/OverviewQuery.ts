@@ -43,4 +43,8 @@ role: string | null,
 /**
  * `or` (default) or `and`.
  */
-role_mode: string | null, };
+role_mode: string | null, 
+/**
+ * Node attribute filter, as on `GET nodes`: `name:value,...` (for example `zone:dc1`).
+ */
+attr: string | null, };

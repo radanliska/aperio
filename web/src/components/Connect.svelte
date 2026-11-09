@@ -8,6 +8,7 @@
   import { clusterAuth } from '../lib/clusterauth.svelte';
   import { accountCheckApplies, accountCheckForRequest, authBadge, effectiveAuthChoice } from '../lib/authmode';
   import { clusters } from '../lib/clusters.svelte';
+  import { debug } from '../lib/debug.svelte';
   import { loadLastCluster, loadManualForm, saveLastCluster, saveManualForm } from '../lib/prefs';
   import { clusterHash } from '../lib/route';
   import { navigate } from '../lib/router.svelte';
@@ -23,7 +24,7 @@
   let caBundle = $state(prefill ? prefill.ca_bundle : saved.ca_bundle);
   /** What the user picked; null = the default, which depends on whether the server has an application login. */
   let authPick = $state<ClusterAuthMode | null>(prefill?.auth ?? null);
-  let accountCheck = $state<AccountCheck>('authenticate');
+  let accountCheck = $state<AccountCheck>(saved.account_check);
   let busy = $state(false);
   let connectError = $state.raw<unknown>(null);
 
@@ -54,7 +55,7 @@
     if (check) body.auth_check = check;
     try {
       const res = await api.post<ConnectResponse>('api/connect', body);
-      saveManualForm({ url: body.url, insecure: body.insecure, ca_bundle: caBundle });
+      saveManualForm({ url: body.url, insecure: body.insecure, ca_bundle: caBundle, account_check: accountCheck });
       // Only the mode and the URL are remembered (in memory); never a credential.
       clusterAuth.rememberManual(res.cluster, res.auth, { url: body.url, insecure: body.insecure, ca_bundle: caBundle });
       open(res.cluster);
@@ -198,7 +199,8 @@
   {/if}
 
   <p class="muted small footer">
-    Something not working? <a href="#/diagnostics" data-testid="connect-diagnostics-link">Diagnostics</a> records what the server and this browser do, for a bug report.
+    Something not working? Extended debug mode records what the server and this browser do, for a bug report.
+    {#if debug.enabled}<a href="#/diagnostics" data-testid="connect-diagnostics-link">Open Diagnostics</a>.{:else if debug.status?.allow_runtime_toggle}Switch it on with Ctrl+K.{/if}
   </p>
 </main>
 

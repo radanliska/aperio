@@ -21,6 +21,7 @@ Everything that can be configured: the TOML file, the command line, and the envi
 | `--dev-auth` | `APERIO_DEV_AUTH` | DEVELOPMENT ONLY: accept any non-empty username and password instead of LDAP; the typed credentials are still forwarded to Elasticsearch, which validates them. Prints a loud warning at start. Never on a reachable server |
 | `--insecure-cookies` | `APERIO_INSECURE_COOKIES` | omit `Secure` from the session cookie so `http://localhost` works; honored only when the listen address is loopback, otherwise ignored with a warning |
 | `--debug [level]` | `APERIO_DEBUG` | switch the extended debug mode on at start (section 4.10): `--debug` or `--debug debug`, `--debug trace`; the variable takes `1`, `true`, `yes`, `on`, `debug`, `trace`, and `0`, `false`, `no`, `off` to force it off. Overrides `debug.enabled` and `debug.level` of the file (the flag wins over the variable, the variable over the file). Never ends by itself (`debug.auto_off_minutes` is for run-time switch-ons) |
+| `--ui-theme <system\|light\|dark>` | `APERIO_UI_THEME` | default color theme of browsers whose user has not picked one; overrides `ui.theme` of the file (the flag wins over the variable, the variable over the file). Unknown values stop the start |
 | `--healthcheck` | none | probe a running instance (`GET http://127.0.0.1:<port><base_path>healthz`, 2 s budget), exit code 0 only for `{"status":"ok"}`; port and base path come from `--listen`, `APERIO_LISTEN`, and the config. For the container `HEALTHCHECK` |
 | `-V`, `--version`, `-h`, `--help` | | |
 
@@ -30,7 +31,7 @@ Boolean variables accept `1`, `0`, `true`, `false`, `yes`, `no`, `on`, `off` (cl
 
 | Variable | Meaning |
 |---|---|
-| `APERIO_CONFIG`, `APERIO_LISTEN`, `APERIO_AUTH`, `APERIO_DEV_AUTH`, `APERIO_INSECURE_COOKIES`, `APERIO_DEBUG` | the flag equivalents of section 2 |
+| `APERIO_CONFIG`, `APERIO_LISTEN`, `APERIO_AUTH`, `APERIO_DEV_AUTH`, `APERIO_INSECURE_COOKIES`, `APERIO_DEBUG`, `APERIO_UI_THEME` | the flag equivalents of section 2 |
 | `APERIO_SESSION_KEY` | the session key, base64, 32 bytes; takes precedence over `server.session_key_file`. Without any key a random one is used (section 5) |
 | `RUST_LOG` | log filter in `tracing` `EnvFilter` syntax; default `info,tower_http=warn`. Logs go to stdout, never contain passwords, cookies, authorization headers, request bodies, or index names. The extended debug mode writes its events to stderr (section 4.10) |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR` | alternative location of the platform trust store (read by `rustls-native-certs`; not tested in the image) |
@@ -131,7 +132,7 @@ Credentials belong to the cluster, not to the application. Each cluster, predefi
 
 **The application login gates everything.** With an application login (LDAP or `--dev-auth`) every request needs the application session, whatever the cluster's mode; the cluster's own credentials are in addition to it. A `basic` cluster behind LDAP therefore means signing in twice (to the application, then to the cluster), and a `none` cluster is protected by the application login. Only with `auth.provider = "none"` is a `none` cluster open to every visitor.
 
-A typed URL is never probed: the user picks the mode explicitly, and for mode `basic` also the account check (`authenticate` by default, or `root` as `auth_check` above does; the form shows the select only for `basic`, and the server refuses `root` with another mode). Without a choice it is `login` when an application login exists, otherwise `basic`; `login` without an application login is refused. The snapshot cache of a `none` cluster is shared by all visitors (no identity is involved); `login` and `basic` keep one snapshot per account.
+A typed URL is never probed: the user picks the mode explicitly, and for mode `basic` also the account check (`authenticate` by default, or `root` as `auth_check` above does; the form shows the select only for `basic`, and the server refuses `root` with another mode). The browser remembers the account check with the rest of the Connect form (`localStorage`, one choice for all typed URLs, not per cluster). Without a choice it is `login` when an application login exists, otherwise `basic`; `login` without an application login is refused. The snapshot cache of a `none` cluster is shared by all visitors (no identity is involved); `login` and `basic` keep one snapshot per account.
 
 Native Elasticsearch accounts without LDAP (every cluster signs in on its own, the server has no login screen):
 
@@ -174,17 +175,25 @@ Everything else about the console is fixed: methods `GET`, `POST`, `PUT`, `DELET
 
 ### 4.10 `[debug]`
 
-The extended debug mode (`ARCHITECTURE.md` 5.26): structured diagnostics for troubleshooting, **off by default**. While it is on, the server writes one JSON object per event to **stderr** (so `docker logs` shows them next to the normal log on stdout) and keeps the newest ones in a bounded in-memory ring buffer; the Diagnostics screen (or `GET /api/debug/bundle`) downloads them as one redacted JSON document to attach to a bug report. It never records passwords, cookies, `Authorization` headers, session keys, connection tokens, login bodies, Elasticsearch response bodies (beyond a truncated error reason), or document data, and nothing is written to disk. Switches, strongest first: the run-time toggle (`PUT /api/debug`, the Diagnostics screen), `--debug` / `APERIO_DEBUG`, `debug.enabled`.
+The extended debug mode (`ARCHITECTURE.md` 5.26): structured diagnostics for troubleshooting, **off by default**. While it is on, the server writes one JSON object per event to **stderr** (so `docker logs` shows them next to the normal log on stdout) and keeps the newest ones in a bounded in-memory ring buffer; the Diagnostics screen (listed while the mode is on; or `GET /api/debug/bundle`) downloads them as one redacted JSON document to attach to a bug report. It never records passwords, cookies, `Authorization` headers, session keys, connection tokens, login bodies, Elasticsearch response bodies (beyond a truncated error reason), or document data, and nothing is written to disk. Switches, strongest first: the run-time toggle (`PUT /api/debug`, the Ctrl+K command "Switch on debug mode"), `--debug` / `APERIO_DEBUG`, `debug.enabled`.
 
 | Key | Type, default | Meaning |
 |---|---|---|
 | `debug.enabled` | bool, `false` | start with the debug mode on. Overridden by `--debug` / `APERIO_DEBUG` (which can also force it off) |
 | `debug.level` | string, `"debug"` | `"debug"`: one event per API request, Elasticsearch call, snapshot phase, authentication step, and stream connection. `"trace"`: also the sanitized query strings and header names of requests, the processing steps of every call, and every message of the event streams. Anything else stops the start. Used when the mode is switched on without naming a level |
-| `debug.allow_runtime_toggle` | bool, `true` | whether `PUT /api/debug` (and so the Diagnostics screen) may switch the mode on and off. `false` refuses with 403 `forbidden`; only this file, the flag, or the variable then decide. Reading the status and downloading the bundle stay possible |
+| `debug.allow_runtime_toggle` | bool, `true` | whether `PUT /api/debug` (and so the Ctrl+K command) may switch the mode on and off. `false` refuses with 403 `forbidden`; only this file, the flag, or the variable then decide. Reading the status and downloading the bundle stay possible |
 | `debug.auto_off_minutes` | integer, `30` | a switch-on made at run time (`PUT /api/debug`) ends by itself after this many minutes and drops the buffers; `0` means never. At most 10080 (one week). Does not apply to `debug.enabled`, `--debug`, or `APERIO_DEBUG` |
 | `debug.buffer_mb` | integer, `8` | size of the ring buffer of server events, in MiB, between 1 and 256. Allocated when the mode goes on and dropped when it goes off; the browser events the Diagnostics screen posts get a second buffer of a quarter of this size (at least 256 KiB). A full buffer drops its oldest events and counts them |
 
 The effective configuration (secrets, host names, and paths removed) is the first event after the switch-on and a section of the bundle. With the mode off the only costs are one relaxed atomic load at each call site and an unused code path in the browser.
+
+### 4.11 `[ui]`
+
+Defaults of the browser UI. The section is read by the browser through `GET /api/ui`, which needs **no session** (the login screen uses it before anybody has signed in), so a key of this section is never a secret.
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `ui.theme` | string, `"system"` | the color theme of a browser whose user has not picked one: `"system"` follows the operating system (light or dark, and it changes with it), `"light"`, or `"dark"`. Anything else stops the start. Overridden by `--ui-theme` / `APERIO_UI_THEME`. Each user can change it with the switch at the right end of the top bar; that choice is kept in the browser (`localStorage`) and wins over this default |
 
 ## 5. The session key
 

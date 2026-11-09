@@ -46,6 +46,9 @@ pub use templates::*;
 pub mod debug;
 pub use debug::*;
 
+pub mod ui;
+pub use ui::*;
+
 /// Window request parameters shared by `indices` and `nodes` (query string).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "WindowQuery.ts")]

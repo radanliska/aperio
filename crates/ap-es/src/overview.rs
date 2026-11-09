@@ -50,6 +50,7 @@ pub fn overview(s: &ClusterSnapshot, q: &OverviewQuery) -> Result<OverviewRespon
         q.node.as_deref(),
         q.role.as_deref(),
         q.role_mode.as_deref(),
+        q.attr.as_deref(),
     )?;
     let order: Vec<u32> = s
         .nodes
@@ -424,6 +425,35 @@ mod tests {
         )
         .expect("both");
         assert_eq!(o.nodes.len(), 1);
+    }
+
+    #[test]
+    fn attr_filter_narrows_node_rows() {
+        let mut s = snapshot();
+        let rows = vec![
+            ("n1".to_owned(), "zone".to_owned(), "dc1".to_owned()),
+            ("n2".to_owned(), "zone".to_owned(), "dc2".to_owned()),
+        ];
+        s.nodes.attrs = crate::snapshot::attrs_of(&s.nodes, &rows);
+        let o = overview(
+            &s,
+            &OverviewQuery {
+                attr: Some("zone:dc2".into()),
+                ..q()
+            },
+        )
+        .expect("attr");
+        assert_eq!(o.nodes.len(), 1);
+        assert!(
+            overview(
+                &s,
+                &OverviewQuery {
+                    attr: Some("zone".into()),
+                    ..q()
+                }
+            )
+            .is_err()
+        );
     }
 
     #[test]

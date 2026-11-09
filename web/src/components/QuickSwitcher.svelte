@@ -1,21 +1,26 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { filterEntries, switcherEntries } from '../lib/nav';
-  import { clusterHash } from '../lib/route';
+  import { debug } from '../lib/debug.svelte';
+  import { CMD_DEBUG_OFF, CMD_DEBUG_ON, debugCommands, filterEntries, switcherEntries } from '../lib/nav';
+  import { DIAGNOSTICS_HASH, clusterHash } from '../lib/route';
   import { navigate } from '../lib/router.svelte';
-  import { tabs } from '../lib/tabs';
+  import { visibleTabs } from '../lib/tabs';
 
   const TEXT = {
     title: 'Go to a screen',
-    placeholder: 'Type a screen or group name',
-    empty: (q: string) => `No screen matches "${q}".`,
+    placeholder: 'Type a screen, group, or command',
+    empty: (q: string) => `Nothing matches "${q}".`,
     soonTag: 'soon',
     hint: 'Up and Down to choose, Enter to open, Escape to close',
   } as const;
 
-  let { cluster, open = $bindable(false) }: { cluster: string; open: boolean } = $props();
+  /** Without a `cluster` (outside a cluster view) the palette lists the commands only. */
+  let { cluster, open = $bindable(false) }: { cluster?: string; open: boolean } = $props();
 
-  const all = switcherEntries(tabs);
+  const all = $derived([
+    ...(cluster ? switcherEntries(visibleTabs(debug.enabled)) : []),
+    ...debugCommands(debug.status),
+  ]);
   let query = $state('');
   let selected = $state(0);
   let input = $state<HTMLInputElement>();
@@ -46,7 +51,12 @@
   function choose(id: string | undefined) {
     if (!id) return;
     close();
-    navigate(clusterHash(cluster, id));
+    if (id === CMD_DEBUG_ON) {
+      void debug.setEnabled(true).then((ok) => {
+        if (ok) navigate(cluster ? clusterHash(cluster, 'diagnostics') : DIAGNOSTICS_HASH);
+      });
+    } else if (id === CMD_DEBUG_OFF) void debug.setEnabled(false);
+    else if (cluster) navigate(clusterHash(cluster, id));
   }
 
   function onKey(e: KeyboardEvent) {

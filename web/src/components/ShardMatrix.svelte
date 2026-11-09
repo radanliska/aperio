@@ -45,6 +45,8 @@
   import { ShardsCache } from '../lib/shards';
   import { storage } from '../lib/storage';
   import { emptyRoleSelection } from '../lib/nodeRoleFilter';
+  import { loadKnownZones } from '../lib/nodeZones';
+  import ZoneFilter from './ZoneFilter.svelte';
   import { copyOverviewFilter } from '../lib/windows';
   import AllocationControl from './AllocationControl.svelte';
   import ErrorView from './ErrorView.svelte';
@@ -61,13 +63,25 @@
   // The node-type selection belongs to this view alone (the Nodes tab has its own) and starts
   // empty each time the shard matrix is shown (`NodeRoleFilter` clears it when the view goes away).
   const roles = $state(emptyRoleSelection());
+  // The zone selection is this view's own as well (`ZoneFilter` clears it when the view goes away).
+  const zoneSel = $state<{ zone: string[] }>({ zone: [] });
+  let knownZones = $state<string[]>([]);
+  $effect(() => {
+    const ac = new AbortController();
+    void loadKnownZones(untrack(() => ctx.apiBase), ac.signal).then((z) => {
+      if (!ac.signal.aborted) knownZones = z;
+    });
+    return () => ac.abort();
+  });
+  const ZONES_HINT =
+    'Show only the nodes in these zones (the "zone" node attribute) as rows. With several zones, nodes in any of them are kept. Combines with the roles and the name filter. Shards on the hidden nodes are not drawn; the note next to the pager says how many there are on this page.';
   const ROLES_HINT =
     'Show only the nodes that have these roles as rows. With several roles, OR keeps nodes that have any of them and AND only nodes that have all of them. Shards on the hidden nodes are not drawn; the note next to the pager says how many there are on this page. Unassigned shards always stay.';
   const apiBase = untrack(() => ctx.apiBase);
   const cache = new ShardsCache(apiBase);
   const store = new OverviewStore(
     fetchOverview(apiBase),
-    copyOverviewFilter(view, nodeView, roles),
+    copyOverviewFilter(view, nodeView, roles, zoneSel.zone),
     untrack(() => memory.get(ctx.id)?.offset ?? 0),
     pageGeometry(typeof window === 'undefined' ? 1200 : window.innerWidth).size,
   );
@@ -140,10 +154,10 @@
 
   // The filter and sort are shared with the Indices tab (`ctx.indexView`); typing is debounced.
   // The node name filter comes from `ctx.nodeView` (shared with the Nodes tab); the role filter is this view's own.
-  let appliedKey = untrack(() => JSON.stringify(copyOverviewFilter(view, nodeView, roles)));
+  let appliedKey = untrack(() => JSON.stringify(copyOverviewFilter(view, nodeView, roles, zoneSel.zone)));
   let appliedQ = untrack(() => `${view.q.trim()}|${nodeView.q.trim()}`);
   $effect(() => {
-    const f = copyOverviewFilter(view, nodeView, roles);
+    const f = copyOverviewFilter(view, nodeView, roles, zoneSel.zone);
     const key = JSON.stringify(f);
     if (key === appliedKey) return;
     const textKey = `${f.q.trim()}|${(f.node ?? '').trim()}`;
@@ -513,7 +527,11 @@
 <div class="matrix g-tokens" data-testid="shard-matrix" data-page-size={store.size} data-offset={store.offset} data-matched={matched}>
   <div class="toolbar">
     <IndexFilterBar {view} nodes={nodeView} />
-    <NodeRoleFilter selection={roles} hint={ROLES_HINT} />
+    <NodeRoleFilter selection={roles} hint={ROLES_HINT}>
+      {#if knownZones.length > 0}
+        <ZoneFilter selection={zoneSel} zones={knownZones} hint={ZONES_HINT} />
+      {/if}
+    </NodeRoleFilter>
     <span class="spacer"></span>
     <AllocationControl {ctx} />
     <a class="table-link" href={tableHref} data-testid="open-as-table">Open as table</a>

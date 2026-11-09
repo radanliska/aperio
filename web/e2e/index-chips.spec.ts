@@ -130,3 +130,51 @@ test('Overview: the same groups, `started` is served, hints explain the overlap'
   await pressed(shard(page, 'started'), false);
   await page.getByTestId('reset-filters').click();
 });
+
+test('Overview: "Show only affected indices" sets the three problem states, in both views, in sync with the chips', async ({ page }) => {
+  await login(page);
+  const s0 = await openMatrix(page);
+  const total = s0.matched ?? 0;
+  const toggle = page.getByTestId('affected-only');
+  const AFFECTED = 'shard_state=unassigned,relocating,initializing';
+  const matched = async (params: string) =>
+    ((await (await page.request.get(`./api/c/${CLUSTER}/overview?limit=1&${params}`)).json()) as { matched: number }).matched;
+
+  await pressed(toggle, false);
+  await toggle.click();
+  await pressed(toggle, true);
+  for (const s of ['unassigned', 'relocating', 'initializing', 'started']) await pressed(shard(page, s), false);
+  const affected = await matched(AFFECTED);
+  expect(affected).toBeGreaterThan(0);
+  expect(affected).toBeLessThan(total);
+  await expect.poll(async () => (await matrixState(page)).matched).toBe(affected);
+
+  // A single chip replaces the toggle; clicking the toggle replaces the chip.
+  await shard(page, 'unassigned').click();
+  await pressed(toggle, false);
+  await pressed(shard(page, 'unassigned'), true);
+  await expect.poll(async () => (await matrixState(page)).matched).toBe(await matched('shard_state=unassigned'));
+  await toggle.click();
+  await pressed(toggle, true);
+  await pressed(shard(page, 'unassigned'), false);
+  await expect.poll(async () => (await matrixState(page)).matched).toBe(affected);
+
+  // The same filter drives the density map.
+  const grid = page.waitForResponse((r) => /\/grid\?/.test(r.url()) && decodeURIComponent(r.url()).includes(AFFECTED) && r.ok());
+  await page.getByTestId('view-density').click();
+  await grid;
+  await pressed(toggle, true);
+  await pressed(shard(page, 'unassigned'), false);
+
+  // Clicking the active toggle clears it; Reset filters does too; closed indices disable it.
+  await toggle.click();
+  await pressed(toggle, false);
+  await toggle.click();
+  await page.getByTestId('reset-filters').click();
+  await pressed(toggle, false);
+  await status(page, 'close').click();
+  await expect(toggle).toBeDisabled();
+  await page.getByTestId('reset-filters').click();
+  await expect(toggle).toBeEnabled();
+  await page.getByTestId('view-shards').click();
+});

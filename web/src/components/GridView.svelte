@@ -41,6 +41,8 @@
   import type { PanelInfo } from '../lib/gridInfo';
   import { GridStore } from '../lib/gridStore.svelte';
   import { emptyRoleSelection, hasRoleSelection } from '../lib/nodeRoleFilter';
+  import { loadKnownZones } from '../lib/nodeZones';
+  import ZoneFilter from './ZoneFilter.svelte';
   import { clusterHash } from '../lib/route';
   import { ShardsCache, shardsOnNode } from '../lib/shards';
   import { storage } from '../lib/storage';
@@ -51,6 +53,7 @@
   import IndexFilterBar from './IndexFilterBar.svelte';
   import NodeRoleFilter from './NodeRoleFilter.svelte';
   import ShardPanel from './ShardPanel.svelte';
+  import { isDark, watchTheme } from '../lib/themeDom';
 
   let { ctx }: { ctx: ClusterContext } = $props();
 
@@ -63,7 +66,19 @@
   // map is shown (`NodeRoleFilter` clears it when the view goes away).
   const roles = $state(emptyRoleSelection());
   let showEmptyRows = $state(false);
-  const roleActive = $derived(hasRoleSelection(roles));
+  // The zone selection is this view's own too (`ZoneFilter` clears it when the view goes away). The
+  // zone values come from the nodes list, once.
+  const zoneSel = $state<{ zone: string[] }>({ zone: [] });
+  let knownZones = $state<string[]>([]);
+  $effect(() => {
+    const ac = new AbortController();
+    void loadKnownZones(untrack(() => ctx.apiBase), ac.signal).then((z) => {
+      if (!ac.signal.aborted) knownZones = z;
+    });
+    return () => ac.abort();
+  });
+  /** A role or a zone narrows the node columns. */
+  const roleActive = $derived(hasRoleSelection(roles) || zoneSel.zone.length > 0);
   const snapshotFilter = (): GridFilter => ({
     sort: view.sort,
     dir: view.dir,
@@ -73,12 +88,15 @@
     shardState: [...view.shardState],
     role: [...roles.role],
     roleMode: roles.roleMode,
+    zone: [...zoneSel.zone],
     showEmptyRows,
   });
   const ROLES_HINT =
     'Show only the nodes that have these roles as columns; the column for unassigned shards always stays. With several roles, OR keeps nodes that have any of them and AND only nodes that have all of them. Counts and colors only cover the shown columns.';
+  const ZONES_HINT =
+    'Show only the nodes in these zones (the "zone" node attribute) as columns; the column for unassigned shards always stays. With several zones, nodes in any of them are kept. Combines with the roles.';
   const EMPTY_ROWS_HINT =
-    'With a node-type filter, indices that have no shard on the shown nodes (and none unassigned) are hidden by default. Turn this on to keep every index as a row.';
+    'With a node-type or zone filter, indices that have no shard on the shown nodes (and none unassigned) are hidden by default. Turn this on to keep every index as a row.';
 
   // ---- state ----------------------------------------------------------------------------
   let scroller = $state<HTMLDivElement>();
@@ -149,7 +167,7 @@
 
   function currentPalette(): Palette | null {
     if (!scroller) return null;
-    const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const dark = isDark();
     if (!palette || paletteDark !== dark) {
       palette = readPalette(scroller);
       paletteDark = dark;
@@ -783,12 +801,10 @@
     ro.observe(el);
     cw = el.clientWidth;
     ch = el.clientHeight;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onTheme = () => {
+    const stopTheme = watchTheme(() => {
       palette = null;
       scheduleDraw();
-    };
-    mq.addEventListener('change', onTheme);
+    });
     const stop = ctx.onInvalidate((changed) => {
       if (changed.includes('grid')) store.refresh();
     });
@@ -811,7 +827,7 @@
     return () => {
       el.removeEventListener('wheel', onWheel);
       ro.disconnect();
-      mq.removeEventListener('change', onTheme);
+      stopTheme();
       stop();
       cancelAnimationFrame(raf);
       cancelAnimationFrame(hoverRaf);
@@ -883,6 +899,9 @@
   </div>
   <div class="toolbar rolebar">
     <NodeRoleFilter selection={roles} hint={ROLES_HINT}>
+      {#if knownZones.length > 0}
+        <ZoneFilter selection={zoneSel} zones={knownZones} hint={ZONES_HINT} />
+      {/if}
       <label class="switch" class:off={!roleActive}>
         <input type="checkbox" bind:checked={showEmptyRows} disabled={!roleActive} data-testid="show-empty-rows" />
         Show empty rows

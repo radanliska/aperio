@@ -14,6 +14,7 @@ import type { GridBucket } from '../api-types/GridBucket';
 import type { GridResponse } from '../api-types/GridResponse';
 import type { GridRow } from '../api-types/GridRow';
 import { roleParams } from './nodeRoleFilter';
+import { zoneParams } from './nodeZones';
 
 // ---------------------------------------------------------------------------------------
 // Packed cells and tiles
@@ -348,7 +349,9 @@ export interface GridFilter {
   /** Node roles: the node columns are narrowed to the matching nodes (`GET grid?role=`). */
   role?: string[];
   roleMode?: 'or' | 'and';
-  /** With a role filter: also keep the index rows that have no shard on the shown nodes. */
+  /** Values of the `zone` node attribute (any of them): narrows the node columns like a role does (`GET grid?attr=zone:dc1`). */
+  zone?: string[];
+  /** With a role or zone filter: also keep the index rows that have no shard on the shown nodes. */
   showEmptyRows?: boolean;
 }
 
@@ -361,11 +364,17 @@ function filterParams(f: GridFilter): GridQueryParams {
     status: f.status.join(',') || undefined,
     shard_state: f.shardState?.join(',') || undefined,
     ...roleParams(f),
-    // Only meaningful with a role filter (the server ignores it otherwise).
-    show_empty_rows: (f.role?.length ?? 0) > 0 && f.showEmptyRows ? 'true' : undefined,
+    ...zoneParams(f.zone),
+    // Only meaningful with a node filter (the server ignores it otherwise).
+    show_empty_rows: nodeFilterOn(f) && f.showEmptyRows ? 'true' : undefined,
     sort: f.sort,
     dir: f.dir,
   };
+}
+
+/** True while a role or a zone narrows the node columns. */
+export function nodeFilterOn(f: Pick<GridFilter, 'role' | 'zone'>): boolean {
+  return (f.role?.length ?? 0) > 0 || (f.zone?.length ?? 0) > 0;
 }
 
 export function filterKey(f: GridFilter): string {
@@ -378,7 +387,8 @@ export function filterKey(f: GridFilter): string {
     f.shardState ?? [],
     f.role ?? [],
     (f.role?.length ?? 0) > 1 ? f.roleMode ?? 'or' : 'or',
-    (f.role?.length ?? 0) > 0 && f.showEmptyRows === true,
+    f.zone ?? [],
+    nodeFilterOn(f) && f.showEmptyRows === true,
   ]);
 }
 

@@ -1,3 +1,4 @@
+import type { AccountCheck } from '../api-types/AccountCheck';
 import { storage } from './storage';
 
 export const REFRESH_OPTIONS: ReadonlyArray<{ ms: number; label: string }> = [
@@ -42,6 +43,8 @@ export interface ManualForm {
   url: string;
   insecure: boolean;
   ca_bundle: string;
+  /** The "Account check" choice of the Connect form: one global choice, remembered with the form. */
+  account_check: AccountCheck;
 }
 
 export function loadManualForm(): ManualForm {
@@ -50,6 +53,7 @@ export function loadManualForm(): ManualForm {
     url: typeof v?.url === 'string' ? v.url : '',
     insecure: v?.insecure === true,
     ca_bundle: typeof v?.ca_bundle === 'string' ? v.ca_bundle : '',
+    account_check: v?.account_check === 'root' ? 'root' : 'authenticate',
   };
 }
 

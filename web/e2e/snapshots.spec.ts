@@ -345,3 +345,35 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.screenshot({ path: `e2e/screenshots/snapshots-list-${scheme}.png` });
   });
 }
+
+test('the hint bubbles of the restore dialog stay inside the window and are not clipped at 400 px', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 800 });
+  await openScreen(page, 'sub-list');
+  await rowOf(page, 'nightly-002').getByTestId('snap-restore').click();
+  await expect(page.getByTestId('restore-summary')).toBeVisible();
+  const hints = page.getByTestId('restore-form').getByTestId('hint');
+  const n = await hints.count();
+  expect(n).toBeGreaterThan(3);
+  for (let i = 0; i < n; i++) {
+    const h = hints.nth(i);
+    await h.scrollIntoViewIfNeeded();
+    await h.focus();
+    const bubble = page.getByTestId('hint-text');
+    await expect(bubble).toBeVisible();
+    const box = (await bubble.boundingBox())!;
+    expect(box.x, `hint ${i} left edge`).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, `hint ${i} right edge`).toBeLessThanOrEqual(400);
+    expect(box.y, `hint ${i} top edge`).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height, `hint ${i} bottom edge`).toBeLessThanOrEqual(800);
+    // Nothing paints over the bubble (a clipping box or a later sibling would): its middle hits the bubble.
+    const onTop = await bubble.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return hit !== null && (el === hit || el.contains(hit));
+    });
+    expect(onTop, `hint ${i} is covered`).toBe(true);
+    await h.blur(); // closes the bubble
+    await expect(bubble).toHaveCount(0);
+  }
+  await noHorizontalScroll(page);
+});

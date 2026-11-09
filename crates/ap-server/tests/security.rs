@@ -223,6 +223,7 @@ async fn sub_path_boundary_is_exact() {
 /// the router source so a new route cannot be added without being covered here.
 const ROUTES: &[(&str, &[&str])] = &[
     ("/healthz", &["GET"]),
+    ("/ui", &["GET"]),
     ("/auth/login", &["POST"]),
     ("/auth/logout", &["POST"]),
     ("/auth/me", &["GET"]),
@@ -437,8 +438,10 @@ async fn every_mutating_route_requires_the_csrf_header() {
 /// the probe, the two login endpoints, and clearing a cluster cookie (harmless). Everything else,
 /// the sign-in to a cluster included, is gated by the application session.
 fn is_public(template: &str, method: &str) -> bool {
-    matches!(template, "/healthz" | "/auth/login" | "/auth/logout")
-        || (template == "/c/{c}/session" && method == "DELETE")
+    matches!(
+        template,
+        "/healthz" | "/ui" | "/auth/login" | "/auth/logout"
+    ) || (template == "/c/{c}/session" && method == "DELETE")
 }
 
 #[tokio::test]

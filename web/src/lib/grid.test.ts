@@ -14,6 +14,7 @@ import {
   displayedCol,
   filterKey,
   levelFor,
+  nodeFilterOn,
   neededChunks,
   packCell,
   probeParams,
@@ -407,5 +408,25 @@ describe('chooseEvictions', () => {
 
   it('may exceed the budget when everything is kept', () => {
     expect(chooseEvictions([agg(60_000, 'v')], () => true)).toEqual([]);
+  });
+});
+
+describe('the zone filter of the density map', () => {
+  const base: GridFilter = { sort: 'name', dir: 'asc', q: '', health: [], status: [] };
+  const l = levelFor(1, { matched: 50_000, cols: 201, viewW: 1200, viewH: 600 });
+
+  it('sends attr=zone:... and treats a zone like a role for the empty rows', () => {
+    const f: GridFilter = { ...base, zone: ['dc1', 'dc2'], showEmptyRows: true };
+    const p = chunkParams(l, f, { rowChunk: 0, colChunk: 0 });
+    expect(p['attr']).toBe('zone:dc1,zone:dc2');
+    expect(p['show_empty_rows']).toBe('true');
+    expect(chunkParams(l, base, { rowChunk: 0, colChunk: 0 })['attr']).toBeUndefined();
+    expect(nodeFilterOn(f)).toBe(true);
+    expect(nodeFilterOn(base)).toBe(false);
+  });
+
+  it('changes the filter key', () => {
+    expect(filterKey({ ...base, zone: ['dc1'] })).not.toBe(filterKey(base));
+    expect(filterKey({ ...base, zone: [] })).toBe(filterKey(base));
   });
 });

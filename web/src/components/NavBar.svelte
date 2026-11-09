@@ -2,7 +2,8 @@
   import { tick } from 'svelte';
   import { activeGroup, activeTabId, buildNav } from '../lib/nav';
   import { clusterHash } from '../lib/route';
-  import { tabs } from '../lib/tabs';
+  import { debug } from '../lib/debug.svelte';
+  import { tabs, visibleTabs } from '../lib/tabs';
   import QuickSwitcher from './QuickSwitcher.svelte';
 
   const TEXT = {
@@ -17,7 +18,7 @@
 
   let { cluster, tab, unseen }: { cluster: string; tab: string; unseen: number } = $props();
 
-  const nav = buildNav(tabs);
+  const nav = $derived(buildNav(visibleTabs(debug.enabled)));
   const activeId = $derived(activeTabId(tabs, tab));
   const activeGrp = $derived(activeGroup(tabs, tab));
   const shortcut = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform) ? 'Cmd+K' : 'Ctrl+K';

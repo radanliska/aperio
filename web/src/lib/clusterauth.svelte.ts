@@ -39,13 +39,14 @@ export function isClusterAuthMode(v: unknown): v is ClusterAuthMode {
 
 /** The text and the wait of a failed cluster sign-in. */
 export interface SignInFailure {
-  kind: 'invalid' | 'throttled' | 'other';
+  kind: 'invalid' | 'throttled' | 'cookie' | 'other';
   text: string;
   /** Throttled: how long to wait, in milliseconds. */
   retryAfterMs?: number;
 }
 
 export function describeSignInError(err: unknown): SignInFailure {
+  if (err instanceof CookieNotKeptError) return { kind: 'cookie', text: err.message };
   if (err instanceof ApiError) {
     if (err.kind === 'invalid_credentials') {
       return { kind: 'invalid', text: 'Wrong username or password for this cluster' };
@@ -66,6 +67,22 @@ export function describeSignInError(err: unknown): SignInFailure {
   }
   return { kind: 'other', text: 'Unexpected error.' };
 }
+
+/**
+ * The sign-in was accepted, but the very next call (`GET /c/{c}/session`) came back as "not signed
+ * in": the browser did not send the cluster cookie back. Typical cause: the cookie is `Secure` and
+ * the page is plain http on a name other than localhost.
+ */
+export class CookieNotKeptError extends Error {
+  constructor() {
+    super(COOKIE_NOT_KEPT_TEXT);
+    this.name = 'CookieNotKeptError';
+  }
+}
+
+export const COOKIE_NOT_KEPT_TEXT =
+  'The browser did not keep the sign-in cookie. Open Aperio via http://localhost (SSH tunnel) or behind HTTPS. ' +
+  'See docs/GETTING-STARTED.md, "First-run troubleshooting".';
 
 /** How entering a cluster ended (`ClusterAuth.enter`). */
 export type EntryOutcome =
@@ -189,7 +206,18 @@ class ClusterAuth {
   /** `POST /c/{c}/session`. Throws the ApiError (`invalid_credentials`, 429, other). */
   async signIn(id: string, username: string, password: string): Promise<ClusterSessionInfo> {
     const body: ClusterSignInRequest = { username, password };
-    const info = await api.post<ClusterSessionInfo>(`api/c/${encodeURIComponent(id)}/session`, body);
+    const path = `api/c/${encodeURIComponent(id)}/session`;
+    const info = await api.post<ClusterSessionInfo>(path, body);
+    // Check the next call once: a browser that dropped the cookie answers 401 `cluster_unauthenticated`
+    // right away. Any other failure of the probe is not our business here (the data calls report it).
+    try {
+      await api.get<ClusterSessionInfo>(path);
+    } catch (e) {
+      if (e instanceof ApiError && e.kind === 'cluster_unauthenticated') {
+        this.mark(id);
+        throw new CookieNotKeptError();
+      }
+    }
     this.clear(id);
     this.setSigned(id, true);
     // A new account, new rights: forget what the previous one was refused.

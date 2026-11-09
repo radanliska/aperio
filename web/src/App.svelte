@@ -5,6 +5,7 @@
   import ClusterShell from './components/ClusterShell.svelte';
   import ErrorView from './components/ErrorView.svelte';
   import Login from './components/Login.svelte';
+  import QuickSwitcher from './components/QuickSwitcher.svelte';
   import TopBar from './components/TopBar.svelte';
   import { auth } from './lib/auth.svelte';
   import { debug } from './lib/debug.svelte';
@@ -16,6 +17,8 @@
   });
 
   const route = $derived(router.route);
+  /** The command palette (Ctrl+K) outside a cluster view: it offers the debug-mode commands only. */
+  let paletteOpen = $state(false);
 
   // Extended debug mode (a property of the server): learn its state once the session exists; forget it
   // (and switch the browser recorder off) when the session ends. A failed load keeps everything off.
@@ -51,9 +54,11 @@
   {:else if route.name === 'connect'}
     <TopBar />
     <Connect />
+    <QuickSwitcher bind:open={paletteOpen} />
   {:else if route.name === 'diagnostics'}
     <TopBar />
     <DiagnosticsPanel />
+    <QuickSwitcher bind:open={paletteOpen} />
   {:else}
     <TopBar />
     <p class="splash">Page not found. <a href="#/connect">Go to cluster selection</a>.</p>

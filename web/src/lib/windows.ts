@@ -11,14 +11,19 @@ export interface IndexQuery {
   health: string[];
   status: string[];
   /**
-   * Shard state (one of `SHARD_STATES`, so the list has 0 or 1 entries): keep the indices that have
-   * a shard in it. The matching indices keep all their shards. Empty = no shard-state filter.
+   * Shard state: keep the indices that have a shard in it. The matching indices keep all their
+   * shards. Empty = no shard-state filter. The four chips choose one state (0 or 1 entries); the
+   * "affected only" toggle (`AFFECTED_STATES`) sets the three problem states at once (any of them
+   * matches, as the server accepts a comma-separated list).
    */
   shardState: string[];
 }
 
 /** The shard-state chips, in display order; the names are what `shard_state=` accepts. */
 export const SHARD_STATES = ['unassigned', 'relocating', 'initializing', 'started'] as const;
+
+/** The states of a shard that is not (yet) where it should be: what "affected indices" means. */
+export const AFFECTED_STATES = ['unassigned', 'relocating', 'initializing'] as const;
 
 /** The health chips, in display order. */
 export const HEALTHS = ['green', 'yellow', 'red'] as const;
@@ -39,6 +44,22 @@ export function toggleSingle(selected: readonly string[], value: string, allowed
 /** The selection after a click on a shard-state chip (one state at most). */
 export function toggleShardState(selected: readonly string[], state: string): string[] {
   return toggleSingle(selected, state, SHARD_STATES);
+}
+
+/** True while the filter is exactly the three affected states (the "affected only" toggle is on). */
+export function affectedOnly(v: Pick<IndexQuery, 'shardState'>): boolean {
+  return v.shardState.length === AFFECTED_STATES.length && AFFECTED_STATES.every((s) => v.shardState.includes(s));
+}
+
+/** Click on the "affected only" toggle: on sets the three states, off clears the shard-state filter. */
+export function toggleAffected(v: Pick<IndexQuery, 'status' | 'shardState'>): void {
+  if (closedSelected(v)) return;
+  v.shardState = affectedOnly(v) ? [] : [...AFFECTED_STATES];
+}
+
+/** True when the chip of `state` is the active single choice (never while the affected toggle holds three states). */
+export function shardChipPressed(v: Pick<IndexQuery, 'shardState'>, state: string): boolean {
+  return v.shardState.length === 1 && v.shardState[0] === state;
 }
 
 /** The selection after a click on a health chip (one value at most). */
@@ -107,6 +128,8 @@ export interface OverviewFilter extends IndexQuery {
   node?: string;
   role?: string[];
   roleMode?: RoleMode;
+  /** Values of the `zone` node attribute (any of them), as `NodeQuery.zone`. */
+  zone?: string[];
 }
 
 export type RoleMode = 'or' | 'and';
@@ -227,8 +250,9 @@ export function copyOverviewFilter(
   v: IndexQuery,
   nodes: Pick<NodeQuery, 'q' | 'role' | 'roleMode'>,
   roles: Pick<NodeQuery, 'role' | 'roleMode'> = nodes,
+  zone: readonly string[] = [],
 ): OverviewFilter {
-  return { ...copyIndexQuery(v), node: nodes.q, role: [...roles.role], roleMode: roles.roleMode };
+  return { ...copyIndexQuery(v), node: nodes.q, role: [...roles.role], roleMode: roles.roleMode, zone: [...zone] };
 }
 
 export function copyNodeQuery(v: NodeQuery): NodeQuery {

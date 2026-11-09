@@ -83,6 +83,22 @@ export interface SwitchEntry {
   /** Empty for a flat tab. */
   group: string;
   soon: boolean;
+  /** A command of the palette (not a screen): `id` names the command. */
+  command?: boolean;
+}
+
+export const CMD_DEBUG_ON = 'debug-on';
+export const CMD_DEBUG_OFF = 'debug-off';
+
+/**
+ * Palette commands for extended debug mode. None until the status is known or when the server
+ * forbids switching at runtime (`debug.allow_runtime_toggle` false).
+ */
+export function debugCommands(status: { enabled: boolean; allow_runtime_toggle: boolean } | null): SwitchEntry[] {
+  if (!status || !status.allow_runtime_toggle) return [];
+  return status.enabled
+    ? [{ id: CMD_DEBUG_OFF, label: 'Switch off debug mode', group: 'Command', soon: false, command: true }]
+    : [{ id: CMD_DEBUG_ON, label: 'Switch on debug mode', group: 'Command', soon: false, command: true }];
 }
 
 /** Every listed screen, flat and grouped, in navigation order. */

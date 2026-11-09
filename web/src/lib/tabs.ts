@@ -33,6 +33,8 @@ export interface TabDef {
   hidden?: boolean;
   /** The tab that is highlighted while this (hidden) route is shown. */
   parent?: string;
+  /** Listed in the tab bar and the quick switcher only while extended debug mode is on. */
+  debugOnly?: boolean;
 }
 
 /**
@@ -56,10 +58,15 @@ export const tabs: readonly TabDef[] = [
   { id: 'settings', label: 'Settings', component: ClusterSettings },
   { id: 'console', label: 'REST console', component: ConsoleLazy },
   { id: 'events', label: 'Events', component: EventsView },
-  { id: 'diagnostics', label: 'Diagnostics', component: DiagnosticsTab },
+  { id: 'diagnostics', label: 'Diagnostics', component: DiagnosticsTab, debugOnly: true },
   { id: 'index', label: 'Index', component: IndexDetail, hidden: true, parent: 'indices' },
   { id: 'node', label: 'Node', component: NodeDetail, hidden: true, parent: 'nodes' },
 ];
+
+/** The tabs to list: without the `debugOnly` ones while extended debug mode is off. */
+export function visibleTabs(debugOn: boolean): readonly TabDef[] {
+  return debugOn ? tabs : tabs.filter((t) => !t.debugOnly);
+}
 
 export const DEFAULT_TAB = 'grid';
 

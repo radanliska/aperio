@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { loadOverviewMode, saveOverviewMode, type OverviewMode } from '../lib/prefs';
+  import { affectedOnly, closedSelected, toggleAffected } from '../lib/windows';
   import { TEXT as LIMIT_TEXT, isDerived, isLimited, refusalOf, refusedSources } from '../lib/restricted';
   import GridView from './GridView.svelte';
   import RestrictedNote from './RestrictedNote.svelte';
@@ -29,6 +30,10 @@
   /** The matrix needs the index list and the shard list. */
   const missing = $derived(refused.has('indices') ? 'indices' : refused.has('shards') ? 'shards' : null);
 
+  const view = $derived(ctx.indexView);
+  const affected = $derived(affectedOnly(view));
+  const closed = $derived(closedSelected(view));
+
   const MODES: ReadonlyArray<{ id: OverviewMode; label: string; title: string }> = [
     {
       id: 'shards',
@@ -46,6 +51,17 @@
 
 <div class="overview" data-testid="overview" data-mode={mode}>
   <div class="modebar">
+    <button
+      type="button"
+      class="affected"
+      aria-pressed={affected}
+      disabled={closed}
+      title={closed
+        ? 'Not available for closed indices: they have no shards.'
+        : 'Show only the indices that have an unassigned, relocating, or initializing shard (with all their shards). Works in both views.'}
+      data-testid="affected-only"
+      onclick={() => toggleAffected(view)}>Show only affected indices</button
+    >
     <div class="seg" role="group" aria-label="Overview view">
       {#each MODES as m (m.id)}
         <button
@@ -99,6 +115,21 @@
     align-items: center;
     gap: 12px;
     padding: 8px 16px 0;
+  }
+  .affected {
+    padding: 3px 12px;
+  }
+  .affected[aria-pressed='true'] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+  .affected:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .modebar {
+    flex-wrap: wrap;
   }
   .seg {
     display: inline-flex;

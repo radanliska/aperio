@@ -12,10 +12,10 @@ test('first level is flat, groups are click menus with ARIA', async ({ page }) =
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/grid`);
   const nav = page.getByTestId('nav');
-  for (const name of ['Overview', 'Nodes', 'Settings', 'REST console', 'Events', 'Diagnostics']) {
+  for (const name of ['Overview', 'Nodes', 'Settings', 'REST console', 'Events']) {
     await expect(nav.getByRole('link', { name, exact: true })).toBeVisible();
   }
-  for (const name of ['Indices', 'Cat', 'Relocating', 'Analysis', 'Aliases']) {
+  for (const name of ['Indices', 'Cat', 'Relocating', 'Analysis', 'Aliases', 'Diagnostics']) {
     await expect(nav.getByRole('link', { name, exact: true })).toHaveCount(0);
   }
   const g = group(page, 'inspect');

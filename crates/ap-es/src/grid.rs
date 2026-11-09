@@ -154,7 +154,13 @@ pub fn grid(s: &ClusterSnapshot, q: &GridQuery) -> Result<GridResponse, QueryErr
             q.shard_state.as_deref(),
         ),
     )?;
-    let shown = node_row_mask(s, None, q.role.as_deref(), q.role_mode.as_deref())?;
+    let shown = node_row_mask(
+        s,
+        None,
+        q.role.as_deref(),
+        q.role_mode.as_deref(),
+        q.attr.as_deref(),
+    )?;
     let layout = Layout::new(s, node_bucket, shown.as_deref());
     if shown.is_some() && !q.show_empty_rows.unwrap_or(false) {
         selection.restrict(&rows_with_shown_shards(s, &layout));
@@ -712,6 +718,41 @@ mod tests {
         )
         .expect("grid");
         assert_eq!((g.matched, g.cols.total), (5, 4));
+    }
+
+    #[test]
+    fn attr_filter_narrows_the_columns_like_the_role_filter() {
+        let mut s = role_snapshot();
+        let rows = vec![
+            ("n1".to_owned(), "zone".to_owned(), "dc1".to_owned()),
+            ("n2".to_owned(), "zone".to_owned(), "dc2".to_owned()),
+            ("n3".to_owned(), "zone".to_owned(), "dc1".to_owned()),
+        ];
+        s.nodes.attrs = crate::snapshot::attrs_of(&s.nodes, &rows);
+        let attr_q = |attr: &str| GridQuery {
+            attr: Some(attr.into()),
+            ..q()
+        };
+        let g = grid(&s, &attr_q("zone:dc1")).expect("grid");
+        assert_eq!(names(&g.cols), [Some("n1"), Some("n3"), None]);
+        let g = grid(&s, &attr_q("zone:dc2")).expect("grid");
+        assert_eq!(names(&g.cols), [Some("n2"), None]);
+        // several values are alternatives; it combines with a role by AND
+        let g = grid(&s, &attr_q("zone:dc1,zone:dc2")).expect("grid");
+        assert_eq!(names(&g.cols), [Some("n1"), Some("n2"), Some("n3"), None]);
+        let g = grid(
+            &s,
+            &GridQuery {
+                role: Some("warm".into()),
+                ..attr_q("zone:dc1")
+            },
+        )
+        .expect("grid");
+        assert_eq!(names(&g.cols), [Some("n3"), None]);
+        // a value nobody has leaves only the unassigned column; a malformed value is a 400
+        let g = grid(&s, &attr_q("zone:dc9")).expect("grid");
+        assert_eq!(names(&g.cols), [None]);
+        assert!(grid(&s, &attr_q("zone")).is_err());
     }
 
     #[test]

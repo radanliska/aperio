@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClustersResponse } from '../api-types/ClustersResponse';
 import { ApiError } from './api';
-import { clusterAuth, describeSignInError } from './clusterauth.svelte';
+import { CookieNotKeptError, clusterAuth, describeSignInError } from './clusterauth.svelte';
 import { clusters } from './clusters.svelte';
 import { storage } from './storage';
 import { errorBody, json, stubApi, stubLocation } from './testkit';
@@ -61,7 +61,7 @@ describe('signIn (POST api/c/{c}/session)', () => {
     clusterAuth.mark('prod');
     const info = await clusterAuth.signIn('prod', 'elastic', 'changeme');
     expect(info).toEqual({ username: 'elastic' });
-    expect(calls).toHaveLength(1);
+    expect(calls.map((c) => c.method)).toEqual(['POST', 'GET']); // the sign-in, then the one check of the cookie
     expect(calls[0]).toMatchObject({ method: 'POST', path: 'api/c/prod/session', body: { username: 'elastic', password: 'changeme' } });
     expect(calls[0]?.headers['X-Requested-With']).toBe('aperio');
     expect(clusterAuth.needsSignIn('prod')).toBe(false);
@@ -81,6 +81,23 @@ describe('signIn (POST api/c/{c}/session)', () => {
     expect(err).toBeInstanceOf(ApiError);
     expect(describeSignInError(err)).toEqual({ kind: 'invalid', text: 'Wrong username or password for this cluster' });
     expect(clusterAuth.needsSignIn('prod')).toBe(true);
+  });
+
+  it('a 401 right after an accepted sign-in means the browser dropped the cookie: one hint, one probe, no loop', async () => {
+    const { calls } = stubApi((c) => {
+      if (c.path !== 'api/c/prod/session') return undefined;
+      return c.method === 'POST' ? json({ username: 'elastic' }) : errorBody('cluster_unauthenticated', 'Sign in', 401);
+    });
+    const err = await clusterAuth.signIn('prod', 'elastic', 'changeme').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CookieNotKeptError);
+    const f = describeSignInError(err);
+    expect(f.kind).toBe('cookie');
+    expect(f.text).toContain('did not keep the sign-in cookie');
+    expect(f.text).toContain('http://localhost');
+    expect(f.text).toContain('docs/GETTING-STARTED.md');
+    expect(calls).toHaveLength(2);
+    expect(clusterAuth.needsSignIn('prod')).toBe(true);
+    expect(clusterAuth.isSignedIn('prod')).toBe(false);
   });
 
   it('429: carries the Retry-After wait', async () => {
