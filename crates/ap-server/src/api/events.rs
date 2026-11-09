@@ -20,7 +20,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::cluster_auth::ClusterCreds;
 use crate::error::ApiErr;
-use crate::state::AppState;
+use crate::state::{ANONYMOUS_CACHE_KEY, AppState, MAX_ANONYMOUS_STREAMS};
 
 fn to_event(m: &SseMessage) -> Event {
     let event = Event::default().event(m.event).data(&m.data);
@@ -192,6 +192,9 @@ pub async fn events(
         app_session,
     } = creds;
     let cache = state.caches.get_or_create(&cluster, &cache_key, &client);
+    if cache_key == ANONYMOUS_CACHE_KEY {
+        cache.hub().set_max_subscribers(MAX_ANONYMOUS_STREAMS);
+    }
     // Credentials and connectivity are checked before the stream starts, so a bad login is an
     // ordinary 401/403/503 answer (and the snapshot the `hello` version refers to exists).
     cache.get(&auth).await?;

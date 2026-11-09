@@ -56,6 +56,12 @@ pub struct ResolvedCluster {
 /// non-empty user name; user names with control characters are refused).
 pub const ANONYMOUS_CACHE_KEY: &str = "\u{0}anonymous";
 
+/// Event streams the shared anonymous identity of one cluster may hold open. A named user is
+/// limited to [`ap_es::events::MAX_SUBSCRIBERS`] (browser tabs), but every visitor of a cluster
+/// in mode `none` is that one identity, so the same limit would leave all but the first few
+/// visitors without live updates. This one only guards the open files of the process.
+pub const MAX_ANONYMOUS_STREAMS: usize = 512;
+
 /// Everything handlers need. Built once, shared as `Arc<AppState>`.
 pub struct AppState {
     pub config: Config,

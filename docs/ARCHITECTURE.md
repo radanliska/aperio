@@ -149,7 +149,7 @@ Every cache is in memory, per cluster and user (key = cluster + user + a keyed p
 
 API answers carry `Cache-Control: no-store`, except the ETag reads (windows, grid, overview, cat, lists), which are `private, no-cache`.
 
-Limits and timeouts: requests to Elasticsearch time out after 30 s (10 s to connect) and a response is capped at 1 GiB; the console, create index, and analyze have their own totals (60 s, 60 s, 30 s); at most `cache.max_inflight_per_cluster` (4) requests per cluster run at once; a user may hold 16 event streams per cluster, with a keepalive every 15 s; LDAP connects in 10 s and a whole login takes at most 15 s; shutdown takes at most 10 s (chapter 9). Body, target, and header limits are in 5.1.
+Limits and timeouts: requests to Elasticsearch time out after 30 s (10 s to connect) and a response is capped at 1 GiB; the console, create index, and analyze have their own totals (60 s, 60 s, 30 s); at most `cache.max_inflight_per_cluster` (4) requests per cluster run at once; a user may hold 16 event streams per cluster (the anonymous visitors of a cluster in mode `none` share 512), with a keepalive every 15 s; LDAP connects in 10 s and a whole login takes at most 15 s; shutdown takes at most 10 s (chapter 9). Body, target, and header limits are in 5.1.
 
 ## 4. Login and identity
 
@@ -301,7 +301,7 @@ Token format: `base64url(payload_json || HMAC-SHA256)`, payload `{url, insecure,
 
 ### 5.5 Live changes (frozen)
 
-`GET /api/c/{c}/events` is Server-Sent Events (`text/event-stream`). It needs the credentials of the cluster (4.2: the application session cookie for mode `login`, the cluster cookie for `basic`, nothing for `none`) and no CSRF header (it is a GET, and `EventSource` cannot set headers). Credentials and connectivity are checked **before** the stream starts, so a bad login is an ordinary 401/403/503 JSON error, not a stream; 429 `forbidden` with `Retry-After` when the user already has 16 streams open on that cluster. Response headers: `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`; never compressed.
+`GET /api/c/{c}/events` is Server-Sent Events (`text/event-stream`). It needs the credentials of the cluster (4.2: the application session cookie for mode `login`, the cluster cookie for `basic`, nothing for `none`) and no CSRF header (it is a GET, and `EventSource` cannot set headers). Credentials and connectivity are checked **before** the stream starts, so a bad login is an ordinary 401/403/503 JSON error, not a stream; 429 `forbidden` with `Retry-After` when the user already has 16 streams open on that cluster (the limit belongs to the cache key, 3.3: the visitors of a cluster in mode `none` are one identity, so they share a limit of 512 instead, `MAX_ANONYMOUS_STREAMS`; people who sign in to a `basic` cluster with the same account also share the 16). Response headers: `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`; never compressed.
 
 Each message is `event: <type>`, optional `id: <version>`, and one `data:` line of JSON. The `id` is the snapshot `version` (messages without an id are `hello` and `error`), so the browser's `Last-Event-ID` on reconnect is the last version the client saw. Types (TypeScript types in `web/src/api-types`):
 

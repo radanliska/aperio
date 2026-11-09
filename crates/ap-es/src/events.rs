@@ -9,7 +9,7 @@
 //! `base_version <= L <= latest`, and gets a `reset` otherwise.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,7 +23,8 @@ use crate::diff::{Changed, SnapshotDiff};
 pub const RING_RECORDS: usize = 500;
 /// Total detailed events kept for replay (oldest records go first).
 pub const RING_EVENTS: usize = 5000;
-/// Subscribers of one hub (one user on one cluster: browser tabs).
+/// Subscribers of one hub (one user on one cluster: browser tabs). A hub whose identity many
+/// people share (anonymous access) raises it with [`EventHub::set_max_subscribers`].
 pub const MAX_SUBSCRIBERS: usize = 16;
 /// Capacity of the live broadcast channel; a consumer that falls further behind gets a `reset`.
 const CHANNEL_CAPACITY: usize = 256;
@@ -90,6 +91,7 @@ pub struct EventHub {
     tx: broadcast::Sender<Frame>,
     wake: Notify,
     refresh_interval_ms: u64,
+    max_subscribers: AtomicUsize,
 }
 
 impl EventHub {
@@ -112,7 +114,14 @@ impl EventHub {
             tx: broadcast::channel(CHANNEL_CAPACITY).0,
             wake: Notify::new(),
             refresh_interval_ms: u64::try_from(refresh_interval.as_millis()).unwrap_or(u64::MAX),
+            max_subscribers: AtomicUsize::new(MAX_SUBSCRIBERS),
         })
+    }
+
+    /// Changes the number of streams this hub accepts (default [`MAX_SUBSCRIBERS`]); streams that
+    /// are open stay open when the limit goes below their number.
+    pub fn set_max_subscribers(&self, max: usize) {
+        self.max_subscribers.store(max, Ordering::Relaxed);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -262,7 +271,7 @@ impl EventHub {
         last_event_id: Option<&str>,
     ) -> Result<Subscription, SubscribeError> {
         let mut inner = self.lock();
-        if inner.subscribers >= MAX_SUBSCRIBERS {
+        if inner.subscribers >= self.max_subscribers.load(Ordering::Relaxed) {
             return Err(SubscribeError::TooMany);
         }
         let rx = self.tx.subscribe();
@@ -586,6 +595,20 @@ mod tests {
         // the driver notices nobody is left, and a new subscriber starts a new one
         assert!(!hub.driver_should_continue());
         assert!(hub.subscribe(None).expect("subscribe").start_driver);
+    }
+
+    #[test]
+    fn the_cap_can_be_raised_for_a_shared_identity() {
+        let hub = hub();
+        hub.set_max_subscribers(MAX_SUBSCRIBERS + 4);
+        let subs: Vec<_> = (0..MAX_SUBSCRIBERS + 4)
+            .map(|_| hub.subscribe(None).expect("subscribe"))
+            .collect();
+        assert_eq!(hub.subscribe(None).err(), Some(SubscribeError::TooMany));
+        // Lowering it never closes what is open, it only refuses newcomers.
+        hub.set_max_subscribers(1);
+        assert_eq!(hub.subscriber_count(), subs.len());
+        assert_eq!(hub.subscribe(None).err(), Some(SubscribeError::TooMany));
     }
 
     #[test]
