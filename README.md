@@ -150,6 +150,8 @@ An optional Elasticsearch 8 **without security** (profile `open`, http://localho
 
 ### Production: Docker image or standalone binary
 
+For HTTPS in front of the image with a private CA, a Caddy proxy, and a ready compose file, `scripts/aperio-setup.sh` does the setup; the step-by-step guide, with first-run troubleshooting, is [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md).
+
 ```bash
 scripts/build-linux.sh                      # image aperio:dev (linux/amd64, distroless) + dist/aperio-linux-x86_64
 openssl rand -base64 32 > session_key
@@ -159,6 +161,10 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 -p 127
 ```
 
 Put it behind a TLS-terminating reverse proxy (the session cookie is `Secure`). The full guide, with the proxy settings for SSE, sub-path hosting, sizing, and key rotation, is [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Build without Docker: `npm --prefix web ci && npm --prefix web run build && cargo build --release -p ap-server`.
+
+### Troubleshooting: sign-in works, then every request is 401
+
+If sign-in succeeds but the following requests fail with 401 `cluster_unauthenticated`, the browser dropped the `Secure` cookie: Aperio is open over plain http on a name other than `localhost` or `127.0.0.1`. Open it as `http://localhost:...` (an SSH tunnel works) or put HTTPS in front (`scripts/aperio-setup.sh`, see [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)). `--insecure-cookies` does not help in Docker, because it is honored only for loopback listen addresses.
 
 ### Tests
 
@@ -183,6 +189,7 @@ Aperio is **source-available**: the code is public and licensed under the [PolyF
 
 | Document | Contents |
 |---|---|
+| [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) | step by step: Aperio behind HTTPS with `scripts/aperio-setup.sh`, importing the CA, editing `aperio.toml`, first-run troubleshooting |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Docker image and compose, hand-over recipe, test stacks, standalone binary, reverse proxy, sub-path, sizing, key rotation, shutdown |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | every config key, CLI flag, and environment variable; safeguards; LDAP and AD templates |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | design, the API contract (frozen and additive sections), caches and limits, performance numbers, security review |
