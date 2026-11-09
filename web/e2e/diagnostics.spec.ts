@@ -31,34 +31,30 @@ const size = (v: unknown): number => (Array.isArray(v) ? v.length : v && typeof 
 test('diagnostics: off by default, switch on, traffic, bundle, switch off', async ({ page }) => {
   await login(page);
 
-  // Entry 1: the quick switcher inside a cluster.
+  // While debug is off the tab is not listed and the palette has no Diagnostics screen, only the command.
   await page.goto(`./#/c/${CLUSTER}/grid`);
   await expect(page.getByTestId('nav')).toBeVisible();
+  await expect(page.getByTestId('nav').getByRole('link', { name: 'Diagnostics', exact: true })).toHaveCount(0);
   await page.keyboard.press('Control+k');
   await page.getByTestId('switcher-input').fill('diagnostics');
+  await expect(page.locator('[data-testid="switcher-option"][data-id="diagnostics"]')).toHaveCount(0);
+  await page.getByTestId('switcher-input').fill('switch on debug');
+
+  // Entry 1: the command of the palette switches debug on and opens the screen.
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`#/c/${CLUSTER}/diagnostics$`));
   await expect(page.getByTestId('diagnostics')).toBeVisible();
-  await expect(status(page)).toHaveAttribute('data-state', 'off');
-  await expect(page.getByTestId('diag-state')).toHaveText('Off');
-  await expect(badge(page)).toHaveCount(0);
-  await expect(toggle(page)).toBeEnabled();
-  expect(await debugHeader(page)).toBeUndefined();
+  await expect(status(page)).toHaveAttribute('data-state', 'on');
+  await expect(page.getByTestId('nav').getByRole('link', { name: 'Diagnostics', exact: true })).toBeVisible();
 
-  // Entry 2: the route outside a cluster, and the links to it.
+  // The route outside a cluster and the links to it show up while debug is on.
   await page.goto('./#/connect');
+  await expect(page.getByTestId('diagnostics-link')).toBeVisible();
+  await expect(page.getByTestId('connect-diagnostics-link')).toBeVisible();
   await page.getByTestId('diagnostics-link').click();
   await expect(page).toHaveURL(/#\/diagnostics$/);
   await expect(page.getByTestId('diagnostics')).toBeVisible();
-  await expect(status(page)).toHaveAttribute('data-state', 'off');
-  await expect(badge(page)).toHaveCount(0);
-  await page.goto('./#/connect');
-  await expect(page.getByTestId('connect-diagnostics-link')).toBeVisible();
-
-  // Switch on at level debug.
   await page.goto('./#/diagnostics');
-  await page.getByTestId('diag-level').selectOption('debug');
-  await toggle(page).click();
   await expect(status(page)).toHaveAttribute('data-state', 'on');
   await expect(status(page)).toHaveAttribute('data-level', 'debug');
   await expect(page.getByTestId('diag-state')).toHaveText(/On \(debug\)/);
@@ -104,22 +100,44 @@ test('diagnostics: off by default, switch on, traffic, bundle, switch off', asyn
   expect(text).not.toContain(PASS);
   await expect(page.getByTestId('diag-error')).toHaveCount(0);
 
-  // Switch off: the badge goes, the header goes.
+  // Switch off: the badge goes, the header goes, the tab goes, and the screen shows the hint.
   await toggle(page).click();
-  await expect(status(page)).toHaveAttribute('data-state', 'off');
-  await expect(page.getByTestId('diag-state')).toHaveText('Off');
+  await expect(page.getByTestId('diag-off-hint')).toBeVisible();
   await expect(badge(page)).toHaveCount(0);
-  await expect(toggle(page)).toHaveText('Switch on');
+  await expect(page.getByTestId('nav').getByRole('link', { name: 'Diagnostics', exact: true })).toHaveCount(0);
   expect(await debugHeader(page)).toBeUndefined();
   await page.reload();
-  await expect(page.getByTestId('diagnostics')).toBeVisible();
-  await expect(status(page)).toHaveAttribute('data-state', 'off');
+  await expect(page.getByTestId('diag-off-hint')).toBeVisible();
   await expect(badge(page)).toHaveCount(0);
+});
+
+test('diagnostics: a direct visit while debug is off shows a hint instead of the controls', async ({ page }) => {
+  await login(page);
+  await page.goto('./#/diagnostics');
+  await expect(page.getByTestId('diag-off-hint')).toContainText('Extended debug mode is off');
+  await expect(page.getByTestId('diag-off-hint')).toContainText('Ctrl+K');
+  await expect(toggle(page)).toHaveCount(0);
+  await page.goto(`./#/c/${CLUSTER}/diagnostics`);
+  await expect(page.getByTestId('diag-off-hint')).toBeVisible();
+  // Outside a cluster, Ctrl+K offers the command too.
+  await page.goto('./#/connect');
+  await expect(page.getByTestId('diagnostics-link')).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  await page.getByTestId('switcher-input').fill('debug');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#\/diagnostics$/);
+  await expect(status(page)).toHaveAttribute('data-state', 'on');
+  await toggle(page).click();
+  await expect(page.getByTestId('diag-off-hint')).toBeVisible();
 });
 
 test('diagnostics: the screen explains what is and is not collected', async ({ page }) => {
   await login(page);
-  await page.goto('./#/diagnostics');
+  await page.goto('./#/connect');
+  await page.keyboard.press('Control+k');
+  await page.getByTestId('switcher-input').fill('switch on debug');
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveAttribute('data-state', 'on');
   const panel = page.getByTestId('diagnostics');
   await expect(panel).toBeVisible();
   await expect(panel).toContainText('What is collected');
@@ -127,4 +145,5 @@ test('diagnostics: the screen explains what is and is not collected', async ({ p
   await expect(panel).toContainText('Authorization headers');
   await expect(panel).toContainText('Download it before you switch debug mode off');
   await expect(page.getByTestId('diag-download')).toBeEnabled();
+  await toggle(page).click();
 });

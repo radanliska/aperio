@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeGroup, activeTabId, buildNav, filterEntries, switcherEntries, type NavTab } from './nav';
+import { activeGroup, activeTabId, buildNav, debugCommands, filterEntries, switcherEntries, type NavTab } from './nav';
 
 const C = {};
 const tabs: NavTab[] = [
@@ -68,5 +68,21 @@ describe('filterEntries', () => {
     expect(ids('crtidx')).toEqual(['create-index']);
     expect(ids('ovw')).toEqual(['grid']);
     expect(ids('zzz')).toEqual([]);
+  });
+});
+
+describe('debugCommands', () => {
+  it('offers nothing before the status is known or when the runtime toggle is forbidden', () => {
+    expect(debugCommands(null)).toEqual([]);
+    expect(debugCommands({ enabled: false, allow_runtime_toggle: false })).toEqual([]);
+    expect(debugCommands({ enabled: true, allow_runtime_toggle: false })).toEqual([]);
+  });
+  it('offers switching on while off and switching off while on', () => {
+    expect(debugCommands({ enabled: false, allow_runtime_toggle: true }).map((e) => e.id)).toEqual(['debug-on']);
+    expect(debugCommands({ enabled: true, allow_runtime_toggle: true }).map((e) => e.id)).toEqual(['debug-off']);
+  });
+  it('finds a command by its words', () => {
+    const e = debugCommands({ enabled: false, allow_runtime_toggle: true });
+    expect(filterEntries(e, 'debug')[0]?.id).toBe('debug-on');
   });
 });

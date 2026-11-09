@@ -68,7 +68,7 @@
       title="Extended debug mode is on; click to open Diagnostics">{debugLevel === 'trace' ? 'TRACE' : 'DEBUG'}</a
     >
   {/if}
-  {#if !ctx}
+  {#if !ctx && debugLevel}
     <a class="diaglink" data-testid="diagnostics-link" href={DIAGNOSTICS_HASH}>Diagnostics</a>
   {/if}
 

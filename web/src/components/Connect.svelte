@@ -8,6 +8,7 @@
   import { clusterAuth } from '../lib/clusterauth.svelte';
   import { accountCheckApplies, accountCheckForRequest, authBadge, effectiveAuthChoice } from '../lib/authmode';
   import { clusters } from '../lib/clusters.svelte';
+  import { debug } from '../lib/debug.svelte';
   import { loadLastCluster, loadManualForm, saveLastCluster, saveManualForm } from '../lib/prefs';
   import { clusterHash } from '../lib/route';
   import { navigate } from '../lib/router.svelte';
@@ -198,7 +199,8 @@
   {/if}
 
   <p class="muted small footer">
-    Something not working? <a href="#/diagnostics" data-testid="connect-diagnostics-link">Diagnostics</a> records what the server and this browser do, for a bug report.
+    Something not working? Extended debug mode records what the server and this browser do, for a bug report.
+    {#if debug.enabled}<a href="#/diagnostics" data-testid="connect-diagnostics-link">Open Diagnostics</a>.{:else if debug.status?.allow_runtime_toggle}Switch it on with Ctrl+K.{/if}
   </p>
 </main>
 
