@@ -6,6 +6,7 @@
     clickHealth,
     clickShardState,
     closedSelected,
+    shardChipPressed,
     toggleStatus,
     type IndexQuery,
   } from '../lib/windows';
@@ -40,7 +41,7 @@
   const SHARD_HINT =
     'Shows indices that have at least one shard in the chosen state, with all their shards. ' +
     'Unassigned: not placed on any node. Relocating: moving between nodes. Initializing: being created or recovered. Started: active and serving. ' +
-    'One value at a time; combines with the other groups (AND).';
+    'One value at a time; combines with the other groups (AND). "Affected only" (Overview) is the three problem states at once.';
 </script>
 
 <div class="chips" class:locked={closed} role="group" aria-label="Health filter" data-testid="chips-health" aria-disabled={closed}>
@@ -79,7 +80,7 @@
     <button
       type="button"
       class="chip"
-      aria-pressed={view.shardState.includes(s)}
+      aria-pressed={shardChipPressed(view, s)}
       disabled={closed}
       title={closed ? LOCK : SHARD_TITLES[s]}
       data-testid="shard-chip-{s}"
