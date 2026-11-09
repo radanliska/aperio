@@ -115,8 +115,8 @@ pub struct IlmIndexQuery {
     pub offset: Option<u32>,
     /// Defaults to 200, capped at 500.
     pub limit: Option<u32>,
-    /// `index` (default), `policy`, `phase`, `action`, `step`, `age`, or `failed`; unknown is
-    /// a 400.
+    /// `index` (default), `policy`, `phase`, `action`, `step`, `age`, `failed`, `docs`,
+    /// `pri_size`, or `size`; unknown is a 400.
     pub sort: Option<String>,
     /// `asc` (default) or `desc`.
     pub dir: Option<String>,
@@ -161,6 +161,16 @@ pub struct IlmIndexRow {
     /// Whether Elasticsearch retries the failed step by itself.
     pub retryable: Option<bool>,
     pub retry_count: Option<u32>,
+    /// Documents in the primary shards (`docs.count` of `_cat/indices`); null for a closed
+    /// index or when the account may not read `_cat/indices`.
+    #[ts(type = "number | null")]
+    pub docs: Option<u64>,
+    /// Bytes on disk of the primary shards only (`pri.store.size`).
+    #[ts(type = "number | null")]
+    pub pri_size_bytes: Option<u64>,
+    /// Bytes on disk of the primaries and the replicas (`store.size`).
+    #[ts(type = "number | null")]
+    pub size_bytes: Option<u64>,
 }
 
 /// `GET /api/c/{c}/ilm/indices`: a window of the filtered, sorted table.

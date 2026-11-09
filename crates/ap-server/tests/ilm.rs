@@ -462,6 +462,51 @@ async fn one_table_is_fetched_once_for_every_view_of_it_and_filtered_by_the_fetc
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);
 }
 
+#[tokio::test]
+async fn the_table_has_documents_and_sizes_and_sorts_by_them() {
+    let (h, mock) = setup(300, 30).await;
+    mock.faults().record_requests(true);
+    let w = ok(&h, "/api/c/mock/ilm/indices?limit=500").await;
+    assert!(
+        rows(&w).iter().all(|r| r["docs"].is_u64()
+            && r["pri_size_bytes"].is_u64()
+            && r["size_bytes"].is_u64()),
+        "every open index has the three numbers"
+    );
+    // The replicas are on disk too: the total is never below the primaries.
+    assert!(
+        rows(&w)
+            .iter()
+            .all(|r| r["size_bytes"].as_u64() >= r["pri_size_bytes"].as_u64())
+    );
+    for (sort, key) in [
+        ("docs", "docs"),
+        ("pri_size", "pri_size_bytes"),
+        ("size", "size_bytes"),
+    ] {
+        for dir in ["asc", "desc"] {
+            let w = ok(
+                &h,
+                &format!("/api/c/mock/ilm/indices?limit=500&sort={sort}&dir={dir}"),
+            )
+            .await;
+            let values: Vec<u64> = rows(&w).iter().map(|r| r[key].as_u64().unwrap()).collect();
+            let mut expected = values.clone();
+            expected.sort_unstable();
+            if dir == "desc" {
+                expected.reverse();
+            }
+            assert_eq!(values, expected, "{sort} {dir}");
+        }
+    }
+    // One cat call with three columns, next to the one explain call, for all those views.
+    let seen = mock.faults().requests_seen();
+    let cats: Vec<&String> = seen.iter().filter(|r| r.contains("_cat/indices")).collect();
+    assert_eq!(cats.len(), 1, "{seen:?}");
+    assert_eq!(cats[0].as_str(), "GET /_cat/indices/*");
+    assert!(!seen.iter().any(|r| r.contains("_cluster/state")));
+}
+
 // ---- one index ----
 
 #[tokio::test]

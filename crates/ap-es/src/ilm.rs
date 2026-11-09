@@ -689,6 +689,14 @@ impl ExplainFetch {
         )
     }
 
+    /// The sizes of the same indices: three columns of `_cat/indices`, exact bytes.
+    fn cat_path(&self) -> String {
+        format!(
+            "/_cat/indices/{}?format=json&bytes=b&expand_wildcards=open,hidden&h=index,docs.count,store.size,pri.store.size",
+            path_segment(&self.pattern),
+        )
+    }
+
     fn path(&self) -> String {
         format!(
             "/{}/_ilm/explain?only_managed={}&only_errors={}&expand_wildcards=open,hidden&filter_path={}",
@@ -765,6 +773,9 @@ impl ExplainEntry {
                 reason: None,
                 retryable: None,
                 retry_count: None,
+                docs: None,
+                pri_size_bytes: None,
+                size_bytes: None,
             };
         }
         let failed = self.failed_step.is_some() || self.step.as_deref() == Some("ERROR");
@@ -789,6 +800,9 @@ impl ExplainEntry {
             reason,
             retryable: self.is_auto_retryable_error,
             retry_count: self.failed_step_retry_count,
+            docs: None,
+            pri_size_bytes: None,
+            size_bytes: None,
         }
     }
 }
@@ -809,15 +823,83 @@ impl std::fmt::Debug for ExplainTable {
     }
 }
 
+/// One row of `_cat/indices` as the table needs it.
+#[derive(Deserialize)]
+struct CatSizeRow {
+    index: String,
+    #[serde(rename = "docs.count", default)]
+    docs: Option<Value>,
+    #[serde(rename = "store.size", default)]
+    size: Option<Value>,
+    #[serde(rename = "pri.store.size", default)]
+    pri_size: Option<Value>,
+}
+
+/// `_cat/indices` prints numbers as strings (and null for a closed index).
+fn cat_number(value: Option<&Value>) -> Option<u64> {
+    match value? {
+        Value::Number(n) => n.as_u64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// Document count and sizes of one index.
+#[derive(Clone, Copy)]
+struct Sizes {
+    docs: Option<u64>,
+    pri_size: Option<u64>,
+    size: Option<u64>,
+}
+
+fn parse_sizes(bytes: &[u8]) -> Result<HashMap<String, Sizes>, EsError> {
+    let rows: Vec<CatSizeRow> =
+        serde_json::from_slice(bytes).map_err(|e| EsError::Invalid(e.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let sizes = Sizes {
+                docs: cat_number(r.docs.as_ref()),
+                pri_size: cat_number(r.pri_size.as_ref()),
+                size: cat_number(r.size.as_ref()),
+            };
+            (r.index, sizes)
+        })
+        .collect())
+}
+
 /// Builds the table from the (filtered) answer. Pure CPU: run it on the blocking pool.
 pub fn parse_explain(bytes: &[u8], taken_at: i64) -> Result<ExplainTable, EsError> {
+    parse_explain_sized(bytes, None, taken_at)
+}
+
+/// Like [`parse_explain`], with the `_cat/indices` answer for the same name pattern that holds
+/// the document counts and sizes. `None` leaves those columns empty.
+pub fn parse_explain_sized(
+    bytes: &[u8],
+    cat: Option<&[u8]>,
+    taken_at: i64,
+) -> Result<ExplainTable, EsError> {
     let file: ExplainFile =
         serde_json::from_slice(bytes).map_err(|e| EsError::Invalid(e.to_string()))?;
+    let sizes = match cat {
+        Some(cat) => parse_sizes(cat)?,
+        None => HashMap::new(),
+    };
     let truncated = file.indices.len() > MAX_ROWS;
     let mut rows: Vec<IlmIndexRow> = file
         .indices
         .into_iter()
-        .map(|(index, entry)| entry.into_row(index))
+        .map(|(index, entry)| {
+            let found = sizes.get(&index).copied();
+            let mut row = entry.into_row(index);
+            if let Some(found) = found {
+                row.docs = found.docs;
+                row.pri_size_bytes = found.pri_size;
+                row.size_bytes = found.size;
+            }
+            row
+        })
         .collect();
     // The natural order, and the one the cap cuts at: by name.
     rows.sort_by(|a, b| cmp_ci(&a.index, &b.index).then_with(|| a.index.cmp(&b.index)));
@@ -829,18 +911,31 @@ pub fn parse_explain(bytes: &[u8], taken_at: i64) -> Result<ExplainTable, EsErro
     })
 }
 
-/// Fetches and parses the explain table of one fetch (no caching).
+/// Fetches and parses the explain table of one fetch (no caching). The sizes come from a
+/// second call, `_cat/indices` with three columns for the same pattern, made at the same time;
+/// an account that may not read it gets the table without sizes.
 pub async fn fetch_explain(
     client: &EsClient,
     auth: &BasicAuth,
     fetch: &ExplainFetch,
 ) -> Result<ExplainTable, EsError> {
-    let raw = client.get_raw(auth, &fetch.path()).await?;
+    let (explain_path, cat_path) = (fetch.path(), fetch.cat_path());
+    let (explain, cat) = tokio::join!(
+        client.get_raw(auth, &explain_path),
+        client.get_raw(auth, &cat_path)
+    );
+    let raw = explain?;
+    let cat = match cat {
+        Ok(raw) => Some(raw),
+        Err(e) if e.refusal(0).is_some() => None,
+        Err(e) => return Err(e),
+    };
     let max = client.max_body_bytes();
     let taken_at = now_ms();
     tokio::task::spawn_blocking(move || {
         let bytes = raw.decode(max)?;
-        parse_explain(&bytes, taken_at)
+        let cat = cat.map(|c| c.decode(max)).transpose()?;
+        parse_explain_sized(&bytes, cat.as_deref(), taken_at)
     })
     .await
     .map_err(|e| blocking_failed("ilm explain parse", e))?
@@ -855,6 +950,9 @@ enum IndexColumn {
     Step,
     Age,
     Failed,
+    Docs,
+    PriSize,
+    Size,
 }
 
 impl IndexColumn {
@@ -867,6 +965,9 @@ impl IndexColumn {
             "step" => Self::Step,
             "age" => Self::Age,
             "failed" => Self::Failed,
+            "docs" => Self::Docs,
+            "pri_size" => Self::PriSize,
+            "size" => Self::Size,
             other => return Err(bad(format!("unknown sort column {other:?}"))),
         })
     }
@@ -939,7 +1040,7 @@ impl ExplainTable {
 
     /// Stable sort; rows without a value come last in both directions, ties keep the name
     /// order. `age` ascending is the youngest first (the latest lifecycle date), and `failed`
-    /// ascending puts the failed ones first.
+    /// ascending puts the failed ones first. The size and document columns sort by the number.
     fn sort_ids(&self, ids: &mut [u32], column: IndexColumn, desc: bool) {
         fn text(r: &IlmIndexRow, column: IndexColumn) -> Option<&str> {
             match column {
@@ -974,6 +1075,19 @@ impl ExplainTable {
                     (Some(_), None) => return Ordering::Less,
                 },
                 IndexColumn::Failed => rb.failed.cmp(&ra.failed),
+                IndexColumn::Docs | IndexColumn::PriSize | IndexColumn::Size => {
+                    let value = |r: &IlmIndexRow| match column {
+                        IndexColumn::Docs => r.docs,
+                        IndexColumn::PriSize => r.pri_size_bytes,
+                        _ => r.size_bytes,
+                    };
+                    match (value(ra), value(rb)) {
+                        (Some(x), Some(y)) => x.cmp(&y),
+                        (None, None) => Ordering::Equal,
+                        (None, Some(_)) => return Ordering::Greater,
+                        (Some(_), None) => return Ordering::Less,
+                    }
+                }
             };
             if desc { ordered.reverse() } else { ordered }
         });

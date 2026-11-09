@@ -662,3 +662,84 @@ fn the_assign_request_becomes_a_settings_update() {
     assert!(err(parse_assign(json!({"policy": "p", "x": 1}))).contains("invalid assign request"));
     assert!(assign_call("logs-*", &parse_assign(json!({"policy": "p"})).unwrap()).is_err());
 }
+
+// ---- sizes and document counts ----
+
+fn cat_json() -> Vec<u8> {
+    // The shape of GET _cat/indices/{pattern}?format=json&bytes=b with the three columns.
+    serde_json::to_vec(&json!([
+        {"index": "logs-000001", "docs.count": "1500", "store.size": "2000", "pri.store.size": "1000"},
+        {"index": "logs-000002", "docs.count": "90", "store.size": "9000000000", "pri.store.size": "4500000000"},
+        {"index": "other", "docs.count": null, "store.size": null, "pri.store.size": null},
+        {"index": "unrelated", "docs.count": "1", "store.size": "1", "pri.store.size": "1"}
+    ]))
+    .unwrap()
+}
+
+#[test]
+fn sizes_come_from_the_cat_answer() {
+    let t = parse_explain_sized(&explain_json(), Some(&cat_json()), 1).unwrap();
+    let big = row(&t, "logs-000002");
+    assert_eq!(
+        (big.docs, big.pri_size_bytes, big.size_bytes),
+        (Some(90), Some(4_500_000_000), Some(9_000_000_000))
+    );
+    // A closed index has nulls, an index the cat does not list has nothing.
+    let closed = row(&t, "other");
+    assert_eq!((closed.docs, closed.size_bytes), (None, None));
+    assert_eq!(row(&t, "plain").size_bytes, None);
+    // Without the cat answer (refused) the table still parses.
+    let t = parse_explain_sized(&explain_json(), None, 1).unwrap();
+    assert_eq!(row(&t, "logs-000002").size_bytes, None);
+}
+
+#[test]
+fn the_table_sorts_by_documents_and_sizes_as_numbers() {
+    let t = parse_explain_sized(&explain_json(), Some(&cat_json()), 1).unwrap();
+    for (column, asc) in [
+        ("docs", ["logs-000002", "logs-000001"]),
+        ("pri_size", ["logs-000001", "logs-000002"]),
+        ("size", ["logs-000001", "logs-000002"]),
+    ] {
+        let up = index_names(
+            t.window(&iq(|q| {
+                q.sort = Some(column.into());
+                q.limit = Some(2);
+            }))
+            .unwrap(),
+        );
+        assert_eq!(up, asc, "{column} ascending");
+        let down = index_names(
+            t.window(&iq(|q| {
+                q.sort = Some(column.into());
+                q.dir = Some("desc".into());
+                q.limit = Some(2);
+            }))
+            .unwrap(),
+        );
+        assert_eq!(down, [asc[1], asc[0]], "{column} descending");
+    }
+    // Rows without a value come last in both directions.
+    let w = t
+        .window(&iq(|q| {
+            q.sort = Some("size".into());
+            q.dir = Some("desc".into());
+        }))
+        .unwrap();
+    assert_eq!(w.rows[0].index, "logs-000002");
+    assert!(w.rows[2..].iter().all(|r| r.size_bytes.is_none()));
+}
+
+#[test]
+fn the_sizes_are_asked_with_three_columns_for_the_same_pattern() {
+    let fetch = ExplainFetch {
+        pattern: "logs-*".into(),
+        only_managed: true,
+        only_errors: false,
+    };
+    let path = fetch.cat_path();
+    assert!(path.starts_with("/_cat/indices/logs-"), "{path}");
+    assert!(path.contains("bytes=b"));
+    assert!(path.contains("h=index,docs.count,store.size,pri.store.size"));
+    assert!(!path.contains("_cluster/state"));
+}

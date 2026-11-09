@@ -35,4 +35,17 @@ reason: string | null,
 /**
  * Whether Elasticsearch retries the failed step by itself.
  */
-retryable: boolean | null, retry_count: number | null, };
+retryable: boolean | null, retry_count: number | null, 
+/**
+ * Documents in the primary shards (`docs.count` of `_cat/indices`); null for a closed
+ * index or when the account may not read `_cat/indices`.
+ */
+docs: number | null, 
+/**
+ * Bytes on disk of the primary shards only (`pri.store.size`).
+ */
+pri_size_bytes: number | null, 
+/**
+ * Bytes on disk of the primaries and the replicas (`store.size`).
+ */
+size_bytes: number | null, };

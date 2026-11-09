@@ -85,7 +85,7 @@ export interface IndexListQuery {
   dir: 'asc' | 'desc';
 }
 
-export const INDEX_SORT_FIELDS: readonly string[] = ['index', 'policy', 'phase', 'action', 'step', 'age', 'failed'];
+export const INDEX_SORT_FIELDS: readonly string[] = ['index', 'policy', 'phase', 'action', 'step', 'age', 'failed', 'docs', 'pri_size', 'size'];
 
 export function emptyIndexQuery(): IndexListQuery {
   return { q: '', policy: '', phase: '', onlyErrors: false, includeUnmanaged: false, sort: '', dir: 'asc' };
