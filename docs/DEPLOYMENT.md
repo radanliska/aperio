@@ -55,6 +55,8 @@ The test stacks (`docker/compose.yaml`, `docker/ror/`) run Elasticsearch, which 
 
 ## 3. Running
 
+For a quick HTTPS setup with a Caddy proxy and a private CA, see [GETTING-STARTED.md](GETTING-STARTED.md) (`scripts/aperio-setup.sh`).
+
 ### 3.1 Docker
 
 ```bash
@@ -327,7 +329,7 @@ Elasticsearch requests run under the user's own credentials, taken from the logi
 
 Put the app behind a TLS-terminating proxy; it speaks plain http itself.
 
-- **TLS and the cookie.** The session cookie is always `HttpOnly; SameSite=Strict; Secure` (behind a proxy the app cannot know the original scheme, so `Secure` is never dropped except with `--insecure-cookies` on a loopback listener). Browsers refuse to store a `Secure` cookie from a plain http origin except on `localhost`/`127.0.0.1` in Chrome and Firefox (Safari is stricter), so users must reach the app over `https://`.
+- **TLS and the cookie.** The session cookie is always `HttpOnly; SameSite=Strict; Secure` (behind a proxy the app cannot know the original scheme, so `Secure` is never dropped except with `--insecure-cookies` on a loopback listener). Browsers refuse to store a `Secure` cookie from a plain http origin except on `localhost`/`127.0.0.1` in Chrome and Firefox (Safari is stricter), so users must reach the app over `https://` (otherwise sign-in works but every following request is 401 `cluster_unauthenticated`; see [GETTING-STARTED.md](GETTING-STARTED.md) section 6). `scripts/aperio-setup.sh` sets up such a proxy.
 - **`X-Forwarded-Proto`.** Only used for HSTS: with `server.hsts = true` the app sends `Strict-Transport-Security: max-age=31536000` on responses to requests that carry `X-Forwarded-Proto: https`. Set the header at the proxy and make sure clients cannot supply their own (the proxy must overwrite it). `Host`, `X-Forwarded-For` are not interpreted (the login throttle is keyed by username, not by client address).
 - **SSE and streaming responses.** The event stream (`/api/c/<id>/events`) and the NDJSON progress of bulk operations must not be buffered. The app already sends `X-Accel-Buffering: no` and `Cache-Control: no-store` on them, which nginx honors per response, but set it explicitly anyway. The server sends a keepalive comment every 15 s, so any idle timeout longer than that (for example 60 s) keeps the stream open; a proxy that closes idle upstream connections earlier makes the browser reconnect with `Last-Event-ID` and costs a refresh. Use a read timeout of at least several minutes (an hour is fine).
 - **Compression.** The app gzips/zstd-compresses API answers except SSE and NDJSON, and serves its web files precompressed with Brotli (`Content-Encoding: br`, `Vary: Accept-Encoding`; plain bytes for clients without Brotli); do not compress again at the proxy for `text/event-stream`.

@@ -1,0 +1,32 @@
+# Aperio behind HTTPS: the app plus a Caddy proxy that terminates TLS. This mirrors what
+# scripts/aperio-setup.sh writes, so you can also copy this file by hand. Guide: docs/GETTING-STARTED.md
+#
+# Expected next to this file (all of it is made by the script, or by hand as in the guide):
+#   aperio.toml         the configuration (clusters, auth)
+#   session_key         `openssl rand -base64 32 > session_key`, readable by uid 10001
+#   Caddyfile           see docs/GETTING-STARTED.md (TLS from /certs, reverse_proxy aperio:9000)
+#   certs/server.crt, certs/server.key   the certificate the browser will see
+#
+#   docker compose -f compose.example.yaml up -d
+services:
+  aperio:
+    image: radan16/aperio:0.2.0
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    user: "10001:10001"
+    volumes:
+      - ./aperio.toml:/etc/aperio/aperio.toml:ro
+      - ./session_key:/run/secrets/session_key:ro
+      # a private CA for Elasticsearch (cluster option ca_file = "/etc/aperio/es-ca.pem"):
+      # - ./es-ca.pem:/etc/aperio/es-ca.pem:ro
+    expose: ["9000"]          # only the proxy reaches it
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [aperio]
+    ports: ["9000:9000"]      # the HTTPS port users open
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
