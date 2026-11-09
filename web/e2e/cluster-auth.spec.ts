@@ -415,6 +415,21 @@ test.describe('server without an application login (--auth none)', () => {
     await expectData(page);
     await page.reload();
     await expectData(page);
+
+    // The "Account check" choice is remembered with the Connect form (this browser, all typed URLs).
+    await page.goto('./#/connect');
+    await radio(page, 'basic').check();
+    await expect(check).toHaveValue('root');
+    await page.reload();
+    await radio(page, 'basic').check();
+    await expect(check).toHaveValue('root');
+    await check.selectOption('authenticate');
+    await page.getByLabel('Elasticsearch URL', { exact: true }).fill(MOCK_D!);
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect(form(page)).toBeVisible();
+    await page.goto('./#/connect');
+    await radio(page, 'basic').check();
+    await expect(check).toHaveValue('authenticate');
   });
 
   test('7. the event stream of a basic cluster runs after the sign-in and stops after the sign-out', async ({ page }) => {

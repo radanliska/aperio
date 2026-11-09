@@ -24,7 +24,7 @@
   let caBundle = $state(prefill ? prefill.ca_bundle : saved.ca_bundle);
   /** What the user picked; null = the default, which depends on whether the server has an application login. */
   let authPick = $state<ClusterAuthMode | null>(prefill?.auth ?? null);
-  let accountCheck = $state<AccountCheck>('authenticate');
+  let accountCheck = $state<AccountCheck>(saved.account_check);
   let busy = $state(false);
   let connectError = $state.raw<unknown>(null);
 
@@ -55,7 +55,7 @@
     if (check) body.auth_check = check;
     try {
       const res = await api.post<ConnectResponse>('api/connect', body);
-      saveManualForm({ url: body.url, insecure: body.insecure, ca_bundle: caBundle });
+      saveManualForm({ url: body.url, insecure: body.insecure, ca_bundle: caBundle, account_check: accountCheck });
       // Only the mode and the URL are remembered (in memory); never a credential.
       clusterAuth.rememberManual(res.cluster, res.auth, { url: body.url, insecure: body.insecure, ca_bundle: caBundle });
       open(res.cluster);
