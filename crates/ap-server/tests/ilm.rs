@@ -88,7 +88,7 @@ async fn the_status_follows_start_and_stop_including_the_stopping_phase() {
 async fn the_policy_list_has_summaries_counts_and_server_side_paging() {
     let (h, _mock) = setup(400, 40).await;
     let w = ok(&h, "/api/c/mock/ilm/policies?limit=500").await;
-    assert_eq!(w["total"], 6);
+    assert_eq!(w["total"], 7);
     let list = names(&w, "name");
     assert!(
         list.windows(2)
@@ -131,13 +131,13 @@ async fn the_policy_list_has_summaries_counts_and_server_side_paging() {
     // Sort, search, and paging.
     let w = ok(&h, "/api/c/mock/ilm/policies?sort=indices&dir=desc&limit=2").await;
     assert_eq!(rows(&w).len(), 2);
-    assert_eq!(w["matched"], 6);
+    assert_eq!(w["matched"], 7);
     let first = rows(&w)[0]["in_use_indices"].as_u64().unwrap();
     assert!(first >= rows(&w)[1]["in_use_indices"].as_u64().unwrap());
     let w = ok(&h, "/api/c/mock/ilm/policies?q=AP-*&offset=1&limit=2").await;
     assert_eq!(
         (w["matched"].as_u64(), w["offset"].as_u64(), rows(&w).len()),
-        (Some(5), Some(1), 2)
+        (Some(6), Some(1), 2)
     );
     assert_eq!(ok(&h, "/api/c/mock/ilm/policies?q=zzz").await["matched"], 0);
     for q in ["sort=bogus", "dir=up", "q=a%01b"] {
@@ -146,6 +146,63 @@ async fn the_policy_list_has_summaries_counts_and_server_side_paging() {
             StatusCode::BAD_REQUEST,
             "{q}"
         );
+    }
+}
+
+#[tokio::test]
+async fn the_policy_list_has_retention_per_tier_and_sorts_by_it() {
+    const DAY: i64 = 86_400_000;
+    let (h, _mock) = setup(100, 20).await;
+    let w = ok(&h, "/api/c/mock/ilm/policies?limit=500").await;
+    let row = |name: &str| {
+        rows(&w)
+            .into_iter()
+            .find(|r| r["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    // hot 0ms, warm 36h, cold 14d, frozen 90d, delete 365d.
+    let full = row("ap-full-retention")["retention"].clone();
+    let spans: Vec<(String, i64)> = full["tiers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["name"].as_str().unwrap().to_owned(),
+                t["duration_ms"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            ("hot".to_owned(), DAY * 3 / 2),
+            ("warm".to_owned(), 14 * DAY - DAY * 3 / 2),
+            ("cold".to_owned(), 76 * DAY),
+            ("frozen".to_owned(), 275 * DAY),
+        ]
+    );
+    assert_eq!(full["delete_after_ms"], 365 * DAY);
+    // A policy that never deletes: the last tier has no end.
+    let keeps = row("ap-rollover-only")["retention"].clone();
+    assert_eq!(keeps["tiers"][0]["duration_ms"], Value::Null);
+    assert_eq!(keeps["delete_after_ms"], Value::Null);
+    // Sorted by the total time until delete; forever is the longest.
+    let asc = names(
+        &ok(&h, "/api/c/mock/ilm/policies?sort=retention&limit=500").await,
+        "name",
+    );
+    let pos = |n: &str| asc.iter().position(|x| x == n).unwrap();
+    assert!(pos("ap-delete-after-30d") < pos("ap-hot-warm-delete"));
+    assert!(pos("ap-hot-warm-delete") < pos("ap-cold-tier"));
+    assert!(pos("ap-cold-tier") < pos("ap-full-retention"));
+    assert!(pos("ap-full-retention") < pos("ap-unused"), "{asc:?}");
+    for sort in ["hot", "warm", "cold", "frozen", "delete"] {
+        let r = h
+            .get(&format!("/api/c/mock/ilm/policies?sort={sort}&dir=desc"))
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{sort}");
     }
 }
 
@@ -460,6 +517,51 @@ async fn one_table_is_fetched_once_for_every_view_of_it_and_filtered_by_the_fetc
         )
         .await;
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+}
+
+#[tokio::test]
+async fn the_table_has_documents_and_sizes_and_sorts_by_them() {
+    let (h, mock) = setup(300, 30).await;
+    mock.faults().record_requests(true);
+    let w = ok(&h, "/api/c/mock/ilm/indices?limit=500").await;
+    assert!(
+        rows(&w).iter().all(|r| r["docs"].is_u64()
+            && r["pri_size_bytes"].is_u64()
+            && r["size_bytes"].is_u64()),
+        "every open index has the three numbers"
+    );
+    // The replicas are on disk too: the total is never below the primaries.
+    assert!(
+        rows(&w)
+            .iter()
+            .all(|r| r["size_bytes"].as_u64() >= r["pri_size_bytes"].as_u64())
+    );
+    for (sort, key) in [
+        ("docs", "docs"),
+        ("pri_size", "pri_size_bytes"),
+        ("size", "size_bytes"),
+    ] {
+        for dir in ["asc", "desc"] {
+            let w = ok(
+                &h,
+                &format!("/api/c/mock/ilm/indices?limit=500&sort={sort}&dir={dir}"),
+            )
+            .await;
+            let values: Vec<u64> = rows(&w).iter().map(|r| r[key].as_u64().unwrap()).collect();
+            let mut expected = values.clone();
+            expected.sort_unstable();
+            if dir == "desc" {
+                expected.reverse();
+            }
+            assert_eq!(values, expected, "{sort} {dir}");
+        }
+    }
+    // One cat call with three columns, next to the one explain call, for all those views.
+    let seen = mock.faults().requests_seen();
+    let cats: Vec<&String> = seen.iter().filter(|r| r.contains("_cat/indices")).collect();
+    assert_eq!(cats.len(), 1, "{seen:?}");
+    assert_eq!(cats[0].as_str(), "GET /_cat/indices/*");
+    assert!(!seen.iter().any(|r| r.contains("_cluster/state")));
 }
 
 // ---- one index ----

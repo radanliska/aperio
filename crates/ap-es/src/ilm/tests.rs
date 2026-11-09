@@ -662,3 +662,241 @@ fn the_assign_request_becomes_a_settings_update() {
     assert!(err(parse_assign(json!({"policy": "p", "x": 1}))).contains("invalid assign request"));
     assert!(assign_call("logs-*", &parse_assign(json!({"policy": "p"})).unwrap()).is_err());
 }
+
+// ---- sizes and document counts ----
+
+fn cat_json() -> Vec<u8> {
+    // The shape of GET _cat/indices/{pattern}?format=json&bytes=b with the three columns.
+    serde_json::to_vec(&json!([
+        {"index": "logs-000001", "docs.count": "1500", "store.size": "2000", "pri.store.size": "1000"},
+        {"index": "logs-000002", "docs.count": "90", "store.size": "9000000000", "pri.store.size": "4500000000"},
+        {"index": "other", "docs.count": null, "store.size": null, "pri.store.size": null},
+        {"index": "unrelated", "docs.count": "1", "store.size": "1", "pri.store.size": "1"}
+    ]))
+    .unwrap()
+}
+
+#[test]
+fn sizes_come_from_the_cat_answer() {
+    let t = parse_explain_sized(&explain_json(), Some(&cat_json()), 1).unwrap();
+    let big = row(&t, "logs-000002");
+    assert_eq!(
+        (big.docs, big.pri_size_bytes, big.size_bytes),
+        (Some(90), Some(4_500_000_000), Some(9_000_000_000))
+    );
+    // A closed index has nulls, an index the cat does not list has nothing.
+    let closed = row(&t, "other");
+    assert_eq!((closed.docs, closed.size_bytes), (None, None));
+    assert_eq!(row(&t, "plain").size_bytes, None);
+    // Without the cat answer (refused) the table still parses.
+    let t = parse_explain_sized(&explain_json(), None, 1).unwrap();
+    assert_eq!(row(&t, "logs-000002").size_bytes, None);
+}
+
+#[test]
+fn the_table_sorts_by_documents_and_sizes_as_numbers() {
+    let t = parse_explain_sized(&explain_json(), Some(&cat_json()), 1).unwrap();
+    for (column, asc) in [
+        ("docs", ["logs-000002", "logs-000001"]),
+        ("pri_size", ["logs-000001", "logs-000002"]),
+        ("size", ["logs-000001", "logs-000002"]),
+    ] {
+        let up = index_names(
+            t.window(&iq(|q| {
+                q.sort = Some(column.into());
+                q.limit = Some(2);
+            }))
+            .unwrap(),
+        );
+        assert_eq!(up, asc, "{column} ascending");
+        let down = index_names(
+            t.window(&iq(|q| {
+                q.sort = Some(column.into());
+                q.dir = Some("desc".into());
+                q.limit = Some(2);
+            }))
+            .unwrap(),
+        );
+        assert_eq!(down, [asc[1], asc[0]], "{column} descending");
+    }
+    // Rows without a value come last in both directions.
+    let w = t
+        .window(&iq(|q| {
+            q.sort = Some("size".into());
+            q.dir = Some("desc".into());
+        }))
+        .unwrap();
+    assert_eq!(w.rows[0].index, "logs-000002");
+    assert!(w.rows[2..].iter().all(|r| r.size_bytes.is_none()));
+}
+
+#[test]
+fn the_sizes_are_asked_with_three_columns_for_the_same_pattern() {
+    let fetch = ExplainFetch {
+        pattern: "logs-*".into(),
+        only_managed: true,
+        only_errors: false,
+    };
+    let path = fetch.cat_path();
+    assert!(path.starts_with("/_cat/indices/logs-"), "{path}");
+    assert!(path.contains("bytes=b"));
+    assert!(path.contains("h=index,docs.count,store.size,pri.store.size"));
+    assert!(!path.contains("_cluster/state"));
+}
+
+// ---- retention ----
+
+#[test]
+fn ages_are_read_in_every_unit() {
+    for (text, ms) in [
+        ("7d", 604_800_000),
+        ("36h", 129_600_000),
+        ("90m", 5_400_000),
+        ("30s", 30_000),
+        ("0ms", 0),
+        ("250ms", 250),
+        ("1500micros", 2),
+        ("2000000nanos", 2),
+        ("1.5d", 129_600_000),
+        (" 12h ", 43_200_000),
+        ("-1d", -86_400_000),
+    ] {
+        assert_eq!(age_to_ms(text), Some(ms), "{text}");
+    }
+    for bad in ["", "d", "7", "7w", "seven days", "7 days", "1e400d"] {
+        assert_eq!(age_to_ms(bad), None, "{bad:?}");
+    }
+}
+
+fn spans(r: &IlmRetention) -> Vec<(&str, Option<i64>)> {
+    r.tiers
+        .iter()
+        .map(|t| (t.name.as_str(), t.duration_ms))
+        .collect()
+}
+
+const DAY: i64 = 86_400_000;
+
+#[test]
+fn a_tier_lasts_until_the_next_phase_and_delete_is_the_total_age() {
+    let r = retention(&json!({
+        "hot": {"min_age": "0ms"},
+        "warm": {"min_age": "7d"},
+        "cold": {"min_age": "30d"},
+        "frozen": {"min_age": "60d"},
+        "delete": {"min_age": "365d"}
+    }));
+    assert_eq!(
+        spans(&r),
+        [
+            ("hot", Some(7 * DAY)),
+            ("warm", Some(23 * DAY)),
+            ("cold", Some(30 * DAY)),
+            ("frozen", Some(305 * DAY))
+        ]
+    );
+    assert_eq!(r.delete_after_ms, Some(365 * DAY));
+}
+
+#[test]
+fn missing_phases_are_skipped_and_the_last_tier_without_delete_has_no_end() {
+    // hot runs to the next phase that exists, here cold.
+    let r =
+        retention(&json!({"hot": {}, "cold": {"min_age": "14d"}, "delete": {"min_age": "90d"}}));
+    assert_eq!(
+        spans(&r),
+        [("hot", Some(14 * DAY)), ("cold", Some(76 * DAY))]
+    );
+    // Without a delete phase the last tier lasts for good.
+    let r = retention(&json!({"hot": {"min_age": "0ms"}, "warm": {"min_age": "7d"}}));
+    assert_eq!(spans(&r), [("hot", Some(7 * DAY)), ("warm", None)]);
+    assert_eq!(r.delete_after_ms, None);
+    // Only a delete phase: no tier at all.
+    let r = retention(&json!({"delete": {"min_age": "30d"}}));
+    assert!(r.tiers.is_empty());
+    assert_eq!(r.delete_after_ms, Some(30 * DAY));
+    // A phase without min_age starts at 0.
+    let r = retention(&json!({"hot": {}, "delete": {}}));
+    assert_eq!(spans(&r), [("hot", Some(0))]);
+    assert_eq!(r.delete_after_ms, Some(0));
+    // Nothing.
+    assert_eq!(retention(&json!({})), IlmRetention::default());
+    assert_eq!(retention(&json!(null)), IlmRetention::default());
+}
+
+#[test]
+fn units_mix_and_a_later_phase_that_starts_earlier_gives_zero() {
+    let r = retention(&json!({
+        "hot": {"min_age": "0ms"},
+        "warm": {"min_age": "36h"},
+        "cold": {"min_age": "1d"},
+        "delete": {"min_age": "720h"}
+    }));
+    assert_eq!(
+        spans(&r),
+        [
+            ("hot", Some(DAY * 3 / 2)),
+            ("warm", Some(0)),
+            ("cold", Some(29 * DAY))
+        ]
+    );
+    assert_eq!(r.delete_after_ms, Some(30 * DAY));
+    // A phase with an unreadable min_age counts as absent.
+    let r =
+        retention(&json!({"hot": {}, "warm": {"min_age": "soon"}, "delete": {"min_age": "2d"}}));
+    assert_eq!(spans(&r), [("hot", Some(2 * DAY))]);
+}
+
+fn policy_list_json() -> Vec<u8> {
+    let p = |phases: Value| json!({"version": 1, "policy": {"phases": phases}, "in_use_by": {}});
+    serde_json::to_vec(&json!({
+        "short": p(json!({"hot": {}, "delete": {"min_age": "7d"}})),
+        "long": p(json!({"hot": {}, "warm": {"min_age": "10d"}, "delete": {"min_age": "400d"}})),
+        "forever": p(json!({"hot": {}, "warm": {"min_age": "3d"}})),
+        "empty": p(json!({}))
+    }))
+    .unwrap()
+}
+
+fn pq(sort: &str, dir: &str) -> IlmPolicyQuery {
+    IlmPolicyQuery {
+        sort: Some(sort.into()),
+        dir: Some(dir.into()),
+        ..Default::default()
+    }
+}
+
+fn policy_names_of(w: IlmPolicyWindow) -> Vec<String> {
+    w.rows.into_iter().map(|r| r.name).collect()
+}
+
+#[test]
+fn policies_sort_by_total_retention_and_by_tier() {
+    let t = parse_policies(&policy_list_json(), 1).unwrap();
+    // Total until delete: a policy that never deletes is the longest, no phases come last.
+    assert_eq!(
+        policy_names_of(t.window(&pq("retention", "asc")).unwrap()),
+        ["short", "long", "forever", "empty"]
+    );
+    assert_eq!(
+        policy_names_of(t.window(&pq("retention", "desc")).unwrap()),
+        ["forever", "long", "short", "empty"]
+    );
+    // A tier: the duration there; policies without the tier come last either way.
+    assert_eq!(
+        policy_names_of(t.window(&pq("warm", "asc")).unwrap()),
+        ["long", "forever", "empty", "short"]
+    );
+    assert_eq!(
+        policy_names_of(t.window(&pq("warm", "desc")).unwrap()),
+        ["forever", "long", "empty", "short"]
+    );
+    assert_eq!(
+        policy_names_of(t.window(&pq("hot", "asc")).unwrap())[..3],
+        ["forever", "short", "long"].map(String::from)
+    );
+    assert_eq!(
+        policy_names_of(t.window(&pq("delete", "desc")).unwrap())[..2],
+        ["long", "short"].map(String::from)
+    );
+}

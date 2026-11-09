@@ -19,6 +19,8 @@
     type IlmWrite,
     type PolicyListQuery,
   } from '../lib/ilm';
+  import { AGE_NOTE, barSegments, cellTitle, deleteText, retentionText, retentionTitle, tierSpan, tierText } from '../lib/ilmRetention';
+  import { loadRetentionView, saveRetentionView, type RetentionView } from '../lib/prefs';
   import { WindowedList } from '../lib/windowed.svelte';
   import AccessReason from './AccessReason.svelte';
   import Hint from './Hint.svelte';
@@ -49,7 +51,18 @@
       data_streams: 'Data streams',
       templates: 'Templates',
       actions: 'Actions',
+      retention: 'Retention',
+      hot: 'Hot',
+      warm: 'Warm',
+      cold: 'Cold',
+      frozen: 'Frozen',
+      delete: 'Delete after',
     },
+    retentionGroup: 'Retention view',
+    views: { bar: 'Bar', tiers: 'Tiers' } as Record<RetentionView, string>,
+    retentionHint: `How long the policy keeps data. Each tier shows how long an index stays in it (until the next phase the policy has starts), and Delete after is the total age of the index when it is deleted, or forever without a delete phase. A phase the policy lacks shows a dash. Sorting Retention uses the total time until delete. ${AGE_NOTE}`,
+    retentionHintLabel: 'About the retention columns',
+    barLabel: (text: string) => `Retention: ${text}`,
     usageHint: 'How many indices, data streams, and composable index templates use the policy. A policy that is in use cannot be deleted.',
     usageHintLabel: 'About the usage counts',
     view: 'View',
@@ -66,6 +79,12 @@
   };
 
   let { ctx }: { ctx: ClusterContext } = $props();
+
+  let retentionView = $state<RetentionView>(loadRetentionView());
+  function chooseView(v: RetentionView) {
+    retentionView = v;
+    saveRetentionView(v);
+  }
 
   const apiBase = untrack(() => ctx.apiBase);
   // One sentence next to "New policy" explains every write control of the list (same id).
@@ -129,7 +148,17 @@
     }
   }
 
-  const tableColumns: Column[] = [
+  const retentionColumns: Column[] = [
+    { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(300px, 2fr)' },
+  ];
+  const tierColumns: Column[] = [
+    { key: 'hot', label: TEXT.columns.hot, sort: 'hot', width: '72px', align: 'right' },
+    { key: 'warm', label: TEXT.columns.warm, sort: 'warm', width: '72px', align: 'right' },
+    { key: 'cold', label: TEXT.columns.cold, sort: 'cold', width: '72px', align: 'right' },
+    { key: 'frozen', label: TEXT.columns.frozen, sort: 'frozen', width: '72px', align: 'right' },
+    { key: 'delete', label: TEXT.columns.delete, sort: 'delete', width: '104px', align: 'right' },
+  ];
+  const baseColumns: Column[] = [
     { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(180px, 1.4fr)' },
     { key: 'version', label: TEXT.columns.version, sort: 'version', width: '84px', align: 'right' },
     { key: 'modified', label: TEXT.columns.modified, sort: 'modified', width: '168px' },
@@ -139,6 +168,17 @@
     { key: 'templates', label: TEXT.columns.templates, sort: 'templates', width: '96px', align: 'right' },
     { key: 'actions', label: TEXT.columns.actions, width: '210px' },
   ];
+  // Retention goes right after the phase chips; the sort field follows the column that is shown.
+  const tableColumns = $derived.by<Column[]>(() => {
+    const at = baseColumns.findIndex((c) => c.key === 'phases') + 1;
+    return [...baseColumns.slice(0, at), ...(retentionView === 'bar' ? retentionColumns : tierColumns), ...baseColumns.slice(at)];
+  });
+  $effect(() => {
+    // A sort on a column of the other view would show nothing sorted: fall back to the matching one.
+    const sort = untrack(() => query.sort);
+    if (retentionView === 'bar' && ['hot', 'warm', 'cold', 'frozen', 'delete'].includes(sort)) untrack(() => (query.sort = 'retention'));
+    if (retentionView === 'tiers' && sort === 'retention') untrack(() => (query.sort = 'delete'));
+  });
 
   function onsort(field: string) {
     Object.assign(query, nextSort(query, field));
@@ -212,6 +252,15 @@
     >
     <AccessReason action="ilm.policy.write" />
     <button type="button" onclick={() => void ctx.refreshNow()}>{TEXT.refresh}</button>
+    <fieldset class="seg-group" data-testid="ilm-retention-view" aria-label={TEXT.retentionGroup}>
+      {#each ['bar', 'tiers'] as const as v (v)}
+        <label class="segbtn" class:on={retentionView === v}>
+          <input type="radio" name="ilm-retention-view" value={v} data-view={v} checked={retentionView === v} onchange={() => chooseView(v)} />
+          {TEXT.views[v]}
+        </label>
+      {/each}
+    </fieldset>
+    <Hint text={TEXT.retentionHint} label={TEXT.retentionHintLabel} />
     <Hint text={TEXT.intro} label={TEXT.introLabel} />
     <span class="count" role="status" aria-live="polite" data-testid="ilm-policy-count">{countText}</span>
   </div>
@@ -226,7 +275,7 @@
     <div class="problem" role="alert" data-testid="ilm-problem">{problem}</div>
   {/if}
 
-  <VirtualTable {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={1100} {emptyText}>
+  <VirtualTable {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={retentionView === 'bar' ? 1450 : 1500} {emptyText}>
     {#snippet cell(row: IlmPolicyRow, col: Column)}
       {#if col.key === 'name'}
         <button type="button" class="name mono" title={TEXT.viewTitle(row.name)} onclick={() => void open(row, 'view')} data-testid="ilm-policy-open">{row.name}</button>
@@ -236,6 +285,20 @@
         <span class="muted">{row.modified_ms === null ? EM_DASH : formatDateTime(row.modified_ms)}</span>
       {:else if col.key === 'phases'}
         <IlmPhaseChips phases={row.phases} />
+      {:else if col.key === 'retention'}
+        <span class="ret" title={retentionTitle(row.retention, row.phases)} data-testid="ilm-retention">
+          <span class="bar" role="img" aria-label={TEXT.barLabel(retentionText(row.retention))} data-testid="ilm-retention-bar">
+            {#each barSegments(row.retention) as seg (seg.tier)}
+              <span class="seg {seg.tier}" class:open={seg.open} style:flex-grow={seg.weight} data-tier={seg.tier}></span>
+            {/each}
+            {#if row.retention.delete_after_ms !== null}<span class="seg end" data-tier="delete"></span>{/if}
+          </span>
+          <span class="rtext" data-testid="ilm-retention-text">{retentionText(row.retention)}</span>
+        </span>
+      {:else if col.key === 'hot' || col.key === 'warm' || col.key === 'cold' || col.key === 'frozen'}
+        <span class="num" class:muted={tierSpan(row.retention, col.key) === undefined} title={cellTitle(row.retention, row.phases, col.key)} data-testid="ilm-tier-{col.key}">{tierText(row.retention, col.key)}</span>
+      {:else if col.key === 'delete'}
+        <span class="num" class:muted={row.retention.delete_after_ms === null} title={cellTitle(row.retention, row.phases, 'delete')} data-testid="ilm-tier-delete">{deleteText(row.retention)}</span>
       {:else if col.key === 'indices'}
         <span class="num" class:muted={row.in_use_indices === 0} data-testid="ilm-in-use-indices">{formatInt(row.in_use_indices)}</span>
       {:else if col.key === 'data_streams'}
@@ -377,6 +440,88 @@
   .mini.danger {
     color: var(--error);
     border-color: color-mix(in srgb, var(--error) 50%, var(--border));
+  }
+  .ret {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    width: 100%;
+  }
+  .bar {
+    display: flex;
+    flex: 0 0 110px;
+    height: 10px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  .seg {
+    flex-basis: 0;
+    flex-shrink: 0;
+    min-width: 0;
+    background: var(--g-vermillion, #c8400a);
+  }
+  .seg + .seg {
+    border-left: 1px solid var(--surface);
+  }
+  .seg.warm {
+    background: var(--g-amber, #f2b632);
+  }
+  .seg.cold {
+    background: var(--g-started, #1f6fb5);
+  }
+  .seg.frozen {
+    background: var(--g-initializing, #8e4f9a);
+  }
+  .seg.open {
+    background-image: repeating-linear-gradient(45deg, transparent 0 3px, color-mix(in srgb, var(--surface) 70%, transparent) 3px 5px);
+  }
+  .seg.end {
+    flex: 0 0 4px;
+    background: var(--error);
+  }
+  .rtext {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    font-size: 12.5px;
+  }
+  .seg-group {
+    display: inline-flex;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .segbtn {
+    position: relative;
+    padding: 3px 12px;
+    background: var(--surface);
+    cursor: pointer;
+  }
+  .segbtn + .segbtn {
+    border-left: 1px solid var(--border);
+  }
+  .segbtn.on {
+    background: var(--accent-soft);
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .segbtn input {
+    position: absolute;
+    opacity: 0;
+    inset: 0;
+    margin: 0;
+    cursor: pointer;
+  }
+  .segbtn:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   .foot {
     margin: 0;

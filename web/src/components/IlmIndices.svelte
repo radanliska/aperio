@@ -5,7 +5,7 @@
   import type { IlmPolicyWindow } from '../api-types/IlmPolicyWindow';
   import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
-  import { EM_DASH, formatInt } from '../lib/format';
+  import { EM_DASH, formatBytes, formatInt } from '../lib/format';
   import { INDEX_PHASES, emptyIndexQuery, hasIndexFilters, indexParams, nextSort, type IndexListQuery } from '../lib/ilm';
   import { WindowedList } from '../lib/windowed.svelte';
   import Hint from './Hint.svelte';
@@ -35,14 +35,17 @@
     empty: 'No index has a lifecycle policy.',
     emptyFiltered: 'No index matches the filters.',
     table: 'Lifecycle state of indices',
-    columns: { index: 'Index', policy: 'Policy', phase: 'Phase', action: 'Action', step: 'Step', age: 'Age', failed: 'Status', reason: 'Reason' },
+    columns: { index: 'Index', policy: 'Policy', phase: 'Phase', action: 'Action', step: 'Step', age: 'Age', failed: 'Status', reason: 'Reason', docs: 'Docs', priSize: 'Primary size', size: 'Total size' },
     hints: {
       phase: 'The phase of the policy the index is in: new (not started), hot, warm, cold, frozen, delete, or completed.',
       step: 'The step inside the action. ERROR means the step failed; open the index for the failed step and the reason.',
       age: 'Time since the date lifecycle ages count from (the rollover, or the creation of the index). Sorting by age puts the youngest first.',
+      priSize: 'Bytes on disk of the primary shards only (pri.store.size).',
+      size: 'Bytes on disk of the primaries and the replicas (store.size).',
+      docs: 'Documents in the primary shards (docs.count). Empty for a closed index or when the account may not read _cat/indices.',
       failed: 'failed: the step ended in an error and ILM waits for a fix and a retry.',
     },
-    labels: { phase: 'About the phase', step: 'About the step', age: 'About the age', failed: 'About the status' },
+    labels: { phase: 'About the phase', step: 'About the step', age: 'About the age', failed: 'About the status', priSize: 'About the primary size', size: 'About the total size', docs: 'About the document count' },
     failed: 'failed',
     ok: 'ok',
     unmanaged: 'no policy',
@@ -119,6 +122,9 @@
     { key: 'action', label: TEXT.columns.action, sort: 'action', width: '110px' },
     { key: 'step', label: TEXT.columns.step, sort: 'step', width: 'minmax(150px, 1.2fr)' },
     { key: 'age', label: TEXT.columns.age, sort: 'age', width: '80px' },
+    { key: 'docs', label: TEXT.columns.docs, sort: 'docs', width: '96px', align: 'right' },
+    { key: 'pri_size', label: TEXT.columns.priSize, sort: 'pri_size', width: '110px', align: 'right' },
+    { key: 'size', label: TEXT.columns.size, sort: 'size', width: '100px', align: 'right' },
     { key: 'failed', label: TEXT.columns.failed, sort: 'failed', width: '92px' },
     { key: 'reason', label: TEXT.columns.reason, width: 'minmax(200px, 2fr)' },
   ];
@@ -174,7 +180,7 @@
   {/if}
 
   <div class="tablewrap">
-    <VirtualTable {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={1100} {emptyText}>
+    <VirtualTable {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={1400} {emptyText}>
       {#snippet cell(row: IlmIndexRow, col: Column)}
         {#if col.key === 'index'}
           <button
@@ -196,6 +202,12 @@
           <span class="mono" class:bad={row.failed} title={row.step ?? ''}>{row.step ?? EM_DASH}</span>
         {:else if col.key === 'age'}
           <span class="num">{row.age ?? EM_DASH}</span>
+        {:else if col.key === 'docs'}
+          <span class="num" data-testid="ilm-cell-docs">{formatInt(row.docs)}</span>
+        {:else if col.key === 'pri_size'}
+          <span class="num" title={row.pri_size_bytes === null ? '' : `${formatInt(row.pri_size_bytes)} B`} data-testid="ilm-cell-pri-size">{formatBytes(row.pri_size_bytes)}</span>
+        {:else if col.key === 'size'}
+          <span class="num" title={row.size_bytes === null ? '' : `${formatInt(row.size_bytes)} B`} data-testid="ilm-cell-size">{formatBytes(row.size_bytes)}</span>
         {:else if col.key === 'failed'}
           {#if !row.managed}
             <span class="muted">{TEXT.unmanaged}</span>
@@ -213,6 +225,9 @@
       {TEXT.columns.phase}<Hint text={TEXT.hints.phase} label={TEXT.labels.phase} />
       {TEXT.columns.step}<Hint text={TEXT.hints.step} label={TEXT.labels.step} />
       {TEXT.columns.age}<Hint text={TEXT.hints.age} label={TEXT.labels.age} />
+      {TEXT.columns.docs}<Hint text={TEXT.hints.docs} label={TEXT.labels.docs} />
+      {TEXT.columns.priSize}<Hint text={TEXT.hints.priSize} label={TEXT.labels.priSize} />
+      {TEXT.columns.size}<Hint text={TEXT.hints.size} label={TEXT.labels.size} />
       {TEXT.columns.failed}<Hint text={TEXT.hints.failed} label={TEXT.labels.failed} />
     </p>
   </div>

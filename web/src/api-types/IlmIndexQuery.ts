@@ -9,8 +9,8 @@ export type IlmIndexQuery = { offset: number | null,
  */
 limit: number | null, 
 /**
- * `index` (default), `policy`, `phase`, `action`, `step`, `age`, or `failed`; unknown is
- * a 400.
+ * `index` (default), `policy`, `phase`, `action`, `step`, `age`, `failed`, `docs`,
+ * `pri_size`, or `size`; unknown is a 400.
  */
 sort: string | null, 
 /**

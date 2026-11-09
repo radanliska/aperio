@@ -15,7 +15,7 @@ use std::time::Duration;
 use ap_api::{
     IlmAssignRequest, IlmInUse, IlmIndexDetail, IlmIndexQuery, IlmIndexRow, IlmIndexWindow,
     IlmMoveRequest, IlmPhaseSummary, IlmPolicyDetail, IlmPolicyQuery, IlmPolicyRow,
-    IlmPolicyWindow, IlmStatus,
+    IlmPolicyWindow, IlmRetention, IlmStatus, IlmTierSpan,
 };
 use bytes::Bytes;
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
@@ -345,6 +345,91 @@ pub fn phase_summaries(phases: &Value) -> Vec<IlmPhaseSummary> {
     out
 }
 
+// ---- retention ----
+
+/// Milliseconds of an ILM time value: a number (a decimal one is fine) and a unit, `d`, `h`,
+/// `m`, `s`, `ms`, `micros`, or `nanos`. Rounded to the millisecond; `None` for anything else.
+pub fn age_to_ms(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let split = text.find(|c: char| c.is_ascii_alphabetic())?;
+    let (number, unit) = text.split_at(split);
+    let number: f64 = number.trim().parse().ok()?;
+    let per_unit_ms = match unit {
+        "d" => 86_400_000.0,
+        "h" => 3_600_000.0,
+        "m" => 60_000.0,
+        "s" => 1_000.0,
+        "ms" => 1.0,
+        "micros" => 0.001,
+        "nanos" => 0.000_001,
+        _ => return None,
+    };
+    let ms = (number * per_unit_ms).round();
+    (ms.is_finite() && ms.abs() < 9.0e15).then_some(ms as i64)
+}
+
+/// How long a policy keeps an index in each tier, from the `min_age` of its phases (the
+/// `phases` object of the policy). The duration in a tier is the start of the next phase the
+/// policy has minus the start of this one, and the hot phase starts at 0. A negative result
+/// (a later phase that starts earlier) is 0, and a tier with no later phase has no end
+/// (`None`). The delete phase is not a tier: `delete_after_ms` is its `min_age`, the total age
+/// at deletion. A phase whose `min_age` cannot be read counts as absent.
+pub fn retention(phases: &Value) -> IlmRetention {
+    let Some(map) = phases.as_object() else {
+        return IlmRetention::default();
+    };
+    // (name, start in ms) of the phases the policy has, in run order.
+    let present: Vec<(&str, i64)> = ["hot", "warm", "cold", "frozen", "delete"]
+        .into_iter()
+        .filter_map(|name| {
+            let phase = map.get(name)?;
+            let start = match phase.get("min_age").and_then(Value::as_str) {
+                None | Some("") => 0,
+                Some(text) => age_to_ms(text)?,
+            };
+            Some((name, if name == "hot" { 0 } else { start.max(0) }))
+        })
+        .collect();
+    let tiers = present
+        .iter()
+        .enumerate()
+        .filter(|(_, (name, _))| *name != "delete")
+        .map(|(i, (name, start))| IlmTierSpan {
+            name: (*name).to_owned(),
+            duration_ms: present.get(i + 1).map(|(_, next)| (next - start).max(0)),
+        })
+        .collect();
+    let delete_after_ms = present
+        .iter()
+        .find(|(name, _)| *name == "delete")
+        .map(|(_, start)| *start);
+    IlmRetention {
+        tiers,
+        delete_after_ms,
+    }
+}
+
+/// The sort key of one tier or of `delete` and `retention`: the milliseconds, the longest
+/// possible for a span with no end, `None` when the policy has nothing to say.
+fn retention_sort_key(r: &IlmRetention, column: PolicyColumn) -> Option<i64> {
+    let tier = |name: &str| {
+        r.tiers
+            .iter()
+            .find(|t| t.name == name)
+            .map(|t| t.duration_ms.unwrap_or(i64::MAX))
+    };
+    match column {
+        PolicyColumn::Hot => tier("hot"),
+        PolicyColumn::Warm => tier("warm"),
+        PolicyColumn::Cold => tier("cold"),
+        PolicyColumn::Frozen => tier("frozen"),
+        PolicyColumn::Delete => r.delete_after_ms,
+        // The total time until delete; a policy with phases that never deletes is forever.
+        _ => (!r.tiers.is_empty() || r.delete_after_ms.is_some())
+            .then(|| r.delete_after_ms.unwrap_or(i64::MAX)),
+    }
+}
+
 // ---- the policy list ----
 
 /// A sequence that is only counted: 50,000 index names in "in use by" cost no memory.
@@ -433,6 +518,11 @@ pub fn parse_policies(bytes: &[u8], taken_at: i64) -> Result<PolicyTable, EsErro
                 .as_ref()
                 .map(|p| phase_summaries(&p.phases))
                 .unwrap_or_default(),
+            retention: item
+                .policy
+                .as_ref()
+                .map(|p| retention(&p.phases))
+                .unwrap_or_default(),
             version: item.version,
             modified_ms: modified_ms(item.modified_date.as_ref()),
             in_use_indices: item.in_use_by.indices.0,
@@ -467,6 +557,12 @@ enum PolicyColumn {
     Indices,
     DataStreams,
     Templates,
+    Retention,
+    Hot,
+    Warm,
+    Cold,
+    Frozen,
+    Delete,
 }
 
 impl PolicyColumn {
@@ -479,6 +575,12 @@ impl PolicyColumn {
             "indices" => Self::Indices,
             "data_streams" => Self::DataStreams,
             "templates" => Self::Templates,
+            "retention" => Self::Retention,
+            "hot" => Self::Hot,
+            "warm" => Self::Warm,
+            "cold" => Self::Cold,
+            "frozen" => Self::Frozen,
+            "delete" => Self::Delete,
             other => return Err(bad(format!("unknown sort column {other:?}"))),
         })
     }
@@ -541,7 +643,8 @@ impl PolicyTable {
                 PolicyColumn::Phases => Some(r.phases.len() as i64),
                 PolicyColumn::Indices => Some(i64::from(r.in_use_indices)),
                 PolicyColumn::DataStreams => Some(i64::from(r.in_use_data_streams)),
-                _ => Some(i64::from(r.in_use_templates)),
+                PolicyColumn::Templates => Some(i64::from(r.in_use_templates)),
+                _ => retention_sort_key(&r.retention, column),
             }
         };
         ids.sort_by(|&a, &b| {
@@ -689,6 +792,14 @@ impl ExplainFetch {
         )
     }
 
+    /// The sizes of the same indices: three columns of `_cat/indices`, exact bytes.
+    fn cat_path(&self) -> String {
+        format!(
+            "/_cat/indices/{}?format=json&bytes=b&expand_wildcards=open,hidden&h=index,docs.count,store.size,pri.store.size",
+            path_segment(&self.pattern),
+        )
+    }
+
     fn path(&self) -> String {
         format!(
             "/{}/_ilm/explain?only_managed={}&only_errors={}&expand_wildcards=open,hidden&filter_path={}",
@@ -765,6 +876,9 @@ impl ExplainEntry {
                 reason: None,
                 retryable: None,
                 retry_count: None,
+                docs: None,
+                pri_size_bytes: None,
+                size_bytes: None,
             };
         }
         let failed = self.failed_step.is_some() || self.step.as_deref() == Some("ERROR");
@@ -789,6 +903,9 @@ impl ExplainEntry {
             reason,
             retryable: self.is_auto_retryable_error,
             retry_count: self.failed_step_retry_count,
+            docs: None,
+            pri_size_bytes: None,
+            size_bytes: None,
         }
     }
 }
@@ -809,15 +926,83 @@ impl std::fmt::Debug for ExplainTable {
     }
 }
 
+/// One row of `_cat/indices` as the table needs it.
+#[derive(Deserialize)]
+struct CatSizeRow {
+    index: String,
+    #[serde(rename = "docs.count", default)]
+    docs: Option<Value>,
+    #[serde(rename = "store.size", default)]
+    size: Option<Value>,
+    #[serde(rename = "pri.store.size", default)]
+    pri_size: Option<Value>,
+}
+
+/// `_cat/indices` prints numbers as strings (and null for a closed index).
+fn cat_number(value: Option<&Value>) -> Option<u64> {
+    match value? {
+        Value::Number(n) => n.as_u64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// Document count and sizes of one index.
+#[derive(Clone, Copy)]
+struct Sizes {
+    docs: Option<u64>,
+    pri_size: Option<u64>,
+    size: Option<u64>,
+}
+
+fn parse_sizes(bytes: &[u8]) -> Result<HashMap<String, Sizes>, EsError> {
+    let rows: Vec<CatSizeRow> =
+        serde_json::from_slice(bytes).map_err(|e| EsError::Invalid(e.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let sizes = Sizes {
+                docs: cat_number(r.docs.as_ref()),
+                pri_size: cat_number(r.pri_size.as_ref()),
+                size: cat_number(r.size.as_ref()),
+            };
+            (r.index, sizes)
+        })
+        .collect())
+}
+
 /// Builds the table from the (filtered) answer. Pure CPU: run it on the blocking pool.
 pub fn parse_explain(bytes: &[u8], taken_at: i64) -> Result<ExplainTable, EsError> {
+    parse_explain_sized(bytes, None, taken_at)
+}
+
+/// Like [`parse_explain`], with the `_cat/indices` answer for the same name pattern that holds
+/// the document counts and sizes. `None` leaves those columns empty.
+pub fn parse_explain_sized(
+    bytes: &[u8],
+    cat: Option<&[u8]>,
+    taken_at: i64,
+) -> Result<ExplainTable, EsError> {
     let file: ExplainFile =
         serde_json::from_slice(bytes).map_err(|e| EsError::Invalid(e.to_string()))?;
+    let sizes = match cat {
+        Some(cat) => parse_sizes(cat)?,
+        None => HashMap::new(),
+    };
     let truncated = file.indices.len() > MAX_ROWS;
     let mut rows: Vec<IlmIndexRow> = file
         .indices
         .into_iter()
-        .map(|(index, entry)| entry.into_row(index))
+        .map(|(index, entry)| {
+            let found = sizes.get(&index).copied();
+            let mut row = entry.into_row(index);
+            if let Some(found) = found {
+                row.docs = found.docs;
+                row.pri_size_bytes = found.pri_size;
+                row.size_bytes = found.size;
+            }
+            row
+        })
         .collect();
     // The natural order, and the one the cap cuts at: by name.
     rows.sort_by(|a, b| cmp_ci(&a.index, &b.index).then_with(|| a.index.cmp(&b.index)));
@@ -829,18 +1014,31 @@ pub fn parse_explain(bytes: &[u8], taken_at: i64) -> Result<ExplainTable, EsErro
     })
 }
 
-/// Fetches and parses the explain table of one fetch (no caching).
+/// Fetches and parses the explain table of one fetch (no caching). The sizes come from a
+/// second call, `_cat/indices` with three columns for the same pattern, made at the same time;
+/// an account that may not read it gets the table without sizes.
 pub async fn fetch_explain(
     client: &EsClient,
     auth: &BasicAuth,
     fetch: &ExplainFetch,
 ) -> Result<ExplainTable, EsError> {
-    let raw = client.get_raw(auth, &fetch.path()).await?;
+    let (explain_path, cat_path) = (fetch.path(), fetch.cat_path());
+    let (explain, cat) = tokio::join!(
+        client.get_raw(auth, &explain_path),
+        client.get_raw(auth, &cat_path)
+    );
+    let raw = explain?;
+    let cat = match cat {
+        Ok(raw) => Some(raw),
+        Err(e) if e.refusal(0).is_some() => None,
+        Err(e) => return Err(e),
+    };
     let max = client.max_body_bytes();
     let taken_at = now_ms();
     tokio::task::spawn_blocking(move || {
         let bytes = raw.decode(max)?;
-        parse_explain(&bytes, taken_at)
+        let cat = cat.map(|c| c.decode(max)).transpose()?;
+        parse_explain_sized(&bytes, cat.as_deref(), taken_at)
     })
     .await
     .map_err(|e| blocking_failed("ilm explain parse", e))?
@@ -855,6 +1053,9 @@ enum IndexColumn {
     Step,
     Age,
     Failed,
+    Docs,
+    PriSize,
+    Size,
 }
 
 impl IndexColumn {
@@ -867,6 +1068,9 @@ impl IndexColumn {
             "step" => Self::Step,
             "age" => Self::Age,
             "failed" => Self::Failed,
+            "docs" => Self::Docs,
+            "pri_size" => Self::PriSize,
+            "size" => Self::Size,
             other => return Err(bad(format!("unknown sort column {other:?}"))),
         })
     }
@@ -939,7 +1143,7 @@ impl ExplainTable {
 
     /// Stable sort; rows without a value come last in both directions, ties keep the name
     /// order. `age` ascending is the youngest first (the latest lifecycle date), and `failed`
-    /// ascending puts the failed ones first.
+    /// ascending puts the failed ones first. The size and document columns sort by the number.
     fn sort_ids(&self, ids: &mut [u32], column: IndexColumn, desc: bool) {
         fn text(r: &IlmIndexRow, column: IndexColumn) -> Option<&str> {
             match column {
@@ -974,6 +1178,19 @@ impl ExplainTable {
                     (Some(_), None) => return Ordering::Less,
                 },
                 IndexColumn::Failed => rb.failed.cmp(&ra.failed),
+                IndexColumn::Docs | IndexColumn::PriSize | IndexColumn::Size => {
+                    let value = |r: &IlmIndexRow| match column {
+                        IndexColumn::Docs => r.docs,
+                        IndexColumn::PriSize => r.pri_size_bytes,
+                        _ => r.size_bytes,
+                    };
+                    match (value(ra), value(rb)) {
+                        (Some(x), Some(y)) => x.cmp(&y),
+                        (None, None) => Ordering::Equal,
+                        (None, Some(_)) => return Ordering::Greater,
+                        (Some(_), None) => return Ordering::Less,
+                    }
+                }
             };
             if desc { ordered.reverse() } else { ordered }
         });
