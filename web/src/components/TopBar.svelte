@@ -4,7 +4,8 @@
   import { clusterAuth } from '../lib/clusterauth.svelte';
   import { clusters } from '../lib/clusters.svelte';
   import { debug } from '../lib/debug.svelte';
-  import { DIAGNOSTICS_HASH, clusterHash } from '../lib/route';
+  import { DIAGNOSTICS_HASH, clusterHash, loginHash } from '../lib/route';
+  import { router } from '../lib/router.svelte';
   import { REFRESH_OPTIONS } from '../lib/prefs';
   import HealthDot from './HealthDot.svelte';
   import LimitsIndicator from './LimitsIndicator.svelte';
@@ -90,6 +91,8 @@
   {#if auth.loginRequired && auth.user}
     <span class="user" title="Signed in as {auth.user}">{auth.user}</span>
     <button type="button" onclick={() => auth.logout()}>Sign out</button>
+  {:else if auth.loginRequired && auth.state === 'anon' && auth.browse}
+    <a class="signin" data-testid="app-signin" href={loginHash(router.hash)} title="Sign in to the application (needed for clusters that use the application login)">Sign in</a>
   {/if}
 
   {#if ctx}

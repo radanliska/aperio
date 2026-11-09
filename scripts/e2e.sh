@@ -21,7 +21,7 @@
 # (APERIO_E2E_SERVER_PORT), ap-server for the real-ES specs 9611 (APERIO_E2E_REAL_SERVER_PORT).
 # cluster-auth: four mocks 9620 / 9621 / 9622 / 9623 (APERIO_E2E_AUTH_MOCK_A_PORT, _B_PORT, _C_PORT, _D_PORT: A needs
 # elastic/changeme, B other/otherpass, C is open, D is like A but has no _security API, as behind ReadonlyREST), ap-server without an application login 9630
-# (APERIO_E2E_AUTH_NOLOGIN_PORT) and with --dev-auth 9631 (APERIO_E2E_AUTH_LOGIN_PORT); cluster-auth-real:
+# (APERIO_E2E_AUTH_NOLOGIN_PORT) and with --dev-auth 9631 (APERIO_E2E_AUTH_LOGIN_PORT, cluster list hidden) and 9634 (APERIO_E2E_AUTH_PUBLIC_PORT, public list); cluster-auth-real:
 # ap-server 9632 (APERIO_E2E_REAL_AUTH_SERVER_PORT) and, when it answers, an Elasticsearch without
 # security on http://localhost:9203 (APERIO_E2E_OPEN_ES_URL); real-screens: ap-server 9633 (APERIO_E2E_REAL_SCREENS_SERVER_PORT).
 # restricted: four mocks of accounts with partial rights (A 9640: no cluster privilege, B 9641: cluster monitor, C 9642: ReadonlyREST-like
@@ -54,6 +54,7 @@ RESTRICTED_MOCK_D_PORT="${APERIO_E2E_RESTRICTED_MOCK_D_PORT:-9643}"
 RESTRICTED_PORT="${APERIO_E2E_RESTRICTED_SERVER_PORT:-9650}"
 AUTH_NOLOGIN_PORT="${APERIO_E2E_AUTH_NOLOGIN_PORT:-9630}"
 AUTH_LOGIN_PORT="${APERIO_E2E_AUTH_LOGIN_PORT:-9631}"
+AUTH_PUBLIC_PORT="${APERIO_E2E_AUTH_PUBLIC_PORT:-9634}"
 REAL_AUTH_PORT="${APERIO_E2E_REAL_AUTH_SERVER_PORT:-9632}"
 REAL_SCREENS_PORT="${APERIO_E2E_REAL_SCREENS_SERVER_PORT:-9633}"
 OPEN_ES_URL="${APERIO_E2E_OPEN_ES_URL:-http://localhost:9203}"
@@ -179,6 +180,10 @@ listen = "127.0.0.1:${SERVER_PORT}"
 
 [cache]
 refresh_interval = "$1"
+
+# The login screen comes first in the specs that sign in (the cluster list is public by default).
+[ui]
+public_cluster_list = false
 
 [[clusters]]
 id = "mock"
@@ -469,6 +474,9 @@ listen = "127.0.0.1:${AUTH_LOGIN_PORT}"
 [cache]
 refresh_interval = "2s"
 
+[ui]
+public_cluster_list = false
+
 [[clusters]]
 id = "dbl-basic"
 name = "Double sign-in"
@@ -478,6 +486,31 @@ auth = "basic"
 [[clusters]]
 id = "login-a"
 name = "Login forwarded"
+url = "http://127.0.0.1:${AUTH_MOCK_A_PORT}"
+EOF
+  # The default: an application login and a public cluster list (the picker is the first screen).
+  cat > "${WORK}/auth-public.toml" <<EOF
+[server]
+listen = "127.0.0.1:${AUTH_PUBLIC_PORT}"
+
+[cache]
+refresh_interval = "2s"
+
+[[clusters]]
+id = "pub-basic"
+name = "Public basic"
+url = "http://127.0.0.1:${AUTH_MOCK_A_PORT}"
+auth = "basic"
+
+[[clusters]]
+id = "pub-open"
+name = "Public open"
+url = "http://127.0.0.1:${AUTH_MOCK_C_PORT}"
+auth = "none"
+
+[[clusters]]
+id = "pub-login"
+name = "Public login"
 url = "http://127.0.0.1:${AUTH_MOCK_A_PORT}"
 EOF
 }
@@ -492,12 +525,15 @@ group_cluster_auth() {
   write_auth_configs
   start_server "${WORK}/auth-nologin.toml" "${AUTH_NOLOGIN_PORT}" auth-nologin "--auth none --insecure-cookies"
   start_server "${WORK}/auth-login.toml" "${AUTH_LOGIN_PORT}" auth-login "--dev-auth --insecure-cookies"
+  start_server "${WORK}/auth-public.toml" "${AUTH_PUBLIC_PORT}" auth-public "--dev-auth --insecure-cookies"
   run_spec cluster-auth cluster-auth.spec.ts \
     APERIO_E2E_URL="http://127.0.0.1:${AUTH_NOLOGIN_PORT}/" APERIO_E2E_APP_LOGIN_URL="http://127.0.0.1:${AUTH_LOGIN_PORT}/" \
+    APERIO_E2E_APP_PUBLIC_URL="http://127.0.0.1:${AUTH_PUBLIC_PORT}/" \
     APERIO_E2E_MOCK_A="http://127.0.0.1:${AUTH_MOCK_A_PORT}" APERIO_E2E_MOCK_B="http://127.0.0.1:${AUTH_MOCK_B_PORT}" \
     APERIO_E2E_MOCK_C="http://127.0.0.1:${AUTH_MOCK_C_PORT}" APERIO_E2E_MOCK_D="http://127.0.0.1:${AUTH_MOCK_D_PORT}"
   stop_server auth-nologin
   stop_server auth-login
+  stop_server auth-public
   stop_auth_mock a
   stop_auth_mock b
   stop_auth_mock c
@@ -533,6 +569,9 @@ listen = "127.0.0.1:${RESTRICTED_PORT}"
 
 [cache]
 refresh_interval = "2s"
+
+[ui]
+public_cluster_list = false
 
 [[clusters]]
 id = "native-a"

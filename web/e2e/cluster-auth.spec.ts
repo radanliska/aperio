@@ -7,6 +7,7 @@ import { expect, test, type BrowserContext, type Locator, type Page } from '@pla
  *
  *   APERIO_E2E_URL             server 1: `--auth none` (NO application login), clusters basic-a, basic-b, open-c, wrong-none
  *   APERIO_E2E_APP_LOGIN_URL   server 2: `--dev-auth` (an application login), clusters dbl-basic (basic), login-a (login)
+ *   APERIO_E2E_APP_PUBLIC_URL  server 3: `--dev-auth` with the default public cluster list, clusters pub-basic (basic), pub-open (none), pub-login (login)
  *   APERIO_E2E_MOCK_A          mock A, accounts elastic / changeme
  *   APERIO_E2E_MOCK_B          mock B, accounts other / otherpass
  *   APERIO_E2E_MOCK_C          mock C, no security
@@ -18,6 +19,7 @@ import { expect, test, type BrowserContext, type Locator, type Page } from '@pla
  */
 const NOLOGIN = process.env['APERIO_E2E_URL'];
 const APP = process.env['APERIO_E2E_APP_LOGIN_URL'];
+const PUBLIC = process.env['APERIO_E2E_APP_PUBLIC_URL'];
 const MOCK_A = process.env['APERIO_E2E_MOCK_A'];
 const MOCK_B = process.env['APERIO_E2E_MOCK_B'];
 const MOCK_C = process.env['APERIO_E2E_MOCK_C'];
@@ -31,7 +33,7 @@ const WRONG_TEXT = 'Wrong username or password for this cluster';
 /** Each mock holds this many indices (scripts/e2e.sh starts them with --indices 200). */
 const MIN_INDICES = 150;
 
-test.skip(!NOLOGIN || !APP || !MOCK_A || !MOCK_B || !MOCK_C || !MOCK_D, 'run through scripts/e2e.sh --only cluster-auth (needs the APERIO_E2E_* variables)');
+test.skip(!NOLOGIN || !APP || !PUBLIC || !MOCK_A || !MOCK_B || !MOCK_C || !MOCK_D, 'run through scripts/e2e.sh --only cluster-auth (needs the APERIO_E2E_* variables)');
 
 // ---------------------------------------------------------------- helpers
 
@@ -670,5 +672,87 @@ test.describe('server with an application login (--dev-auth)', () => {
     await expectData(page);
     await expect(form(page)).toHaveCount(0);
     await expect(signOutButton(page)).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------- server 3: application login, public cluster list
+
+test.describe('server with an application login and a public cluster list (the default)', () => {
+  test.use({ baseURL: PUBLIC });
+
+  test('7. the cluster picker is the first screen; names are public, URLs are not; the manual form waits for the sign-in', async ({ page }) => {
+    await page.goto('./');
+    await expect(page.locator('button.card', { hasText: 'Public basic' })).toBeVisible();
+    await expect(page).not.toHaveURL(/#\/login/);
+    await expect(page.locator('button.card', { hasText: 'Public open' })).toBeVisible();
+    await expect(page.locator('button.card', { hasText: 'Public login' })).toBeVisible();
+    await expect(page.getByTestId('cluster-auth-badge-pub-basic')).toHaveText('account');
+    await expect(page.getByTestId('cluster-auth-badge-pub-open')).toHaveText('no auth');
+    await expect(page.getByTestId('cluster-auth-badge-pub-login')).toHaveText('login');
+    await expect(page.getByTestId('app-signin')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+    await expect(page.getByTestId('connect-signin-note')).toBeVisible();
+    await expect(page.getByLabel('Elasticsearch URL', { exact: true })).toHaveCount(0);
+
+    // The API: the list is open (no URL in it), a login cluster and the typed address are not.
+    const list = await page.request.get('./api/clusters');
+    expect(list.status()).toBe(200);
+    expect(await list.text()).not.toContain('127.0.0.1');
+    expect((await page.request.get('./api/c/pub-login/summary', { failOnStatusCode: false })).status()).toBe(401);
+    expect((await page.request.get('./api/c/pub-basic/summary', { failOnStatusCode: false })).status()).toBe(401);
+    expect((await page.request.get('./api/c/pub-open/summary')).status()).toBe(200);
+    const connect = await page.request.post('./api/connect', {
+      data: { url: MOCK_C },
+      headers: { 'x-requested-with': 'aperio' },
+      failOnStatusCode: false,
+    });
+    expect(connect.status()).toBe(401);
+  });
+
+  test('7b. a none cluster and a basic cluster are used without the application login', async ({ page }) => {
+    await page.goto('./#/connect');
+    await page.locator('button.card', { hasText: 'Public open' }).click();
+    await expect(page).toHaveURL(/#\/c\/pub-open\//);
+    await expectData(page);
+
+    await page.goto('./#/connect');
+    await page.locator('button.card', { hasText: 'Public basic' }).click();
+    await expect(form(page)).toBeVisible();
+    await expectNoData(page);
+    await signInToCluster(page, A_USER, 'wrong-wrong');
+    await expect(formError(page)).toHaveText(WRONG_TEXT);
+    await expect(page).not.toHaveURL(/#\/login/);
+    await signInToCluster(page, A_USER, A_PASS);
+    await expectData(page);
+    await expect(page).not.toHaveURL(/#\/login/);
+    // A reload keeps the cluster session (its own cookie), still without the application login.
+    await page.reload();
+    await expectData(page);
+  });
+
+  test('7c. a login cluster sends the visitor to the application login and back; the sign-out returns to the picker', async ({ page }) => {
+    await page.goto('./#/connect');
+    await page.locator('button.card', { hasText: 'Public login' }).click();
+    await expect(page).toHaveURL(/#\/login\?next=/);
+    await expect(page.getByTestId('login-back')).toBeVisible();
+    await appLogin(page);
+    await expect(page).toHaveURL(/#\/c\/pub-login\//);
+    await expectData(page);
+    await expect(page.getByTestId('app-signin')).toHaveCount(0);
+
+    // Signed in, the manual form is there; the sign-out lands on the picker, not on the login screen.
+    await page.goto('./#/connect');
+    await expect(page.getByLabel('Elasticsearch URL', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(page).toHaveURL(/#\/connect/);
+    await expect(page.getByTestId('app-signin')).toBeVisible();
+    expect((await page.request.get('./api/c/pub-login/summary', { failOnStatusCode: false })).status()).toBe(401);
+  });
+
+  test('7d. a direct link to a login cluster goes to the login screen first, the diagnostics page too', async ({ page }) => {
+    await page.goto('./#/c/pub-login/grid');
+    await expect(page).toHaveURL(/#\/login\?next=/);
+    await page.goto('./#/diagnostics');
+    await expect(page).toHaveURL(/#\/login/);
   });
 });

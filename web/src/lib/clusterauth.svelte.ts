@@ -15,8 +15,11 @@ import type { ClusterSessionInfo } from '../api-types/ClusterSessionInfo';
 import type { ClusterSignInRequest } from '../api-types/ClusterSignInRequest';
 import { ApiError, api, setClusterAuthHandler } from './api';
 import { access } from './access.svelte';
+import { auth } from './auth.svelte';
 import { clusters } from './clusters.svelte';
 import { loadManualForm } from './prefs';
+import { loginHash } from './route';
+import { navigate, router } from './router.svelte';
 
 /** What the Connect form starts with after "Connect with an account". */
 export interface ConnectPrefill {
@@ -152,6 +155,12 @@ class ClusterAuth {
     await clusters.ensureLoaded();
     if (signal?.aborted) return 'open';
     const known = clusters.authOf(id);
+    // A `login` cluster needs the application login: somebody who browsed the picker without one
+    // is sent to the login screen and comes back here afterwards.
+    if (known === 'login' && auth.state === 'anon') {
+      navigate(loginHash(router.hash), true);
+      return 'open';
+    }
     if (known === 'none' || known === 'login') return 'open';
     try {
       await api.get<ClusterSessionInfo>(`api/c/${encodeURIComponent(id)}/session`, undefined, signal);

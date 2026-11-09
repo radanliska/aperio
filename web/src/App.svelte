@@ -27,10 +27,15 @@
     else if (auth.state === 'anon') untrack(() => debug.reset());
   });
 
-  // Anyone who is not signed in only sees the login screen and comes back afterwards. Without an
-  // application login (`auth.loginRequired` false) the state is never `anon`: there is no login screen.
+  // Anyone who is not signed in only sees the login screen and comes back afterwards, except that
+  // a server with a public cluster list (`auth.browse`) shows the cluster picker and the clusters
+  // that do not use the application login (a `login` cluster sends the visitor to the login
+  // screen itself). Without an application login (`auth.loginRequired` false) the state is never
+  // `anon`: there is no login screen.
+  const browsing = $derived(auth.state === 'anon' && auth.browse);
   $effect(() => {
-    if (auth.state === 'anon' && route.name !== 'login') navigate(loginHash(router.hash), true);
+    if (auth.state !== 'anon' || route.name === 'login') return;
+    if (!auth.browse || route.name === 'diagnostics') navigate(loginHash(router.hash), true);
   });
   // A signed-in user (or anybody, without an application login) on the login route is sent on.
   $effect(() => {
@@ -44,7 +49,7 @@
   <ErrorView error={auth.error} onretry={() => void auth.init()} />
 {:else if route.name === 'login' && auth.state !== 'authed'}
   <Login next={route.next} />
-{:else if auth.state === 'authed'}
+{:else if auth.state === 'authed' || browsing}
   {#if route.name === 'login'}
     <p class="splash" role="status">Loading&hellip;</p>
   {:else if route.name === 'cluster'}
@@ -55,11 +60,11 @@
     <TopBar />
     <Connect />
     <QuickSwitcher bind:open={paletteOpen} />
-  {:else if route.name === 'diagnostics'}
+  {:else if route.name === 'diagnostics' && auth.state === 'authed'}
     <TopBar />
     <DiagnosticsPanel />
     <QuickSwitcher bind:open={paletteOpen} />
-  {:else}
+  {:else if route.name === 'notfound'}
     <TopBar />
     <p class="splash">Page not found. <a href="#/connect">Go to cluster selection</a>.</p>
   {/if}

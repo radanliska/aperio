@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { auth } from './auth.svelte';
+import { clusters } from './clusters.svelte';
 import { router } from './router.svelte';
 import { errorBody, json, stubApi, stubLocation } from './testkit';
 
 let loc: ReturnType<typeof stubLocation>;
+
+const CLUSTERS = {
+  clusters: [{ id: 'prod', name: 'Prod', insecure: false, auth: 'login' }],
+  safeguards: { allow_custom_urls: true, allow_insecure: true, ca_bundles: [] },
+  login_required: true,
+};
 
 beforeEach(() => {
   loc = stubLocation('#/c/prod/indices');
@@ -11,6 +18,8 @@ beforeEach(() => {
   auth.state = 'unknown';
   auth.user = null;
   auth.loginRequired = true;
+  auth.browse = false;
+  clusters.data = null;
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -27,6 +36,34 @@ describe('auth.init (GET auth/me)', () => {
     stubApi((c) => (c.path === 'api/auth/me' ? errorBody('unauthorized', 'Not signed in', 401) : undefined));
     await auth.init();
     expect(auth.state).toBe('anon');
+    expect(loc.hash()).toBe('#/login?next=' + encodeURIComponent('#/c/prod/indices'));
+  });
+
+  it('a 401 with a public cluster list keeps the visitor on the cluster picker (browse)', async () => {
+    loc = stubLocation('#/connect');
+    router.route = { name: 'connect' };
+    stubApi((c) =>
+      c.path === 'api/auth/me'
+        ? errorBody('unauthorized', 'Not signed in', 401)
+        : c.path === 'api/clusters'
+          ? json(CLUSTERS)
+          : undefined,
+    );
+    await auth.init();
+    expect(auth.state).toBe('anon');
+    expect(auth.browse).toBe(true);
+    expect(loc.hash()).toBe('#/connect');
+    expect(clusters.data?.clusters).toHaveLength(1);
+  });
+
+  it('a 401 on the cluster list too (hidden list) goes to the login screen', async () => {
+    stubApi((c) =>
+      c.path === 'api/auth/me' || c.path === 'api/clusters'
+        ? errorBody('unauthorized', 'Not signed in', 401)
+        : undefined,
+    );
+    await auth.init();
+    expect(auth.browse).toBe(false);
     expect(loc.hash()).toBe('#/login?next=' + encodeURIComponent('#/c/prod/indices'));
   });
 
@@ -84,7 +121,13 @@ describe('with an application login', () => {
     expect(loc.hash()).toBe('#/c/prod/nodes');
     await auth.logout();
     expect(auth.state).toBe('anon');
-    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST api/auth/login', 'POST api/auth/logout']);
+    // The list is asked for again after the logout: here it is hidden (no answer), so the login screen.
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'POST api/auth/login',
+      'POST api/auth/logout',
+      'GET api/clusters',
+    ]);
+    expect(auth.browse).toBe(false);
     expect(loc.hash()).toBe('#/login');
   });
 
@@ -93,5 +136,20 @@ describe('with an application login', () => {
     auth.handleUnauthorized();
     expect(auth.state).toBe('anon');
     expect(loc.hash()).toContain('#/login');
+  });
+});
+
+describe('after a logout with a public cluster list', () => {
+  it('returns to the cluster picker and forgets the signed-in list', async () => {
+    stubApi(
+      (c) => (c.path === 'api/auth/logout' ? new Response(null, { status: 204 }) : undefined),
+      (c) => (c.path === 'api/clusters' ? json(CLUSTERS) : undefined),
+    );
+    auth.state = 'authed';
+    auth.user = 'alice';
+    await auth.logout();
+    expect(auth.state).toBe('anon');
+    expect(auth.browse).toBe(true);
+    expect(loc.hash()).toBe('#/connect');
   });
 });
