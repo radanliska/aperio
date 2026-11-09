@@ -1,6 +1,12 @@
 # aperio
 
-A server-side web admin UI for Elasticsearch 8 and 9, written as a modern replacement for [Cerebro](https://github.com/lmenezes/cerebro), which has had no release since 2021. It keeps Cerebro's feature set and is built to stay small, fast, and snappy on huge clusters: it was designed and measured against a synthetic cluster of **50,000 indices, 329,000 shards, and 200 nodes**, where a browser tab stays at a few MB of JavaScript heap and the whole server process needs tens of MB per user.
+**Aperio** is a web admin UI for Elasticsearch **8.x and 9.x**, written as the successor of [Cerebro](https://github.com/lmenezes/cerebro), which has had no release since 2021.
+
+**What it is for.** Aperio is first of all a small, very fast application for large corporate Elastic stacks: tens of thousands of indices, hundreds of nodes, several data centers (clusters laid out in zones, with the zone shown and filterable on every node), and petabytes of data. It was designed and measured against a synthetic cluster of **50,000 indices, 329,000 shards, 200 nodes, and 4.7 PB**, where a browser tab stays at a few MB of JavaScript heap and the whole server process needs tens of MB per user. Its biggest advantage over Cerebro is exactly this: it stays quick and light on very large deployments, because the server keeps one in-memory snapshot of the cluster and the browser only ever receives the window it shows.
+
+Small clusters and small deployments work just as well: one static binary or one Docker image, no database, no other service.
+
+**More than Cerebro.** It keeps Cerebro's feature set and adds a lot on top, among them: a density map for thousands of indices, bulk operations on a whole filter, staged edits with a reviewed diff before anything is written, cluster settings with the source of every value, ILM, snapshots and restore, composable templates, a REST console, a view of the shards that are relocating and the moves still planned, a live list of cluster changes, node filters by role and zone, partial views for accounts with few privileges (including ReadonlyREST), sign-in through LDAP or Active Directory or straight into the cluster, and an optional diagnostics mode for troubleshooting.
 
 The backend is a single static Rust binary (axum, rustls, 8.4 MB on macOS arm64 and 10.3 MB for Linux x86_64) with the Svelte 5 frontend embedded. There is no database: clusters live in a TOML file, UI preferences in `localStorage`, and the session in an encrypted cookie.
 
