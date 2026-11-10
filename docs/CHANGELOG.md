@@ -21,7 +21,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - The example compose file and the setup script use the image `radan16/aperio:0.2.0`.
 
 ### Fixed
-- The event stream limit of 16 per client no longer applies to the visitors of an open cluster: they share a larger budget (512), so many users of a `none` cluster can watch changes at once.
+- The event stream limit of 16 per client no longer applies to the visitors of an open cluster: they share a larger limit (512), so many users of a `none` cluster can watch changes at once.
 - Snapshot refreshes keep one in-flight slot per cluster free, so a refresh storm no longer starves the interactive requests.
 - The cluster authentication examples in the getting-started guide.
 
