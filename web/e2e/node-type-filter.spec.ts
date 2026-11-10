@@ -104,11 +104,12 @@ test('density map: role buttons narrow the node columns, hide empty rows, and "S
   await expect.poll(async () => (await gridState(page)).matched).toBe(warm.matched);
 
   // Hints: the "?" next to the buttons and next to the switch.
+  // The zone buttons of the same bar have a hint of their own (the middle one); this test is about the other two.
   const hints = page.locator(`${GRID} .rolebar [data-testid="hint"]`);
-  await expect(hints).toHaveCount(2);
-  await hints.nth(0).focus();
+  await expect(hints).toHaveCount(3);
+  await hints.first().focus();
   await expect(page.locator(`${GRID} .rolebar [data-testid="hint-text"]`)).toContainText('column for unassigned shards always stays');
-  await hints.nth(1).focus();
+  await hints.last().focus();
   await expect(page.locator(`${GRID} .rolebar [data-testid="hint-text"]`)).toContainText('no shard on the shown nodes');
   await shot(page, 'node-type-grid-hint');
 
@@ -208,7 +209,7 @@ test('shard matrix: its own role buttons narrow the node rows, with the hidden-s
   await page.emulateMedia({ colorScheme: 'light' });
 
   // Hint of the matrix buttons.
-  await page.locator(`${MATRIX} [data-testid="role-filter"] [data-testid="hint"]`).focus();
+  await page.locator(`${MATRIX} [data-testid="role-filter"] [data-testid="hint"]`).first().focus();
   await expect(page.locator(`${MATRIX} [data-testid="role-filter"] [data-testid="hint-text"]`)).toContainText('hidden nodes');
 
   // Fresh on the next visit; the node name box (shared with the Nodes tab) is not touched by the reset.
