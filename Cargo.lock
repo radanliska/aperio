@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "ap-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "ap-auth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ap-config",
  "ap-debug",
@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "ap-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ap-api",
  "serde",
@@ -136,7 +136,7 @@ dependencies = [
 
 [[package]]
 name = "ap-debug"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "tokio",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "ap-es"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ap-api",
  "ap-config",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "ap-loadtest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "flate2",
@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "ap-mockes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "ap-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ap-api",
  "ap-auth",
