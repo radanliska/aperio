@@ -149,11 +149,21 @@ pub struct EsInfoVersion {
     pub number: String,
 }
 
+/// The in-flight slot of one request, and the background place that goes with it when the request
+/// is background work.
+struct Permits<'a> {
+    _background: Option<tokio::sync::SemaphorePermit<'a>>,
+    _slot: tokio::sync::SemaphorePermit<'a>,
+}
+
 /// Cheap to clone (`Arc` inside). One per cluster target; share it between users so the
 /// in-flight cap and the connection pool are per cluster.
 #[derive(Clone)]
 pub struct EsClient {
     inner: Arc<Inner>,
+    /// Requests of this handle are background work (snapshot refreshes): see
+    /// [`EsClient::for_background`].
+    background: bool,
 }
 
 struct Inner {
@@ -163,6 +173,9 @@ struct Inner {
     host: String,
     insecure: bool,
     permits: Semaphore,
+    /// Background work takes one of these before it takes a `permits` slot, so it never holds
+    /// all of them.
+    background_permits: Semaphore,
     options: ClientOptions,
     /// Processor counts of the nodes, shared by all users of the cluster.
     cores: crate::cores::CoreCache,
@@ -237,10 +250,24 @@ impl EsClient {
                 base,
                 insecure: target.insecure,
                 permits: Semaphore::new(options.max_inflight.max(1)),
+                background_permits: Semaphore::new(options.max_inflight.saturating_sub(1).max(1)),
                 options,
                 cores: crate::cores::CoreCache::default(),
             }),
+            background: false,
         })
+    }
+
+    /// A handle to the same cluster (same connections, same in-flight cap) whose requests are
+    /// background work. Such requests, the snapshot refreshes that every user's cache makes every
+    /// interval, leave at least one slot of the cap free (with a cap of one there is no reserve):
+    /// without that, a hundred refreshes queued in front of an index detail or an ILM page made
+    /// it wait seconds for a slot.
+    pub fn for_background(&self) -> EsClient {
+        EsClient {
+            inner: Arc::clone(&self.inner),
+            background: true,
+        }
     }
 
     /// True when certificate verification is disabled for this cluster.
@@ -266,17 +293,26 @@ impl EsClient {
 
     /// Takes an in-flight permit; while debug mode is on it also records how long that took and
     /// how many requests were in flight.
-    async fn acquire(
-        &self,
-        probe: &mut CallProbe,
-    ) -> Result<tokio::sync::SemaphorePermit<'_>, EsError> {
+    async fn acquire(&self, probe: &mut CallProbe) -> Result<Permits<'_>, EsError> {
         let waited = ap_debug::on().then(std::time::Instant::now);
-        let permit = self
-            .inner
-            .permits
-            .acquire()
-            .await
-            .map_err(|_| EsError::Config("client closed".to_owned()))?;
+        let closed = |_| EsError::Config("client closed".to_owned());
+        // The background place first, then the slot: a background request that waits for its
+        // place must not hold a slot meanwhile.
+        let background = if self.background {
+            Some(
+                self.inner
+                    .background_permits
+                    .acquire()
+                    .await
+                    .map_err(closed)?,
+            )
+        } else {
+            None
+        };
+        let permit = Permits {
+            _background: background,
+            _slot: self.inner.permits.acquire().await.map_err(closed)?,
+        };
         if let Some(waited) = waited {
             probe.permit_wait = waited.elapsed();
             probe.inflight = self

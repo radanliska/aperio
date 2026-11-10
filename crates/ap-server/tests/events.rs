@@ -382,6 +382,30 @@ async fn subscribers_are_capped_and_never_leak() {
 }
 
 #[tokio::test]
+async fn visitors_of_an_open_cluster_do_not_share_the_sixteen_streams_of_one_user() {
+    // Mode `none` has one identity for every visitor: the per-user cap of 16 would leave the
+    // 17th browser without live updates (found by the load test with 100 users).
+    let (url, _mock) = start_mock_state(40, 3, None).await;
+    let config = ap_config::Config::from_toml(&format!(
+        "{INTERVAL}[[clusters]]\nid = \"mock\"\nname = \"mock\"\nurl = \"{url}\"\nauth = \"none\"\n"
+    ))
+    .expect("config");
+    let h = Harness::open(config);
+    assert_eq!(h.get("/api/c/mock/summary").await.status, StatusCode::OK);
+    // Far more than one user may hold, up to the limit that guards the open files.
+    let mut open = Vec::new();
+    for i in 0..ap_server::state::MAX_ANONYMOUS_STREAMS {
+        let s = Stream::open(&h, None).await;
+        assert_eq!(s.status, StatusCode::OK, "stream {i}");
+        open.push(s);
+    }
+    assert!(open.len() > 3 * ap_es::events::MAX_SUBSCRIBERS);
+    assert_eq!(h.state.caches.subscriber_total(), open.len());
+    let refused = Stream::open(&h, None).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
 async fn ndjson_is_not_compressed_either() {
     let (h, mock) = setup(40, 3).await;
     mock.faults().set_delay(Duration::from_millis(400));

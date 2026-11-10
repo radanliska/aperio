@@ -3,6 +3,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use ap_api::{ErrorKind, WindowQuery};
 use ap_es::{
@@ -391,6 +392,41 @@ async fn in_flight_cap_of_one_still_works() {
         .await
         .expect("snapshot");
     assert_eq!(snap.indices.len(), 300);
+}
+
+#[tokio::test]
+async fn background_work_leaves_a_slot_for_the_other_requests() {
+    let mock = start_mock(50, 3, None).await;
+    let client = mock.client_with(ap_es::ClientOptions {
+        max_inflight: 2,
+        ..Default::default()
+    });
+    let auth = any_auth();
+    // Three slow requests of background work: they take one slot after the other...
+    let background: Vec<_> = (0..3)
+        .map(|_| {
+            let client = client.for_background();
+            let auth = auth.clone();
+            tokio::spawn(async move { client.get_raw(&auth, "/_ap_mock/slow/1000").await })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // ...so an ordinary request does not have to wait for one of them to finish.
+    let started = Instant::now();
+    client
+        .get_raw(&auth, "/_ap_mock/slow/0")
+        .await
+        .expect("ordinary request");
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "waited {:?} for a slot",
+        started.elapsed()
+    );
+    for task in background {
+        task.await.expect("task").expect("background request");
+    }
+    // The cap of two was never exceeded.
+    assert!(mock.state.faults().max_in_flight() <= 2);
 }
 
 #[tokio::test]

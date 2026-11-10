@@ -167,6 +167,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ap-loadtest"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "flate2",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ap-mockes"
 version = "0.1.0"
 dependencies = [

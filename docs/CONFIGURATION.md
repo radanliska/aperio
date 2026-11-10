@@ -85,7 +85,7 @@ When a presented cookie is rejected the server logs one `info` line per reason p
 | Key | Type, default | Meaning |
 |---|---|---|
 | `cache.refresh_interval` | duration, `"10s"` | how often a cluster snapshot is refreshed while somebody uses it. Minimum `1s`. A refresh never starts sooner than twice the duration of the previous one, so a slow cluster is not hammered. It is also the latency of live events (a change shows up within about one interval). Raise it for very large production clusters |
-| `cache.max_inflight_per_cluster` | integer, `4` | cap on concurrent requests to one cluster (shared by refreshes, detail reads, and bulk-operation batches). Allowed range 1 to 256 |
+| `cache.max_inflight_per_cluster` | integer, `4` | cap on concurrent requests to one cluster (shared by refreshes, detail reads, and bulk-operation batches; the snapshot refreshes together never take the last slot, so with 4 they use at most 3 and one stays for everything else). Allowed range 1 to 256 |
 
 ### 4.5 `[auth]` and `[auth.ldap]`
 

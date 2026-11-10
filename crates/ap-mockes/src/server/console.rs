@@ -25,6 +25,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/_ap_mock/redirect", any(redirect))
         .route("/_ap_mock/warn", any(warn))
         .route("/_ap_mock/binary", get(binary))
+        .route("/_ap_mock/stats", get(stats))
 }
 
 async fn search(q: Params) -> Response {
@@ -152,6 +153,23 @@ async fn warn(q: Params) -> Response {
         HeaderValue::from_static("299 Elasticsearch-8.15.0-aaa \"second warning\""),
     );
     resp
+}
+
+/// `GET /_ap_mock/stats`: how many requests reached the mock so far (this one included), how
+/// many of them were writes, and the largest number handled at the same time, so a load test can
+/// compare them with the requests its clients made. `?reset=true` restarts the maximum after
+/// reading it.
+async fn stats(State(st): Shared, q: Params) -> Response {
+    let faults = st.faults();
+    let body = json!({
+        "requests": faults.request_count(),
+        "writes": faults.write_request_count(),
+        "max_in_flight": faults.max_in_flight(),
+    });
+    if q.get("reset").map(String::as_str) == Some("true") {
+        faults.reset_max_in_flight();
+    }
+    ok_json(body, &q)
 }
 
 /// Bytes that are not UTF-8.
