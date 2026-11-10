@@ -37,6 +37,7 @@ aperio/
                           headers.rs, static_files.rs (rust-embed, Brotli), throttle.rs, token.rs, serve.rs (shutdown), main.rs;
                           tests/ holds the API, security, shutdown, log-leak, and real-ES tests (real_*.rs skip when the stack is down)
     ap-mockes/            mock ES server over synthetic data (performance tests and UI development; README.md lists the flags)
+    ap-loadtest/          load test driver: virtual users against ap-server and ap-mockes, run by scripts/loadtest.sh (docs/PERFORMANCE.md)
   web/                    Svelte 5 + Vite + TS
     src/App.svelte, main.ts, app.css
     src/lib/              logic and stores next to their unit tests (api.ts, router, cluster.svelte.ts, tabs.ts, nav.ts, one module per screen)
@@ -54,11 +55,12 @@ aperio/
     stack.sh              switches the real test stack (native, ror8, ror9, ror8m, ror9m); real-matrix.sh runs the real tests per stack
     gen-mock-cluster-defaults.py   refreshes the dynamic flags of the mock's cluster settings (ARCHITECTURE 5.9)
     bench/rss.mjs         whole-process memory and latency of ap-server on the synthetic cluster
+    loadtest.sh           builds the release binaries and runs the load test with 1, 10, and 100 users in the modes none, login, and mix (docs/PERFORMANCE.md)
     bench/debug-overhead.mjs   cold snapshot, window latency, and memory with the debug mode off, at debug, and at trace (5.26)
   config/
     aperio.example.toml   annotated example configuration
   dist/                   output of build-linux.sh (not part of the sources)
-  docs/                   ARCHITECTURE, SCOPE, PLAN, DEPLOYMENT, CONFIGURATION, ACCEPTANCE; img/ holds the README screenshots
+  docs/                   ARCHITECTURE, SCOPE, PLAN, DEPLOYMENT, CONFIGURATION, ACCEPTANCE, PERFORMANCE; img/ holds the README screenshots
 ```
 
 ## 3. Backend
@@ -301,7 +303,7 @@ Token format: `base64url(payload_json || HMAC-SHA256)`, payload `{url, insecure,
 
 ### 5.5 Live changes (frozen)
 
-`GET /api/c/{c}/events` is Server-Sent Events (`text/event-stream`). It needs the credentials of the cluster (4.2: the application session cookie for mode `login`, the cluster cookie for `basic`, nothing for `none`) and no CSRF header (it is a GET, and `EventSource` cannot set headers). Credentials and connectivity are checked **before** the stream starts, so a bad login is an ordinary 401/403/503 JSON error, not a stream; 429 `forbidden` with `Retry-After` when the user already has 16 streams open on that cluster (the limit belongs to the cache key, 3.3: the visitors of a cluster in mode `none` are one identity, so they share a limit of 512 instead, `MAX_ANONYMOUS_STREAMS`; people who sign in to a `basic` cluster with the same account also share the 16). Response headers: `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`; never compressed.
+`GET /api/c/{c}/events` is Server-Sent Events (`text/event-stream`). It needs the credentials of the cluster (4.2: the application session cookie for mode `login`, the cluster cookie for `basic`, nothing for `none`) and no CSRF header (it is a GET, and `EventSource` cannot set headers). Credentials and connectivity are checked **before** the stream starts, so a bad login is an ordinary 401/403/503 JSON error, not a stream; 429 `forbidden` with `Retry-After` when the user already has 16 streams open on that cluster (the limit belongs to the cache key, 3.3: the visitors of a cluster in mode `none` are one identity, so they share a limit of 512 instead, `MAX_ANONYMOUS_STREAMS`; people who sign in with the same account, to a `basic` cluster or to the application, also share the 16). Response headers: `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`; never compressed.
 
 Each message is `event: <type>`, optional `id: <version>`, and one `data:` line of JSON. The `id` is the snapshot `version` (messages without an id are `hello` and `error`), so the browser's `Last-Event-ID` on reconnect is the last version the client saw. Types (TypeScript types in `web/src/api-types`):
 

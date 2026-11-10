@@ -195,6 +195,7 @@ Aperio is **source-available**: the code is public and licensed under the [PolyF
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | design, the API contract (frozen and additive sections), caches and limits, performance numbers, security review |
 | [docs/SCOPE.md](docs/SCOPE.md) | scope per screen, what is not built, and the acceptance criteria |
 | [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | the acceptance criteria with measured values, evidence, and what is not verified |
+| [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | the load test with up to 100 users: method, measured latency, memory, CPU, and what it found |
 | [docs/PLAN.md](docs/PLAN.md) | stages and their status |
 | [web/README.md](web/README.md) | frontend structure, how to add a screen, the JSON editor, and the end-to-end test recipe |
 | [crates/ap-mockes/README.md](crates/ap-mockes/README.md) | the synthetic Elasticsearch used for development and performance tests |
@@ -202,7 +203,7 @@ Aperio is **source-available**: the code is public and licensed under the [PolyF
 
 ## Repository layout
 
-`crates/` holds the Rust workspace (`ap-api` types, `ap-config`, `ap-debug`, `ap-auth`, `ap-es`, `ap-server`, `ap-mockes`), `web/` the Svelte frontend, `docker/` the Dockerfile, the dev stack (compose files, test certificates, sample configs), and the ReadonlyREST stacks (`docker/ror/`), `scripts/` the build, end-to-end, stack-switching, and benchmark scripts, `config/` the annotated example config, and `docs/` the documents above. Details: `docs/ARCHITECTURE.md` chapter 2.
+`crates/` holds the Rust workspace (`ap-api` types, `ap-config`, `ap-debug`, `ap-auth`, `ap-es`, `ap-server`, `ap-mockes`, `ap-loadtest`), `web/` the Svelte frontend, `docker/` the Dockerfile, the dev stack (compose files, test certificates, sample configs), and the ReadonlyREST stacks (`docker/ror/`), `scripts/` the build, end-to-end, stack-switching, and benchmark scripts, `config/` the annotated example config, and `docs/` the documents above. Details: `docs/ARCHITECTURE.md` chapter 2.
 
 ## Known limits
 
