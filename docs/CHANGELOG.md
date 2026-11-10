@@ -1,0 +1,45 @@
+# Changelog
+
+What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
+
+## 0.2.0 (2026-11-10)
+
+### Added
+- **ILM indices:** columns for the document count, the size of the primary shards, and the size of the whole index with its replicas (from `_cat/indices`), all sortable on the server.
+- **ILM policies:** a *Retention* column that shows how long a policy keeps data in each tier, as a proportional bar (with the `7d -> 23d -> 30d -> 365d` text) or as separate Hot, Warm, Cold, Frozen, and Delete columns. Sortable by the total time until delete; a policy without a delete phase shows "forever".
+- **Overview:** a "Show only affected indices" toggle that keeps the indices with an unassigned, relocating, or initializing shard, in both the Shards view and the Density map. A node zone filter (`attr=zone:...`) on the density map and the shard matrix.
+- **Theme switch:** light, dark, or system in the top bar, remembered per browser. The default for new visitors is `[ui] theme` (`light`, `dark`, or `system`), served by the public `GET /api/ui`.
+- **Cluster picker before the application login:** new key `[ui] public_cluster_list` (default `true`; flag `--ui-public-cluster-list`, variable `APERIO_UI_PUBLIC_CLUSTER_LIST`). With an application login configured, the cluster names (never URLs) are visible first and each cluster is gated by its own authentication mode: a `login` cluster asks for the application sign-in, a `basic` cluster for its own Elasticsearch account (failed sign-ins are throttled per cluster address and user), a `none` cluster is open. `POST /connect` and the debug routes always need the application session. Set `public_cluster_list = false` to put the application login in front of everything, as in 0.1.0.
+- **Cookie hint:** when a cluster sign-in succeeds but the browser drops the `Secure` cookie (plain http on a name other than `localhost`), the sign-in form says so and points to the fix.
+- **`scripts/aperio-setup.sh`:** prepares Aperio behind HTTPS in the current directory (a private CA, a server certificate, the session key, a Caddyfile, a compose file, a starter `aperio.toml`). New [GETTING-STARTED.md](GETTING-STARTED.md) guide with a first-run troubleshooting table, and `docker/compose.example.yaml`.
+- **Load test:** the `ap-loadtest` driver (virtual users, a realistic mix of reads, event streams, and a few writes), `scripts/loadtest.sh`, `GET /_ap_mock/stats` on the mock, and [PERFORMANCE.md](PERFORMANCE.md) with the measured latency, memory, and CPU for up to 100 users and the open findings.
+
+### Changed
+- The **Diagnostics** screen is hidden while debug mode is off (switch it on with Ctrl+K, `--debug`, `APERIO_DEBUG=1`, or `[debug] enabled`; `allow_runtime_toggle = false` forbids the run-time switch). `#/diagnostics` shows only a hint while it is off.
+- The **Connect** form remembers the "Account check" choice.
+- Hint bubbles stay inside the window and are no longer clipped by scrolling boxes; the cluster settings rows stack at phone width.
+- The example compose file and the setup script use the image `radan16/aperio:0.2.0`.
+
+### Fixed
+- The event stream limit of 16 per client no longer applies to the visitors of an open cluster: they share a larger budget (512), so many users of a `none` cluster can watch changes at once.
+- Snapshot refreshes keep one in-flight slot per cluster free, so a refresh storm no longer starves the interactive requests.
+- The cluster authentication examples in the getting-started guide.
+
+### Known limits (see [PERFORMANCE.md](PERFORMANCE.md) section 4)
+- A read waits for the refresh of a stale snapshot, and a change invalidates the snapshots of all users.
+- One snapshot per user bounds the number of users by RAM (about 3 to 3.6 GB at 100 distinct users on the 50k/200 mock).
+- Not verified: the LDAP login cap under load, a real Elasticsearch under load, a native Linux x86_64 host, TLS, and browsers other than Chrome.
+
+## 0.1.0 (release candidate 1, 2026-11-09)
+
+The first complete version, tagged `v0.1.0-rc.1`.
+
+### Added
+- **Server** (Rust: axum, reqwest with rustls, ldap3): the application login with a pluggable provider (LDAP/AD or none), encrypted stateless session cookies, a per-cluster authentication mode (`login`, `basic`, or `none`), requests that run under the user's own account, CSRF protection, login throttling, hardened response headers and CSP, and the safeguards `allow_custom_urls`, host allowlist, and `allow_insecure`.
+- **Performance design:** an in-memory columnar snapshot of the cluster refreshed from `_cat` and `_nodes/stats` (no `_cluster/state`), server-side filtering, sorting, and paging, single-flight coalescing with a per-cluster request cap, deltas over SSE with replay and reconnect, precompressed web assets. Measured on a synthetic cluster of 50,000 indices and 200 nodes.
+- **Screens** (Svelte 5 single-page app embedded in the binary): Overview (Shards and Density map), Indices with bulk actions and an index detail (settings, mappings, stats, shards, aliases, ILM), Nodes with a node detail, Relocating (with the planned moves), Cat (21 read-only `_cat` APIs), cluster Settings, Events, REST console, Create index, Aliases, Templates, Analysis, ILM, Snapshots, and a quick switcher (Ctrl+K).
+- **Restricted accounts:** a partial view with disabled controls and a "Limited access" indicator instead of errors.
+- **Diagnostics:** an opt-in debug mode and a downloadable diagnostic bundle that never contains secrets.
+- **Connecting:** predefined clusters from the config or a typed URL, optional skipping of certificate verification with a visible warning, named custom CA bundles.
+- **Tooling:** the synthetic Elasticsearch server `ap-mockes`, unit, integration, and end-to-end tests (including real Elasticsearch 8 and 9 and ReadonlyREST stacks), a Docker image (`linux/amd64`, distroless), the Linux x86_64 binary, a CI workflow and a release workflow.
+- **Documentation and license:** README, scope, architecture, configuration, deployment, acceptance report, and plan; the PolyForm Noncommercial License 1.0.0 with commercial terms, a CLA, contribution rules, and a security policy.
