@@ -1,5 +1,6 @@
 /** Pure helpers of the Cat browser: sort rules, column layout, query parameters, remembered API. */
 import type { CatColumn } from '../api-types/CatColumn';
+import { formatBytes } from './format';
 import { storage } from './storage';
 
 export interface CatQuery {
@@ -48,16 +49,77 @@ export function catParams(
   };
 }
 
+/** Memory-ish columns that `_cat/indices`, `_cat/shards`, and `_cat/nodes` share (all in bytes, `bytes=b`). */
+const MEMORY_COLUMNS = [
+  'fielddata.memory_size',
+  'query_cache.memory_size',
+  'request_cache.memory_size',
+  'segments.memory',
+  'segments.index_writer_memory',
+  'segments.version_map_memory',
+  'segments.fixed_bitset_memory',
+];
+
+/** The columns of each `_cat` API that hold a size in bytes (the server always asks for `bytes=b`). */
+const SIZE_COLUMNS: Record<string, ReadonlySet<string>> = {
+  allocation: new Set(['disk.indices', 'disk.indices.forecast', 'disk.used', 'disk.avail', 'disk.total']),
+  fielddata: new Set(['size']),
+  indices: new Set([
+    'store.size',
+    'pri.store.size',
+    'dataset.size',
+    'memory.total',
+    'pri.memory.total',
+    ...MEMORY_COLUMNS,
+    ...MEMORY_COLUMNS.map((c) => `pri.${c}`),
+  ]),
+  nodes: new Set([
+    'heap.current',
+    'heap.max',
+    'ram.current',
+    'ram.max',
+    'disk.total',
+    'disk.used',
+    'disk.avail',
+    'mappings.total_estimated_overhead_in_bytes',
+    ...MEMORY_COLUMNS,
+  ]),
+  recovery: new Set(['bytes', 'bytes_recovered', 'bytes_total']),
+  segments: new Set(['size', 'size.memory']),
+  shards: new Set(['store', 'dataset', ...MEMORY_COLUMNS]),
+};
+
+/** True when `column` of the `_cat/{api}` table is a byte count that should be shown with a unit. */
+export function isCatSizeColumn(api: string, column: string): boolean {
+  return SIZE_COLUMNS[api]?.has(column) ?? false;
+}
+
+/** What a cell shows: a byte count as `1.5 MB` in size columns, anything else (empty, `-`) unchanged. */
+export function catCellText(api: string, column: string, value: string): string {
+  if (!isCatSizeColumn(api, column) || !/^\d+$/.test(value)) return value;
+  return formatBytes(Number(value));
+}
+
+/** The tooltip of a cell: exact bytes (with the formatted size) in a size column, else the cell itself. */
+export function catCellTitle(api: string, column: string, value: string): string {
+  const text = catCellText(api, column, value);
+  return text === value ? value : `${Number(value).toLocaleString('en-US')} B (${text})`;
+}
+
 const CHAR_PX = 7.6;
 const MIN_PX = 64;
 const MAX_PX = 420;
 
 /** Column widths in px from the header text and the cells of a sample of rows. */
-export function columnWidths(columns: readonly CatColumn[], sample: readonly (readonly string[])[]): number[] {
+export function columnWidths(
+  columns: readonly CatColumn[],
+  sample: readonly (readonly string[])[],
+  api = '',
+): number[] {
   return columns.map((c, i) => {
     let longest = c.name.length + 3; // header is uppercase-ish and carries the sort arrow
     for (const row of sample) {
-      const len = row[i]?.length ?? 0;
+      const len = catCellText(api, c.name, row[i] ?? '').length;
       if (len > longest) longest = len;
     }
     return Math.round(Math.min(MAX_PX, Math.max(MIN_PX, longest * CHAR_PX + 24)));

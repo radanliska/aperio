@@ -5,7 +5,10 @@ import {
   catColumnDefs,
   catEmptyText,
   catParams,
+  catCellText,
+  catCellTitle,
   columnWidths,
+  isCatSizeColumn,
   CAT_ACTIVE_ONLY_DEFAULT,
   clearLegacyCatActiveOnly,
   loadLastCatApi,
@@ -231,5 +234,42 @@ describe('active_only for recovery', () => {
     expect(calls.at(-1)!['active_only']).toBeUndefined();
     expect(src.columns.length).toBe(2);
     src.destroy();
+  });
+});
+
+describe('size columns', () => {
+  it('knows the byte columns of each API', () => {
+    expect(isCatSizeColumn('fielddata', 'size')).toBe(true);
+    expect(isCatSizeColumn('shards', 'store')).toBe(true);
+    expect(isCatSizeColumn('shards', 'docs')).toBe(false);
+    expect(isCatSizeColumn('indices', 'pri.store.size')).toBe(true);
+    expect(isCatSizeColumn('indices', 'segments.memory')).toBe(true);
+    expect(isCatSizeColumn('segments', 'size')).toBe(true);
+    expect(isCatSizeColumn('segments', 'size.memory')).toBe(true);
+    expect(isCatSizeColumn('allocation', 'disk.used')).toBe(true);
+    expect(isCatSizeColumn('allocation', 'shards')).toBe(false);
+    expect(isCatSizeColumn('nodes', 'heap.max')).toBe(true);
+    expect(isCatSizeColumn('recovery', 'bytes_recovered')).toBe(true);
+    expect(isCatSizeColumn('thread_pool', 'size')).toBe(false);
+    expect(isCatSizeColumn('unknown', 'size')).toBe(false);
+  });
+
+  it('shows a unit and the exact bytes in the tooltip', () => {
+    expect(catCellText('fielddata', 'size', '1572864')).toBe('1.50 MB');
+    expect(catCellTitle('fielddata', 'size', '1572864')).toBe('1,572,864 B (1.50 MB)');
+    expect(catCellText('shards', 'store', '0')).toBe('0 B');
+  });
+
+  it('leaves empty, missing, and other columns alone', () => {
+    expect(catCellText('shards', 'store', '')).toBe('');
+    expect(catCellText('shards', 'store', '-')).toBe('-');
+    expect(catCellText('shards', 'docs', '1572864')).toBe('1572864');
+    expect(catCellTitle('shards', 'docs', '1572864')).toBe('1572864');
+  });
+
+  it('sizes the column by the displayed text', () => {
+    const [w] = columnWidths([{ name: 'size', numeric: true }], [['123456789012345']], 'fielddata');
+    const [raw] = columnWidths([{ name: 'size', numeric: true }], [['123456789012345']], 'thread_pool');
+    expect(w).toBeLessThan(raw!);
   });
 });

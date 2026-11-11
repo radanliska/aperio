@@ -71,7 +71,7 @@ export class CatSource {
   private accept(w: CatWindow): void {
     if (!sameColumns(this.columns, w.columns)) {
       this.columns = w.columns;
-      this.widths = columnWidths(w.columns, w.rows.slice(0, 200));
+      this.widths = columnWidths(w.columns, w.rows.slice(0, 200), w.api);
     }
     this.truncated = w.truncated;
     this.takenAt = w.taken_at;
