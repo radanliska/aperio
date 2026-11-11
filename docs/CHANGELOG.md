@@ -2,7 +2,7 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
-## Unreleased
+## 0.4.0 (2026-11-11)
 
 ### Added
 - **Indices:** an *Edit* action on every row opens the index settings editor, and the index detail has an *Edit settings* button. The editor has an *ILM policy* field with a picker over the policy list that stages `index.lifecycle.name` (or its removal), reviewed and confirmed like any other setting, so a policy no longer has to be typed as a raw key.

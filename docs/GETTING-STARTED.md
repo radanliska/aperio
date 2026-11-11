@@ -26,7 +26,7 @@ Options:
 | `--port N` | The HTTPS port published on the host. Default 9000. |
 | `--san NAME_OR_IP` | An extra name or IP for the certificate; repeatable. Host name, short name, `localhost`, `127.0.0.1`, and the host's own IPs are always included. |
 | `--tls 1.3\|1.2` | Minimum TLS version of the proxy. Default 1.3 only; `1.2` allows 1.2 and 1.3. |
-| `--image IMAGE` | The Aperio image. Default `radan16/aperio:0.3.0`. |
+| `--image IMAGE` | The Aperio image. Default `radan16/aperio:0.4.0`. |
 | `--proxy-image IMAGE` | The proxy image. Default `caddy:2`. |
 | `--renew` | Issue a new server certificate (the CA is kept). |
 | `--start` | Run `docker compose up -d` at the end. |
