@@ -1,10 +1,11 @@
 <script lang="ts">
-  // The Capacity planner: two estimates, "Move between tiers" and "ILM what-if". Analysis only:
+  // The Capacity planner: three estimates, "Move between tiers", "ILM what-if", and "Switch policy". Analysis only:
   // nothing is changed in the cluster. The forms are remembered per cluster while the page is open.
   import { untrack } from 'svelte';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { recallState, rememberState, type CapacityState } from '../lib/capacity';
   import CapacityIlm from './CapacityIlm.svelte';
+  import CapacitySwitch from './CapacitySwitch.svelte';
   import CapacityMove from './CapacityMove.svelte';
   import Hint from './Hint.svelte';
 
@@ -12,6 +13,7 @@
     sections: 'Capacity planner sections',
     move: 'Move between tiers',
     ilm: 'ILM what-if',
+    switch: 'Switch policy',
     note: 'Analysis only: nothing is changed in the cluster. The numbers are estimates.',
     hintLabel: 'About the estimates',
     hint:
@@ -51,11 +53,25 @@
       data-testid="cap-sub-ilm"
       onclick={() => (st.sub = 'ilm')}>{TEXT.ilm}</button
     >
+    <button
+      type="button"
+      role="tab"
+      id="cap-tab-switch"
+      aria-selected={st.sub === 'switch'}
+      aria-controls="cap-panel-switch"
+      class:active={st.sub === 'switch'}
+      data-testid="cap-sub-switch"
+      onclick={() => (st.sub = 'switch')}>{TEXT.switch}</button
+    >
   </div>
 
   {#if st.sub === 'move'}
     <div role="tabpanel" id="cap-panel-move" aria-labelledby="cap-tab-move" class="panel">
       <CapacityMove {ctx} form={st.move} />
+    </div>
+  {:else if st.sub === 'switch'}
+    <div role="tabpanel" id="cap-panel-switch" aria-labelledby="cap-tab-switch" class="panel">
+      <CapacitySwitch {ctx} form={st.switch} />
     </div>
   {:else}
     <div role="tabpanel" id="cap-panel-ilm" aria-labelledby="cap-tab-ilm" class="panel">

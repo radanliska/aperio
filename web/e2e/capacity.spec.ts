@@ -111,3 +111,25 @@ test('the ILM what-if loads a stored policy and calculates', async ({ page }) =>
   await page.getByTestId('cap-sub-ilm').click();
   await expect(page.getByTestId('cap-ilm-days-warm')).toHaveValue('3');
 });
+
+test('the policy switch selects by prefix, takes an ad-hoc policy, and calculates', async ({ page }) => {
+  await open(page);
+  await page.getByTestId('cap-sub-switch').click();
+  await expect(page.getByTestId('cap-sw-form')).toBeVisible();
+  // No filter: Calculate waits and says why.
+  await expect(page.getByTestId('cap-sw-calc')).toBeDisabled();
+  await expect(page.getByTestId('cap-sw-reason')).toContainText('Select indices');
+  await page.getByTestId('cap-sw-names-kind').selectOption('prefix');
+  await page.getByTestId('cap-sw-names-value').fill('logs-');
+  await page.getByTestId('cap-sw-mode-adhoc').check();
+  await page.getByTestId('cap-sw-base').fill(POLICY);
+  await page.getByTestId('cap-sw-load').click();
+  await expect(page.getByTestId('cap-sw-loaded')).toBeVisible();
+  await page.getByTestId('cap-sw-calc').click();
+  await expect(page.getByTestId('cap-sw-result')).toBeVisible();
+  await expect(page.getByTestId('cap-sw-newpolicy')).toContainText('Ad hoc policy');
+  await expect(page.getByTestId('cap-sw-cards')).toBeVisible();
+  await expect(page.getByTestId('cap-sw-card-selected')).toBeVisible();
+  await expect(page.getByTestId('cap-sw-tier-table').locator('tbody tr')).toHaveCount(5);
+  await expect(page.getByTestId('cap-sw-tier-delete')).toBeVisible();
+});

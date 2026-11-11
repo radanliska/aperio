@@ -3,6 +3,7 @@
  * form state of both estimates, its validation, the request bodies, and the display values of the
  * results (duration, signed deltas, percentages). The components own the sentences.
  */
+import type { CapacitySwitchRequest } from '../api-types/CapacitySwitchRequest';
 import type { CapacityIlmRequest } from '../api-types/CapacityIlmRequest';
 import type { CapacityMoveRequest } from '../api-types/CapacityMoveRequest';
 import type { CapacityName } from '../api-types/CapacityName';
@@ -104,11 +105,47 @@ export function emptyIlmForm(): IlmForm {
   return { policy: { kind: 'exact', value: '' }, warm: phase(), cold: phase(), frozen: phase(), delete: phase(), forcemerge: '' };
 }
 
+export interface SwitchForm {
+  names: NameForm;
+  dataStream: NameForm;
+  currentPolicy: NameForm;
+  hidden: boolean;
+  mode: 'stored' | 'adhoc';
+  /** Exact name of the stored policy the indices would get. */
+  storedPolicy: string;
+  /** Ad hoc: exact name of the policy to start from; empty: only the phases below. */
+  base: string;
+  warm: PhaseForm;
+  cold: PhaseForm;
+  frozen: PhaseForm;
+  delete: PhaseForm;
+  forcemerge: string;
+}
+
+export function emptySwitchForm(): SwitchForm {
+  const phase = (): PhaseForm => ({ days: '', remove: false });
+  return {
+    names: { kind: 'exact', value: '' },
+    dataStream: { kind: 'exact', value: '' },
+    currentPolicy: { kind: 'exact', value: '' },
+    hidden: false,
+    mode: 'stored',
+    storedPolicy: '',
+    base: '',
+    warm: phase(),
+    cold: phase(),
+    frozen: phase(),
+    delete: phase(),
+    forcemerge: '',
+  };
+}
+
 /** Both forms of a cluster, kept in memory while the page is open (not persisted). */
 export interface CapacityState {
-  sub: 'move' | 'ilm';
+  sub: 'move' | 'ilm' | 'switch';
   move: MoveForm;
   ilm: IlmForm;
+  switch: SwitchForm;
 }
 
 const remembered = new Map<string, CapacityState>();
@@ -116,7 +153,7 @@ const remembered = new Map<string, CapacityState>();
 export function recallState(cluster: string): CapacityState {
   const s = remembered.get(cluster);
   if (s) return s;
-  const fresh: CapacityState = { sub: 'move', move: emptyMoveForm(), ilm: emptyIlmForm() };
+  const fresh: CapacityState = { sub: 'move', move: emptyMoveForm(), ilm: emptyIlmForm(), switch: emptySwitchForm() };
   remembered.set(cluster, fresh);
   return fresh;
 }
@@ -234,6 +271,62 @@ export function buildIlmRequest(f: IlmForm): Built<CapacityIlmRequest> {
     delete: edits.delete ?? null,
     forcemerge_factor: merge,
   };
+  return { ok: true, request: req };
+}
+
+export function buildSwitchRequest(f: SwitchForm): Built<CapacitySwitchRequest> {
+  const rows = [
+    ['Index names', f.names],
+    ['Data stream', f.dataStream],
+    ['Current ILM policy', f.currentPolicy],
+  ] as const;
+  for (const [label, n] of rows) {
+    const p = nameProblem(label, n);
+    if (p) return fail(p);
+  }
+  const [names, dataStream, currentPolicy] = [toName(f.names), toName(f.dataStream), toName(f.currentPolicy)];
+  if (!names && !dataStream && !currentPolicy) return fail('Select indices: fill in at least one of index names, data stream, or current ILM policy.');
+  const merge = parseForcemerge(f.forcemerge);
+  const req: CapacitySwitchRequest = {
+    names,
+    data_stream: dataStream,
+    current_policy: currentPolicy,
+    include_hidden: f.hidden ? true : null,
+    policy: null,
+    adhoc: null,
+    forcemerge_factor: null,
+  };
+  if (f.mode === 'stored') {
+    const name = f.storedPolicy.trim();
+    if (name === '') return fail('Enter the name of the new policy.');
+    req.policy = { kind: 'exact', value: name };
+  } else {
+    const edits: Partial<Record<IlmEditPhase, CapacityPhaseEdit>> = {};
+    let last: { phase: IlmEditPhase; days: number } | null = null;
+    for (const phase of ILM_EDIT_PHASES) {
+      const pf = f[phase];
+      const days = parseNonNegative(pf.days);
+      if (Number.isNaN(days)) return fail(`${tierLabel(phase)}: enter the age in days, 0 or more.`);
+      if (pf.remove) {
+        edits[phase] = { min_age_days: null, remove: true };
+      } else if (days !== null) {
+        if (last && days < last.days) return fail(`${tierLabel(phase)} must not start before ${tierLabel(last.phase)}.`);
+        last = { phase, days };
+        edits[phase] = { min_age_days: days, remove: null };
+      }
+    }
+    const base = f.base.trim();
+    if (base === '' && Object.keys(edits).length === 0) return fail('Give at least one phase age, or a policy to start from.');
+    req.adhoc = {
+      base: base === '' ? null : base,
+      warm: edits.warm ?? null,
+      cold: edits.cold ?? null,
+      frozen: edits.frozen ?? null,
+      delete: edits.delete ?? null,
+    };
+  }
+  if (Number.isNaN(merge)) return fail(FORCEMERGE_PROBLEM);
+  req.forcemerge_factor = merge;
   return { ok: true, request: req };
 }
 
