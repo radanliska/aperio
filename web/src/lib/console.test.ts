@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   allowsBody,
   bodyPreview,
+  bodyMode,
   buildCurl,
   confirmReason,
   CONFIRM_BODY_CHARS,
@@ -16,6 +17,7 @@ import {
   statusClass,
   warningMessages,
 } from './console';
+import { lintText } from './jsonlint';
 
 describe('methods', () => {
   it('normalizes any case and refuses the rest', () => {
@@ -165,6 +167,46 @@ describe('examples', () => {
       expect(e.path.startsWith('/') && !e.path.startsWith('//')).toBe(true);
       expect(needsConfirmation(e.method, e.path)).toBe(false);
       expect(e.label.startsWith(e.method)).toBe(true);
+    }
+  });
+
+  it('have unique labels and bodies the console parser accepts', () => {
+    expect(new Set(EXAMPLES.map((e) => e.label)).size).toBe(EXAMPLES.length);
+    for (const e of EXAMPLES) {
+      if (e.body === '') continue;
+      expect(allowsBody(e.method), e.label).toBe(true);
+      const r = lintText(e.body, bodyMode(e.path));
+      expect(r.ok, `${e.label}: ${JSON.stringify(r)}`).toBe(true);
+    }
+  });
+
+  it('cover the PUT and POST requests of the common tasks', () => {
+    const has = (method: string, path: string) =>
+      EXAMPLES.some((e) => e.method === method && pathPart(e.path) === path);
+    for (const [m, p] of [
+      ['PUT', '/my-index'],
+      ['PUT', '/my-index/_settings'],
+      ['PUT', '/_index_template/my-template'],
+      ['PUT', '/_cluster/settings'],
+      ['POST', '/_aliases'],
+      ['POST', '/_reindex'],
+      ['POST', '/my-index/_doc'],
+      ['POST', '/_data_stream/_modify'],
+      ['POST', '/my-index/_forcemerge'],
+      ['POST', '/my-index/_search'],
+    ] as const) {
+      expect(has(m, p), `${m} ${p}`).toBe(true);
+    }
+    const settings = EXAMPLES.filter((e) => e.path === '/my-index/_settings').map((e) => e.body);
+    for (const key of ['number_of_replicas', 'refresh_interval', 'lifecycle']) {
+      expect(settings.some((b) => b.includes(key)), key).toBe(true);
+    }
+  });
+
+  it('never use DELETE or a delete-by-query path', () => {
+    for (const e of EXAMPLES) {
+      expect(e.method).not.toBe('DELETE');
+      expect(segmentsOf(e.path)).not.toContain('_delete_by_query');
     }
   });
 });
