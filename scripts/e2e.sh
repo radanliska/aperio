@@ -420,6 +420,8 @@ MOCK_EXTRA="--indices 300 --nodes 12" group datastreams 10s
 # Capacity planner: the mock's nodes are tiered by default; the ILM-managed indices get a phase that follows their age.
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --ilm-by-age" group capacity 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group nodes-watermarks 10s
+# Indices and shards of the node detail on the pristine 50,000 / 200 mock (windows of the busiest node, latency, heap).
+group node-shards 10s
 # Repositories and snapshots (backlog item 21): the mock seeds the repositories ap-fs (14 snapshots) and ap-s3; a snapshot or restore started in the test runs 30 s.
 MOCK_EXTRA="--indices 300 --nodes 12" group snapshots 10s
 MOCK_EXTRA="--relocating 300 --planned 400" group relocating-hints 10s
@@ -820,6 +822,7 @@ key memory 'JS heap:|frame time while scrolling|long tasks|time to first rows|DO
 key overview-perf 'overview '
 key grid-memory 'JS heap:|frame time during pan|canvas draw cost|long tasks \(>50 ms\) during zoom|time to first complete paint|held data peak'
 key node-type-perf 'grid request latency|slice, |aggregate K|JS heap after|long tasks'
+key node-shards 'node shards '
 key relocating-perf 'relocating '
 key relocating-planned-size 'planned sizes'
 key cluster-settings-perf 'cluster settings perf'
