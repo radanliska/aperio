@@ -5,6 +5,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 ## Unreleased
 
 ### Added
+- **Nodes:** the Disk column marks the cluster's disk watermarks (low, high, flood stage) on the bar, and a sortable *To watermark* column shows the room left to the next mark (`12 GB to low`, `over low, 3 GB to high`, `over flood stage`). The values are read once a minute from the cluster settings (percentages, the ratio form, free-space sizes, `max_headroom`, and `threshold_enabled`); an account that may not read them gets the defaults, labeled as such.
 - **Nodes:** a sortable *Shards* column with the number of shard copies on each node (the tooltip shows primaries and replicas), counted from the cluster snapshot without an extra Elasticsearch request.
 - **Relocating (Active):** an *Estimated* column next to *Elapsed* shows the time left of each recovery (`~`, extrapolated from the bytes copied so far, a dash for recoveries that have copied nothing or are younger than 5 seconds), and the totals line shows an approximate time for the whole list from the speed observed between refreshes.
 - **Capacity planner** (Data inspect), analysis only: *Move between tiers* estimates a move of indices to another data tier (the selection by name, data stream, or ILM policy as an exact name, prefix, glob, or regular expression, plus age and size): shards and primary and replica data to move, the disk of each tier before and after, indices whose copies cannot be placed, and a rough duration from the speed of the recoveries running now (the configured limit only as a weaker fallback). *ILM what-if* edits a copy of a policy (nothing is saved) and shows how many indices and how much data change tier or are deleted, a steady-state estimate from the daily ingest, and warnings about what the estimate does not model. *Switch policy* takes a selection of indices (by name, data stream, or current policy, as an exact name, prefix, glob, or regular expression) and a stored or ad-hoc policy, and shows the same calculation as if the selection were assigned that policy, with a breakdown by current policy and the indices that have none.
@@ -13,6 +14,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - The mock Elasticsearch option `--ilm-by-age` puts managed indices into the phase their age implies.
 
 ### Changed
+- **Capacity planner:** the disk figures of *Move between tiers* use the watermarks configured in the cluster instead of fixed 85 and 90 percent (the defaults, labeled, when they cannot be read), add an *over flood stage* mark, and the warnings name the source.
 - **Cat browser:** size columns (for example `size` of `fielddata` and `segments`, `store` of `shards`, the store and memory columns of `indices` and `nodes`, the disk columns of `allocation`, and the byte columns of `recovery`) show a unit instead of bare bytes, with the exact bytes in the tooltip; sorting still uses the bytes.
 - The tabs of **Data inspect** are in alphabetical order (Analysis, Capacity planner, Cat, Data Streams, Indices).
 
