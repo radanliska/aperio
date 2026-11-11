@@ -15,7 +15,7 @@ use crate::extract::ApiQuery;
 use crate::state::AppState;
 
 /// `ETag` of this request, and whether the client already holds it.
-fn conditional(headers: &HeaderMap, uri: &Uri, version: u64) -> (String, bool) {
+pub(super) fn conditional(headers: &HeaderMap, uri: &Uri, version: u64) -> (String, bool) {
     let tag = etag(
         version,
         &format!("{}?{}", uri.path(), uri.query().unwrap_or("")),
@@ -28,7 +28,7 @@ fn conditional(headers: &HeaderMap, uri: &Uri, version: u64) -> (String, bool) {
     (tag, fresh)
 }
 
-fn with_etag(mut response: Response, tag: &str) -> Response {
+pub(super) fn with_etag(mut response: Response, tag: &str) -> Response {
     let out = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(tag) {
         out.insert(header::ETAG, value);
@@ -128,7 +128,7 @@ pub async fn overview(
 }
 
 /// What the debug layer reports about an answer computed on the blocking pool.
-fn note_compute(started: Option<std::time::Instant>, body_bytes: usize) {
+pub(super) fn note_compute(started: Option<std::time::Instant>, body_bytes: usize) {
     if let Some(started) = started {
         ap_debug::note(
             "compute_ms",

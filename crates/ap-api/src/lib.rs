@@ -42,6 +42,8 @@ pub use snapshots::*;
 
 pub mod templates;
 pub use templates::*;
+pub mod nodeshards;
+pub use nodeshards::*;
 pub mod datastreams;
 pub use datastreams::*;
 pub mod capacity;

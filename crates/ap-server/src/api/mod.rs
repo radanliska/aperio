@@ -94,6 +94,7 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(OPS_BODY_LIMIT)),
         )
         .route("/c/{c}/nodes/{name}", get(node_detail::node_detail))
+        .route("/c/{c}/nodes/{name}/shards", get(node_detail::node_shards))
         .route(
             "/c/{c}/indices/{name}",
             get(detail::index_detail)
