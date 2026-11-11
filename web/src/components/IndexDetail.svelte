@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { IlmIndexDetail } from '../api-types/IlmIndexDetail';
   import type { IndexAliases } from '../api-types/IndexAliases';
   import type { IndexDetail } from '../api-types/IndexDetail';
@@ -48,6 +48,8 @@
   });
 
   const TEXT = {
+    edit: 'Edit settings',
+    editTitle: 'Open the settings editor: change settings, including the ILM policy, with a review before anything is sent',
     unreachable: 'This index was not found, or your account has no permission to see it.',
   } as const;
 
@@ -161,6 +163,21 @@
     void sectionOf(sub).load({ silent: true });
   }
 
+  /** Opens the Settings section and puts the cursor in the ILM policy field. */
+  async function editSettings() {
+    sub = 'settings';
+    await tick();
+    // The editor appears once the settings are loaded.
+    for (let i = 0; i < 20; i++) {
+      const input = document.querySelector<HTMLInputElement>('[data-testid="ilm-field-policy-input"]');
+      if (input) {
+        input.focus();
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+
   const loadingActive = $derived(sectionOf(sub).refreshing || sectionOf(sub).status === 'loading');
 </script>
 
@@ -178,6 +195,8 @@
       {:else if row}
         <span class="status">{row.status}</span>
       {/if}
+      <span class="spacer"></span>
+      <button type="button" onclick={() => void editSettings()} title={TEXT.editTitle} data-testid="index-edit-settings">{TEXT.edit}</button>
     </div>
     {#if dataStream}
       <!-- The deep link of the data stream detail: `#/c/<cluster>/datastreams/<name>`. -->
@@ -235,6 +254,7 @@
           defaults={defaultsSection.data?.defaults ?? null}
           defaultsLoading={defaultsSection.status === 'loading'}
           defaultsError={defaultsSection.status === 'error' ? defaultsSection.error : null}
+          apiBase={ctx.apiBase}
           apply={applySettings}
         />
       {/if}

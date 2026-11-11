@@ -14,6 +14,7 @@
   } from '../lib/settingsedit.svelte';
   import AccessReason from './AccessReason.svelte';
   import ErrorView from './ErrorView.svelte';
+  import IlmPolicyField from './IlmPolicyField.svelte';
   import SettingsReview from './SettingsReview.svelte';
   import VList from './VList.svelte';
 
@@ -31,6 +32,8 @@
     defaults: Record<string, unknown> | null;
     defaultsLoading: boolean;
     defaultsError: unknown;
+    /** `…/api/c/<cluster>`: the policy list of the ILM policy field comes from here. */
+    apiBase?: string;
     /** Sends the PUT and reloads; throws the ApiError. */
     apply: (payload: Record<string, SettingValue>) => Promise<void>;
   }
@@ -45,6 +48,7 @@
     defaults,
     defaultsLoading,
     defaultsError,
+    apiBase,
     apply,
   }: Props = $props();
 
@@ -161,6 +165,10 @@
 
   {#if defaultsError}
     <ErrorView error={defaultsError} compact />
+  {/if}
+
+  {#if apiBase}
+    <IlmPolicyField {apiBase} {explicit} {edits} disabled={gate.disabled} reason={gate.reason} />
   {/if}
 
   {#if addOpen}
