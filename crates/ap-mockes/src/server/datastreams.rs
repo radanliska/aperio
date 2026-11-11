@@ -1,6 +1,9 @@
-//! Data streams of the mock: `GET _data_stream[/{name}]` and `GET _data_stream/_stats`.
+//! Data streams of the mock: `GET _data_stream[/{name}]`, `GET _data_stream/_stats`, and
+//! `POST _data_stream/_modify` (`add_backing_index` only).
 //!
-//! Nothing is stored. A data stream is whatever the cluster's backing indices say: the indices
+//! The streams themselves are not stored; only the indices added to a stream with `_modify` are
+//! (by name, in [`Members`]: an added index keeps its own name, as in Elasticsearch, and is listed
+//! as the oldest backing index; one that is deleted drops out of the stream). A data stream is whatever the cluster's backing indices say: the indices
 //! named `.ds-<stream>-<yyyy.mm.dd>-<generation>` (the generator names about one index in three
 //! that way, see `generator::assign_data_streams`) are grouped by stream name, so deleting a
 //! backing index changes the stream too. The rest of a stream (template, retention, status,
@@ -12,8 +15,9 @@
 //! with a visible prefix; the backing indices are hidden from it the same way as any other index.
 
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
-use axum::routing::get;
+use axum::routing::{get, post};
 
 use super::*;
 use crate::filter::glob_match;
@@ -32,7 +36,19 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/_data_stream", get(list))
         .route("/_data_stream/_stats", get(stats))
+        .route("/_data_stream/_modify", post(modify))
         .route("/_data_stream/{name}", get(get_streams))
+}
+
+/// The indices added to streams with `_data_stream/_modify`: stream name to index names, oldest
+/// addition last (the newest addition is listed first, as the oldest backing index).
+#[derive(Default)]
+pub struct Members(Mutex<BTreeMap<String, Vec<String>>>);
+
+impl Members {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Vec<String>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 fn hash(name: &str) -> u64 {
@@ -155,8 +171,9 @@ impl Stream {
     }
 }
 
-/// The streams of the cluster, sorted by name.
-fn streams(c: &Cluster) -> Vec<Stream> {
+/// The streams of the cluster, sorted by name: the ones the backing index names describe, with
+/// the indices added by `_modify` in front of their backing list.
+fn streams(c: &Cluster, members: &Members) -> Vec<Stream> {
     let mut by_name: BTreeMap<&str, Vec<(u64, u32)>> = BTreeMap::new();
     for (i, idx) in c.indices.iter().enumerate() {
         if let Some((stream, generation)) = split_backing_name(&idx.name) {
@@ -166,14 +183,23 @@ fn streams(c: &Cluster) -> Vec<Stream> {
                 .push((generation, i as u32));
         }
     }
+    let added = members.lock().clone();
     by_name
         .into_iter()
-        .map(|(name, mut members)| {
-            members.sort_unstable();
+        .map(|(name, mut derived)| {
+            derived.sort_unstable();
+            let generation = derived.last().map_or(0, |m| m.0);
+            let mut backing: Vec<u32> = added
+                .get(name)
+                .into_iter()
+                .flatten()
+                .filter_map(|n| c.find_index(n))
+                .collect();
+            backing.extend(derived.into_iter().map(|m| m.1));
             Stream {
                 name: name.to_owned(),
-                generation: members.last().map_or(0, |m| m.0),
-                backing: members.into_iter().map(|m| m.1).collect(),
+                generation,
+                backing,
                 hash: hash(name),
             }
         })
@@ -191,7 +217,7 @@ fn matching(st: &AppState, c: &Cluster, expr: Option<&str>) -> Vec<Stream> {
                 .collect()
         })
         .unwrap_or_default();
-    streams(c)
+    streams(c, &st.datastreams)
         .into_iter()
         .filter(|s| restrict.is_visible(&s.name))
         .filter(|s| patterns.is_empty() || patterns.iter().any(|p| glob_match(p, &s.name)))
@@ -231,6 +257,76 @@ async fn get_streams(
     })
     .await??;
     Ok(ok_json(value, &q))
+}
+
+/// `POST _data_stream/_modify`: every `add_backing_index` action is checked first and then all of
+/// them are applied, or none (Elasticsearch applies one cluster state update). The errors follow
+/// Elasticsearch: an unknown stream or index is a 404, an index that already backs a stream a 400.
+async fn modify(State(st): Shared, body: axum::body::Bytes) -> Result<Response, ApiError> {
+    let value = blocking(move || -> Result<Value, ApiError> {
+        let parsed: Value = serde_json::from_slice(&body).map_err(|e| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "x_content_parse_exception",
+                format!("invalid body: {e}"),
+            )
+        })?;
+        let actions = parsed
+            .get("actions")
+            .and_then(Value::as_array)
+            .filter(|a| !a.is_empty())
+            .ok_or_else(|| {
+                ApiError::bad_request("the body needs a non-empty [actions] array")
+            })?;
+        let c = st.snapshot_full();
+        let known = streams(&c, &st.datastreams);
+        let mut planned: Vec<(String, String)> = Vec::new();
+        for action in actions {
+            let Some(add) = action.get("add_backing_index") else {
+                return Err(ApiError::bad_request(
+                    "only [add_backing_index] actions are supported by the mock",
+                ));
+            };
+            let text = |k: &str| add.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+            let (Some(stream), Some(index)) = (text("data_stream"), text("index")) else {
+                return Err(ApiError::bad_request(
+                    "[add_backing_index] needs [data_stream] and [index]",
+                ));
+            };
+            if !known.iter().any(|s| s.name == stream) {
+                return Err(ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "resource_not_found_exception",
+                    format!("data stream [{stream}] not found"),
+                ));
+            }
+            if c.find_index(index).is_none() {
+                return Err(ApiError::index_not_found(index));
+            }
+            let owner = known
+                .iter()
+                .find(|s| {
+                    s.backing
+                        .iter()
+                        .any(|&i| c.indices[i as usize].name == index)
+                })
+                .map(|s| s.name.clone())
+                .or_else(|| planned.iter().find(|(_, i)| i == index).map(|(s, _)| s.clone()));
+            if let Some(owner) = owner {
+                return Err(ApiError::bad_request(format!(
+                    "cannot add index [{index}] to data stream [{stream}] because it is already a backing index on data stream [{owner}]"
+                )));
+            }
+            planned.push((stream.to_owned(), index.to_owned()));
+        }
+        let mut members = st.datastreams.lock();
+        for (stream, index) in planned {
+            members.entry(stream).or_default().insert(0, index);
+        }
+        Ok(json!({"acknowledged": true}))
+    })
+    .await??;
+    Ok(ok_json(value, &HashMap::new()))
 }
 
 /// The wait of `_data_stream/_stats`, from `APERIO_MOCK_DS_STATS_DELAY_MS`.
@@ -309,7 +405,7 @@ mod tests {
     fn every_preset_has_streams_with_two_to_twelve_backing_indices() {
         for n in [60, 400, 5_000] {
             let c = cluster(n);
-            let found = streams(&c);
+            let found = streams(&c, &Members::default());
             assert!(found.len() >= 3, "{n} indices: {} streams", found.len());
             for s in &found {
                 assert!((2..=12).contains(&s.backing.len()), "{}", s.name);
@@ -327,7 +423,7 @@ mod tests {
     #[test]
     fn the_big_preset_has_about_three_thousand_streams_some_hidden() {
         let c = generate(&GenOptions::default());
-        let found = streams(&c);
+        let found = streams(&c, &Members::default());
         assert!((2_500..=3_500).contains(&found.len()), "{}", found.len());
         assert!(found.iter().any(|s| s.name.starts_with('.')));
         assert!(

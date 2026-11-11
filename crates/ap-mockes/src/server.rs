@@ -70,6 +70,7 @@ pub struct AppState {
     snapshots: snapshots::Snapshots,
     created: create::Created,
     templates: templates::Templates,
+    datastreams: datastreams::Members,
 }
 
 impl AppState {
@@ -92,6 +93,7 @@ impl AppState {
             snapshots,
             created: create::Created::default(),
             templates: templates::Templates::seeded(),
+            datastreams: datastreams::Members::default(),
         })
     }
 

@@ -369,7 +369,7 @@ fn classify(method: &Method, segs: &[&str]) -> Plan {
         }
         "_data_stream" => {
             // Data stream names follow the same prefixes as index names.
-            if !second.is_empty() && second != "_stats" {
+            if !second.is_empty() && second != "_stats" && second != "_modify" {
                 plan.indices.push(second.to_owned());
             }
         }
