@@ -1079,7 +1079,7 @@ const STREAM_NAMESPACES: [&str; 4] = ["default", "prod", "staging", "eu"];
 /// (`.ds-<stream>-<yyyy.mm.dd>-<generation>`), so the streams really are part of the cluster:
 /// the counts, shards, sizes, and health of the indices stay as generated, only their names
 /// change. The indices the generator already named like backing indices are always part of it
-/// (those left over lose the `.ds-` prefix); of the others about one in two is eligible (the `logs-` indices stay as they are, the screens' tests rely on them); a stream takes 2 to 12 of them, oldest first.
+/// (those left over lose the `.ds-` prefix); of the others about one in two is eligible (the `logs-nginx` indices stay as they are, the screens' tests rely on them); a stream takes 2 to 12 of them, oldest first.
 /// About one stream in thirty is hidden (a dot-prefixed name). It has its own generator, so the
 /// rest of the cluster is the same as without it.
 fn assign_data_streams(indices: &mut [Index], seed: u64, skip: usize) {
@@ -1090,7 +1090,7 @@ fn assign_data_streams(indices: &mut [Index], seed: u64, skip: usize) {
         .filter(|&i| {
             indices[i].name.starts_with(".ds-")
                 || (!indices[i].closed
-                    && !indices[i].name.starts_with("logs-")
+                    && !indices[i].name.starts_with("logs-nginx")
                     && mix(seed ^ (i as u64) ^ 0x5EED) & 1 == 0)
         })
         .collect();
