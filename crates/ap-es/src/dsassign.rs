@@ -381,7 +381,6 @@ mod tests {
             q: Some("ALPHA".into()),
             limit: Some(1),
             offset: Some(1),
-            ..Default::default()
         };
         let w = candidates(&t, &s, "logs-a", &q).unwrap().unwrap();
         assert_eq!((w.total, w.matched, w.offset), (3, 2, 1));
