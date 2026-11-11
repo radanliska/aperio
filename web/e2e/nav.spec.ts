@@ -25,7 +25,7 @@ test('first level is flat, groups are click menus with ARIA', async ({ page }) =
   await expect(menu(page)).toHaveCount(0); // click menu, not hover
   await g.click();
   await expect(g).toHaveAttribute('aria-expanded', 'true');
-  await expect(menu(page).getByRole('menuitem')).toHaveText([/Analysis/, /Cat/, /Data Streams/, /Indices/]);
+  await expect(menu(page).getByRole('menuitem')).toHaveText([/Analysis/, /Capacity planner/, /Cat/, /Data Streams/, /Indices/]);
   // opening another group closes the first
   await group(page, 'work').click();
   await expect(menu(page)).toHaveCount(1);
@@ -42,26 +42,27 @@ test('keyboard: open, move, select, Escape returns focus, Tab closes', async ({ 
   await g.focus();
   await page.keyboard.press('ArrowDown');
   const items = menu(page).getByRole('menuitem');
-  // the menu opens on its default entry (Indices, the last one), not on the first
-  await expect(items.nth(3)).toBeFocused();
+  // the menu opens on its default entry (Indices, the last one of five), not on the first
+  await expect(items.nth(4)).toBeFocused();
   await page.keyboard.press('ArrowDown'); // wraps
   await expect(items.nth(0)).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(items.nth(1)).toBeFocused();
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('ArrowUp'); // wraps
-  await expect(items.nth(3)).toBeFocused();
+  await expect(items.nth(4)).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu(page)).toHaveCount(0);
   await expect(g).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(items.nth(3)).toBeFocused();
+  await expect(items.nth(4)).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(menu(page)).toHaveCount(0);
   await g.focus();
   await page.keyboard.press('Space');
   await page.keyboard.press('ArrowDown'); // Indices -> wraps to Analysis
-  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown'); // Capacity planner
+  await page.keyboard.press('ArrowDown'); // Cat
   await page.keyboard.press('Enter');
   await hashIs(page, 'cat');
   await expect(menu(page)).toHaveCount(0);
@@ -127,12 +128,12 @@ test('quick switcher: Ctrl+K, filtering, keyboard, focus return', async ({ page 
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAttribute('aria-modal', 'true');
   await expect(input).toBeFocused();
-  await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(16);
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(17);
   await input.fill('CREATE');
   await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(1);
   await expect(page.getByRole('listbox').getByRole('option').first()).toContainText('Create index');
   await input.fill('data inspect');
-  await expect(page.getByRole('listbox').getByRole('option')).toHaveText([/Analysis/, /Cat/, /Data Streams/, /Indices/]);
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveText([/Analysis/, /Capacity planner/, /Cat/, /Data Streams/, /Indices/]);
   await input.fill('ovw'); // subsequence
   await expect(page.getByRole('listbox').getByRole('option').first()).toContainText('Overview');
   await input.fill('zzzz');

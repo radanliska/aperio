@@ -106,6 +106,6 @@ test('the Data inspect menu opens on Indices', async ({ page }) => {
   await g.focus();
   await page.keyboard.press('ArrowDown');
   const items = page.getByRole('menu').getByRole('menuitem');
-  await expect(items).toHaveText([/Analysis/, /Cat/, /Data Streams/, /Indices/]);
-  await expect(items.nth(3)).toBeFocused();
+  await expect(items).toHaveText([/Analysis/, /Capacity planner/, /Cat/, /Data Streams/, /Indices/]);
+  await expect(items.nth(4)).toBeFocused();
 });

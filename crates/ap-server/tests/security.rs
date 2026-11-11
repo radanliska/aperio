@@ -299,6 +299,9 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/templates/{kind}/{name}/simulate", &["POST"]),
     ("/c/{c}/data-streams", &["GET"]),
     ("/c/{c}/data-streams/{name}", &["GET"]),
+    ("/c/{c}/capacity/move", &["POST"]),
+    ("/c/{c}/capacity/ilm", &["POST"]),
+    ("/c/{c}/capacity/switch", &["POST"]),
     ("/c/{c}/template-simulate", &["POST"]),
 ];
 

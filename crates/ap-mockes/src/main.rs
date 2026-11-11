@@ -70,6 +70,11 @@ struct Args {
     /// phase, one in thirteen with a failed step). Default 120.
     #[arg(long)]
     ilm_managed: Option<usize>,
+    /// Make the phase of the synthetic managed indices follow their age (the latest phase of the
+    /// policy whose `min_age` has passed, never `delete`), and give every fifth one a lifecycle
+    /// date after its creation (rolled over). Without it the phase is picked from the policy.
+    #[arg(long)]
+    ilm_by_age: bool,
     /// After `POST _ilm/stop` the mode stays `STOPPING` for this many milliseconds, then
     /// `STOPPED` (0: stopped at once).
     #[arg(long, default_value_t = 0)]
@@ -168,6 +173,7 @@ async fn main() -> std::io::Result<()> {
     if let Some(n) = args.ilm_managed {
         state.ilm().set_managed(n);
     }
+    state.ilm().set_by_age(args.ilm_by_age);
     state.ilm().set_stop_delay_ms(args.ilm_stop_delay_ms);
     if let Some(n) = args.snapshots {
         state.snapshots().seed_many(&state.snapshot(), n);

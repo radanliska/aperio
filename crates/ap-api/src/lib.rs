@@ -44,6 +44,8 @@ pub mod templates;
 pub use templates::*;
 pub mod datastreams;
 pub use datastreams::*;
+pub mod capacity;
+pub use capacity::*;
 
 pub mod debug;
 pub use debug::*;

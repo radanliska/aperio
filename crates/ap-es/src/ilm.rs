@@ -490,6 +490,9 @@ struct PolicyBody {
 /// The policy list as an immutable table.
 pub struct PolicyTable {
     rows: Vec<IlmPolicyRow>,
+    /// Per policy: the actions of the warm, cold, and frozen phases that change the size of an
+    /// index (`warm: shrink`), for the capacity planner. Policies without any are absent.
+    unmodelled: HashMap<String, Vec<String>>,
     pub taken_at: i64,
 }
 
@@ -510,6 +513,15 @@ const POLICIES_PATH: &str =
 pub fn parse_policies(bytes: &[u8], taken_at: i64) -> Result<PolicyTable, EsError> {
     let items: HashMap<String, PolicyListItem> =
         serde_json::from_slice(bytes).map_err(|e| EsError::Invalid(e.to_string()))?;
+    let mut unmodelled: HashMap<String, Vec<String>> = HashMap::new();
+    for (name, item) in &items {
+        if let Some(policy) = &item.policy {
+            let found = size_changing_actions(&policy.phases);
+            if !found.is_empty() {
+                unmodelled.insert(name.clone(), found);
+            }
+        }
+    }
     let mut rows: Vec<IlmPolicyRow> = items
         .into_iter()
         .map(|(name, item)| IlmPolicyRow {
@@ -532,7 +544,39 @@ pub fn parse_policies(bytes: &[u8], taken_at: i64) -> Result<PolicyTable, EsErro
         })
         .collect();
     rows.sort_by(|a, b| cmp_ci(&a.name, &b.name).then_with(|| a.name.cmp(&b.name)));
-    Ok(PolicyTable { rows, taken_at })
+    Ok(PolicyTable {
+        rows,
+        unmodelled,
+        taken_at,
+    })
+}
+
+/// The actions of the warm, cold, and frozen phases that change what an index occupies: shrink,
+/// searchable snapshot, and an allocate action that sets the number of replicas. Each entry is
+/// `phase: action`.
+fn size_changing_actions(phases: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for phase in ["warm", "cold", "frozen"] {
+        let Some(actions) = phases
+            .get(phase)
+            .and_then(|p| p.get("actions"))
+            .and_then(Value::as_object)
+        else {
+            continue;
+        };
+        for action in ["shrink", "searchable_snapshot"] {
+            if actions.contains_key(action) {
+                out.push(format!("{phase}: {action}"));
+            }
+        }
+        if actions
+            .get("allocate")
+            .is_some_and(|a| a.get("number_of_replicas").is_some())
+        {
+            out.push(format!("{phase}: allocate (number_of_replicas)"));
+        }
+    }
+    out
 }
 
 /// Fetches and parses the policy list (no caching).
@@ -587,6 +631,16 @@ impl PolicyColumn {
 }
 
 impl PolicyTable {
+    /// The policies, sorted by name.
+    pub fn rows(&self) -> &[IlmPolicyRow] {
+        &self.rows
+    }
+
+    /// Size-changing actions of one policy, see [`size_changing_actions`] (empty when none).
+    pub fn unmodelled(&self, policy: &str) -> &[String] {
+        self.unmodelled.get(policy).map_or(&[], Vec::as_slice)
+    }
+
     pub fn len(&self) -> usize {
         self.rows.len()
     }
@@ -1092,6 +1146,23 @@ pub fn validate_index_query(query: &IlmIndexQuery) -> Result<(), QueryError> {
 }
 
 impl ExplainTable {
+    /// The rows, sorted by index name.
+    pub fn rows(&self) -> &[IlmIndexRow] {
+        &self.rows
+    }
+
+    /// Names of the managed indices whose policy `matches`.
+    pub fn indices_of_policies(
+        &self,
+        matches: impl Fn(&str) -> bool,
+    ) -> std::collections::HashSet<String> {
+        self.rows
+            .iter()
+            .filter(|r| r.managed && r.policy.as_deref().is_some_and(&matches))
+            .map(|r| r.index.clone())
+            .collect()
+    }
+
     pub fn len(&self) -> usize {
         self.rows.len()
     }
