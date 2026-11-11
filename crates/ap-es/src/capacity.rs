@@ -35,8 +35,6 @@ const DEFAULT_RECOVERY_BPS: u64 = 40 * 1024 * 1024;
 const DEFAULT_CONCURRENCY: u32 = 2;
 /// A recovery must run longer than this for its speed to count.
 const MIN_OBSERVED_MS: u64 = 5_000;
-const WATERMARK_LOW: f64 = 85.0;
-const WATERMARK_HIGH: f64 = 90.0;
 /// Days of creation dates the daily ingest looks at.
 const INGEST_WINDOW_DAYS: f64 = 14.0;
 const INGEST_MIN_DAYS: f64 = 2.0;
@@ -320,6 +318,29 @@ pub struct SettingsPace {
 pub struct PaceInput {
     pub samples: Vec<f64>,
     pub settings: Option<SettingsPace>,
+    /// The disk watermarks of the cluster (`watermarks::fetch`); `None` assumes the defaults.
+    pub watermarks: Option<ap_api::Watermarks>,
+}
+
+/// One sentence naming where the disk watermarks of a result come from.
+fn watermark_warning(w: &ap_api::Watermarks) -> String {
+    if !w.enabled {
+        return "The disk watermarks are switched off in this cluster (cluster.routing.allocation.disk.threshold_enabled is false), so no tier is reported as over a watermark.".to_owned();
+    }
+    let marks = format!(
+        "low {}, high {}, flood stage {}",
+        w.low.raw, w.high.raw, w.flood.raw
+    );
+    if w.source == "cluster" {
+        format!(
+            "The disk figures use the watermarks read from the cluster settings ({marks}); a percentage capped by max_headroom needs at most that much free space per node, and a tier counts as over a mark when its use passes the sum of its nodes' marks."
+        )
+    } else {
+        let why = w.note.as_deref().unwrap_or("they were not read");
+        format!(
+            "The disk figures use the default watermarks of Elasticsearch ({marks}) because {why}; the cluster's own values may differ."
+        )
+    }
 }
 
 /// Speed in bytes per second of each active peer recovery that has run longer than 5 s and
@@ -485,6 +506,10 @@ pub fn plan_move(
     let nodes = &snap.nodes;
     let by_index = snap.shards.by_index(t.len());
     let bits: Vec<u8> = nodes.role_mask.iter().map(|&m| node_tier_bits(m)).collect();
+    let watermarks = pace
+        .watermarks
+        .clone()
+        .unwrap_or_else(|| crate::watermarks::defaults(Some("the watermarks were not read")));
     let target_bit = 1u8 << q.to;
     let target_nodes = bits.iter().filter(|&&b| b & target_bit != 0).count() as u32;
 
@@ -597,11 +622,20 @@ pub fn plan_move(
             .count() as u32;
         any_shared |= shared > 0;
         let (mut total, mut used) = (0u64, 0u64);
+        // Used bytes at which each node reaches a mark, added up over the tier: the tier is over a
+        // mark when its use passes that sum (for a share without a headroom cap this is the share
+        // of the whole tier; with caps or free-bytes marks it follows the disk sizes of the nodes).
+        let (mut at_low, mut at_high, mut at_flood) = (0u64, 0u64, 0u64);
         for &n in &members {
             let (dt, du) = (nodes.disk_total[n], nodes.disk_used[n]);
             if dt != NULL_U64 && du != NULL_U64 {
                 total = total.saturating_add(dt);
                 used = used.saturating_add(du);
+                if let Some(m) = crate::watermarks::marks_for(&watermarks, dt) {
+                    at_low = at_low.saturating_add(m.low);
+                    at_high = at_high.saturating_add(m.high);
+                    at_flood = at_flood.saturating_add(m.flood);
+                }
             }
         }
         let leaving = per_source[k].bytes;
@@ -619,8 +653,9 @@ pub fn plan_move(
                 .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
             used_pct_before: pct(used, total),
             used_pct_after: after_pct,
-            over_low_after: after_pct > WATERMARK_LOW,
-            over_high_after: after_pct > WATERMARK_HIGH,
+            over_low_after: watermarks.enabled && total > 0 && after > at_low,
+            over_high_after: watermarks.enabled && total > 0 && after > at_high,
+            over_flood_after: watermarks.enabled && total > 0 && after > at_flood,
         });
     }
 
@@ -653,10 +688,7 @@ pub fn plan_move(
             tier_name(q.to)
         ));
     }
-    warnings.push(
-        "The disk figures use the default watermarks of Elasticsearch (85 % low, 90 % high); the watermarks configured in the cluster are not read."
-            .to_owned(),
-    );
+    warnings.push(watermark_warning(&watermarks));
     if (q.factor - 1.0).abs() > f64::EPSILON {
         warnings.push(format!(
             "A force merge to {:.0} % of today's size is assumed: it scales the data that arrives in the {} tier, not the data that leaves; the move itself copies today's bytes, so the duration uses them.",
@@ -713,6 +745,7 @@ pub fn plan_move(
         unplaceable,
         top,
         warnings,
+        watermarks,
     }
 }
 

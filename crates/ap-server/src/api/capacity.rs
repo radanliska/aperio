@@ -95,7 +95,7 @@ pub async fn move_estimate(
     // estimate.
     let want_observed = query.manual_speed().is_none();
     let want_settings = query.manual_speed().is_none() || query.concurrent().is_none();
-    let (snapshot, active, settings) = tokio::join!(
+    let (snapshot, active, settings, watermarks) = tokio::join!(
         load_snapshot(&state, &creds),
         async {
             if want_observed {
@@ -119,9 +119,13 @@ pub async fn move_estimate(
                 None
             }
         },
+        state
+            .relocation_cache
+            .watermarks(&client, &auth, &creds.cluster, &creds.cache_key),
     );
     let snapshot = snapshot?;
     let pace = PaceInput {
+        watermarks: Some((*watermarks).clone()),
         samples: active
             .map(|a| observed_samples(&a.rows))
             .unwrap_or_default(),

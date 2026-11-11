@@ -340,6 +340,84 @@ fn watermarks_and_clamping() {
     assert!(!warm.over_low_after && !warm.over_high_after);
 }
 
+fn run_with(snap: &ClusterSnapshot, w: ap_api::Watermarks) -> ap_api::CapacityMoveResult {
+    let pace = PaceInput {
+        watermarks: Some(w),
+        ..PaceInput::default()
+    };
+    plan_move(
+        snap,
+        &MoveQuery::parse(&request("warm")).unwrap(),
+        &pace,
+        NOW,
+    )
+}
+
+fn cluster_marks(low: &str, high: &str, flood: &str) -> ap_api::Watermarks {
+    let body = serde_json::json!({"persistent": {"cluster.routing.allocation.disk.watermark.low": low,
+        "cluster.routing.allocation.disk.watermark.high": high,
+        "cluster.routing.allocation.disk.watermark.flood_stage": flood}});
+    crate::watermarks::from_settings(&body).expect("marks")
+}
+
+#[test]
+fn the_tiers_use_the_watermarks_of_the_cluster() {
+    // Warm: 2000 bytes of disk, 300 used, 1600 arriving: 1900 used after.
+    let snap = snapshot(&[idx("big", 0, 1, &["hot1"], 1600)]);
+    let warm =
+        |r: &ap_api::CapacityMoveResult| r.tiers.iter().find(|t| t.tier == "warm").unwrap().clone();
+    // Defaults: 1900 is over low (1700), high (1800), and not over flood (1900 is not above 1900).
+    let d = run(&snap, &request("warm"));
+    let w = warm(&d);
+    assert!(w.over_low_after && w.over_high_after && !w.over_flood_after);
+    assert_eq!(d.watermarks.source, "default");
+    assert!(
+        d.warnings
+            .iter()
+            .any(|m| m.contains("default watermarks") && m.contains("85%"))
+    );
+    // Relaxed percentages: nothing is over.
+    let r = run_with(&snap, cluster_marks("96%", "97%", "98%"));
+    let w = warm(&r);
+    assert!(!w.over_low_after && !w.over_high_after && !w.over_flood_after);
+    assert_eq!(r.watermarks.source, "cluster");
+    assert!(
+        r.warnings
+            .iter()
+            .any(|m| m.contains("read from the cluster settings") && m.contains("low 96%"))
+    );
+    // Free-bytes marks: 300 / 200 / 50 bytes free are needed; 100 are free after the move, so
+    // low and high are passed, flood stage is not.
+    let r = run_with(&snap, cluster_marks("300b", "200b", "50b"));
+    let w = warm(&r);
+    assert!(w.over_low_after && w.over_high_after && !w.over_flood_after);
+    // Past flood stage.
+    let r = run_with(&snap, cluster_marks("500b", "300b", "150b"));
+    assert!(warm(&r).over_flood_after);
+    // Switched off: never over, and the warning says so.
+    let mut off = cluster_marks("85%", "90%", "95%");
+    off.enabled = false;
+    let r = run_with(&snap, off);
+    let w = warm(&r);
+    assert!(!w.over_low_after && !w.over_high_after && !w.over_flood_after);
+    assert!(r.warnings.iter().any(|m| m.contains("switched off")));
+}
+
+#[test]
+fn a_refused_settings_read_is_labeled_in_the_result() {
+    let snap = snapshot(&[idx("s", 0, 1, &["hot1"], 10)]);
+    let r = run_with(
+        &snap,
+        crate::watermarks::defaults(Some("this account may not read the cluster settings")),
+    );
+    assert_eq!(r.watermarks.source, "default");
+    assert!(
+        r.warnings
+            .iter()
+            .any(|m| m.contains("may not read the cluster settings"))
+    );
+}
+
 #[test]
 fn the_forcemerge_factor_scales_what_arrives() {
     let snap = sample_snapshot();
@@ -496,6 +574,7 @@ fn observed_speed_uses_the_median_of_long_recoveries() {
             "indices.recovery.max_bytes_per_sec",
             "1gb",
         )]))),
+        ..PaceInput::default()
     };
     let r = plan_move(
         &snap,
@@ -526,6 +605,7 @@ fn the_setting_is_a_weaker_basis() {
             ("indices.recovery.max_bytes_per_sec", "100mb"),
             ("cluster.routing.allocation.node_concurrent_recoveries", "1"),
         ]))),
+        ..PaceInput::default()
     };
     let r = plan_move(
         &snap,
@@ -549,6 +629,7 @@ fn an_unset_limit_falls_back_to_the_default_and_unlimited_is_unknown() {
     let pace = PaceInput {
         samples: vec![],
         settings: Some(pace_from_settings(&settings_with(&[]))),
+        ..PaceInput::default()
     };
     let d = plan_move(&snap, &q(), &pace, NOW).duration;
     assert_eq!(d.basis, "settings");
@@ -560,6 +641,7 @@ fn an_unset_limit_falls_back_to_the_default_and_unlimited_is_unknown() {
             "indices.recovery.max_bytes_per_sec",
             "0b",
         )]))),
+        ..PaceInput::default()
     };
     let d = plan_move(&snap, &q(), &pace, NOW).duration;
     assert_eq!(d.basis, "unknown");
@@ -593,6 +675,7 @@ fn the_manual_speed_and_concurrency_win() {
     let pace = PaceInput {
         samples: vec![5e9],
         settings: Some(pace_from_settings(&settings_with(&[]))),
+        ..PaceInput::default()
     };
     let d = plan_move(&snap, &MoveQuery::parse(&req).unwrap(), &pace, NOW).duration;
     assert_eq!(d.basis, "manual");

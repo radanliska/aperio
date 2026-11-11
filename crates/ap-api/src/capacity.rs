@@ -94,10 +94,14 @@ pub struct CapacityTier {
     pub delta: i64,
     pub used_pct_before: f64,
     pub used_pct_after: f64,
-    /// After the move the tier is over the default low (85 %) or high (90 %) disk watermark,
-    /// the defaults of Elasticsearch (the configured values are not read).
+    /// After the move the tier is over the low, high, or flood stage disk watermark of the
+    /// cluster (see `CapacityMoveResult::watermarks`): the tier's use passes the sum of the
+    /// used bytes at which each of its nodes reaches the mark. Always false when the watermarks
+    /// are switched off.
     pub over_low_after: bool,
     pub over_high_after: bool,
+    #[serde(default)]
+    pub over_flood_after: bool,
 }
 
 /// The estimated duration, an order of magnitude.
@@ -186,6 +190,8 @@ pub struct CapacityMoveResult {
     /// The 25 biggest indices of the selection by moving bytes.
     pub top: Vec<CapacityIndex>,
     pub warnings: Vec<String>,
+    /// The disk watermarks the tier figures use, and where they come from (`source`).
+    pub watermarks: crate::Watermarks,
 }
 
 /// One phase of the edited policy; `null` leaves the phase as it is in the stored policy.
