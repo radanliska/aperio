@@ -8,4 +8,9 @@ export type IlmPolicyWindow = {
 /**
  * The fetch time in epoch milliseconds (also in the `ETag`).
  */
-version: number, taken_at: number, total: number, matched: number, offset: number, rows: Array<IlmPolicyRow>, };
+version: number, taken_at: number, total: number, matched: number, offset: number, rows: Array<IlmPolicyRow>, 
+/**
+ * With `usage`: why the sizes are missing (the account may not list the indices, the
+ * snapshot could not be loaded); absent when they are there or were not asked for.
+ */
+usage_note?: string, };

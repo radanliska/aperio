@@ -900,3 +900,114 @@ fn policies_sort_by_total_retention_and_by_tier() {
         ["long", "short"].map(String::from)
     );
 }
+
+// ---- usage: the size of the indices that use a policy ----
+
+fn usage_table() -> PolicyTable {
+    let body = serde_json::to_vec(&json!({
+        "big": {"version": 1, "in_use_by": {"indices": ["logs-b", "Logs-A", "ghost"]}},
+        "small": {"version": 1, "in_use_by": {"indices": ["closed-1", "logs-c"], "data_streams": ["ds"]}},
+        "idle": {"version": 1, "in_use_by": {}}
+    }))
+    .unwrap();
+    parse_policies(&body, 7).unwrap()
+}
+
+#[test]
+fn the_size_of_a_policy_joins_its_indices_with_the_snapshot() {
+    let t = usage_table();
+    let snap = crate::snapshot::testdata::snapshot();
+    // Rows are in name order: big, idle, small. logs-b 2000 + Logs-A 4000 (ghost is unknown);
+    // closed-1 has no size, logs-c 2000.
+    assert_eq!(t.rows()[0].name, "big");
+    assert_eq!(t.data_bytes(&snap), [6000, 0, 2000]);
+    // Worked out once: a second call is the same table.
+    assert_eq!(t.data_bytes(&snap).as_ptr(), t.data_bytes(&snap).as_ptr());
+    let w = t
+        .window_with(&pq("data", "desc"), Some(t.data_bytes(&snap)))
+        .unwrap();
+    assert_eq!(
+        w.rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.data_bytes))
+            .collect::<Vec<_>>(),
+        [
+            ("big", Some(6000)),
+            ("small", Some(2000)),
+            ("idle", Some(0))
+        ]
+    );
+    let w = t
+        .window_with(&pq("data", "asc"), Some(t.data_bytes(&snap)))
+        .unwrap();
+    assert_eq!(policy_names_of(w), ["idle", "small", "big"]);
+    // Without sizes the rows carry none.
+    assert!(
+        t.window(&IlmPolicyQuery::default())
+            .unwrap()
+            .rows
+            .iter()
+            .all(|r| r.data_bytes.is_none())
+    );
+}
+
+#[test]
+fn the_sizes_are_asked_for_by_usage_or_the_data_sort() {
+    assert!(!wants_usage(&IlmPolicyQuery::default()));
+    assert!(!wants_usage(&pq("indices", "asc")));
+    assert!(wants_usage(&pq("data", "asc")));
+    assert!(wants_usage(&IlmPolicyQuery {
+        usage: Some(true),
+        ..Default::default()
+    }));
+    assert!(!wants_usage(&IlmPolicyQuery {
+        usage: Some(false),
+        ..Default::default()
+    }));
+}
+
+#[tokio::test]
+async fn a_missing_or_unlisted_snapshot_leaves_the_sizes_out_with_a_note() {
+    let table = Arc::new(usage_table());
+    let q = IlmPolicyQuery {
+        usage: Some(true),
+        ..Default::default()
+    };
+    let w = policy_window_usage(Arc::clone(&table), q.clone(), None)
+        .await
+        .unwrap();
+    assert!(
+        w.usage_note
+            .as_deref()
+            .unwrap()
+            .contains("could not be loaded")
+    );
+    assert!(w.rows.iter().all(|r| r.data_bytes.is_none()));
+    let snap = Arc::new(crate::snapshot::testdata::snapshot());
+    let w = policy_window_usage(Arc::clone(&table), q.clone(), Some(snap))
+        .await
+        .unwrap();
+    assert!(w.usage_note.is_none());
+    assert_eq!(
+        w.rows.iter().map(|r| r.data_bytes).collect::<Vec<_>>(),
+        [Some(6000), Some(0), Some(2000)]
+    );
+    // An account that may not list the indices: unknown, not zero.
+    let mut refused = crate::snapshot::testdata::snapshot();
+    refused.limits.unavailable.push(ap_api::Unavailable {
+        source: "indices".into(),
+        path: "/_cat/indices".into(),
+        status: 403,
+        message: "no".into(),
+    });
+    let w = policy_window_usage(table, q, Some(Arc::new(refused)))
+        .await
+        .unwrap();
+    assert!(
+        w.usage_note
+            .as_deref()
+            .unwrap()
+            .contains("may not list the indices")
+    );
+    assert!(w.rows.iter().all(|r| r.data_bytes.is_none()));
+}

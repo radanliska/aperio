@@ -85,6 +85,48 @@ async fn the_status_follows_start_and_stop_including_the_stopping_phase() {
 // ---- policies ----
 
 #[tokio::test]
+async fn the_policy_list_has_the_size_of_the_indices_that_use_each_policy_only_when_asked() {
+    let (h, _mock) = setup(400, 40).await;
+    // Not asked: no sizes, no note, and the sort `data` alone asks for them.
+    let w = ok(&h, "/api/c/mock/ilm/policies?limit=500").await;
+    assert!(rows(&w).iter().all(|r| r["data_bytes"].is_null()));
+    assert!(w.get("usage_note").is_none());
+    let w = ok(&h, "/api/c/mock/ilm/policies?usage=true&limit=500").await;
+    assert!(w.get("usage_note").is_none(), "{w}");
+    // The same figure from the other side: the explain table's sizes added up per policy.
+    let ex = ok(&h, "/api/c/mock/ilm/indices?limit=500").await;
+    let mut per_policy = std::collections::HashMap::<String, u64>::new();
+    for r in rows(&ex) {
+        let size = r["size_bytes"].as_u64().unwrap_or(0);
+        *per_policy
+            .entry(r["policy"].as_str().unwrap().to_owned())
+            .or_default() += size;
+    }
+    let mut checked = 0;
+    for r in rows(&w) {
+        let name = r["name"].as_str().unwrap();
+        let expect = per_policy.get(name).copied().unwrap_or(0);
+        assert_eq!(r["data_bytes"].as_u64(), Some(expect), "{name}");
+        checked += u32::from(expect > 0);
+    }
+    assert!(checked >= 3, "policies with data: {checked}");
+    // Sorted by the data on the server, both directions.
+    let desc = ok(&h, "/api/c/mock/ilm/policies?sort=data&dir=desc&limit=500").await;
+    let sizes: Vec<u64> = rows(&desc)
+        .iter()
+        .map(|r| r["data_bytes"].as_u64().unwrap())
+        .collect();
+    assert!(sizes.windows(2).all(|p| p[0] >= p[1]), "{sizes:?}");
+    assert!(sizes[0] > 0);
+    let asc = ok(&h, "/api/c/mock/ilm/policies?sort=data&dir=asc&limit=500").await;
+    let sizes: Vec<u64> = rows(&asc)
+        .iter()
+        .map(|r| r["data_bytes"].as_u64().unwrap())
+        .collect();
+    assert!(sizes.windows(2).all(|p| p[0] <= p[1]), "{sizes:?}");
+}
+
+#[tokio::test]
 async fn the_policy_list_has_summaries_counts_and_server_side_paging() {
     let (h, _mock) = setup(400, 40).await;
     let w = ok(&h, "/api/c/mock/ilm/policies?limit=500").await;
