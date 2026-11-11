@@ -51,8 +51,12 @@
   let row = $state.raw<IndexRow | null>(null);
   let rowError = $state.raw<unknown>(null);
 
+  /** The data stream this index backs (`data_stream` of the detail answer), if any. */
+  let dataStream = $state<string | null>(null);
+
   const settings = new Section<IndexSettings>(async (signal) => {
     const d = await api.get<IndexDetail>(base, { sections: 'settings' }, signal);
+    if (!signal.aborted) dataStream = d.data_stream ?? null;
     return d.settings;
   });
   const defaultsSection = new Section<IndexSettings>(async (signal) => {
@@ -170,6 +174,10 @@
         <span class="status">{row.status}</span>
       {/if}
     </div>
+    {#if dataStream}
+      <!-- The deep link of the data stream detail: `#/c/<cluster>/datastreams/<name>`. -->
+      <a class="dslink" href={clusterHash(ctx.id, 'datastreams', dataStream)} data-testid="index-data-stream">Data stream: {dataStream}</a>
+    {/if}
     {#if row}
       <dl class="facts" aria-label="Index summary">
         <div><dt>Primaries</dt><dd>{formatInt(row.pri)}</dd></div>
@@ -294,6 +302,10 @@
     gap: 6px;
   }
   .back {
+    font-size: 13px;
+    width: fit-content;
+  }
+  .dslink {
     font-size: 13px;
     width: fit-content;
   }

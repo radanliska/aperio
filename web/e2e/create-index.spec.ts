@@ -49,10 +49,10 @@ async function pickIndex(page: Page, testid: string, value: string): Promise<voi
 }
 
 async function existingIndex(page: Page): Promise<string> {
-  const res = await page.request.get(api('indices?limit=5&q=logs-&sort=name'));
+  const res = await page.request.get(api('indices?limit=20&q=logs-*&sort=name'));
   const rows = (await res.json()).rows as { name: string }[];
   expect(rows.length).toBeGreaterThan(0);
-  return rows[0]!.name;
+  return rows.find((r) => !r.name.startsWith('.'))!.name;
 }
 
 async function addSetting(page: Page, key: string): Promise<void> {

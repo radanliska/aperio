@@ -17,4 +17,9 @@ closed: boolean | null,
 /**
  * Present only when requested.
  */
-settings?: DetailSection<IndexSettings>, mappings?: DetailSection<IndexMappings>, stats?: DetailSection<IndexStats>, };
+settings?: DetailSection<IndexSettings>, mappings?: DetailSection<IndexMappings>, stats?: DetailSection<IndexStats>, 
+/**
+ * The data stream this index is a backing index of; absent for any other index and when the
+ * data stream list could not be read.
+ */
+data_stream?: string, };
