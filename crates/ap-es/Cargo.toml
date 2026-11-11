@@ -9,9 +9,9 @@ publish.workspace = true
 arc-swap = "1.9.3"
 bytes = "1.12.1"
 flate2 = { version = "1.1.10", features = ["zlib-rs"] }
-ap-api = { version = "0.2.0", path = "../ap-api" }
-ap-config = { version = "0.2.0", path = "../ap-config" }
-ap-debug = { version = "0.2.0", path = "../ap-debug" }
+ap-api = { version = "0.3.0", path = "../ap-api" }
+ap-config = { version = "0.3.0", path = "../ap-config" }
+ap-debug = { version = "0.3.0", path = "../ap-debug" }
 memchr = "2.7"
 regex-automata = { version = "0.4.18", default-features = false, features = ["std", "syntax", "meta", "unicode", "perf"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
@@ -25,5 +25,5 @@ tracing = "0.1.44"
 
 [dev-dependencies]
 axum = "0.8.9"
-ap-mockes = { version = "0.2.0", path = "../ap-mockes" }
+ap-mockes = { version = "0.3.0", path = "../ap-mockes" }
 tokio = { version = "1.54.1", features = ["full", "test-util"] }

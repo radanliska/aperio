@@ -2,7 +2,7 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
-## Unreleased
+## 0.3.0 (2026-11-11)
 
 ### Added
 - **Data Streams** (Data inspect): a server-paged, sortable, searchable list of the data streams with status, generation, number of backing indices, the total size and the document count (summed from the cluster snapshot, so they cost no extra Elasticsearch request), template, and retention (the ILM policy or the data stream lifecycle with its `data_retention`). Hidden and system streams are off by default, and the time of the last write (from `_data_stream/_stats`, which can be slow on big clusters) is loaded only while its switch is on. The detail shows the backing indices, oldest first, with the write index, tier, policy, health, size, and documents; each links to the index detail, and the detail of a backing index links back to its data stream.
@@ -10,6 +10,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 
 ### Changed
 - The tabs of **Data inspect** are in alphabetical order (Analysis, Cat, Data Streams, Indices); the group menu still opens on Indices.
+- The example compose file and the setup script use the image `radan16/aperio:0.3.0`.
 
 ## 0.2.0 (2026-11-10)
 
