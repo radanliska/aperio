@@ -246,6 +246,47 @@ async fn nodes_window() {
 }
 
 #[tokio::test]
+async fn nodes_carry_the_disk_marks_and_sort_by_the_distance_to_them() {
+    let h = logged_in("").await;
+    let w: NodeWindow = h.get("/api/c/mock/nodes?sort=watermark").await.json();
+    let wm = w.watermarks.as_ref().expect("watermarks in a node window");
+    assert_eq!(
+        (wm.source.as_str(), wm.low.raw.as_str()),
+        ("cluster", "85%")
+    );
+    assert!(wm.enabled);
+    let with_marks: Vec<_> = w
+        .rows
+        .iter()
+        .filter_map(|n| n.disk_marks.as_ref().map(|m| (n, m)))
+        .collect();
+    assert!(!with_marks.is_empty());
+    for (n, m) in &with_marks {
+        assert!(m.low <= m.high && m.high <= m.flood, "{}", n.name);
+        assert!(m.flood <= n.disk_total_bytes.unwrap());
+    }
+    let dist = |n: &ap_api::NodeRow| -> Option<i64> {
+        let (m, used) = (n.disk_marks.as_ref()?, n.disk_used_bytes?);
+        let next = [m.low, m.high, m.flood]
+            .into_iter()
+            .find(|&t| used < t)
+            .unwrap_or(m.flood);
+        Some(next as i64 - used as i64)
+    };
+    let d: Vec<i64> = w.rows.iter().filter_map(dist).collect();
+    assert!(d.windows(2).all(|p| p[0] <= p[1]), "ascending: {d:?}");
+    let w: NodeWindow = h
+        .get("/api/c/mock/nodes?sort=watermark&dir=desc")
+        .await
+        .json();
+    let d: Vec<i64> = w.rows.iter().filter_map(dist).collect();
+    assert!(d.windows(2).all(|p| p[0] >= p[1]), "descending: {d:?}");
+    // The other windows do not carry watermarks.
+    let i: ap_api::IndexWindow = h.get("/api/c/mock/indices?limit=1").await.json();
+    assert!(i.watermarks.is_none());
+}
+
+#[tokio::test]
 async fn nodes_rows_carry_capacities_and_the_core_count() {
     let h = logged_in("").await;
     let r = h.get("/api/c/mock/nodes?limit=5").await;

@@ -95,11 +95,14 @@ pub enum NodeSort {
     Load,
     Disk,
     Shards,
+    /// Distance to the next disk watermark; needs the watermarks, so the node window sorts it
+    /// itself (see `NodeTable::sorted_by_watermark`).
+    Watermark,
     Version,
 }
 
 impl NodeSort {
-    pub const ALL: [NodeSort; 10] = [
+    pub const ALL: [NodeSort; 11] = [
         Self::Name,
         Self::Ip,
         Self::Master,
@@ -109,6 +112,7 @@ impl NodeSort {
         Self::Load,
         Self::Disk,
         Self::Shards,
+        Self::Watermark,
         Self::Version,
     ];
 
@@ -123,6 +127,7 @@ impl NodeSort {
             Self::Load => "load",
             Self::Disk => "disk",
             Self::Shards => "shards",
+            Self::Watermark => "watermark",
             Self::Version => "version",
         }
     }
@@ -135,7 +140,7 @@ impl NodeSort {
                 .find(|f| f.as_str().eq_ignore_ascii_case(v))
                 .ok_or_else(|| {
                     QueryError::BadRequest(format!(
-                        "unknown sort field {v:?} (use name, ip, master, heap, ram, cpu, load, disk, shards, version)"
+                        "unknown sort field {v:?} (use name, ip, master, heap, ram, cpu, load, disk, shards, watermark, version)"
                     ))
                 }),
         }

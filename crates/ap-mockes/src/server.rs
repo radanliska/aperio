@@ -602,16 +602,21 @@ fn nest<'a>(flat: impl Iterator<Item = (&'a String, &'a Value)>) -> Value {
     for (key, value) in flat {
         let mut node = &mut root;
         let parts: Vec<&str> = key.split('.').collect();
-        for part in &parts[..parts.len() - 1] {
-            let entry = node
-                .entry(part.to_string())
-                .or_insert_with(|| Value::Object(Default::default()));
-            if !entry.is_object() {
-                *entry = Value::Object(Default::default());
+        let mut rest = &parts[..];
+        // Like Elasticsearch: a key that is both a value and the prefix of another key
+        // (`flood_stage` and `flood_stage.frozen`) keeps the value and lists the longer key flat
+        // in the same object, instead of replacing the value with an object.
+        while rest.len() > 1 {
+            if node.get(rest[0]).is_some_and(|v| !v.is_object()) {
+                break;
             }
+            let entry = node
+                .entry(rest[0].to_string())
+                .or_insert_with(|| Value::Object(Default::default()));
             node = entry.as_object_mut().expect("object");
+            rest = &rest[1..];
         }
-        node.insert(parts[parts.len() - 1].to_owned(), value.clone());
+        node.insert(rest.join("."), value.clone());
     }
     Value::Object(root)
 }

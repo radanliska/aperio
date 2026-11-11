@@ -57,6 +57,8 @@ const INLINE_PARSE_LIMIT: usize = 64 * 1024;
 pub const ACTIVE_TTL: Duration = Duration::from_secs(2);
 pub const PLANNED_TTL: Duration = Duration::from_secs(5);
 pub const SETTINGS_TTL: Duration = Duration::from_secs(15);
+/// The disk watermarks change rarely; one read per minute per user is plenty.
+pub const WATERMARKS_TTL: Duration = Duration::from_secs(60);
 
 const ACTIVE_PATH: &str = "/_cat/recovery?active_only=true&format=json&bytes=b&time=ms&h=index,shard,type,stage,source_node,target_node,bytes_percent,bytes_recovered,bytes,files_percent,files_recovered,files,translog_ops_percent,time";
 
@@ -1450,7 +1452,7 @@ pub fn planned_window(data: &PlannedData, q: &PlannedWindowQuery) -> PlannedResp
 
 // ---------------------------------------------------------------- settings
 
-fn lookup<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+pub(crate) fn lookup<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     let obj = v.as_object()?;
     if let Some(found) = obj.get(key) {
         return Some(found);
@@ -1468,7 +1470,7 @@ fn lookup<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     None
 }
 
-fn scalar(v: &Value) -> Option<String> {
+pub(crate) fn scalar(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
@@ -1704,6 +1706,8 @@ pub struct RelocationCache {
     pub active: TtlCache<ActiveRaw>,
     pub planned: TtlCache<PlannedData>,
     pub settings: TtlCache<RelocationSettings>,
+    /// The disk watermarks (`watermarks.rs`): read once and cached like the settings.
+    pub watermarks: TtlCache<ap_api::Watermarks>,
 }
 
 impl Default for RelocationCache {
@@ -1712,6 +1716,7 @@ impl Default for RelocationCache {
             active: TtlCache::new(ACTIVE_TTL),
             planned: TtlCache::new(PLANNED_TTL),
             settings: TtlCache::new(SETTINGS_TTL),
+            watermarks: TtlCache::new(WATERMARKS_TTL),
         }
     }
 }
@@ -1758,14 +1763,32 @@ impl RelocationCache {
             .await
     }
 
-    /// A cluster settings write happened: the next read of the settings strip fetches again.
+    /// The disk watermarks of the cluster. Never fails: a refusal gives the defaults (labeled by
+    /// `Watermarks::source`), and any other failure gives the defaults too and is kept for the
+    /// short error share only.
+    pub async fn watermarks(
+        &self,
+        client: &EsClient,
+        auth: &BasicAuth,
+        cluster: &str,
+        user_key: &str,
+    ) -> Arc<ap_api::Watermarks> {
+        self.watermarks
+            .get(cluster, user_key, || crate::watermarks::fetch(client, auth))
+            .await
+            .unwrap_or_else(|_| Arc::new(crate::watermarks::unreadable()))
+    }
+
+    /// A cluster settings write happened: the next read of the settings strip and of the disk
+    /// watermarks fetches again.
     pub fn settings_changed(&self, cluster: &str) {
         self.settings.invalidate_cluster(cluster);
+        self.watermarks.invalidate_cluster(cluster);
     }
 
     /// Drops idle entries; returns how many were dropped.
     pub fn sweep(&self) -> usize {
-        self.active.sweep() + self.planned.sweep() + self.settings.sweep()
+        self.active.sweep() + self.planned.sweep() + self.settings.sweep() + self.watermarks.sweep()
     }
 }
 

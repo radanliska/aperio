@@ -42,9 +42,20 @@ pub async fn nodes(
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Response, ApiErr> {
-    let snapshot = load_snapshot(&state, &creds).await?;
-    etagged_json(&headers, &uri, snapshot.version, || {
-        let window = ap_es::nodes_window(&snapshot, &query)?;
+    // The disk watermarks come from their own cache (one read per minute per user); they never
+    // fail the request, a refusal gives the defaults, labeled. Asked first, so that the cache
+    // outcome the debug log records for the request is the snapshot's.
+    let watermarks = state
+        .relocation_cache
+        .watermarks(&creds.client, &creds.auth, &creds.cluster, &creds.cache_key)
+        .await;
+    let snapshot = load_snapshot(&state, &creds).await;
+    let snapshot = snapshot?;
+    // The marks are part of the answer, so a change of the watermarks changes the tag.
+    let tag_version =
+        snapshot.version ^ ap_es::watermarks::fingerprint(&watermarks).rotate_left(21);
+    etagged_json(&headers, &uri, tag_version, || {
+        let window = ap_es::nodes_window_with(&snapshot, &query, Some(&watermarks))?;
         note_window(window.total, window.matched, window.rows.len());
         Ok(window)
     })
