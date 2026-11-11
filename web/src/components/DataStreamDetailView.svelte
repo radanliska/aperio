@@ -5,7 +5,7 @@
   import type { DataStreamDetail } from '../api-types/DataStreamDetail';
   import { ApiError, api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
-  import { retentionInfo } from '../lib/datastreams';
+  import { backingGeneration, nextDataStreamSort, retentionInfo, sortBacking, type BackingSortKey } from '../lib/datastreams';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
   import { clusterHash } from '../lib/route';
   import ErrorView from './ErrorView.svelte';
@@ -31,7 +31,7 @@
     kindNormal: 'regular',
     backingTitle: 'Backing indices',
     backingNote: 'Oldest first. The write index takes new documents.',
-    columns: { name: 'Index', tier: 'Tier', policy: 'ILM policy', health: 'Health', size: 'Size', docs: 'Docs' },
+    columns: { name: 'Index', generation: 'Gen.', tier: 'Tier', policy: 'ILM policy', health: 'Health', size: 'Size', docs: 'Docs' },
     writeIndex: 'write index',
     openIndex: (n: string) => `Open index ${n}`,
     exactBytes: (n: number) => `${formatInt(n)} bytes`,
@@ -80,6 +80,22 @@
 
   const retention = $derived(detail ? retentionInfo(detail.retention_kind, detail.retention, detail.ilm_policy) : null);
   const kind = $derived(detail ? (detail.system ? TEXT.kindSystem : detail.hidden ? TEXT.kindHidden : TEXT.kindNormal) : '');
+  let backingSort = $state<{ sort: BackingSortKey | ''; dir: 'asc' | 'desc' }>({ sort: '', dir: 'asc' });
+  const backing = $derived(detail ? sortBacking(detail.backing, backingSort.sort, backingSort.dir) : []);
+  function sortBy(key: BackingSortKey) {
+    backingSort = nextDataStreamSort(backingSort, key) as typeof backingSort;
+  }
+  const ariaSort = (key: BackingSortKey) =>
+    backingSort.sort === key ? (backingSort.dir === 'asc' ? 'ascending' : 'descending') : 'none';
+  const HEADERS: { key: BackingSortKey; label: string; num?: boolean }[] = [
+    { key: 'name', label: TEXT.columns.name },
+    { key: 'generation', label: TEXT.columns.generation, num: true },
+    { key: 'tier', label: TEXT.columns.tier },
+    { key: 'policy', label: TEXT.columns.policy },
+    { key: 'health', label: TEXT.columns.health },
+    { key: 'size', label: TEXT.columns.size, num: true },
+    { key: 'docs', label: TEXT.columns.docs, num: true },
+  ];
   const notFound = $derived(error instanceof ApiError && error.status === 404);
 </script>
 
@@ -130,21 +146,24 @@
         <table data-testid="ds-backing">
           <thead>
             <tr>
-              <th scope="col">{TEXT.columns.name}</th>
-              <th scope="col">{TEXT.columns.tier}</th>
-              <th scope="col">{TEXT.columns.policy}</th>
-              <th scope="col">{TEXT.columns.health}</th>
-              <th scope="col" class="num">{TEXT.columns.size}</th>
-              <th scope="col" class="num">{TEXT.columns.docs}</th>
+              {#each HEADERS as h (h.key)}
+                <th scope="col" class:num={h.num} aria-sort={ariaSort(h.key)}>
+                  <button type="button" class="sortbtn" onclick={() => sortBy(h.key)} data-testid="ds-sort-{h.key}">
+                    {h.label}
+                    <span class="arrow" aria-hidden="true">{backingSort.sort === h.key ? (backingSort.dir === 'asc' ? '▲' : '▼') : ''}</span>
+                  </button>
+                </th>
+              {/each}
             </tr>
           </thead>
           <tbody>
-            {#each detail.backing as b (b.name)}
+            {#each backing as b (b.name)}
               <tr class:write={b.write_index}>
                 <td>
                   <a class="mono" href={clusterHash(ctx.id, 'index', b.name)} title={TEXT.openIndex(b.name)} data-testid="ds-index-link">{b.name}</a>
                   {#if b.write_index}<span class="badge write-badge" data-testid="ds-write-index">{TEXT.writeIndex}</span>{/if}
                 </td>
+                <td class="num">{backingGeneration(b.name) ?? EM_DASH}</td>
                 <td>{b.tier ?? EM_DASH}</td>
                 <td class="mono">{b.ilm_policy ?? EM_DASH}</td>
                 <td><HealthDot status={b.health} /></td>
@@ -249,6 +268,28 @@
     color: var(--text-muted);
     font-weight: 600;
     font-size: 12px;
+  }
+  .sortbtn {
+    all: unset;
+    cursor: pointer;
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    padding: 2px 0;
+  }
+  .sortbtn:hover {
+    color: var(--text);
+  }
+  .sortbtn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+  .arrow {
+    display: inline-block;
+    min-width: 1ch;
+    font-size: 9px;
+    color: var(--accent);
   }
   .num {
     text-align: right;
