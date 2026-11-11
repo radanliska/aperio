@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 use ap_api::{
     CapacityCount, CapacityDuration, CapacityIlmRequest, CapacityIlmResult, CapacityIlmTier,
-    CapacityIndex, CapacityMoveRequest, CapacityMoveResult, CapacityName, CapacitySource,
-    CapacityTier, CapacityUnplaceable, IlmPolicyRow, RelocationSettings,
+    CapacityIndex, CapacityMoveRequest, CapacityMoveResult, CapacityName, CapacityPhaseEdit,
+    CapacitySource, CapacityTier, CapacityUnplaceable, IlmPolicyRow, RelocationSettings,
 };
 use regex_automata::meta::Regex;
 
@@ -890,6 +890,36 @@ enum Edit {
     Remove,
 }
 
+/// Warm, cold, frozen, delete edits of a request, validated.
+fn parse_edits(
+    warm: &Option<CapacityPhaseEdit>,
+    cold: &Option<CapacityPhaseEdit>,
+    frozen: &Option<CapacityPhaseEdit>,
+    delete: &Option<CapacityPhaseEdit>,
+) -> Result<[Edit; 4], CapacityError> {
+    let mut edits = [Edit::Keep; 4];
+    for (k, (name, edit)) in [
+        ("warm", warm),
+        ("cold", cold),
+        ("frozen", frozen),
+        ("delete", delete),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Some(e) = edit else { continue };
+        let days = check_days(&format!("{name}.min_age_days"), e.min_age_days)?;
+        edits[k] = if e.remove == Some(true) {
+            Edit::Remove
+        } else if let Some(d) = days {
+            Edit::Age((d * DAY_MS).round() as i64)
+        } else {
+            Edit::Keep
+        };
+    }
+    Ok(edits)
+}
+
 /// A validated what-if request.
 pub struct IlmQuery {
     policy: Matcher,
@@ -900,26 +930,7 @@ pub struct IlmQuery {
 
 impl IlmQuery {
     pub fn parse(req: &CapacityIlmRequest) -> Result<Self, CapacityError> {
-        let mut edits = [Edit::Keep; 4];
-        for (k, (name, edit)) in [
-            ("warm", &req.warm),
-            ("cold", &req.cold),
-            ("frozen", &req.frozen),
-            ("delete", &req.delete),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let Some(e) = edit else { continue };
-            let days = check_days(&format!("{name}.min_age_days"), e.min_age_days)?;
-            edits[k] = if e.remove == Some(true) {
-                Edit::Remove
-            } else if let Some(d) = days {
-                Edit::Age((d * DAY_MS).round() as i64)
-            } else {
-                Edit::Keep
-            };
-        }
+        let edits = parse_edits(&req.warm, &req.cold, &req.frozen, &req.delete)?;
         Ok(Self {
             policy: Matcher::new("policy", &req.policy)?,
             edits,
@@ -957,6 +968,12 @@ struct Schedule {
 }
 
 impl Schedule {
+    fn hot_only() -> Self {
+        Self {
+            start: [Some(0), None, None, None, None],
+        }
+    }
+
     fn stored(row: &IlmPolicyRow) -> Self {
         let mut start = [None; 5];
         start[0] = Some(0);
@@ -1048,6 +1065,39 @@ fn phase_rank(name: Option<&str>) -> Option<usize> {
 struct PolicyAcc {
     /// (creation date, size) of the usable indices.
     sizes: Vec<(i64, u64)>,
+}
+
+/// Indices and bytes per phase (hot, warm, cold, frozen, delete), before and after.
+struct Counts {
+    idx_before: [u32; 5],
+    idx_after: [u32; 5],
+    bytes_before: [u64; 5],
+    bytes_after: [u64; 5],
+}
+
+/// The per-tier rows of an ILM estimate; the closures give the days and the steady state of a tier.
+fn ilm_tier_rows(
+    c: &Counts,
+    days_before: impl Fn(usize) -> Option<f64>,
+    days_after: impl Fn(usize) -> Option<f64>,
+    steady_before: impl Fn(usize) -> Option<u64>,
+    steady_after: impl Fn(usize) -> Option<u64>,
+) -> Vec<CapacityIlmTier> {
+    (0..5)
+        .map(|k| CapacityIlmTier {
+            tier: PHASE_NAMES[k].to_owned(),
+            indices_before: c.idx_before[k],
+            indices_after: c.idx_after[k],
+            bytes_before: c.bytes_before[k],
+            bytes_after: c.bytes_after[k],
+            delta: (i128::from(c.bytes_after[k]) - i128::from(c.bytes_before[k]))
+                .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
+            days_before: days_before(k),
+            days_after: days_after(k),
+            steady_before: steady_before(k),
+            steady_after: steady_after(k),
+        })
+        .collect()
 }
 
 /// The ILM what-if. Pure CPU: run it on the blocking pool.
@@ -1168,21 +1218,18 @@ pub fn plan_ilm(
             .flatten()
     };
 
-    let tiers: Vec<CapacityIlmTier> = (0..5)
-        .map(|k| CapacityIlmTier {
-            tier: PHASE_NAMES[k].to_owned(),
-            indices_before: idx_before[k],
-            indices_after: idx_after[k],
-            bytes_before: bytes_before[k],
-            bytes_after: bytes_after[k],
-            delta: (i128::from(bytes_after[k]) - i128::from(bytes_before[k]))
-                .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
-            days_before: agree(&stored, k),
-            days_after: agree(&edited, k),
-            steady_before: steady(&stored, k, 1.0),
-            steady_after: steady(&edited, k, q.factor),
-        })
-        .collect();
+    let tiers = ilm_tier_rows(
+        &Counts {
+            idx_before,
+            idx_after,
+            bytes_before,
+            bytes_after,
+        },
+        |k| agree(&stored, k),
+        |k| agree(&edited, k),
+        |k| steady(&stored, k, 1.0),
+        |k| steady(&edited, k, q.factor),
+    );
 
     let mut warnings = vec![
         "ILM never moves an index back to an earlier phase: an index already in a later phase than the edited ages imply stays where it is (the kept row counts them).".to_owned(),
@@ -1270,6 +1317,9 @@ fn daily_ingest(sizes: &[(i64, u64)], now: i64) -> Option<f64> {
         .sum();
     Some(total / span_days)
 }
+
+mod switch;
+pub use switch::{SwitchQuery, plan_switch};
 
 #[cfg(test)]
 mod tests;

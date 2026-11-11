@@ -1,14 +1,17 @@
-//! The Capacity planner (ARCHITECTURE 5.29): two analysis POSTs, the estimate of a move of
-//! indices between tiers and the ILM what-if. Nothing is changed in the cluster. Everything runs
+//! The Capacity planner (ARCHITECTURE 5.29): three analysis POSTs, the estimate of a move of
+//! indices between tiers, the ILM what-if, and the policy switch. Nothing is changed in the cluster. Everything runs
 //! under the caller's own cluster account; the heavy loops over the snapshot run on the blocking
 //! pool and the answers are small.
 
 use std::sync::Arc;
 
-use ap_api::{CapacityIlmRequest, CapacityIlmResult, CapacityMoveRequest, CapacityMoveResult};
+use ap_api::{
+    CapacityIlmRequest, CapacityIlmResult, CapacityMoveRequest, CapacityMoveResult,
+    CapacitySwitchRequest, CapacitySwitchResult,
+};
 use ap_es::capacity::{
-    CapacityError, IlmQuery, MoveQuery, PaceInput, SettingsPace, observed_samples,
-    pace_from_settings, plan_ilm, plan_move,
+    CapacityError, IlmQuery, MoveQuery, PaceInput, SettingsPace, SwitchQuery, observed_samples,
+    pace_from_settings, plan_ilm, plan_move, plan_switch,
 };
 use ap_es::datastreams::fetch_table;
 use ap_es::error::EsError;
@@ -174,5 +177,62 @@ pub async fn ilm_what_if(
     )?
     .map_err(api_err)?;
     ap_debug::note("indices", u64::from(result.indices));
+    Ok(Json(result))
+}
+
+pub async fn policy_switch(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiJson(request): ApiJson<CapacitySwitchRequest>,
+) -> Result<Json<CapacitySwitchResult>, ApiErr> {
+    let mut query = SwitchQuery::parse(&request).map_err(api_err)?;
+    let (client, auth) = es_context(&creds)?;
+    let policies = state
+        .ilm_cache
+        .policies
+        .get(&creds.cluster, &creds.cache_key, || {
+            fetch_policies(&client, &auth)
+        })
+        .await
+        .map_err(|e| needs("the ILM policies (_ilm/policy)", e))?;
+    // Refuse an unknown policy and bad ages before the big reads.
+    query.check(&policies).map_err(api_err)?;
+    if let Some(matcher) = query.data_stream_matcher() {
+        let table = state
+            .data_stream_cache
+            .get(&creds.cluster, &creds.cache_key, || {
+                fetch_table(&client, &auth)
+            })
+            .await
+            .map_err(|e| needs("the data streams (_data_stream)", e))?;
+        let names = table.backing_of_streams(|n| matcher.is_match(n));
+        query.set_data_stream_indices(names);
+    }
+    let fetch = ExplainFetch {
+        pattern: "*".to_owned(),
+        only_managed: true,
+        only_errors: false,
+    };
+    let key = format!("{}\u{1}{}", creds.cache_key, fetch.key());
+    let (explain, snapshot) = tokio::join!(
+        state
+            .ilm_cache
+            .explain
+            .get(&creds.cluster, &key, || fetch_explain(
+                &client, &auth, &fetch
+            )),
+        load_snapshot(&state, &creds),
+    );
+    let explain = explain.map_err(|e| needs("the ILM explain of the indices (_ilm/explain)", e))?;
+    let snapshot = snapshot?;
+    let now = now_ms();
+    let result = blocking(
+        tokio::task::spawn_blocking(move || {
+            plan_switch(&snapshot, &policies, &explain, &query, now)
+        })
+        .await,
+    )?
+    .map_err(api_err)?;
+    ap_debug::note("selected", u64::from(result.selected));
     Ok(Json(result))
 }

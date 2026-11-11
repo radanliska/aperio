@@ -223,6 +223,65 @@ async fn the_ilm_what_if_validates() {
 }
 
 #[tokio::test]
+async fn the_policy_switch_estimates_and_validates() {
+    let (h, _) = setup().await;
+    let all = json!({"kind": "regex", "value": ".*"});
+    let r = h
+        .post(
+            "/api/c/mock/capacity/switch",
+            &json!({"names": all, "adhoc": {"base": "ap-hot-warm-delete", "warm": {"min_age_days": 1}}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body_text());
+    let v = r.value();
+    assert_eq!(v["new_policy"], "(ad hoc)");
+    let tiers = v["tiers"].as_array().unwrap();
+    assert_eq!(tiers.len(), 5);
+    let sum = |key: &str| -> u64 { tiers.iter().map(|t| t[key].as_u64().unwrap()).sum() };
+    assert_eq!(sum("indices_before"), v["selected"].as_u64().unwrap());
+    assert_eq!(sum("indices_after"), v["selected"].as_u64().unwrap());
+    assert!(!v["by_policy"].as_array().unwrap().is_empty());
+    assert!(!v["warnings"].as_array().unwrap().is_empty());
+    let stored = h
+        .post(
+            "/api/c/mock/capacity/switch",
+            &json!({"current_policy": {"kind": "exact", "value": "ap-hot-warm-delete"},
+                "policy": {"kind": "exact", "value": "ap-hot-warm-delete"}}),
+        )
+        .await;
+    assert_eq!(stored.status, StatusCode::OK, "{}", stored.body_text());
+    assert_eq!(stored.value()["new_policy"], "ap-hot-warm-delete");
+    for t in stored.value()["tiers"].as_array().unwrap() {
+        assert_eq!(t["delta"], 0, "{t}");
+    }
+
+    let policy = json!({"kind": "exact", "value": "ap-hot-warm-delete"});
+    let r = h
+        .post(
+            "/api/c/mock/capacity/switch",
+            &json!({"names": all, "policy": {"kind": "exact", "value": "no-such-policy"}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.body_text());
+    for body in [
+        json!({"policy": policy}),
+        json!({"names": all}),
+        json!({"names": all, "policy": policy, "adhoc": {}}),
+        json!({"names": all, "adhoc": {"warm": {"min_age_days": 9}, "cold": {"min_age_days": 3}}}),
+        json!({"names": all, "adhoc": {}, "forcemerge_factor": 2.0}),
+        json!({"names": {"kind": "regex", "value": "("}, "policy": policy}),
+    ] {
+        let r = h.post("/api/c/mock/capacity/switch", &body).await;
+        assert_eq!(
+            r.status,
+            StatusCode::BAD_REQUEST,
+            "{body}: {}",
+            r.body_text()
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_restricted_account_is_refused_clearly() {
     let (h, mock) = setup().await;
     mock.restrict().set_cluster_privileges(Some(&["monitor"]));
@@ -239,6 +298,13 @@ async fn a_restricted_account_is_refused_clearly() {
         .post(
             "/api/c/mock/capacity/ilm",
             &json!({"policy": {"kind": "exact", "value": "ap-hot-warm-delete"}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body_text());
+    let r = h
+        .post(
+            "/api/c/mock/capacity/switch",
+            &json!({"names": {"kind": "glob", "value": "*"}, "adhoc": {}}),
         )
         .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body_text());

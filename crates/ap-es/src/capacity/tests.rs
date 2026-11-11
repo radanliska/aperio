@@ -1,6 +1,6 @@
 use ap_api::{
-    CapacityIlmRequest, CapacityMoveRequest, CapacityName, CapacityParams, CapacityPhaseEdit,
-    RelocationSetting, RelocationSettings,
+    CapacityAdhocPolicy, CapacityIlmRequest, CapacityMoveRequest, CapacityName, CapacityParams,
+    CapacityPhaseEdit, CapacitySwitchRequest, RelocationSetting, RelocationSettings,
 };
 use serde_json::json;
 
@@ -992,4 +992,273 @@ fn unmodelled_actions_and_frozen_are_warned_about() {
     assert!(text.contains("not modelled"));
     assert!(text.contains("searchable snapshot"));
     assert!(!text.contains("cold: allocate"));
+}
+
+// ---- the policy switch ----
+
+fn switch_request(f: impl FnOnce(&mut CapacitySwitchRequest)) -> CapacitySwitchRequest {
+    let mut r = CapacitySwitchRequest {
+        names: Some(name("regex", ".*")),
+        policy: Some(name("exact", "other")),
+        ..Default::default()
+    };
+    f(&mut r);
+    r
+}
+
+fn switch_run(
+    snap: &ClusterSnapshot,
+    pol: &PolicyTable,
+    ex: &ExplainTable,
+    req: &CapacitySwitchRequest,
+) -> Result<ap_api::CapacitySwitchResult, CapacityError> {
+    plan_switch(snap, pol, ex, &SwitchQuery::parse(req)?, NOW)
+}
+
+fn adhoc(f: impl FnOnce(&mut CapacityAdhocPolicy)) -> Option<CapacityAdhocPolicy> {
+    let mut a = CapacityAdhocPolicy::default();
+    f(&mut a);
+    Some(a)
+}
+
+/// h (3 d, hot), w (10 d, in warm), d (40 d, hot) managed by `pol`; u1 (20 d) on a warm node and
+/// u2 (20 d) on a hot node have no policy.
+fn switch_snapshot() -> ClusterSnapshot {
+    snapshot(&[
+        idx("h", 0, 3, &["hot1"], 100),
+        idx("w", 0, 10, &["warm1"], 100),
+        idx("d", 0, 40, &["hot1"], 100),
+        idx("u1", 0, 20, &["warm1"], 100),
+        idx("u2", 0, 20, &["hot1"], 100),
+    ])
+}
+
+fn switch_explain() -> ExplainTable {
+    explain(&[("h", "hot", 3), ("w", "warm", 10), ("d", "hot", 40)])
+}
+
+fn tier_idx(r: &ap_api::CapacitySwitchResult, k: usize) -> (u32, u32) {
+    (r.tiers[k].indices_before, r.tiers[k].indices_after)
+}
+
+#[test]
+fn a_switch_needs_a_filter_and_exactly_one_policy() {
+    let parse = |r: &CapacitySwitchRequest| SwitchQuery::parse(r).err();
+    assert!(matches!(
+        parse(&switch_request(|r| r.names = None)),
+        Some(CapacityError::BadRequest(m)) if m.contains("at least one")
+    ));
+    assert!(parse(&switch_request(|r| r.policy = None)).is_some());
+    assert!(parse(&switch_request(|r| r.adhoc = adhoc(|_| {}))).is_some());
+    assert!(parse(&switch_request(|r| r.names = Some(name("regex", "(")))).is_some());
+    assert!(parse(&switch_request(|r| r.forcemerge_factor = Some(0.01))).is_some());
+    assert!(
+        parse(&switch_request(|r| {
+            r.names = None;
+            r.current_policy = Some(name("exact", "pol"));
+        }))
+        .is_none()
+    );
+}
+
+#[test]
+fn adhoc_ages_are_validated_and_the_policy_must_exist() {
+    let bad_order = switch_request(|r| {
+        r.policy = None;
+        r.adhoc = adhoc(|a| {
+            a.warm = edit(9.0);
+            a.cold = edit(3.0);
+        });
+    });
+    assert!(matches!(
+        SwitchQuery::parse(&bad_order),
+        Err(CapacityError::BadRequest(_))
+    ));
+    let negative = switch_request(|r| {
+        r.policy = None;
+        r.adhoc = adhoc(|a| a.warm = edit(-1.0));
+    });
+    assert!(SwitchQuery::parse(&negative).is_err());
+    // Against the base: warm at 7 days, so cold at 3 days is out of order.
+    let vs_base = switch_request(|r| {
+        r.policy = None;
+        r.adhoc = adhoc(|a| {
+            a.base = Some("pol".to_owned());
+            a.cold = edit(3.0);
+        });
+    });
+    let q = SwitchQuery::parse(&vs_base).unwrap();
+    assert!(matches!(
+        q.check(&std_policy()),
+        Err(CapacityError::BadRequest(_))
+    ));
+    let unknown = switch_request(|r| r.policy = Some(name("exact", "nope")));
+    let q = SwitchQuery::parse(&unknown).unwrap();
+    assert!(matches!(
+        q.check(&std_policy()),
+        Err(CapacityError::NotFound(_))
+    ));
+}
+
+#[test]
+fn a_switch_places_managed_and_unmanaged_indices() {
+    let pol = std_policy();
+    let ex = switch_explain();
+    // New policy: warm after 5 days, cold after 15, delete after 100.
+    let req = switch_request(|r| {
+        r.policy = None;
+        r.adhoc = adhoc(|a| {
+            a.warm = edit(5.0);
+            a.cold = edit(15.0);
+            a.delete = edit(100.0);
+        });
+    });
+    let r = switch_run(&switch_snapshot(), &pol, &ex, &req).unwrap();
+    assert_eq!(r.new_policy, "(ad hoc)");
+    assert_eq!(r.selected, 5);
+    assert_eq!(r.bytes, 500);
+    assert_eq!((r.unmanaged, r.unmanaged_bytes), (2, 200));
+    // Before: h 0 hot; w warm (by age 10 d -> warm); d is 40 d -> delete under pol;
+    // u1 warm (its node), u2 hot (its node).
+    assert_eq!(tier_idx(&r, 0).0, 2);
+    assert_eq!(r.tiers[1].indices_before, 2);
+    assert_eq!(r.tiers[4].indices_before, 1);
+    // After: h hot (3 d); w warm (10 d); d cold (40 d, no delete before 100);
+    // u1 cold (20 d, and actual warm); u2 cold (20 d).
+    assert_eq!(r.tiers[0].indices_after, 1);
+    assert_eq!(r.tiers[1].indices_after, 1);
+    assert_eq!(r.tiers[2].indices_after, 3);
+    assert_eq!(r.tiers[4].indices_after, 0);
+    assert_eq!(r.tiers[2].delta, 300);
+    assert_eq!(r.tiers[4].delta, -100);
+    // The age implied by pol puts d in delete; the new policy does not: not kept (earlier).
+    assert_eq!(r.kept_count, 0);
+    assert!(r.warnings.iter().any(|w| w.contains("no ILM policy")));
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("index.lifecycle.name"))
+    );
+}
+
+#[test]
+fn a_switch_counts_kept_and_breaks_down_by_policy() {
+    let pol = std_policy();
+    let ex = switch_explain();
+    // The new policy is only hot: nothing is placed later than the actual phase.
+    let req = switch_request(|r| {
+        r.policy = None;
+        r.adhoc = adhoc(|_| {});
+    });
+    let r = switch_run(&switch_snapshot(), &pol, &ex, &req).unwrap();
+    // w is in warm and u1 sits on a warm node: both stay (kept).
+    assert_eq!(r.kept_count, 2);
+    let names: Vec<(&str, u32)> = r
+        .by_policy
+        .iter()
+        .map(|s| (s.policy.as_str(), s.indices))
+        .collect();
+    assert_eq!(names, [("pol", 3), ("(none)", 2)]);
+}
+
+#[test]
+fn selection_filters_combine_and_skip_hidden_and_closed() {
+    let pol = std_policy();
+    let ex = switch_explain();
+    let snap = snapshot(&[
+        idx("h", 0, 3, &["hot1"], 100),
+        idx("w", 0, 10, &["warm1"], 100),
+        idx(".hid", 0, 10, &["hot1"], 100),
+        idx(".ds-x-1", 0, 10, &["hot1"], 100),
+        Idx {
+            closed: true,
+            ..idx("c", 0, 10, &["hot1"], 100)
+        },
+    ]);
+    let mut req = switch_request(|r| r.current_policy = Some(name("exact", "pol")));
+    let r = switch_run(&snap, &pol, &ex, &req).unwrap();
+    assert_eq!(r.selected, 2); // h and w are managed by pol; the others are not matched
+    assert_eq!(r.unmanaged, 0);
+    req.current_policy = None;
+    let r = switch_run(&snap, &pol, &ex, &req).unwrap();
+    assert_eq!(r.selected, 3); // h, w, .ds-x-1; .hid hidden, c closed
+    assert!(r.warnings.iter().any(|w| w.contains("closed")));
+    req.include_hidden = Some(true);
+    assert_eq!(switch_run(&snap, &pol, &ex, &req).unwrap().selected, 4);
+    req.names = Some(name("prefix", "h"));
+    req.current_policy = Some(name("exact", "pol"));
+    assert_eq!(switch_run(&snap, &pol, &ex, &req).unwrap().selected, 1);
+}
+
+#[test]
+fn the_switch_forcemerge_applies_to_changed_indices_only() {
+    let pol = std_policy();
+    let ex = switch_explain();
+    // pol: warm after 7 d. New policy: warm after 1 d. h (3 d, hot -> warm) shrinks; w stays
+    // warm in both (unchanged), so it keeps its size.
+    let req = switch_request(|r| {
+        r.names = Some(name("regex", "h|w"));
+        r.policy = None;
+        r.adhoc = adhoc(|a| a.warm = edit(1.0));
+        r.forcemerge_factor = Some(0.5);
+    });
+    let r = switch_run(&switch_snapshot(), &pol, &ex, &req).unwrap();
+    assert_eq!(r.tiers[1].bytes_before, 100);
+    assert_eq!(r.tiers[1].bytes_after, 150);
+}
+
+#[test]
+fn several_current_policies_hide_the_days_before() {
+    let pol = std_policy();
+    let snap = switch_snapshot();
+    let two = parse_explain(
+        json!({"indices": {
+            "h": {"managed": true, "policy": "pol", "phase": "hot", "lifecycle_date_millis": NOW - 3 * DAY},
+            "w": {"managed": true, "policy": "other", "phase": "hot", "lifecycle_date_millis": NOW - 10 * DAY},
+        }})
+        .to_string()
+        .as_bytes(),
+        NOW,
+    )
+    .unwrap();
+    let req = switch_request(|r| r.names = Some(name("regex", "h|w")));
+    let r = switch_run(&snap, &pol, &two, &req).unwrap();
+    assert_eq!(r.by_policy.len(), 2);
+    assert!(r.tiers.iter().all(|t| t.days_before.is_none()));
+    assert!(r.tiers.iter().all(|t| t.steady_before.is_none()));
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("several current policies"))
+    );
+    // A single current policy shows them.
+    let r = switch_run(
+        &snap,
+        &pol,
+        &switch_explain(),
+        &switch_request(|r| {
+            r.names = Some(name("regex", "h|w|d"));
+            r.policy = Some(name("exact", "pol"));
+        }),
+    )
+    .unwrap();
+    assert_eq!(r.tiers[0].days_before, Some(7.0));
+}
+
+#[test]
+fn managed_indices_in_error_are_skipped() {
+    let pol = std_policy();
+    let ex = parse_explain(
+        json!({"indices": {
+            "h": {"managed": true, "policy": "pol", "phase": "hot", "step": "ERROR", "lifecycle_date_millis": NOW - 3 * DAY},
+            "w": {"managed": true, "policy": "pol", "phase": "hot"},
+        }})
+        .to_string()
+        .as_bytes(),
+        NOW,
+    )
+    .unwrap();
+    let req = switch_request(|r| r.names = Some(name("regex", "h|w")));
+    let r = switch_run(&switch_snapshot(), &pol, &ex, &req).unwrap();
+    assert_eq!((r.selected, r.skipped), (0, 2));
 }

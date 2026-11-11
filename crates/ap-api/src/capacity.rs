@@ -266,3 +266,77 @@ pub struct CapacityIlmResult {
     pub daily_ingest_bytes: Option<u64>,
     pub warnings: Vec<String>,
 }
+
+/// An ad-hoc policy for the policy switch: the phases as ages in days, optionally starting from a
+/// stored policy (`base`); a phase of the base can be changed or removed like in the what-if.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "CapacityAdhocPolicy.ts")]
+pub struct CapacityAdhocPolicy {
+    /// Exact name of a stored policy to start from; unset: only the phases given below.
+    pub base: Option<String>,
+    pub warm: Option<CapacityPhaseEdit>,
+    pub cold: Option<CapacityPhaseEdit>,
+    pub frozen: Option<CapacityPhaseEdit>,
+    pub delete: Option<CapacityPhaseEdit>,
+}
+
+/// Body of `POST /api/c/{c}/capacity/switch`: which indices, and the policy they would get.
+/// Exactly one of `policy` (a stored policy, exact name) and `adhoc` must be set, else a 400.
+/// The filters combine with AND; at least one of `names`, `data_stream`, `current_policy` is
+/// required.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "CapacitySwitchRequest.ts")]
+pub struct CapacitySwitchRequest {
+    pub names: Option<CapacityName>,
+    pub data_stream: Option<CapacityName>,
+    /// Indices managed now by a matching policy (unmanaged indices never match this filter).
+    pub current_policy: Option<CapacityName>,
+    /// Include indices whose name starts with a dot, except `.ds-` backing indices. Default false.
+    pub include_hidden: Option<bool>,
+    pub policy: Option<CapacityName>,
+    pub adhoc: Option<CapacityAdhocPolicy>,
+    /// As in the what-if: size after a force merge, applied to data that changes tier.
+    pub forcemerge_factor: Option<f64>,
+}
+
+/// The indices of the selection that come from one current policy.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "CapacitySwitchSource.ts")]
+pub struct CapacitySwitchSource {
+    /// The policy name, or `(none)` for the indices that have no ILM policy.
+    pub policy: String,
+    pub indices: u32,
+    #[ts(type = "number")]
+    pub bytes: u64,
+}
+
+/// Result of `POST /api/c/{c}/capacity/switch`. `tiers` has the same meaning as in the what-if
+/// result: before = every selected index under its own current policy (an unmanaged index stays
+/// on the tier of its nodes), after = all of them under the new policy.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "CapacitySwitchResult.ts")]
+pub struct CapacitySwitchResult {
+    #[ts(type = "number")]
+    pub taken_at: i64,
+    /// The stored policy name, or `(ad hoc)`.
+    pub new_policy: String,
+    /// Indices of the selection that were used in the numbers.
+    pub selected: u32,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    /// Selected indices without an ILM policy (flagged, included in the numbers), and their bytes.
+    pub unmanaged: u32,
+    #[ts(type = "number")]
+    pub unmanaged_bytes: u64,
+    pub by_policy: Vec<CapacitySwitchSource>,
+    /// Indices that stay where they are because ILM never moves an index back to an earlier tier.
+    pub kept_count: u32,
+    #[ts(type = "number")]
+    pub kept_bytes: u64,
+    /// Managed indices without a usable lifecycle date, in an error step, or without a size.
+    pub skipped: u32,
+    pub tiers: Vec<CapacityIlmTier>,
+    #[ts(type = "number | null")]
+    pub daily_ingest_bytes: Option<u64>,
+    pub warnings: Vec<String>,
+}

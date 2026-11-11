@@ -208,6 +208,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/c/{c}/capacity/ilm",
             post(capacity::ilm_what_if).layer(DefaultBodyLimit::max(capacity::BODY_LIMIT)),
         )
+        .route(
+            "/c/{c}/capacity/switch",
+            post(capacity::policy_switch).layer(DefaultBodyLimit::max(capacity::BODY_LIMIT)),
+        )
         .route("/c/{c}/data-streams", get(datastreams::list))
         .route("/c/{c}/data-streams/{name}", get(datastreams::detail))
         .route("/c/{c}/templates/{kind}", get(templates::list))
