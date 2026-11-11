@@ -28,7 +28,7 @@ export interface TabDef {
   /** Menu group of the top navigation (`NAV_GROUPS` in nav.ts); omit for a flat first-level tab. */
   group?: GroupId;
   /** Omit while the tab is not built yet: the shell shows a "coming soon" placeholder. */
-  component?: Component<{ ctx: ClusterContext; arg?: string }>;
+  component?: Component<{ ctx: ClusterContext; arg?: string; sub?: string }>;
   /** Stage of docs/PLAN.md that delivers the tab (shown in the placeholder). */
   stage?: number;
   /** Detail routes (`#/c/<cluster>/<id>/<arg>`) are not listed in the tab bar. */

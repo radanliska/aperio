@@ -54,7 +54,7 @@
     <p class="splash" role="status">Loading&hellip;</p>
   {:else if route.name === 'cluster'}
     {#key route.cluster}
-      <ClusterShell cluster={route.cluster} tab={route.tab} arg={route.arg} />
+      <ClusterShell cluster={route.cluster} tab={route.tab} arg={route.arg} sub={route.sub} />
     {/key}
   {:else if route.name === 'connect'}
     <TopBar />

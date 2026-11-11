@@ -26,7 +26,7 @@
   import MappingTree from './MappingTree.svelte';
   import SettingsEditor from './SettingsEditor.svelte';
 
-  let { ctx, arg }: { ctx: ClusterContext; arg?: string } = $props();
+  let { ctx, arg, sub: routeSub }: { ctx: ClusterContext; arg?: string; sub?: string } = $props();
 
   const name = untrack(() => arg ?? '');
   const base = `${untrack(() => ctx.apiBase)}/indices/${encodeURIComponent(name)}`;
@@ -40,7 +40,12 @@
     { id: 'aliases', label: 'Aliases' },
     { id: 'ilm', label: 'ILM' },
   ];
-  let sub = $state<SubTab>('settings');
+  // `#/c/<cluster>/index/<name>/<section>` opens that section (a link from a shard list, for example).
+  const subOf = (v: string | undefined): SubTab => SUBTABS.find((t) => t.id === v)?.id ?? 'settings';
+  let sub = $state<SubTab>(untrack(() => subOf(routeSub)));
+  $effect(() => {
+    if (routeSub !== undefined) sub = subOf(routeSub);
+  });
 
   const TEXT = {
     unreachable: 'This index was not found, or your account has no permission to see it.',

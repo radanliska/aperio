@@ -17,7 +17,7 @@
   import TopBar from './TopBar.svelte';
 
   /** Mounted under `{#key cluster}`, so the cluster id never changes during the lifetime. */
-  let { cluster, tab, arg }: { cluster: string; tab: string; arg?: string } = $props();
+  let { cluster, tab, arg, sub }: { cluster: string; tab: string; arg?: string; sub?: string } = $props();
 
   const ctx = new ClusterContext(untrack(() => cluster));
 
@@ -119,7 +119,7 @@
     {#if clusterFailed && ctx.error instanceof ApiError && (ctx.error.status === 400 || ctx.error.status === 404)}
       <p class="gone">This cluster is not available. <a href="#/connect">Choose another cluster</a>.</p>
     {:else if def && Active}
-      {#key arg}<Active {ctx} {arg} />{/key}
+      {#key arg}<Active {ctx} {arg} {sub} />{/key}
     {:else if def}
       <ComingSoon title={def.label} stage={def.stage} />
     {:else if tab}
