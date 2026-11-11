@@ -12,7 +12,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use ap_api::{
     DataStreamBacking, DataStreamDetail, DataStreamQuery, DataStreamRow, DataStreamWindow,
@@ -100,6 +100,8 @@ pub struct DataStreamTable {
     pub taken_at: i64,
     /// The join for the snapshot identified by (`taken_at`, `version`).
     joined: Mutex<Option<((i64, u64), Joined)>>,
+    /// Backing index name to the position of its stream, built on first use.
+    by_backing: OnceLock<FxHashMap<Box<str>, u32>>,
 }
 
 /// The time of the last write of every stream (`maximum_timestamp` of `_data_stream/_stats`), in
@@ -233,6 +235,7 @@ pub fn parse_table(body: &[u8], taken_at: i64) -> Result<DataStreamTable, EsErro
         streams,
         taken_at,
         joined: Mutex::new(None),
+        by_backing: OnceLock::new(),
     })
 }
 
@@ -325,16 +328,33 @@ impl DataStreamTable {
         self.streams.is_empty()
     }
 
-    /// The name of the stream that has `index` as a backing index.
+    /// The name of the stream that has `index` as a backing index (an index added to a stream
+    /// with `_data_stream/_modify` keeps its own name, so this is a lookup, not a name rule).
     pub fn stream_of(&self, index: &str) -> Option<&str> {
-        // Backing indices of a stream are named after it, so the candidates are few: look only
-        // at the streams whose name the index name contains.
-        let rest = index.strip_prefix(".ds-")?;
-        self.streams
-            .iter()
-            .filter(|s| rest.starts_with(&s.name))
-            .find(|s| s.backing.iter().any(|b| b.name == index))
-            .map(|s| s.name.as_str())
+        let at = *self.backing_map().get(index)?;
+        self.streams.get(at as usize).map(|s| s.name.as_str())
+    }
+
+    fn backing_map(&self) -> &FxHashMap<Box<str>, u32> {
+        self.by_backing.get_or_init(|| {
+            let mut map = FxHashMap::default();
+            for (at, s) in self.streams.iter().enumerate() {
+                for b in &s.backing {
+                    map.insert(
+                        b.name.as_str().into(),
+                        u32::try_from(at).unwrap_or(u32::MAX),
+                    );
+                }
+            }
+            map
+        })
+    }
+
+    /// The ILM policy of stream `name`: `None` when there is no such stream, `Some(None)` when
+    /// the stream has no policy.
+    pub fn stream_policy(&self, name: &str) -> Option<Option<&str>> {
+        let s = &self.streams[self.find(name)?];
+        Some(s.ilm_policy.as_deref())
     }
 
     fn joined(&self, snapshot: Option<&ClusterSnapshot>) -> Joined {

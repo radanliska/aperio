@@ -20,6 +20,7 @@ pub mod datastreams;
 pub mod debug;
 pub mod detail;
 pub mod diff;
+pub mod dsassign;
 pub mod error;
 pub mod events;
 pub mod grid;
