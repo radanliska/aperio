@@ -771,6 +771,55 @@ mod tests {
     }
 
     #[test]
+    fn nodes_sort_by_shard_copies() {
+        let shards = r#"[
+          {"index":"logs-b","shard":"0","prirep":"p","state":"STARTED","docs":"1","store":"1","node":"n3","unassigned.reason":null},
+          {"index":"logs-b","shard":"0","prirep":"r","state":"STARTED","docs":"1","store":"1","node":"n3","unassigned.reason":null},
+          {"index":"Logs-A","shard":"0","prirep":"p","state":"STARTED","docs":"1","store":"1","node":"n3","unassigned.reason":null},
+          {"index":"Logs-A","shard":"0","prirep":"r","state":"STARTED","docs":"1","store":"1","node":"n1","unassigned.reason":null},
+          {"index":"logs-c","shard":"0","prirep":"p","state":"STARTED","docs":"1","store":"1","node":"n1","unassigned.reason":null},
+          {"index":"logs-c","shard":"0","prirep":"r","state":"STARTED","docs":"1","store":"1","node":"N2","unassigned.reason":null},
+          {"index":"red-1","shard":"0","prirep":"p","state":"UNASSIGNED","docs":null,"store":null,"node":null,"unassigned.reason":"NODE_LEFT"}
+        ]"#;
+        let s = ClusterSnapshot::from_bodies(
+            crate::snapshot::testdata::INDICES.as_bytes(),
+            shards.as_bytes(),
+            crate::snapshot::testdata::NODES.as_bytes(),
+            crate::snapshot::testdata::HEALTH.as_bytes(),
+            true,
+            1_000,
+        )
+        .expect("snapshot");
+        let rows = |dir: &str| {
+            nodes_window(
+                &s,
+                &WindowQuery {
+                    sort: Some("shards".into()),
+                    dir: Some(dir.into()),
+                    ..q()
+                },
+            )
+            .expect("window")
+            .rows
+            .into_iter()
+            .map(|r| (r.name, r.shards, r.shards_primary))
+            .collect::<Vec<_>>()
+        };
+        let asc = rows("asc");
+        assert_eq!(
+            asc,
+            [
+                ("N2".into(), 1, 0),
+                ("n1".into(), 2, 1),
+                ("n3".into(), 3, 2)
+            ]
+        );
+        let mut desc = asc.clone();
+        desc.reverse();
+        assert_eq!(rows("desc"), desc);
+    }
+
+    #[test]
     fn sort_ties_break_by_name() {
         let s = snapshot();
         // logs-b and logs-c have identical store/docs; Logs-A sorts before them by name in

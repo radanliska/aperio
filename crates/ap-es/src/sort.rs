@@ -94,11 +94,12 @@ pub enum NodeSort {
     Cpu,
     Load,
     Disk,
+    Shards,
     Version,
 }
 
 impl NodeSort {
-    pub const ALL: [NodeSort; 9] = [
+    pub const ALL: [NodeSort; 10] = [
         Self::Name,
         Self::Ip,
         Self::Master,
@@ -107,6 +108,7 @@ impl NodeSort {
         Self::Cpu,
         Self::Load,
         Self::Disk,
+        Self::Shards,
         Self::Version,
     ];
 
@@ -120,6 +122,7 @@ impl NodeSort {
             Self::Cpu => "cpu",
             Self::Load => "load",
             Self::Disk => "disk",
+            Self::Shards => "shards",
             Self::Version => "version",
         }
     }
@@ -132,7 +135,7 @@ impl NodeSort {
                 .find(|f| f.as_str().eq_ignore_ascii_case(v))
                 .ok_or_else(|| {
                     QueryError::BadRequest(format!(
-                        "unknown sort field {v:?} (use name, ip, master, heap, ram, cpu, load, disk, version)"
+                        "unknown sort field {v:?} (use name, ip, master, heap, ram, cpu, load, disk, shards, version)"
                     ))
                 }),
         }

@@ -108,6 +108,7 @@
     { key: 'cpu', label: 'CPU', sort: 'cpu', width: absolute ? '200px' : '120px' },
     { key: 'load', label: 'Load', sort: 'load', width: '70px', align: 'right' },
     { key: 'disk', label: 'Disk', sort: 'disk', width: absolute ? '210px' : '120px' },
+    { key: 'shards', label: 'Shards', sort: 'shards', width: '84px', align: 'right' },
     { key: 'version', label: 'Version', sort: 'version', width: '90px' },
   ]);
 
@@ -185,7 +186,7 @@
     dir={view.dir}
     {onsort}
     label="Nodes"
-    minWidth={1100}
+    minWidth={1190}
     emptyText={hasNodeFilter(view) ? 'No nodes match the filter.' : 'No nodes.'}
   >
     {#snippet cell(row: NodeRow, col: Column)}
@@ -235,6 +236,13 @@
         {:else}
           <PercentCell value={row.disk_pct} />
         {/if}
+      {:else if col.key === 'shards'}
+        <span
+          class="mono"
+          data-testid="node-shards"
+          title="{formatInt(row.shards_primary)} primaries, {formatInt(row.shards - row.shards_primary)} replicas (shard copies on this node, including the source of a relocation)"
+          >{formatInt(row.shards)}</span
+        >
       {:else if col.key === 'version'}
         {row.version || EM_DASH}
       {/if}

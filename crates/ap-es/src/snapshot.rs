@@ -250,7 +250,7 @@ pub(crate) fn assemble(
         node_names: Vec::new(),
     });
     let nodes_refused = nodes.is_none();
-    let nodes = match nodes {
+    let mut nodes = match nodes {
         Some(n) => n,
         // Names only: the shard list says which nodes hold shards, nothing about their capacity.
         None if have_shards => {
@@ -287,6 +287,8 @@ pub(crate) fn assemble(
     let mut counts = ShardCounts::default();
     let mut active_primaries = 0u32;
     let mut index_states = vec![0u8; indices.len()];
+    let mut per_node = vec![0u32; nodes.len()];
+    let mut per_node_primary = vec![0u32; nodes.len()];
     for i in 0..shards.len() {
         let index = shards.index[i];
         let index = index_map.get(index as usize).copied().unwrap_or(NONE_ID);
@@ -304,6 +306,10 @@ pub(crate) fn assemble(
         }
         counts.total += 1;
         let primary = shards.is_primary(i);
+        if let Some(c) = per_node.get_mut(shards.node[i] as usize) {
+            *c += 1;
+            per_node_primary[shards.node[i] as usize] += u32::from(primary);
+        }
         counts.primaries += u32::from(primary);
         match state {
             ShardState::Started => counts.started += 1,
@@ -327,6 +333,7 @@ pub(crate) fn assemble(
     }
     shards.counts = counts;
     shards.index_states = index_states;
+    nodes.set_shard_counts(per_node, per_node_primary);
 
     let mut es_version = nodes
         .master_index()
@@ -861,6 +868,21 @@ mod tests {
             (None, "close", None)
         );
         assert_eq!(t.row(0).health.as_deref(), Some("yellow"));
+    }
+
+    #[test]
+    fn counts_shard_copies_per_node() {
+        let s = snapshot();
+        let t = &s.nodes;
+        // n1: the started primary of logs-b and the relocating replica of Logs-A (listed on its source);
+        // "n2" is not "N2", so those shards belong to no known node; "gone" is on an unknown node.
+        let by = |name: &str| (0..t.len()).find(|&i| t.name(i) == name).map(|i| t.row(i));
+        let n1 = by("n1").unwrap();
+        assert_eq!((n1.shards, n1.shards_primary), (2, 1));
+        let n3 = by("n3").unwrap();
+        assert_eq!((n3.shards, n3.shards_primary), (0, 0));
+        let total: u32 = (0..t.len()).map(|i| t.row(i).shards).sum();
+        assert!(total <= s.shards.counts.total - s.shards.counts.unassigned);
     }
 
     #[test]

@@ -388,6 +388,10 @@ pub struct NodeTable {
     pub disk_used: Vec<u64>,
     /// Allocated processors; 0 = unknown (see [`NodeTable::set_cores`]).
     pub cores: Vec<u16>,
+    /// Shard copies on each node and how many of them are primaries (set by
+    /// [`NodeTable::set_shard_counts`]; empty = unknown, counted as 0).
+    pub shard_count: Vec<u32>,
+    pub primary_count: Vec<u32>,
     /// Node attributes (`_cat/nodeattrs`); empty when none were read.
     pub attrs: NodeAttrs,
     name_order: NameOrder,
@@ -416,6 +420,8 @@ impl Default for NodeTable {
             disk_total: Vec::new(),
             disk_used: Vec::new(),
             cores: Vec::new(),
+            shard_count: Vec::new(),
+            primary_count: Vec::new(),
             attrs: NodeAttrs::default(),
             name_order: NameOrder::default(),
             sorts: SortCache::new(NodeSort::ALL.len()),
@@ -499,6 +505,8 @@ impl NodeTable {
             disk_total_bytes: b(&self.disk_total),
             disk_used_bytes: b(&self.disk_used),
             cpu_count: self.cores.get(i).copied().filter(|&c| c > 0).map(u32::from),
+            shards: self.shard_count.get(i).copied().unwrap_or(0),
+            shards_primary: self.primary_count.get(i).copied().unwrap_or(0),
             version: self.versions.get(i).to_owned(),
             zone: self.attrs.get(i, ZONE_ATTR).map(str::to_owned),
             attrs: self
@@ -556,6 +564,15 @@ impl NodeTable {
             .collect();
     }
 
+    /// Sets the shard copies per node (all, and the primaries among them); both slices hold one
+    /// entry per node.
+    pub fn set_shard_counts(&mut self, all: Vec<u32>, primaries: Vec<u32>) {
+        debug_assert_eq!(all.len(), self.len());
+        debug_assert_eq!(primaries.len(), self.len());
+        self.shard_count = all;
+        self.primary_count = primaries;
+    }
+
     /// Names of the nodes without a known processor count.
     pub fn names_without_cores(&self) -> impl Iterator<Item = &str> {
         (0..self.len())
@@ -596,6 +613,9 @@ impl NodeTable {
                 NodeSort::Cpu => float(&self.cpu),
                 NodeSort::Load => float(&self.load),
                 NodeSort::Disk => float(&self.disk),
+                NodeSort::Shards => perm_by_key(names, dir, |i| {
+                    Some(u64::from(self.shard_count.get(i).copied().unwrap_or(0)))
+                }),
             }
         })
     }
@@ -620,6 +640,7 @@ impl NodeTable {
             + 5 * self.heap.capacity() * 8
             + 6 * self.heap_max.capacity() * 8
             + self.cores.capacity() * 2
+            + (self.shard_count.capacity() + self.primary_count.capacity()) * 4
             + self.attrs.heap_bytes()
             + self.name_order.order.len() * 8
             + self.sorts.heap_bytes()
