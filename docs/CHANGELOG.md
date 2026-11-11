@@ -5,6 +5,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 ## Unreleased
 
 ### Added
+- **ILM policies:** a *Retention / Usage* switch (remembered). Usage shows the number of indices, data streams, and templates that use each policy and a sortable **Data** column with the total size of the indices that use it, taken from the cluster snapshot and loaded only while the Usage view is open. The Retention view no longer carries the usage counts, and both views fit a 1366 px window without horizontal scrolling.
 - **Nodes:** the Disk column marks the cluster's disk watermarks (low, high, flood stage) on the bar, and a sortable *To watermark* column shows the room left to the next mark (`12 GB to low`, `over low, 3 GB to high`, `over flood stage`). The values are read once a minute from the cluster settings (percentages, the ratio form, free-space sizes, `max_headroom`, and `threshold_enabled`); an account that may not read them gets the defaults, labeled as such.
 - **Nodes:** a sortable *Shards* column with the number of shard copies on each node (the tooltip shows primaries and replicas), counted from the cluster snapshot without an extra Elasticsearch request.
 - **Relocating (Active):** an *Estimated* column next to *Elapsed* shows the time left of each recovery (`~`, extrapolated from the bytes copied so far, a dash for recoveries that have copied nothing or are younger than 5 seconds), and the totals line shows an approximate time for the whole list from the speed observed between refreshes.

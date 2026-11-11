@@ -6,12 +6,13 @@
   import { access } from '../lib/access.svelte';
   import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
-  import { EM_DASH, formatDateTime, formatInt } from '../lib/format';
+  import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
   import {
     EMPTY_POLICY_TEXT,
     cloneName,
     deletePolicyWrite,
     ilmErrorText,
+    POLICY_DESC_FIRST,
     nextSort,
     policyBodyText,
     policyParams,
@@ -20,7 +21,7 @@
     type PolicyListQuery,
   } from '../lib/ilm';
   import { AGE_NOTE, barSegments, cellTitle, deleteText, retentionText, retentionTitle, tierSpan, tierText } from '../lib/ilmRetention';
-  import { loadRetentionView, saveRetentionView, type RetentionView } from '../lib/prefs';
+  import { loadPolicyView, loadRetentionView, savePolicyView, saveRetentionView, type PolicyView, type RetentionView } from '../lib/prefs';
   import { WindowedList } from '../lib/windowed.svelte';
   import AccessReason from './AccessReason.svelte';
   import Hint from './Hint.svelte';
@@ -51,6 +52,7 @@
       data_streams: 'Data streams',
       templates: 'Templates',
       actions: 'Actions',
+      data: 'Data',
       retention: 'Retention',
       hot: 'Hot',
       warm: 'Warm',
@@ -58,6 +60,10 @@
       frozen: 'Frozen',
       delete: 'Delete after',
     },
+    viewGroup: 'Policy columns',
+    policyViews: { retention: 'Retention', usage: 'Usage' } as Record<PolicyView, string>,
+    dataHint: 'The total size on disk (primaries and replicas) of the indices that use the policy, from the cluster snapshot (at most a refresh interval old). Data stream backing indices are included; closed indices and indices the snapshot does not list count as zero. The sizes are loaded only while this view is open.',
+    dataHintLabel: 'About the data size',
     retentionGroup: 'Retention view',
     views: { bar: 'Bar', tiers: 'Tiers' } as Record<RetentionView, string>,
     retentionHint: `How long the policy keeps data. Each tier shows how long an index stays in it (until the next phase the policy has starts), and Delete after is the total age of the index when it is deleted, or forever without a delete phase. A phase the policy lacks shows a dash. Sorting Retention uses the total time until delete. ${AGE_NOTE}`,
@@ -80,6 +86,12 @@
 
   let { ctx }: { ctx: ClusterContext } = $props();
 
+  let policyView = $state<PolicyView>(loadPolicyView());
+  function choosePolicyView(v: PolicyView) {
+    policyView = v;
+    savePolicyView(v);
+  }
+
   let retentionView = $state<RetentionView>(loadRetentionView());
   function chooseView(v: RetentionView) {
     retentionView = v;
@@ -89,7 +101,9 @@
   const apiBase = untrack(() => ctx.apiBase);
   // One sentence next to "New policy" explains every write control of the list (same id).
   const gate = $derived(access.gate('ilm.policy.write'));
-  let query = $state<PolicyListQuery>({ sort: '', dir: 'asc', q: '' });
+  // The sizes of the Usage view are asked for only while that view is open.
+  let query = $state<PolicyListQuery>({ sort: '', dir: 'asc', q: '', usage: loadPolicyView() === 'usage' });
+  let usageNote = $state('');
   let names = $state<ReadonlySet<string>>(new Set());
   let notice = $state('');
   let problem = $state('');
@@ -103,6 +117,7 @@
     query: untrack(() => ({ ...query })),
     fetchPage: async (q, offset, limit, signal) => {
       const w = await api.get<IlmPolicyWindow>(`${apiBase}/ilm/policies`, policyParams(q, offset, limit), signal);
+      usageNote = q.usage ? (w.usage_note ?? '') : '';
       return w;
     },
   });
@@ -158,30 +173,53 @@
     { key: 'frozen', label: TEXT.columns.frozen, sort: 'frozen', width: '72px', align: 'right' },
     { key: 'delete', label: TEXT.columns.delete, sort: 'delete', width: '104px', align: 'right' },
   ];
-  const baseColumns: Column[] = [
-    { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(180px, 1.4fr)' },
-    { key: 'version', label: TEXT.columns.version, sort: 'version', width: '84px', align: 'right' },
-    { key: 'modified', label: TEXT.columns.modified, sort: 'modified', width: '168px' },
-    { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)' },
-    { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '84px', align: 'right' },
-    { key: 'data_streams', label: TEXT.columns.data_streams, sort: 'data_streams', width: '110px', align: 'right' },
-    { key: 'templates', label: TEXT.columns.templates, sort: 'templates', width: '96px', align: 'right' },
-    { key: 'actions', label: TEXT.columns.actions, width: '210px' },
+  const nameColumn: Column = { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(180px, 1.4fr)' };
+  const phasesColumn: Column = { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)' };
+  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, width: '210px' };
+  const usageColumns: Column[] = [
+    { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '100px', align: 'right' },
+    { key: 'data', label: TEXT.columns.data, sort: 'data', width: '120px', align: 'right' },
+    { key: 'data_streams', label: TEXT.columns.data_streams, sort: 'data_streams', width: '120px', align: 'right' },
+    { key: 'templates', label: TEXT.columns.templates, sort: 'templates', width: '100px', align: 'right' },
   ];
-  // Retention goes right after the phase chips; the sort field follows the column that is shown.
-  const tableColumns = $derived.by<Column[]>(() => {
-    const at = baseColumns.findIndex((c) => c.key === 'phases') + 1;
-    return [...baseColumns.slice(0, at), ...(retentionView === 'bar' ? retentionColumns : tierColumns), ...baseColumns.slice(at)];
+  // Retention: the phases and how long data stays (the sort field follows the column that is shown).
+  // Usage: what uses each policy, and how much data that is.
+  const tableColumns = $derived.by<Column[]>(() =>
+    policyView === 'usage'
+      ? [nameColumn, phasesColumn, ...usageColumns, actionsColumn]
+      : [
+          nameColumn,
+          { key: 'version', label: TEXT.columns.version, sort: 'version', width: '84px', align: 'right' },
+          { key: 'modified', label: TEXT.columns.modified, sort: 'modified', width: '168px' },
+          phasesColumn,
+          ...(retentionView === 'bar' ? retentionColumns : tierColumns),
+          actionsColumn,
+        ],
+  );
+  const tableMinWidth = $derived(policyView === 'usage' ? 1060 : retentionView === 'bar' ? 1180 : 1270);
+  $effect(() => {
+    // The sizes are asked for only in the Usage view (the retention view never waits for them).
+    const usage = policyView === 'usage';
+    untrack(() => (query.usage = usage));
   });
   $effect(() => {
-    // A sort on a column of the other view would show nothing sorted: fall back to the matching one.
+    // A sort on a column that the view does not show would show nothing sorted: fall back to the
+    // matching column of the other retention view, else to the name order.
     const sort = untrack(() => query.sort);
-    if (retentionView === 'bar' && ['hot', 'warm', 'cold', 'frozen', 'delete'].includes(sort)) untrack(() => (query.sort = 'retention'));
-    if (retentionView === 'tiers' && sort === 'retention') untrack(() => (query.sort = 'delete'));
+    if (policyView === 'retention' && retentionView === 'bar' && ['hot', 'warm', 'cold', 'frozen', 'delete'].includes(sort)) {
+      untrack(() => (query.sort = 'retention'));
+    } else if (policyView === 'retention' && retentionView === 'tiers' && sort === 'retention') {
+      untrack(() => (query.sort = 'delete'));
+    } else if (sort !== '' && !tableColumns.some((c) => c.sort === sort)) {
+      untrack(() => {
+        query.sort = '';
+        query.dir = 'asc';
+      });
+    }
   });
 
   function onsort(field: string) {
-    Object.assign(query, nextSort(query, field));
+    Object.assign(query, nextSort(query, field, POLICY_DESC_FIRST));
   }
 
   const matched = $derived(list.matched);
@@ -252,15 +290,27 @@
     >
     <AccessReason action="ilm.policy.write" />
     <button type="button" onclick={() => void ctx.refreshNow()}>{TEXT.refresh}</button>
-    <fieldset class="seg-group" data-testid="ilm-retention-view" aria-label={TEXT.retentionGroup}>
-      {#each ['bar', 'tiers'] as const as v (v)}
-        <label class="segbtn" class:on={retentionView === v}>
-          <input type="radio" name="ilm-retention-view" value={v} data-view={v} checked={retentionView === v} onchange={() => chooseView(v)} />
-          {TEXT.views[v]}
+    <fieldset class="seg-group" data-testid="ilm-policy-view-switch" aria-label={TEXT.viewGroup}>
+      {#each ['retention', 'usage'] as const as v (v)}
+        <label class="segbtn" class:on={policyView === v}>
+          <input type="radio" name="ilm-policy-view" value={v} data-view={v} checked={policyView === v} onchange={() => choosePolicyView(v)} />
+          {TEXT.policyViews[v]}
         </label>
       {/each}
     </fieldset>
-    <Hint text={TEXT.retentionHint} label={TEXT.retentionHintLabel} />
+    {#if policyView === 'retention'}
+      <fieldset class="seg-group" data-testid="ilm-retention-view" aria-label={TEXT.retentionGroup}>
+        {#each ['bar', 'tiers'] as const as v (v)}
+          <label class="segbtn" class:on={retentionView === v}>
+            <input type="radio" name="ilm-retention-view" value={v} data-view={v} checked={retentionView === v} onchange={() => chooseView(v)} />
+            {TEXT.views[v]}
+          </label>
+        {/each}
+      </fieldset>
+      <Hint text={TEXT.retentionHint} label={TEXT.retentionHintLabel} />
+    {:else}
+      <Hint text={TEXT.dataHint} label={TEXT.dataHintLabel} />
+    {/if}
     <Hint text={TEXT.intro} label={TEXT.introLabel} />
     <span class="count" role="status" aria-live="polite" data-testid="ilm-policy-count">{countText}</span>
   </div>
@@ -274,8 +324,11 @@
   {#if problem}
     <div class="problem" role="alert" data-testid="ilm-problem">{problem}</div>
   {/if}
+  {#if policyView === 'usage' && usageNote}
+    <div class="notice" role="status" data-testid="ilm-usage-note"><span>{usageNote}</span></div>
+  {/if}
 
-  <VirtualTable {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={retentionView === 'bar' ? 1450 : 1500} {emptyText}>
+  <VirtualTable {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={tableMinWidth} {emptyText}>
     {#snippet cell(row: IlmPolicyRow, col: Column)}
       {#if col.key === 'name'}
         <button type="button" class="name mono" title={TEXT.viewTitle(row.name)} onclick={() => void open(row, 'view')} data-testid="ilm-policy-open">{row.name}</button>
@@ -301,6 +354,10 @@
         <span class="num" class:muted={row.retention.delete_after_ms === null} title={cellTitle(row.retention, row.phases, 'delete')} data-testid="ilm-tier-delete">{deleteText(row.retention)}</span>
       {:else if col.key === 'indices'}
         <span class="num" class:muted={row.in_use_indices === 0} data-testid="ilm-in-use-indices">{formatInt(row.in_use_indices)}</span>
+      {:else if col.key === 'data'}
+        <span class="num" class:muted={!row.data_bytes} title={row.data_bytes === null ? '' : `${formatInt(row.data_bytes)} bytes`} data-testid="ilm-in-use-data"
+          >{row.data_bytes === null ? EM_DASH : formatBytes(row.data_bytes)}</span
+        >
       {:else if col.key === 'data_streams'}
         <span class="num" class:muted={row.in_use_data_streams === 0} data-testid="ilm-in-use-streams">{formatInt(row.in_use_data_streams)}</span>
       {:else if col.key === 'templates'}
@@ -323,7 +380,9 @@
       {/if}
     {/snippet}
   </VirtualTable>
-  <p class="foot">{TEXT.columns.indices}, {TEXT.columns.data_streams}, {TEXT.columns.templates}:<Hint text={TEXT.usageHint} label={TEXT.usageHintLabel} /></p>
+  {#if policyView === 'usage'}
+    <p class="foot">{TEXT.columns.indices}, {TEXT.columns.data_streams}, {TEXT.columns.templates}:<Hint text={TEXT.usageHint} label={TEXT.usageHintLabel} /></p>
+  {/if}
 </div>
 
 {#if dialog?.kind === 'policy'}

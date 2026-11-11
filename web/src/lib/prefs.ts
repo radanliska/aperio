@@ -119,3 +119,18 @@ export function loadRetentionView(): RetentionView {
 export function saveRetentionView(view: RetentionView): void {
   storage.setJson(KEY_RETENTION_VIEW, view);
 }
+
+// --- ILM policies: the retention columns or the usage columns (indices and their size) ---
+const KEY_POLICY_VIEW = 'ap.ilmPolicyView';
+
+/** `retention` is the phases and the retention columns, `usage` the counts of what uses a policy and the size of its indices. */
+export type PolicyView = 'retention' | 'usage';
+
+export function loadPolicyView(): PolicyView {
+  const v = storage.getJson<unknown>(KEY_POLICY_VIEW, 'retention');
+  return v === 'usage' ? 'usage' : 'retention';
+}
+
+export function savePolicyView(view: PolicyView): void {
+  storage.setJson(KEY_POLICY_VIEW, view);
+}

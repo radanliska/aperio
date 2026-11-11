@@ -106,6 +106,9 @@ test('the policy table shows phase chips and usage, and is searched and sorted o
   await expect(rows(page).first()).toBeVisible();
   const row = rows(page).filter({ hasText: 'ap-hot-warm-delete' });
   await expect(row.getByTestId('ilm-phase-chip')).toHaveText(['hot', 'warm 7d', 'delete 30d']);
+  // The counts are in the Usage view; the Retention view (the default) has no usage columns.
+  await expect(row.getByTestId('ilm-in-use-indices')).toHaveCount(0);
+  await page.getByTestId('ilm-policy-view-switch').locator('label', { hasText: 'Usage' }).click();
   await expect(row.getByTestId('ilm-in-use-indices')).toHaveText('15');
   await expect(row.getByTestId('ilm-in-use-streams')).toHaveText('2');
   await expect(row.getByTestId('ilm-in-use-templates')).toHaveText('1');

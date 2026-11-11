@@ -55,9 +55,14 @@ export interface PolicyListQuery {
   sort: string;
   dir: 'asc' | 'desc';
   q: string;
+  /** Ask for the size of the indices that use each policy (the Usage view; loads the cluster snapshot). */
+  usage?: boolean;
 }
 
-export const POLICY_SORT_FIELDS: readonly string[] = ['name', 'version', 'modified', 'phases', 'indices', 'data_streams', 'templates', 'retention', 'hot', 'warm', 'cold', 'frozen', 'delete'];
+export const POLICY_SORT_FIELDS: readonly string[] = ['name', 'version', 'modified', 'phases', 'indices', 'data_streams', 'templates', 'retention', 'hot', 'warm', 'cold', 'frozen', 'delete', 'data'];
+
+/** Policy columns that start with the biggest value on the first click. */
+export const POLICY_DESC_FIRST: ReadonlySet<string> = new Set(['data']);
 
 type Params = Record<string, string | number | boolean | undefined>;
 
@@ -68,6 +73,7 @@ export function policyParams(query: PolicyListQuery, offset: number, limit: numb
     sort: query.sort || undefined,
     dir: query.sort ? query.dir : undefined,
     q: query.q.trim() || undefined,
+    usage: query.usage ? true : undefined,
   };
 }
 
@@ -115,9 +121,10 @@ export function hasIndexFilters(query: IndexListQuery): boolean {
 export function nextSort(
   current: { sort: string; dir: 'asc' | 'desc' },
   field: string,
+  descFirst: ReadonlySet<string> = new Set(),
 ): { sort: string; dir: 'asc' | 'desc' } {
   if (current.sort === field) return { sort: field, dir: current.dir === 'asc' ? 'desc' : 'asc' };
-  return { sort: field, dir: 'asc' };
+  return { sort: field, dir: descFirst.has(field) ? 'desc' : 'asc' };
 }
 
 // ---- policies ----
