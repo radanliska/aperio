@@ -14,6 +14,8 @@
     pickCatApi,
     saveLastCatApi,
     type CatQuery,
+    catCellText,
+    catCellTitle,
   } from '../lib/cat';
   import { CatSource, catViewFor } from '../lib/cat.svelte';
   import type { ClusterContext } from '../lib/cluster.svelte';
@@ -186,7 +188,8 @@
     >
       {#snippet cell(row: string[], col: Column)}
         {@const v = row[Number(col.key)] ?? ''}
-        <span class="mono" title={v}>{v}</span>
+        {@const name = source.columns[Number(col.key)]?.name ?? ''}
+        <span class="mono" title={catCellTitle(view.api, name, v)}>{catCellText(view.api, name, v)}</span>
       {/snippet}
     </VirtualTable>
   {/if}
