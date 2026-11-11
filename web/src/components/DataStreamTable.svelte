@@ -18,6 +18,7 @@
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
   import { clusterHash } from '../lib/route';
   import { WindowedList } from '../lib/windowed.svelte';
+  import DataStreamAssignDialog from './DataStreamAssignDialog.svelte';
   import HealthDot from './HealthDot.svelte';
   import Hint from './Hint.svelte';
   import VirtualTable, { type Column } from './VirtualTable.svelte';
@@ -51,7 +52,10 @@
       template: 'Template',
       retention: 'Retention',
       last_write: 'Last write',
+      actions: 'Actions',
     },
+    assign: 'Assign indices',
+    assignTitle: (name: string) => `Add existing indices to ${name}`,
     none: EM_DASH,
     hiddenBadge: 'hidden',
     hiddenTitle: 'A hidden or system data stream',
@@ -122,9 +126,11 @@
       { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(150px, 1.2fr)' },
     ];
     if (query.lastWrite) cols.push({ key: 'last_write', label: TEXT.columns.last_write, sort: 'last_write', width: '120px' });
+    cols.push({ key: 'actions', label: TEXT.columns.actions, width: '140px' });
     return cols;
   });
-  const minWidth = $derived(query.lastWrite ? 1240 : 1100);
+  const minWidth = $derived(query.lastWrite ? 1380 : 1240);
+  let assigning = $state.raw<DataStreamRow | null>(null);
 
   function onsort(field: string) {
     Object.assign(query, nextDataStreamSort(query, field));
@@ -186,6 +192,8 @@
         {#if r.badge}<span class="badge ilm">{r.badge}</span>{/if}
         <span class:mono={r.kind === 'ilm'}>{r.text}</span>
       </span>
+    {:else if col.key === 'actions'}
+      <button type="button" class="act" title={TEXT.assignTitle(row.name)} onclick={() => (assigning = row)} data-testid="ds-assign">{TEXT.assign}</button>
     {:else if col.key === 'last_write'}
       <span class:muted={!lastWriteLoaded || row.last_write === null} title={lastWriteLoaded && row.last_write !== null ? formatDateTime(row.last_write) : undefined}>
         {lastWriteCell(lastWriteLoaded, row.last_write, now)}
@@ -193,6 +201,19 @@
     {/if}
   {/snippet}
 </VirtualTable>
+
+{#if assigning}
+  <DataStreamAssignDialog
+    apiBase={ctx.apiBase}
+    stream={assigning.name}
+    policy={assigning.ilm_policy}
+    onclose={() => (assigning = null)}
+    ondone={() => {
+      list.refresh();
+      void ctx.refreshNow();
+    }}
+  />
+{/if}
 
 <style>
   .toolbar {
@@ -259,6 +280,10 @@
   .badge.ilm {
     color: var(--accent);
     border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  }
+  .act {
+    padding: 1px 8px;
+    font-size: 12.5px;
   }
   .sr {
     position: absolute;
