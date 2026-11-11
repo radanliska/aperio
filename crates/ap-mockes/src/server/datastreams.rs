@@ -1,0 +1,349 @@
+//! Data streams of the mock: `GET _data_stream[/{name}]` and `GET _data_stream/_stats`.
+//!
+//! Nothing is stored. A data stream is whatever the cluster's backing indices say: the indices
+//! named `.ds-<stream>-<yyyy.mm.dd>-<generation>` (the generator names about one index in three
+//! that way, see `generator::assign_data_streams`) are grouped by stream name, so deleting a
+//! backing index changes the stream too. The rest of a stream (template, retention, status,
+//! `hidden`) is computed from its name: about 40% are managed by ILM, 40% by the data stream
+//! lifecycle (some with a retention), the rest by neither. Dot-prefixed streams are hidden.
+//!
+//! `_data_stream/_stats` waits `APERIO_MOCK_DS_STATS_DELAY_MS` milliseconds (default 0) to
+//! imitate the slow call on a big cluster. A restricted account sees the streams whose name starts
+//! with a visible prefix; the backing indices are hidden from it the same way as any other index.
+
+use std::collections::BTreeMap;
+
+use axum::routing::get;
+
+use super::*;
+use crate::filter::glob_match;
+use crate::generator::{DAY_MS, Health, NOW_MS, split_backing_name, uuid_string};
+
+const POLICIES: [&str; 4] = [
+    "ap-hot-warm-delete",
+    "ap-rollover-only",
+    "ap-delete-after-30d",
+    "ap-cold-tier",
+];
+const TEMPLATES: [&str; 3] = ["mock-ds", "mock-logs-ds", "mock-metrics-ds"];
+const RETENTIONS: [&str; 3] = ["7d", "30d", "90d"];
+
+pub fn routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/_data_stream", get(list))
+        .route("/_data_stream/_stats", get(stats))
+        .route("/_data_stream/{name}", get(get_streams))
+}
+
+fn hash(name: &str) -> u64 {
+    mix(name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    }))
+}
+
+enum Retention {
+    Ilm(&'static str),
+    Dsl(Option<&'static str>),
+    None,
+}
+
+struct Stream {
+    name: String,
+    /// Positions in `Cluster::indices`, oldest generation first.
+    backing: Vec<u32>,
+    generation: u64,
+    hash: u64,
+}
+
+impl Stream {
+    fn retention(&self) -> Retention {
+        match self.hash % 10 {
+            0..=3 => Retention::Ilm(POLICIES[(self.hash / 10 % 4) as usize]),
+            4..=6 => Retention::Dsl(Some(RETENTIONS[(self.hash / 10 % 3) as usize])),
+            7 => Retention::Dsl(None),
+            _ => Retention::None,
+        }
+    }
+
+    fn hidden(&self) -> bool {
+        self.name.starts_with('.') || (self.hash / 100).is_multiple_of(97)
+    }
+
+    fn system(&self) -> bool {
+        self.name.starts_with('.') && (self.hash / 100).is_multiple_of(4)
+    }
+
+    fn template(&self) -> &'static str {
+        TEMPLATES[(self.hash / 1000 % 3) as usize]
+    }
+
+    fn status(&self, c: &Cluster) -> &'static str {
+        let worst = self
+            .backing
+            .iter()
+            .filter_map(|&i| c.indices[i as usize].health)
+            .max_by_key(|h| match h {
+                Health::Green => 0,
+                Health::Yellow => 1,
+                Health::Red => 2,
+            });
+        match worst {
+            Some(Health::Red) => "RED",
+            Some(Health::Yellow) => "YELLOW",
+            _ => "GREEN",
+        }
+    }
+
+    fn to_json(&self, c: &Cluster) -> Value {
+        let (policy, lifecycle) = match self.retention() {
+            Retention::Ilm(p) => (Some(p), None),
+            Retention::Dsl(Some(r)) => (None, Some(json!({"enabled": true, "data_retention": r}))),
+            Retention::Dsl(None) => (None, Some(json!({"enabled": true}))),
+            Retention::None => (None, None),
+        };
+        let indices: Vec<Value> = self
+            .backing
+            .iter()
+            .map(|&i| {
+                let idx = &c.indices[i as usize];
+                let mut item = json!({
+                    "index_name": idx.name,
+                    "index_uuid": uuid_string(idx.uuid),
+                    "prefer_ilm": true,
+                    "managed_by": if policy.is_some() { "Index Lifecycle Management" }
+                        else if lifecycle.is_some() { "Data stream lifecycle" } else { "Unmanaged" },
+                });
+                if let Some(p) = policy {
+                    item["ilm_policy"] = json!(p);
+                }
+                item
+            })
+            .collect();
+        let mut out = json!({
+            "name": self.name,
+            "timestamp_field": {"name": "@timestamp"},
+            "indices": indices,
+            "generation": self.generation,
+            "status": self.status(c),
+            "template": self.template(),
+            "next_generation_managed_by": if policy.is_some() { "Index Lifecycle Management" }
+                else if lifecycle.is_some() { "Data stream lifecycle" } else { "Unmanaged" },
+            "prefer_ilm": true,
+            "hidden": self.hidden(),
+            "system": self.system(),
+            "allow_custom_routing": false,
+            "replicated": false,
+        });
+        if let Some(p) = policy {
+            out["ilm_policy"] = json!(p);
+        }
+        if let Some(l) = lifecycle {
+            out["lifecycle"] = l;
+        }
+        out
+    }
+
+    /// Epoch milliseconds of the newest document, 0 for a stream without documents.
+    fn maximum_timestamp(&self, c: &Cluster) -> i64 {
+        if (self.hash / 7).is_multiple_of(12) {
+            return 0;
+        }
+        let newest = &c.indices[*self.backing.last().unwrap_or(&0) as usize];
+        let ago = (self.hash / 13 % DAY_MS as u64) as i64;
+        let span = (self.hash / 17 % (30 * DAY_MS as u64)) as i64;
+        (NOW_MS - ago).min(newest.created_ms + 1 + span)
+    }
+}
+
+/// The streams of the cluster, sorted by name.
+fn streams(c: &Cluster) -> Vec<Stream> {
+    let mut by_name: BTreeMap<&str, Vec<(u64, u32)>> = BTreeMap::new();
+    for (i, idx) in c.indices.iter().enumerate() {
+        if let Some((stream, generation)) = split_backing_name(&idx.name) {
+            by_name
+                .entry(stream)
+                .or_default()
+                .push((generation, i as u32));
+        }
+    }
+    by_name
+        .into_iter()
+        .map(|(name, mut members)| {
+            members.sort_unstable();
+            Stream {
+                name: name.to_owned(),
+                generation: members.last().map_or(0, |m| m.0),
+                backing: members.into_iter().map(|m| m.1).collect(),
+                hash: hash(name),
+            }
+        })
+        .collect()
+}
+
+/// The streams matching the comma list `expr` (wildcards allowed) that the account may see.
+fn matching(st: &AppState, c: &Cluster, expr: Option<&str>) -> Vec<Stream> {
+    let restrict = st.restrict();
+    let patterns: Vec<&str> = expr
+        .map(|e| {
+            e.split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    streams(c)
+        .into_iter()
+        .filter(|s| restrict.is_visible(&s.name))
+        .filter(|s| patterns.is_empty() || patterns.iter().any(|p| glob_match(p, &s.name)))
+        .collect()
+}
+
+async fn list(State(st): Shared, q: Params) -> Result<Response, ApiError> {
+    let value = blocking(move || {
+        let c = st.snapshot_full();
+        let items: Vec<Value> = matching(&st, &c, None)
+            .iter()
+            .map(|s| s.to_json(&c))
+            .collect();
+        json!({"data_streams": items})
+    })
+    .await?;
+    Ok(ok_json(value, &q))
+}
+
+async fn get_streams(
+    State(st): Shared,
+    Path(name): Path<String>,
+    q: Params,
+) -> Result<Response, ApiError> {
+    let value = blocking(move || -> Result<Value, ApiError> {
+        let c = st.snapshot_full();
+        let found = matching(&st, &c, Some(&name));
+        if found.is_empty() && !name.contains('*') {
+            return Err(ApiError::new(
+                StatusCode::NOT_FOUND,
+                "resource_not_found_exception",
+                format!("data_streams matching [{name}] not found"),
+            ));
+        }
+        let items: Vec<Value> = found.iter().map(|s| s.to_json(&c)).collect();
+        Ok(json!({"data_streams": items}))
+    })
+    .await??;
+    Ok(ok_json(value, &q))
+}
+
+/// The wait of `_data_stream/_stats`, from `APERIO_MOCK_DS_STATS_DELAY_MS`.
+fn stats_delay() -> std::time::Duration {
+    let ms = std::env::var("APERIO_MOCK_DS_STATS_DELAY_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    std::time::Duration::from_millis(ms)
+}
+
+async fn stats(State(st): Shared, q: Params) -> Result<Response, ApiError> {
+    let delay = stats_delay();
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
+    let value = blocking(move || {
+        let c = st.snapshot_full();
+        let found = matching(&st, &c, None);
+        let mut total_backing = 0usize;
+        let mut total_store = 0u64;
+        let items: Vec<Value> = found
+            .iter()
+            .map(|s| {
+                let store: u64 = s.backing.iter().map(|&i| c.indices[i as usize].store).sum();
+                total_backing += s.backing.len();
+                total_store += store;
+                json!({
+                    "data_stream": s.name,
+                    "backing_indices": s.backing.len(),
+                    "store_size_bytes": store,
+                    "maximum_timestamp": s.maximum_timestamp(&c),
+                })
+            })
+            .collect();
+        json!({
+            "_shards": {"total": total_backing * 2, "successful": total_backing * 2, "failed": 0},
+            "data_stream_count": found.len(),
+            "backing_indices": total_backing,
+            "total_store_size_bytes": total_store,
+            "data_streams": items,
+        })
+    })
+    .await?;
+    Ok(ok_json(value, &q))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generator::{GenOptions, generate};
+
+    fn cluster(indices: usize) -> Cluster {
+        generate(&GenOptions {
+            indices,
+            nodes: 12,
+            ..GenOptions::default()
+        })
+    }
+
+    #[test]
+    fn backing_names_split_into_stream_and_generation() {
+        assert_eq!(
+            split_backing_name(".ds-logs-app-2026.10.01-000007"),
+            Some(("logs-app", 7))
+        );
+        assert_eq!(
+            split_backing_name(".ds-.internal.logs-x-2026.10.01-000001"),
+            Some((".internal.logs-x", 1))
+        );
+        assert_eq!(split_backing_name("logs-app-2026.10.01-000007"), None);
+        assert_eq!(split_backing_name(".ds-logs-nodate"), None);
+    }
+
+    #[test]
+    fn every_preset_has_streams_with_two_to_twelve_backing_indices() {
+        for n in [60, 400, 5_000] {
+            let c = cluster(n);
+            let found = streams(&c);
+            assert!(found.len() >= 3, "{n} indices: {} streams", found.len());
+            for s in &found {
+                assert!((2..=12).contains(&s.backing.len()), "{}", s.name);
+                assert!(s.generation >= s.backing.len() as u64);
+                for w in s.backing.windows(2) {
+                    assert!(
+                        c.indices[w[0] as usize].created_ms <= c.indices[w[1] as usize].created_ms
+                    );
+                }
+            }
+            assert_eq!(c.indices.len(), n);
+        }
+    }
+
+    #[test]
+    fn the_big_preset_has_about_three_thousand_streams_some_hidden() {
+        let c = generate(&GenOptions::default());
+        let found = streams(&c);
+        assert!((2_500..=3_500).contains(&found.len()), "{}", found.len());
+        assert!(found.iter().any(|s| s.name.starts_with('.')));
+        assert!(
+            found
+                .iter()
+                .any(|s| matches!(s.retention(), Retention::Ilm(_)))
+        );
+        assert!(
+            found
+                .iter()
+                .any(|s| matches!(s.retention(), Retention::Dsl(Some(_))))
+        );
+        assert!(
+            found
+                .iter()
+                .any(|s| matches!(s.retention(), Retention::None))
+        );
+    }
+}

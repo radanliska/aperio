@@ -101,11 +101,13 @@ fn ndjson(event: &OpEvent) -> Bytes {
 /// `GET /c/{c}/indices/ops` is the detail of an index that happens to be called `ops` (the
 /// literal route of the bulk endpoint shadows the `{name}` route).
 pub async fn index_named_ops(
+    state: State<Arc<AppState>>,
     creds: ClusterCreds,
     query: ApiQuery<ap_api::IndexDetailQuery>,
 ) -> Result<Json<ap_api::IndexDetail>, ApiErr> {
     let cluster = creds.cluster.clone();
     super::detail::index_detail(
+        state,
         creds,
         super::detail::ApiPath((cluster, "ops".to_owned())),
         query,

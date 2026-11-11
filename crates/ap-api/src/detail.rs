@@ -98,6 +98,11 @@ pub struct IndexDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub stats: Option<DetailSection<IndexStats>>,
+    /// The data stream this index is a backing index of; absent for any other index and when the
+    /// data stream list could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub data_stream: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

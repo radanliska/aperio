@@ -151,6 +151,10 @@ pub async fn console(
                 state.snapshot_cache.invalidate_cluster(&creds.cluster);
                 state.ilm_cache.invalidate_cluster(&creds.cluster);
                 state.template_cache.invalidate_cluster(&creds.cluster);
+                state.data_stream_cache.invalidate_cluster(&creds.cluster);
+                state
+                    .data_stream_stats_cache
+                    .invalidate_cluster(&creds.cluster);
                 state.relocation_cache.settings_changed(&creds.cluster);
             }
         }

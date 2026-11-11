@@ -42,6 +42,8 @@ pub use snapshots::*;
 
 pub mod templates;
 pub use templates::*;
+pub mod datastreams;
+pub use datastreams::*;
 
 pub mod debug;
 pub use debug::*;

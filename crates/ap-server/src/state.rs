@@ -80,6 +80,10 @@ pub struct AppState {
     pub ilm_cache: ap_es::ilm::IlmCaches,
     /// The composable, component, and legacy template lists of the Templates screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.20).
     pub template_cache: ap_es::ttlcache::TtlCache<ap_es::templates::TemplateTables>,
+    /// The data stream list of the Data Streams screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.28).
+    pub data_stream_cache: ap_es::ttlcache::TtlCache<ap_es::datastreams::DataStreamTable>,
+    /// The time of the last write of every data stream (`_data_stream/_stats`, slow on big clusters), kept apart from the list so that only requests that ask for it pay (ARCHITECTURE 5.28).
+    pub data_stream_stats_cache: ap_es::ttlcache::TtlCache<ap_es::datastreams::LastWrites>,
     /// Active moves, planned moves, and throttling settings of the Relocating tab (ARCHITECTURE 5.16).
     pub relocation_cache: ap_es::relocating::RelocationCache,
     /// What the account may do at cluster level, one answer per (cluster, user), a minute (ARCHITECTURE 5.25).
@@ -196,6 +200,10 @@ impl AppState {
             snapshot_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
             ilm_cache: ap_es::ilm::IlmCaches::default(),
             template_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
+            data_stream_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
+            data_stream_stats_cache: ap_es::ttlcache::TtlCache::new(
+                std::time::Duration::from_secs(30),
+            ),
             relocation_cache: ap_es::relocating::RelocationCache::default(),
             capability_cache: ap_es::capabilities::CapabilityCache::default(),
             tokens: TokenSigner::new(&master),
@@ -550,6 +558,8 @@ pub fn spawn_background_tasks(state: &Arc<AppState>) {
             state.snapshot_cache.sweep();
             state.ilm_cache.sweep();
             state.template_cache.sweep();
+            state.data_stream_cache.sweep();
+            state.data_stream_stats_cache.sweep();
             state.relocation_cache.sweep();
             state.capability_cache.sweep();
             if stats.released + stats.removed > 0 {

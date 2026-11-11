@@ -1,0 +1,123 @@
+//! Types of the Data Streams screen: the paged list of data streams and one data stream with its
+//! backing indices. Types only, no logic.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Query string of `GET /api/c/{c}/data-streams`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamQuery.ts")]
+pub struct DataStreamQuery {
+    pub offset: Option<u32>,
+    /// Defaults to 200, capped at 500.
+    pub limit: Option<u32>,
+    /// `name` (default), `status`, `generation`, `indices`, `size`, `docs`, `template`, `policy`,
+    /// `retention`, or `last_write`; unknown is a 400.
+    pub sort: Option<String>,
+    /// `asc` (default) or `desc`.
+    pub dir: Option<String>,
+    /// Case-insensitive substring over the name, the template, and the policy, or a glob when it
+    /// contains `*`.
+    pub q: Option<String>,
+    /// Include hidden and system streams (names starting with a dot). Default false.
+    pub hidden: Option<bool>,
+    /// Also fetch the time of the last write (needs `_data_stream/_stats`, which can be slow on
+    /// big clusters). Default false.
+    pub last_write: Option<bool>,
+}
+
+/// One row of the list.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamRow.ts")]
+pub struct DataStreamRow {
+    pub name: String,
+    /// `green`, `yellow`, or `red` as Elasticsearch reports it.
+    pub status: String,
+    #[ts(type = "number")]
+    pub generation: u64,
+    /// The number of backing indices.
+    pub indices: u32,
+    /// The index template that created the stream.
+    pub template: Option<String>,
+    /// The ILM policy of the stream, if it is managed by ILM.
+    pub ilm_policy: Option<String>,
+    /// `ilm`, `dsl` (the data stream lifecycle), or `none`.
+    pub retention_kind: String,
+    /// `dsl`: the `data_retention` of the lifecycle (e.g. `30d`) or `null` when unset; `ilm` and
+    /// `none`: `null` (the screen shows the policy name instead).
+    pub retention: Option<String>,
+    pub hidden: bool,
+    /// Total size of all backing indices including replicas, in bytes; `null` when a backing
+    /// index is unknown to the snapshot (for example a restricted account).
+    #[ts(type = "number | null")]
+    pub size_bytes: Option<u64>,
+    /// Documents in the backing indices; `null` when unknown.
+    #[ts(type = "number | null")]
+    pub docs: Option<u64>,
+    /// Epoch milliseconds of the newest document; only filled when `last_write=true` was asked
+    /// and Elasticsearch knows it.
+    #[ts(type = "number | null")]
+    pub last_write: Option<i64>,
+}
+
+/// `GET /api/c/{c}/data-streams`: a window of the sorted, searched list.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamWindow.ts")]
+pub struct DataStreamWindow {
+    /// The fetch time in epoch milliseconds (also in the `ETag`).
+    #[ts(type = "number")]
+    pub version: u64,
+    #[ts(type = "number")]
+    pub taken_at: i64,
+    /// All streams (after the hidden filter).
+    pub total: u32,
+    /// Rows after `q`.
+    pub matched: u32,
+    pub offset: u32,
+    /// True when `last_write` was requested and the column is filled.
+    pub last_write_loaded: bool,
+    pub rows: Vec<DataStreamRow>,
+}
+
+/// One backing index of a data stream.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamBacking.ts")]
+pub struct DataStreamBacking {
+    pub name: String,
+    /// The ILM policy of the index, when it has one.
+    pub ilm_policy: Option<String>,
+    /// `hot`, `warm`, `cold`, ... from the index settings; `null` when unknown.
+    pub tier: Option<String>,
+    /// True for the newest index, the one that takes writes.
+    pub write_index: bool,
+    /// Health, size, and documents come from the cluster snapshot and are `null` when the index
+    /// is not in it.
+    pub health: Option<String>,
+    #[ts(type = "number | null")]
+    pub size_bytes: Option<u64>,
+    #[ts(type = "number | null")]
+    pub docs: Option<u64>,
+}
+
+/// `GET /api/c/{c}/data-streams/{name}`.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamDetail.ts")]
+pub struct DataStreamDetail {
+    pub name: String,
+    pub status: String,
+    #[ts(type = "number")]
+    pub generation: u64,
+    pub template: Option<String>,
+    pub timestamp_field: String,
+    pub ilm_policy: Option<String>,
+    pub retention_kind: String,
+    pub retention: Option<String>,
+    pub hidden: bool,
+    pub system: bool,
+    #[ts(type = "number | null")]
+    pub size_bytes: Option<u64>,
+    #[ts(type = "number | null")]
+    pub docs: Option<u64>,
+    /// Oldest first; the last one is the write index.
+    pub backing: Vec<DataStreamBacking>,
+}
