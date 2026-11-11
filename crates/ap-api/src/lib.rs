@@ -476,6 +476,10 @@ pub struct NodeRow {
     /// Processors allocated to the node (`os.allocated_processors` of `GET _nodes/os`); null when
     /// ES did not report it (no permission, node joined recently).
     pub cpu_count: Option<u32>,
+    /// Shard copies the cluster snapshot places on the node (started, initializing, and the
+    /// source of a relocation), and how many of them are primaries; the replicas are the difference.
+    pub shards: u32,
+    pub shards_primary: u32,
     pub version: String,
     /// Value of the `zone` allocation attribute, when the node has one.
     pub zone: Option<String>,

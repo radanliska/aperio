@@ -182,7 +182,7 @@ export function resetNodeFilter(v: NodeQuery): void {
 }
 
 /** Sort fields whose natural first direction is descending (biggest first). */
-export const DESC_FIRST = new Set(['pri', 'rep', 'docs', 'store', 'created', 'heap', 'ram', 'cpu', 'load', 'disk']);
+export const DESC_FIRST = new Set(['pri', 'rep', 'docs', 'store', 'created', 'heap', 'ram', 'cpu', 'load', 'disk', 'shards']);
 
 export function fetchIndexWindow(apiBase: string) {
   return (query: IndexQuery, offset: number, limit: number, signal: AbortSignal): Promise<Window<IndexRow>> =>

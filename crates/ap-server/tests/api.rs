@@ -232,6 +232,11 @@ async fn nodes_window() {
     assert_eq!(w.offset, 2);
     let heaps: Vec<f64> = w.rows.iter().filter_map(|n| n.heap_pct).collect();
     assert!(heaps.windows(2).all(|p| p[0] >= p[1]));
+    let w: NodeWindow = h.get("/api/c/mock/nodes?sort=shards&dir=desc").await.json();
+    let counts: Vec<u32> = w.rows.iter().map(|n| n.shards).collect();
+    assert!(counts.windows(2).all(|p| p[0] >= p[1]));
+    assert!(counts[0] > 0);
+    assert!(w.rows.iter().all(|n| n.shards_primary <= n.shards));
     let first = &w.rows[0].name;
     let q: NodeWindow = h
         .get(&format!("/api/c/mock/nodes?q={}", first.to_uppercase()))

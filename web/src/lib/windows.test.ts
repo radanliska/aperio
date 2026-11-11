@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AFFECTED_STATES, affectedOnly, clickShardState, shardChipPressed, toggleAffected } from './windows';
+import { AFFECTED_STATES, affectedOnly, clickShardState, nextSort, shardChipPressed, toggleAffected } from './windows';
 
 describe('affected indices toggle', () => {
   const view = (shardState: string[], status: string[] = []) => ({ shardState, status });
@@ -32,5 +32,13 @@ describe('affected indices toggle', () => {
     const closed = view([], ['close']);
     toggleAffected(closed);
     expect(closed.shardState).toEqual([]);
+  });
+});
+
+describe('node sort direction', () => {
+  it('starts the Shards column with the busiest node and flips on the second click', () => {
+    expect(nextSort({ sort: 'name', dir: 'asc' }, 'shards')).toEqual({ sort: 'shards', dir: 'desc' });
+    expect(nextSort({ sort: 'shards', dir: 'desc' }, 'shards')).toEqual({ sort: 'shards', dir: 'asc' });
+    expect(nextSort({ sort: 'shards', dir: 'asc' }, 'name')).toEqual({ sort: 'name', dir: 'asc' });
   });
 });

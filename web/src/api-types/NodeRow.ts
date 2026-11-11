@@ -26,7 +26,12 @@ disk_total_bytes: number | null, disk_used_bytes: number | null,
  * Processors allocated to the node (`os.allocated_processors` of `GET _nodes/os`); null when
  * ES did not report it (no permission, node joined recently).
  */
-cpu_count: number | null, version: string, 
+cpu_count: number | null, 
+/**
+ * Shard copies the cluster snapshot places on the node (started, initializing, and the
+ * source of a relocation), and how many of them are primaries; the replicas are the difference.
+ */
+shards: number, shards_primary: number, version: string, 
 /**
  * Value of the `zone` allocation attribute, when the node has one.
  */

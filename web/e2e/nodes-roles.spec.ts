@@ -118,3 +118,27 @@ test('a Zone column and zone buttons filter the node list (OR), and reset on tab
   await expect(zone('dc2')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+test('the Shards column counts the shard copies per node and sorts server-side', async ({ page }) => {
+  await login(page);
+  await page.goto(`./#/c/${CLUSTER}/nodes`);
+  await waitForRows(page);
+  await expect(page.getByRole('columnheader', { name: /Shards/ })).toBeVisible();
+  const first = page.locator('.body [role="row"]').filter({ has: page.getByTestId('node-shards') }).first();
+  await expect(first.getByTestId('node-shards')).toHaveAttribute('title', /\d+ primaries, \d+ replicas/);
+
+  const shardCounts = async () =>
+    (await page.getByTestId('node-shards').allInnerTexts()).map((t) => Number(t.replace(/,/g, '')));
+  await page.getByRole('button', { name: /^Shards/ }).click();
+  await expect(page.getByRole('columnheader', { name: /Shards/ })).toHaveAttribute('aria-sort', 'descending');
+  await expect.poll(async () => {
+    const c = await shardCounts();
+    return c.length > 3 && c.every((v, i) => i === 0 || c[i - 1] >= v) && c[0] > 0;
+  }).toBe(true);
+  await page.getByRole('button', { name: /^Shards/ }).click();
+  await expect(page.getByRole('columnheader', { name: /Shards/ })).toHaveAttribute('aria-sort', 'ascending');
+  await expect.poll(async () => {
+    const c = await shardCounts();
+    return c.length > 3 && c.every((v, i) => i === 0 || c[i - 1] <= v);
+  }).toBe(true);
+});
