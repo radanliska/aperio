@@ -2,6 +2,15 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## Unreleased
+
+### Added
+- **Capacity planner** (Data inspect), analysis only: *Move between tiers* estimates a move of indices to another data tier (the selection by name, data stream, or ILM policy as an exact name, prefix, glob, or regular expression, plus age and size): shards and primary and replica data to move, the disk of each tier before and after, indices whose copies cannot be placed, and a rough duration from the speed of the recoveries running now (the configured limit only as a weaker fallback). *ILM what-if* edits a copy of a policy (nothing is saved) and shows how many indices and how much data change tier or are deleted, a steady-state estimate from the daily ingest, and warnings about what the estimate does not model.
+- The mock Elasticsearch option `--ilm-by-age` puts managed indices into the phase their age implies.
+
+### Changed
+- The tabs of **Data inspect** are in alphabetical order (Analysis, Capacity planner, Cat, Data Streams, Indices).
+
 ## 0.3.0 (2026-11-11)
 
 ### Added
