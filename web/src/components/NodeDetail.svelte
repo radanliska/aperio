@@ -7,12 +7,17 @@
   import { followRefresh } from '../lib/autorefresh';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatBytes, formatDateTime, formatInt, formatLoad } from '../lib/format';
+  import { NODE_SECTIONS, nodeSectionHashSub, nodeSectionOf } from '../lib/nodeShards';
   import { clusterHash } from '../lib/route';
   import { formatCompact, formatDuration, ratioPercent, sectionError } from '../lib/units';
   import ErrorView from './ErrorView.svelte';
   import Gauge from './Gauge.svelte';
+  import NodeShards from './NodeShards.svelte';
 
-  let { ctx, arg }: { ctx: ClusterContext; arg?: string } = $props();
+  let { ctx, arg, sub }: { ctx: ClusterContext; arg?: string; sub?: string } = $props();
+
+  // The section is part of the route (`#/c/<cluster>/node/<name>/shards`), so it can be linked.
+  const section = $derived(nodeSectionOf(sub));
 
   const name = untrack(() => arg ?? '');
   const url = `${untrack(() => ctx.apiBase)}/nodes/${encodeURIComponent(name)}`;
@@ -90,7 +95,7 @@
 {#if name === ''}
   <p class="state">No node selected. <a href={clusterHash(ctx.id, 'nodes')}>Go to the nodes</a>.</p>
 {:else}
-<div class="page">
+<div class="page" class:fixed={section === 'shards'}>
   <header class="head">
     <a class="back" href={clusterHash(ctx.id, 'nodes')}>&larr; All nodes</a>
     <div class="titleline">
@@ -107,7 +112,23 @@
     </div>
   </header>
 
-  {#if loading && !detail}
+  <div class="sections" role="tablist" aria-label="Node sections" data-testid="node-sections">
+    {#each NODE_SECTIONS as t (t.id)}
+      <a
+        role="tab"
+        href={clusterHash(ctx.id, 'node', name, nodeSectionHashSub(t.id))}
+        aria-selected={section === t.id}
+        class:active={section === t.id}
+        data-testid="node-section-{t.id}">{t.label}</a
+      >
+    {/each}
+  </div>
+
+  {#if section === 'shards'}
+    <div class="shardspane" role="tabpanel" data-testid="node-shards">
+      {#key name}<NodeShards {ctx} {name} />{/key}
+    </div>
+  {:else if loading && !detail}
     <p class="state" role="status">Loading node&hellip;</p>
   {:else if error && !detail}
     <ErrorView error={error} onretry={() => void load(false)} />
@@ -303,6 +324,35 @@
     display: flex;
     flex-direction: column;
     overflow: auto;
+  }
+  .page.fixed {
+    overflow: hidden;
+  }
+  .sections {
+    display: flex;
+    gap: 2px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .sections [role='tab'] {
+    border-bottom: 2px solid transparent;
+    padding: 6px 14px;
+    color: var(--text-muted);
+    text-decoration: none;
+  }
+  .sections [role='tab']:hover {
+    color: var(--text);
+  }
+  .sections [role='tab'].active {
+    color: var(--text);
+    border-bottom-color: var(--accent);
+    font-weight: 600;
+  }
+  .shardspane {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
   .head {
     padding: 10px 16px 8px;
