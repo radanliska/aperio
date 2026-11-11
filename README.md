@@ -1,6 +1,6 @@
 # aperio
 
-**Aperio** is a web admin UI for Elasticsearch **8.x and 9.x**, written as the successor of [Cerebro](https://github.com/lmenezes/cerebro), which has had no release since 2021.
+**Aperio** is a web admin UI for Elasticsearch **8.x and 9.x**. It is not just a replacement for [Cerebro](https://github.com/lmenezes/cerebro), which has had no release since 2021: it has a great many features Cerebro never had, and it goes much further and much deeper into what you need to see and do on a large cluster.
 
 **What it is for.** Aperio is first of all a small, very fast application for large corporate Elastic stacks: tens of thousands of indices, hundreds of nodes, several data centers (clusters laid out in zones, with the zone shown and filterable on every node), and petabytes of data. It was designed and measured against a synthetic cluster of **50,000 indices, 329,000 shards, 200 nodes, and 4.7 PB**, where a browser tab stays at a few MB of JavaScript heap and the whole server process needs tens of MB per user. Its biggest advantage over Cerebro is exactly this: it stays quick and light on very large deployments, because the server keeps one in-memory snapshot of the cluster and the browser only ever receives the window it shows.
 
