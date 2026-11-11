@@ -19,6 +19,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - The mock Elasticsearch option `--ilm-by-age` puts managed indices into the phase their age implies.
 
 ### Changed
+- The release workflow pushes only two image tags, the version and `latest`; it no longer builds on a push to main and no longer adds `major.minor`, `edge`, or commit-hash tags.
 - **Capacity planner:** the disk figures of *Move between tiers* use the watermarks configured in the cluster instead of fixed 85 and 90 percent (the defaults, labeled, when they cannot be read), add an *over flood stage* mark, and the warnings name the source.
 - **Cat browser:** size columns (for example `size` of `fielddata` and `segments`, `store` of `shards`, the store and memory columns of `indices` and `nodes`, the disk columns of `allocation`, and the byte columns of `recovery`) show a unit instead of bare bytes, with the exact bytes in the tooltip; sorting still uses the bytes.
 - The tabs of **Data inspect** are in alphabetical order (Analysis, Capacity planner, Cat, Data Streams, Indices).
@@ -30,6 +31,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - The mock Elasticsearch serves `_data_stream` and `_data_stream/_stats` (with `APERIO_MOCK_DS_STATS_DELAY_MS` for a slow statistics call).
 
 ### Changed
+- The release workflow pushes only two image tags, the version and `latest`; it no longer builds on a push to main and no longer adds `major.minor`, `edge`, or commit-hash tags.
 - The tabs of **Data inspect** are in alphabetical order (Analysis, Cat, Data Streams, Indices); the group menu still opens on Indices.
 - The example compose file and the setup script use the image `radan16/aperio:0.3.0`.
 
@@ -46,6 +48,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - **Load test:** the `ap-loadtest` driver (virtual users, a realistic mix of reads, event streams, and a few writes), `scripts/loadtest.sh`, `GET /_ap_mock/stats` on the mock, and [PERFORMANCE.md](PERFORMANCE.md) with the measured latency, memory, and CPU for up to 100 users and the open findings.
 
 ### Changed
+- The release workflow pushes only two image tags, the version and `latest`; it no longer builds on a push to main and no longer adds `major.minor`, `edge`, or commit-hash tags.
 - The **Diagnostics** screen is hidden while debug mode is off (switch it on with Ctrl+K, `--debug`, `APERIO_DEBUG=1`, or `[debug] enabled`; `allow_runtime_toggle = false` forbids the run-time switch). `#/diagnostics` shows only a hint while it is off.
 - The **Connect** form remembers the "Account check" choice.
 - Hint bubbles stay inside the window and are no longer clipped by scrolling boxes; the cluster settings rows stack at phone width.
