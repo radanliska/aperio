@@ -111,8 +111,9 @@ test('the grouped view lists the indices on the node', async ({ page }) => {
   const header = page.getByRole('columnheader', { name: /^Shards/ });
   await header.getByRole('button').click();
   await expect(header).toHaveAttribute('aria-sort', 'descending');
+  await waitForRows(page);
+  await expect.poll(async () => await loadedRows(page).count()).toBeGreaterThan(3);
   const shards = (await loadedRows(page).locator('.cell:nth-child(2)').allInnerTexts()).map((t) => Number(t.replace(/,/g, '')));
-  expect(shards.length).toBeGreaterThan(3);
   for (let i = 1; i < shards.length; i++) expect(shards[i - 1]!).toBeGreaterThanOrEqual(shards[i]!);
 });
 
