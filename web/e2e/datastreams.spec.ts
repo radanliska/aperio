@@ -99,6 +99,30 @@ test('the detail lists the backing indices and links to the index', async ({ pag
   await expect(rows(page).first()).toBeVisible();
 });
 
+test('the backing indices sort by a clicked header', async ({ page }) => {
+  await open(page);
+  await page.getByTestId('ds-open').first().click();
+  await expect(page.getByTestId('ds-detail')).toBeVisible();
+  const backing = page.getByTestId('ds-backing');
+  const names = () => backing.getByTestId('ds-index-link').allInnerTexts();
+  const original = await names();
+  const nameHeader = backing.getByRole('columnheader', { name: /^Index/ });
+  await expect(nameHeader).toHaveAttribute('aria-sort', 'none');
+  await page.getByTestId('ds-sort-name').click();
+  await expect(nameHeader).toHaveAttribute('aria-sort', 'ascending');
+  const asc = await names();
+  expect(asc).toEqual([...original].sort((a, b) => a.localeCompare(b, 'en')));
+  await page.getByTestId('ds-sort-name').click();
+  await expect(nameHeader).toHaveAttribute('aria-sort', 'descending');
+  expect(await names()).toEqual([...asc].reverse());
+  // Sorting only reorders; the write index keeps its marker.
+  await expect(page.getByTestId('ds-write-index')).toHaveCount(1);
+  await page.getByTestId('ds-sort-generation').click();
+  await expect(backing.getByRole('columnheader', { name: /^Gen\./ })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(nameHeader).toHaveAttribute('aria-sort', 'none');
+  expect(await names()).toEqual(original);
+});
+
 test('the Data inspect menu opens on Indices', async ({ page }) => {
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/grid`);

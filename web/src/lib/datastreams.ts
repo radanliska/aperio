@@ -114,3 +114,61 @@ export function recallQuery(): DataStreamListQuery {
 export function rememberQuery(query: DataStreamListQuery): void {
   remembered = { ...query };
 }
+
+/** The columns of the backing-indices table that can be sorted. */
+export type BackingSortKey = 'name' | 'generation' | 'tier' | 'policy' | 'health' | 'size' | 'docs';
+
+export interface BackingRow {
+  name: string;
+  ilm_policy: string | null;
+  tier: string | null;
+  health: string | null;
+  size_bytes: number | null;
+  docs: number | null;
+}
+
+/** The generation of a backing index, the number at the end of `.ds-<stream>-<date>-<generation>`; null when absent. */
+export function backingGeneration(name: string): number | null {
+  const m = /-(\d+)$/.exec(name);
+  return m ? Number(m[1]) : null;
+}
+
+const HEALTH_RANK: Record<string, number> = { green: 0, yellow: 1, red: 2 };
+
+function sortValue(row: BackingRow, key: BackingSortKey): string | number | null {
+  switch (key) {
+    case 'name':
+      return row.name;
+    case 'generation':
+      return backingGeneration(row.name);
+    case 'tier':
+      return row.tier;
+    case 'policy':
+      return row.ilm_policy;
+    case 'health':
+      return row.health === null ? null : (HEALTH_RANK[row.health] ?? 3);
+    case 'size':
+      return row.size_bytes;
+    case 'docs':
+      return row.docs;
+  }
+}
+
+/**
+ * A sorted copy of the backing indices (client side; the input is not changed). Rows without a
+ * value come last in either direction, ties keep their order, and an empty key keeps the order
+ * given (oldest first).
+ */
+export function sortBacking<T extends BackingRow>(rows: readonly T[], key: BackingSortKey | '', dir: 'asc' | 'desc'): T[] {
+  const out = [...rows];
+  if (key === '') return out;
+  const sign = dir === 'asc' ? 1 : -1;
+  return out
+    .map((row, i) => ({ row, i, v: sortValue(row, key) }))
+    .sort((a, b) => {
+      if (a.v === null || b.v === null) return a.v === b.v ? a.i - b.i : a.v === null ? 1 : -1;
+      const c = typeof a.v === 'number' && typeof b.v === 'number' ? a.v - b.v : String(a.v).localeCompare(String(b.v), 'en');
+      return c !== 0 ? c * sign : a.i - b.i;
+    })
+    .map((x) => x.row);
+}
