@@ -14,6 +14,7 @@ import AliasesLazy from '../components/AliasesLazy.svelte';
 import SnapshotsLazy from '../components/SnapshotsLazy.svelte';
 import IlmLazy from '../components/IlmLazy.svelte';
 import AnalysisView from '../components/AnalysisView.svelte';
+import DataStreamsLazy from '../components/DataStreamsLazy.svelte';
 import TemplatesLazy from '../components/TemplatesLazy.svelte';
 import CreateIndexLazy from '../components/CreateIndexLazy.svelte';
 import type { ClusterContext } from './cluster.svelte';
@@ -35,6 +36,8 @@ export interface TabDef {
   parent?: string;
   /** Listed in the tab bar and the quick switcher only while extended debug mode is on. */
   debugOnly?: boolean;
+  /** The entry of its group that takes the focus when the group menu opens (the first one when none is flagged). */
+  groupDefault?: boolean;
 }
 
 /**
@@ -46,9 +49,11 @@ export interface TabDef {
 export const tabs: readonly TabDef[] = [
   { id: 'grid', label: 'Overview', component: OverviewView },
   { id: 'nodes', label: 'Nodes', component: NodesView },
-  { id: 'indices', label: 'Indices', group: 'inspect', component: IndicesView },
-  { id: 'cat', label: 'Cat', group: 'inspect', component: CatView },
   { id: 'analysis', label: 'Analysis', group: 'inspect', component: AnalysisView },
+  { id: 'cat', label: 'Cat', group: 'inspect', component: CatView },
+  // Also the deep link of one data stream: `#/c/<cluster>/datastreams/<name>` (the route argument is the name).
+  { id: 'datastreams', label: 'Data Streams', group: 'inspect', component: DataStreamsLazy },
+  { id: 'indices', label: 'Indices', group: 'inspect', component: IndicesView, groupDefault: true },
   { id: 'create-index', label: 'Create index', group: 'work', component: CreateIndexLazy },
   { id: 'aliases', label: 'Aliases', group: 'work', component: AliasesLazy },
   { id: 'templates', label: 'Templates', group: 'work', component: TemplatesLazy },

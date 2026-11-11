@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { activeGroup, activeTabId, buildNav } from '../lib/nav';
+  import { activeGroup, activeTabId, buildNav, defaultIndex } from '../lib/nav';
   import { clusterHash } from '../lib/route';
   import { debug } from '../lib/debug.svelte';
   import { tabs, visibleTabs } from '../lib/tabs';
@@ -38,7 +38,9 @@
     const m = menus[id];
     if (m && m.getBoundingClientRect().right > window.innerWidth - 4) alignEnd = true;
     const list = items(id);
-    (focus === 'first' ? list[0] : list[list.length - 1])?.focus();
+    const group = nav.find((n) => n.kind === 'group' && n.id === id);
+    const first = group && group.kind === 'group' ? defaultIndex(group.tabs) : 0;
+    (focus === 'first' ? list[first] : list[list.length - 1])?.focus();
   }
 
   function close(returnFocus: boolean) {

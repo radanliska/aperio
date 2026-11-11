@@ -26,6 +26,7 @@ mod cat_more;
 mod cluster_settings;
 mod console;
 mod create;
+mod datastreams;
 mod detail;
 mod faults;
 pub mod ilm;
@@ -418,6 +419,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .merge(snapshots::routes())
         .merge(ilm::routes())
         .merge(templates::routes())
+        .merge(datastreams::routes())
         .fallback(no_handler)
         .layer(middleware::from_fn_with_state(
             Arc::clone(&state),

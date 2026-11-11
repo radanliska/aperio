@@ -414,6 +414,8 @@ MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group ilm-columns 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group create-index 10s
 # Templates (backlog item 20): the mock keeps composable, component, and legacy templates in memory (seeded with a few, fresh per group).
 MOCK_EXTRA="--indices 300 --nodes 12" group templates 10s
+# Data streams: the mock derives the streams from the .ds- backing indices (about one stream per ten indices).
+MOCK_EXTRA="--indices 300 --nodes 12" group datastreams 10s
 # Repositories and snapshots (backlog item 21): the mock seeds the repositories ap-fs (14 snapshots) and ap-s3; a snapshot or restore started in the test runs 30 s.
 MOCK_EXTRA="--indices 300 --nodes 12" group snapshots 10s
 MOCK_EXTRA="--relocating 300 --planned 400" group relocating-hints 10s

@@ -27,6 +27,7 @@ pub mod cluster_session;
 pub mod clusters;
 pub mod console;
 pub mod create;
+pub mod datastreams;
 pub mod debug;
 pub mod detail;
 pub mod events;
@@ -198,6 +199,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/c/{c}/ilm/indices/{name}/assign",
             post(ilm::assign).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
         )
+        .route("/c/{c}/data-streams", get(datastreams::list))
+        .route("/c/{c}/data-streams/{name}", get(datastreams::detail))
         .route("/c/{c}/templates/{kind}", get(templates::list))
         .route(
             "/c/{c}/templates/{kind}/{name}",

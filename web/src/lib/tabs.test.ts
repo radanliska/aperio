@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildNav, defaultIndex } from './nav';
 import { tabs, visibleTabs } from './tabs';
 
 describe('visibleTabs', () => {
@@ -11,5 +12,18 @@ describe('visibleTabs', () => {
   });
   it('hides nothing else', () => {
     expect(visibleTabs(false).length).toBe(tabs.length - 1);
+  });
+});
+
+describe('Data inspect group', () => {
+  const group = buildNav(visibleTabs(false)).find((n) => n.kind === 'group' && n.id === 'inspect');
+  it('lists its screens alphabetically', () => {
+    expect(group?.kind === 'group' && group.tabs.map((t) => t.label)).toEqual(['Analysis', 'Cat', 'Data Streams', 'Indices']);
+  });
+  it('opens on Indices', () => {
+    expect(group?.kind === 'group' && group.tabs[defaultIndex(group.tabs)]?.id).toBe('indices');
+  });
+  it('registers the data streams screen', () => {
+    expect(tabs.find((t) => t.id === 'datastreams')?.component).toBeDefined();
   });
 });

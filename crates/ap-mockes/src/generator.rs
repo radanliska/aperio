@@ -1055,6 +1055,7 @@ pub fn generate(opts: &GenOptions) -> Cluster {
     }
 
     inject_transitions(&mut shards, &indices, &nodes, &cand, &mut rng);
+    assign_data_streams(&mut indices, opts.seed, n_system);
 
     let mut cluster = Cluster {
         name: "aperio-mock".to_owned(),
@@ -1067,6 +1068,80 @@ pub fn generate(opts: &GenOptions) -> Cluster {
     };
     cluster.refresh_all();
     cluster
+}
+
+/// One data stream for every this many indices (about 3,000 on the 50,000 preset).
+const INDICES_PER_STREAM: usize = 16;
+const STREAM_TYPES: [&str; 3] = ["logs", "metrics", "traces"];
+const STREAM_NAMESPACES: [&str; 4] = ["default", "prod", "staging", "eu"];
+
+/// Renames existing indices into the backing indices of data streams
+/// (`.ds-<stream>-<yyyy.mm.dd>-<generation>`), so the streams really are part of the cluster:
+/// the counts, shards, sizes, and health of the indices stay as generated, only their names
+/// change. The indices the generator already named like backing indices are always part of it
+/// (those left over lose the `.ds-` prefix); of the others about one in two is eligible (the `logs-` indices stay as they are, the screens' tests rely on them); a stream takes 2 to 12 of them, oldest first.
+/// About one stream in thirty is hidden (a dot-prefixed name). It has its own generator, so the
+/// rest of the cluster is the same as without it.
+fn assign_data_streams(indices: &mut [Index], seed: u64, skip: usize) {
+    let target = (indices.len() / INDICES_PER_STREAM).max(3);
+    let mut renamed = vec![false; indices.len()];
+    let mut rng = Rng::new(seed ^ 0xD5D5_0000_D5D5);
+    let mut pool: Vec<usize> = (skip..indices.len())
+        .filter(|&i| {
+            indices[i].name.starts_with(".ds-")
+                || (!indices[i].closed
+                    && !indices[i].name.starts_with("logs-")
+                    && mix(seed ^ (i as u64) ^ 0x5EED) & 1 == 0)
+        })
+        .collect();
+    for k in 0..target {
+        let want = rng.range(2, 12) as usize;
+        if pool.len() < want {
+            break;
+        }
+        // Spread a stream's indices over the pool so that they differ in age and tier.
+        let mut members: Vec<usize> = Vec::with_capacity(want);
+        for _ in 0..want {
+            let at = rng.below(pool.len() as u64) as usize;
+            members.push(pool.swap_remove(at));
+        }
+        members.sort_by_key(|&i| (indices[i].created_ms, i));
+        let ns = STREAM_NAMESPACES[(k / 7) % STREAM_NAMESPACES.len()];
+        let ty = STREAM_TYPES[k % STREAM_TYPES.len()];
+        let stream = if k % 30 == 7 {
+            format!(".internal.{ty}-{}", service_name(k))
+        } else {
+            format!("{ty}-{}-{ns}", service_name(k))
+        };
+        let first_generation = 1 + rng.below(15);
+        for (n, &i) in members.iter().enumerate() {
+            renamed[i] = true;
+            let day = indices[i].created_ms.div_euclid(DAY_MS);
+            indices[i].name = format!(
+                ".ds-{stream}-{}-{:06}",
+                date_dots(day),
+                first_generation + n as u64
+            );
+        }
+    }
+    // Indices that look like backing indices but belong to no stream are plain indices.
+    for (i, idx) in indices.iter_mut().enumerate().skip(skip) {
+        if !renamed[i] && idx.name.starts_with(".ds-") {
+            idx.name.remove(0);
+        }
+    }
+}
+
+/// Splits the name of a backing index into the data stream and the generation:
+/// `.ds-logs-app-2026.10.01-000007` gives `("logs-app", 7)`.
+pub fn split_backing_name(name: &str) -> Option<(&str, u64)> {
+    let rest = name.strip_prefix(".ds-")?;
+    let (rest, gen_text) = rest.rsplit_once('-')?;
+    let (stream, date) = rest.rsplit_once('-')?;
+    if date.len() != 10 || stream.is_empty() {
+        return None;
+    }
+    Some((stream, gen_text.parse().ok()?))
 }
 
 /// Turns a handful of started shards into relocating primaries/replicas and initializing replicas.

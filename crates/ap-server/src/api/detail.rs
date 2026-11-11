@@ -107,6 +107,7 @@ fn parse_sections(raw: Option<&str>) -> Result<Wanted, ApiErr> {
 }
 
 pub async fn index_detail(
+    State(state): State<Arc<AppState>>,
     creds: ClusterCreds,
     ApiPath((_cluster, name)): ApiPath<(String, String)>,
     ApiQuery(query): ApiQuery<IndexDetailQuery>,
@@ -117,7 +118,7 @@ pub async fn index_detail(
     let (client, auth) = es_context(&creds)?;
 
     // The sections are independent: fetched concurrently (the client's in-flight cap applies).
-    let (settings, mappings, stats) = tokio::join!(
+    let (settings, mappings, stats, data_stream) = tokio::join!(
         async {
             if wanted.settings {
                 Some(index_settings(&client, &auth, &name, defaults).await)
@@ -139,6 +140,7 @@ pub async fn index_detail(
                 None
             }
         },
+        data_stream_of(&state, &creds, &name),
     );
 
     let mut closed = None;
@@ -182,7 +184,25 @@ pub async fn index_detail(
         settings,
         mappings,
         stats,
+        data_stream,
     }))
+}
+
+/// The data stream `name` is a backing index of, from the cached data stream list. Only indices
+/// named like backing indices are looked up; whatever goes wrong (a restricted account, a failed
+/// call) leaves it out: the detail never fails because of it.
+async fn data_stream_of(state: &AppState, creds: &ClusterCreds, name: &str) -> Option<String> {
+    if !name.starts_with(".ds-") {
+        return None;
+    }
+    let table = state
+        .data_stream_cache
+        .get(&creds.cluster, &creds.cache_key, || {
+            ap_es::datastreams::fetch_table(&creds.client, &creds.auth)
+        })
+        .await
+        .ok()?;
+    table.stream_of(name).map(str::to_owned)
 }
 
 /// Pulls the flat settings object out of `{"<key>": {...}}` and rejects any other shape.

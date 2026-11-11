@@ -20,6 +20,7 @@ export interface NavTab {
   hidden?: boolean;
   parent?: string;
   component?: unknown;
+  groupDefault?: boolean;
 }
 
 export interface NavLeaf {
@@ -27,13 +28,20 @@ export interface NavLeaf {
   label: string;
   /** No component yet: the screen shows the "coming soon" placeholder. */
   soon: boolean;
+  /** The entry the group menu focuses when it opens. */
+  isDefault?: boolean;
 }
 
 export type NavItem =
   | { kind: 'tab'; tab: NavLeaf }
   | { kind: 'group'; id: GroupId; label: string; tabs: NavLeaf[] };
 
-const leaf = (t: NavTab): NavLeaf => ({ id: t.id, label: t.label, soon: !t.component });
+const leaf = (t: NavTab): NavLeaf => ({ id: t.id, label: t.label, soon: !t.component, ...(t.groupDefault ? { isDefault: true } : {}) });
+
+/** Index of the entry a group menu focuses on opening: the flagged default, else the first. */
+export function defaultIndex(tabs: readonly NavLeaf[]): number {
+  return Math.max(0, tabs.findIndex((t) => t.isDefault));
+}
 
 export function groupLabel(id: GroupId | undefined): string {
   return NAV_GROUPS.find((g) => g.id === id)?.label ?? '';

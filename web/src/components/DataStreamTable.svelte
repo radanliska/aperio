@@ -1,0 +1,270 @@
+<script lang="ts">
+  // The paged, searchable, sortable list of data streams.
+  import { untrack } from 'svelte';
+  import type { DataStreamRow } from '../api-types/DataStreamRow';
+  import type { DataStreamWindow } from '../api-types/DataStreamWindow';
+  import { api } from '../lib/api';
+  import type { ClusterContext } from '../lib/cluster.svelte';
+  import {
+    dataStreamParams,
+    lastWriteCell,
+    nextDataStreamSort,
+    recallQuery,
+    rememberQuery,
+    retentionInfo,
+    retentionLabel,
+    type DataStreamListQuery,
+  } from '../lib/datastreams';
+  import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
+  import { clusterHash } from '../lib/route';
+  import { WindowedList } from '../lib/windowed.svelte';
+  import HealthDot from './HealthDot.svelte';
+  import Hint from './Hint.svelte';
+  import VirtualTable, { type Column } from './VirtualTable.svelte';
+
+  const TEXT = {
+    search: 'Filter data streams',
+    searchPlaceholder: 'Filter by name, template, or policy (text, or a pattern with *)',
+    hidden: 'Show hidden and system streams',
+    lastWrite: 'Load last write',
+    lastWriteHint:
+      'Asks Elasticsearch for statistics of every data stream to find the time of the last write. It can be slow on big clusters.',
+    lastWriteHintLabel: 'About the last write',
+    intro:
+      'A data stream is an append-only time series made of hidden backing indices; the newest one takes the writes. Open a stream to see its backing indices.',
+    introLabel: 'About data streams',
+    refresh: 'Refresh',
+    count: (matched: number, total: number) =>
+      `${formatInt(matched)}${matched !== total ? ` of ${formatInt(total)}` : ''} ${total === 1 ? 'data stream' : 'data streams'}`,
+    asOf: (time: string) => `as of ${time}`,
+    asOfTitle: 'Elasticsearch is asked at most every 5 seconds',
+    empty: 'This cluster has no data streams yet.',
+    emptySearch: 'No data stream matches the filter.',
+    table: 'Data streams',
+    columns: {
+      name: 'Name',
+      status: 'Status',
+      generation: 'Generation',
+      indices: 'Backing indices',
+      size: 'Size',
+      docs: 'Docs',
+      template: 'Template',
+      retention: 'Retention',
+      last_write: 'Last write',
+    },
+    none: EM_DASH,
+    hiddenBadge: 'hidden',
+    hiddenTitle: 'A hidden or system data stream',
+    open: (name: string) => `Open data stream ${name}`,
+    exactBytes: (n: number) => `${formatInt(n)} bytes`,
+  };
+
+  let { ctx }: { ctx: ClusterContext } = $props();
+
+  const apiBase = untrack(() => ctx.apiBase);
+  let query = $state<DataStreamListQuery>(untrack(recallQuery));
+  let takenAt = $state<number | null>(null);
+  let lastWriteLoaded = $state(false);
+  let now = $state(Date.now());
+
+  const list = new WindowedList<DataStreamRow, DataStreamListQuery>({
+    query: untrack(() => ({ ...query })),
+    fetchPage: async (q, offset, limit, signal) => {
+      const w = await api.get<DataStreamWindow>(`${apiBase}/data-streams`, dataStreamParams(q, offset, limit), signal);
+      if (!signal.aborted) {
+        takenAt = w.taken_at;
+        lastWriteLoaded = w.last_write_loaded;
+        now = Date.now();
+      }
+      return w;
+    },
+  });
+
+  let unregister: (() => void) | undefined;
+  $effect(() => {
+    untrack(() => {
+      unregister = ctx.register(list, []);
+      list.ensureRange(0, 0);
+    });
+    return () => {
+      unregister?.();
+      list.destroy();
+    };
+  });
+
+  $effect(() => {
+    const ms = ctx.refreshMs;
+    if (ms <= 0 || ctx.live.connection !== 'live') return;
+    const id = setInterval(() => {
+      if (!document.hidden) list.refresh();
+    }, ms);
+    return () => clearInterval(id);
+  });
+
+  $effect(() => {
+    const q = { ...query };
+    rememberQuery(q);
+    untrack(() => {
+      list.setQuery(q, q.q !== list.query.q ? 250 : 0);
+      list.ensureRange(0, 0);
+    });
+  });
+
+  const columns = $derived.by((): Column[] => {
+    const cols: Column[] = [
+      { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(220px, 2fr)' },
+      { key: 'status', label: TEXT.columns.status, sort: 'status', width: '96px' },
+      { key: 'generation', label: TEXT.columns.generation, sort: 'generation', width: '104px', align: 'right' },
+      { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '124px', align: 'right' },
+      { key: 'size', label: TEXT.columns.size, sort: 'size', width: '96px', align: 'right' },
+      { key: 'docs', label: TEXT.columns.docs, sort: 'docs', width: '104px', align: 'right' },
+      { key: 'template', label: TEXT.columns.template, sort: 'template', width: 'minmax(150px, 1.2fr)' },
+      { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(150px, 1.2fr)' },
+    ];
+    if (query.lastWrite) cols.push({ key: 'last_write', label: TEXT.columns.last_write, sort: 'last_write', width: '120px' });
+    return cols;
+  });
+  const minWidth = $derived(query.lastWrite ? 1240 : 1100);
+
+  function onsort(field: string) {
+    Object.assign(query, nextDataStreamSort(query, field));
+  }
+
+  const matched = $derived(list.matched);
+  const countText = $derived(matched === null ? ' ' : TEXT.count(matched, list.total));
+  const asOf = $derived(takenAt === null ? '' : new Date(takenAt).toLocaleTimeString([], { hour12: false }));
+  const emptyText = $derived(query.q.trim() === '' ? TEXT.empty : TEXT.emptySearch);
+</script>
+
+<div class="toolbar">
+  <label class="search">
+    <span class="sr">{TEXT.search}</span>
+    <input
+      type="search"
+      placeholder={TEXT.searchPlaceholder}
+      bind:value={query.q}
+      autocomplete="off"
+      spellcheck="false"
+      data-testid="ds-search"
+    />
+  </label>
+  <label class="switch">
+    <input type="checkbox" bind:checked={query.hidden} data-testid="ds-hidden" />
+    <span>{TEXT.hidden}</span>
+  </label>
+  <label class="switch">
+    <input type="checkbox" bind:checked={query.lastWrite} data-testid="ds-last-write" />
+    <span>{TEXT.lastWrite}</span>
+  </label>
+  <Hint text={TEXT.lastWriteHint} label={TEXT.lastWriteHintLabel} />
+  <button type="button" onclick={() => { list.refresh(); void ctx.refreshNow(); }}>{TEXT.refresh}</button>
+  <Hint text={TEXT.intro} label={TEXT.introLabel} />
+  <span class="count" role="status" aria-live="polite" data-testid="ds-count">{countText}</span>
+  {#if asOf}<span class="asof" title={TEXT.asOfTitle}>{TEXT.asOf(asOf)}</span>{/if}
+</div>
+
+<VirtualTable {list} {columns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} {minWidth} {emptyText}>
+  {#snippet cell(row: DataStreamRow, col: Column)}
+    {#if col.key === 'name'}
+      <a class="mono strong name" href={clusterHash(ctx.id, 'datastreams', row.name)} title={TEXT.open(row.name)} data-testid="ds-open">{row.name}</a>
+      {#if row.hidden}<span class="badge" title={TEXT.hiddenTitle}>{TEXT.hiddenBadge}</span>{/if}
+    {:else if col.key === 'status'}
+      <HealthDot status={row.status} />
+    {:else if col.key === 'generation'}
+      <span>{formatInt(row.generation)}</span>
+    {:else if col.key === 'indices'}
+      <span>{formatInt(row.indices)}</span>
+    {:else if col.key === 'size'}
+      <span class:muted={row.size_bytes === null} title={row.size_bytes === null ? undefined : TEXT.exactBytes(row.size_bytes)}>{formatBytes(row.size_bytes)}</span>
+    {:else if col.key === 'docs'}
+      <span class:muted={row.docs === null}>{row.docs === null ? TEXT.none : formatInt(row.docs)}</span>
+    {:else if col.key === 'template'}
+      <span class="mono" class:muted={!row.template} title={row.template ?? undefined}>{row.template ?? TEXT.none}</span>
+    {:else if col.key === 'retention'}
+      {@const r = retentionInfo(row.retention_kind, row.retention, row.ilm_policy)}
+      <span class="ret" class:muted={r.kind === 'none'} title={retentionLabel(row.retention_kind, row.retention, row.ilm_policy)}>
+        {#if r.badge}<span class="badge ilm">{r.badge}</span>{/if}
+        <span class:mono={r.kind === 'ilm'}>{r.text}</span>
+      </span>
+    {:else if col.key === 'last_write'}
+      <span class:muted={!lastWriteLoaded || row.last_write === null} title={lastWriteLoaded && row.last_write !== null ? formatDateTime(row.last_write) : undefined}>
+        {lastWriteCell(lastWriteLoaded, row.last_write, now)}
+      </span>
+    {/if}
+  {/snippet}
+</VirtualTable>
+
+<style>
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    flex-wrap: wrap;
+  }
+  .search input {
+    width: 400px;
+    max-width: 100%;
+  }
+  .switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .count {
+    margin-left: auto;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .asof {
+    color: var(--text-muted);
+    font-size: 12.5px;
+  }
+  .mono {
+    font-family: var(--mono);
+    font-size: 12.5px;
+  }
+  .strong {
+    font-weight: 600;
+  }
+  .name {
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .name:hover {
+    text-decoration: underline;
+  }
+  .muted {
+    color: var(--text-muted);
+  }
+  .ret {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .badge {
+    margin-left: 6px;
+    padding: 0 6px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--text-muted);
+  }
+  .ret .badge {
+    margin-left: 0;
+  }
+  .badge.ilm {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+</style>
