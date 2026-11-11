@@ -56,6 +56,7 @@
     { key: 'docs', label: 'Docs', sort: 'docs', width: '120px', align: 'right' },
     { key: 'store', label: 'Store size', sort: 'store', width: '110px', align: 'right' },
     { key: 'created', label: 'Created', sort: 'created', width: '150px' },
+    { key: 'actions', label: 'Actions', width: '70px' },
   ];
 
   function onsort(field: string) {
@@ -228,7 +229,7 @@
     dir={view.dir}
     {onsort}
     label="Indices"
-    minWidth={900}
+    minWidth={980}
     {selection}
     emptyText={hasFilter ? 'No indices match the filter.' : 'This cluster has no indices.'}
   >
@@ -249,6 +250,8 @@
         {formatBytes(row.store_bytes)}
       {:else if col.key === 'created'}
         {formatDateTime(row.created)}
+      {:else if col.key === 'actions'}
+        <a class="editlink" href={clusterHash(ctx.id, 'index', row.name, 'settings')} title="Edit the settings of {row.name}, including its ILM policy" aria-label="Edit settings of {row.name}" data-testid="index-edit">Edit</a>
       {/if}
     {/snippet}
   </VirtualTable>
@@ -316,6 +319,18 @@
   }
   .dim {
     color: var(--text-muted);
+  }
+  .editlink {
+    padding: 1px 10px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 12.5px;
+    text-decoration: none;
+    color: var(--text);
+    background: var(--surface);
+  }
+  .editlink:hover {
+    border-color: var(--accent);
   }
   .namelink {
     color: inherit;

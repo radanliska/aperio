@@ -46,6 +46,8 @@ describe('classifyRequest', () => {
       action: 'aliases.write',
       scopes: ['a', 'b', 'c'],
     });
+    expect(w('POST', 'data-streams/logs-a/assign')?.action).toBe('datastreams.assign');
+    expect(w('GET', 'data-streams/logs-a/candidates')).toBeNull();
     expect(w('PUT', 'templates/composable/t1')?.action).toBe('templates.write');
     expect(w('DELETE', 'templates/legacy/t1')?.action).toBe('templates.write');
     expect(w('POST', 'ilm/start')?.action).toBe('ilm.operate');

@@ -186,3 +186,159 @@ async fn the_stats_delay_comes_from_the_environment() {
     get(&app, "/_data_stream").await;
     assert!(started.elapsed() < Duration::from_millis(200));
 }
+
+async fn post(app: &Router, uri: &str, body: &Value) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(serde_json::to_vec(body).unwrap()))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let (parts, body) = resp.into_parts();
+    let bytes = body.collect().await.unwrap().to_bytes();
+    (
+        parts.status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+fn add(stream: &str, index: &str) -> Value {
+    serde_json::json!({"add_backing_index": {"data_stream": stream, "index": index}})
+}
+
+fn backing(v: &Value, stream: &str) -> Vec<String> {
+    let s = streams(v).iter().find(|s| s["name"] == stream).unwrap();
+    s["indices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["index_name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn modify_adds_an_index_to_a_stream_and_refuses_what_elasticsearch_refuses() {
+    let (app, state) = router();
+    let (_, all) = get(&app, "/_data_stream").await;
+    let stream = names(&all, "name")[0].clone();
+    let other = names(&all, "name")[1].clone();
+    let before = backing(&all, &stream);
+    let plain = state
+        .snapshot_full()
+        .indices
+        .iter()
+        .find(|i| !i.name.starts_with('.') && !i.closed)
+        .unwrap()
+        .name
+        .clone();
+
+    let (status, ok) = post(
+        &app,
+        "/_data_stream/_modify",
+        &serde_json::json!({"actions": [add(&stream, &plain)]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ok}");
+    assert_eq!(ok["acknowledged"], true);
+    // The index keeps its name and is listed first (the oldest); the generation is unchanged.
+    let (_, after) = get(&app, "/_data_stream").await;
+    let now = backing(&after, &stream);
+    assert_eq!(now.len(), before.len() + 1);
+    assert_eq!(now[0], plain);
+    assert_eq!(&now[1..], &before[..]);
+    let (_, one) = get(&app, &format!("/_data_stream/{stream}")).await;
+    assert_eq!(backing(&one, &stream)[0], plain);
+    assert_eq!(
+        after["data_streams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == stream)
+            .unwrap()["generation"],
+        all["data_streams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == stream)
+            .unwrap()["generation"]
+    );
+
+    // Already a backing index (of the same or of another stream).
+    for target in [&stream, &other] {
+        let (status, err) = post(
+            &app,
+            "/_data_stream/_modify",
+            &serde_json::json!({"actions": [add(target, &plain)]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+        assert_eq!(err["error"]["type"], "illegal_argument_exception");
+        assert!(
+            err["error"]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("already a backing index")
+        );
+    }
+    let derived = before[0].clone();
+    let (status, _) = post(
+        &app,
+        "/_data_stream/_modify",
+        &serde_json::json!({"actions": [add(&other, &derived)]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Unknown stream or index: 404; one bad action leaves the others unapplied.
+    let (status, err) = post(
+        &app,
+        "/_data_stream/_modify",
+        &serde_json::json!({"actions": [add("nope", &plain)]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(err["error"]["type"], "resource_not_found_exception");
+    let (status, err) = post(
+        &app,
+        "/_data_stream/_modify",
+        &serde_json::json!({"actions": [add(&stream, "no-such-index")]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(err["error"]["type"], "index_not_found_exception");
+    let second = state
+        .snapshot_full()
+        .indices
+        .iter()
+        .filter(|i| !i.name.starts_with('.') && !i.closed && i.name != plain)
+        .nth(3)
+        .unwrap()
+        .name
+        .clone();
+    let (status, _) = post(
+        &app,
+        "/_data_stream/_modify",
+        &serde_json::json!({"actions": [add(&stream, &second), add(&stream, "no-such-index")]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, unchanged) = get(&app, "/_data_stream").await;
+    assert_eq!(backing(&unchanged, &stream), now);
+
+    // A malformed body and a removal (not supported by the mock) are 400s.
+    for body in [
+        serde_json::json!({}),
+        serde_json::json!({"actions": []}),
+        serde_json::json!({"actions": [{"remove_backing_index": {"data_stream": stream, "index": plain}}]}),
+        serde_json::json!({"actions": [{"add_backing_index": {"data_stream": stream}}]}),
+    ] {
+        let (status, _) = post(&app, "/_data_stream/_modify", &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+
+    // A deleted index leaves the stream.
+    state.mutate(|c| c.indices.retain(|i| i.name != plain));
+    let (_, gone) = get(&app, "/_data_stream").await;
+    assert_eq!(backing(&gone, &stream), before);
+}

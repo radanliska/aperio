@@ -159,3 +159,28 @@ describe('SettingsEdits', () => {
     expect(e.keys).toEqual([]);
   });
 });
+
+describe('the ILM policy setting', () => {
+  const KEY = 'index.lifecycle.name';
+
+  it('is added, changed, or removed through the same review as any setting', () => {
+    expect(computeChanges({}, { [KEY]: { kind: 'set', text: 'p30' } }).changes).toEqual([
+      { key: KEY, kind: 'add', old: null, new: 'p30', value: 'p30' },
+    ]);
+    expect(computeChanges({ [KEY]: 'p30' }, { [KEY]: { kind: 'set', text: 'p90' } }).changes).toEqual([
+      { key: KEY, kind: 'modify', old: 'p30', new: 'p90', value: 'p90' },
+    ]);
+    const removal = computeChanges({ [KEY]: 'p30' }, { [KEY]: { kind: 'reset' } }).changes;
+    expect(removal).toEqual([{ key: KEY, kind: 'reset', old: 'p30', new: null, value: null }]);
+    expect(toPayload(removal)).toEqual({ [KEY]: null });
+  });
+
+  it('is no change when the same policy is chosen or there is none to remove', () => {
+    expect(computeChanges({ [KEY]: 'p30' }, { [KEY]: { kind: 'set', text: 'p30' } }).changes).toEqual([]);
+    expect(computeChanges({}, { [KEY]: { kind: 'reset' } }).changes).toEqual([]);
+  });
+
+  it('is not locked read-only', () => {
+    expect(indexKeyHint(KEY)).toBeNull();
+  });
+});

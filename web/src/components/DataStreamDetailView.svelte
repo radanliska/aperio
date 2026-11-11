@@ -8,6 +8,7 @@
   import { backingGeneration, nextDataStreamSort, retentionInfo, sortBacking, type BackingSortKey } from '../lib/datastreams';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
   import { clusterHash } from '../lib/route';
+  import DataStreamAssignDialog from './DataStreamAssignDialog.svelte';
   import ErrorView from './ErrorView.svelte';
   import HealthDot from './HealthDot.svelte';
 
@@ -36,6 +37,8 @@
     openIndex: (n: string) => `Open index ${n}`,
     exactBytes: (n: number) => `${formatInt(n)} bytes`,
     reload: 'Reload',
+    assign: 'Assign indices',
+    assignTitle: 'Add existing indices to this data stream',
   } as const;
 
   let { ctx, name }: { ctx: ClusterContext; name: string } = $props();
@@ -96,6 +99,7 @@
     { key: 'size', label: TEXT.columns.size, num: true },
     { key: 'docs', label: TEXT.columns.docs, num: true },
   ];
+  let assigning = $state(false);
   const notFound = $derived(error instanceof ApiError && error.status === 404);
 </script>
 
@@ -106,6 +110,9 @@
       <h1 class="name" title={name}>{name}</h1>
       {#if detail}<HealthDot status={detail.status} />{/if}
       <span class="spacer"></span>
+      {#if detail}
+        <button type="button" onclick={() => (assigning = true)} title={TEXT.assignTitle} data-testid="ds-assign">{TEXT.assign}</button>
+      {/if}
       <button type="button" onclick={() => void load()} disabled={loading}>{TEXT.reload}</button>
     </div>
     {#if detail && retention}
@@ -177,6 +184,16 @@
     </section>
   {/if}
 </div>
+
+{#if assigning && detail}
+  <DataStreamAssignDialog
+    apiBase={ctx.apiBase}
+    stream={detail.name}
+    policy={detail.ilm_policy}
+    onclose={() => (assigning = false)}
+    ondone={() => void load(true)}
+  />
+{/if}
 
 <style>
   .page {

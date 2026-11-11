@@ -417,6 +417,9 @@ MOCK_EXTRA="--indices 300 --nodes 12" group create-index 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group templates 10s
 # Data streams: the mock derives the streams from the .ds- backing indices (about one stream per ten indices).
 MOCK_EXTRA="--indices 300 --nodes 12" group datastreams 10s
+# Assign indices to a data stream (the mock serves _data_stream/_modify) and the ILM policy field of the index settings editor.
+MOCK_EXTRA="--indices 300 --nodes 12" group datastreams-assign 10s
+MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group ilm-settings-edit 10s
 # Capacity planner: the mock's nodes are tiered by default; the ILM-managed indices get a phase that follows their age.
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --ilm-by-age" group capacity 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group nodes-watermarks 10s

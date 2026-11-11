@@ -188,13 +188,11 @@ pub async fn index_detail(
     }))
 }
 
-/// The data stream `name` is a backing index of, from the cached data stream list. Only indices
-/// named like backing indices are looked up; whatever goes wrong (a restricted account, a failed
-/// call) leaves it out: the detail never fails because of it.
+/// The data stream `name` is a backing index of, from the cached data stream list (an index added
+/// to a stream with `_data_stream/_modify` keeps its name, so every index is looked up). Whatever
+/// goes wrong (a restricted account, a failed call) leaves it out: the detail never fails because
+/// of it.
 async fn data_stream_of(state: &AppState, creds: &ClusterCreds, name: &str) -> Option<String> {
-    if !name.starts_with(".ds-") {
-        return None;
-    }
     let table = state
         .data_stream_cache
         .get(&creds.cluster, &creds.cache_key, || {

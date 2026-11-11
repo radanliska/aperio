@@ -121,3 +121,68 @@ pub struct DataStreamDetail {
     /// Oldest first; the last one is the write index.
     pub backing: Vec<DataStreamBacking>,
 }
+
+/// Query string of `GET /api/c/{c}/data-streams/{name}/candidates`: the indices that can be added
+/// to the stream as backing indices.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamCandidatesQuery.ts")]
+pub struct DataStreamCandidatesQuery {
+    pub offset: Option<u32>,
+    /// Defaults to 20, capped at 100.
+    pub limit: Option<u32>,
+    /// Case-insensitive substring of the index name, or a glob over the whole name with `*`.
+    pub q: Option<String>,
+}
+
+/// Body of `POST /api/c/{c}/data-streams/{name}/assign`: existing indices become backing indices
+/// of the stream (`POST _data_stream/_modify`, one `add_backing_index` action per index).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamAssignRequest.ts")]
+#[serde(deny_unknown_fields)]
+pub struct DataStreamAssignRequest {
+    /// 1 to 100 index names; hidden indices (dot prefix) and indices that already back a stream
+    /// are refused.
+    pub indices: Vec<String>,
+    /// Also write the stream's ILM policy to `index.lifecycle.name` of each added index. Refused
+    /// when the stream has no ILM policy.
+    #[serde(default)]
+    pub apply_policy: bool,
+}
+
+/// What went wrong for one index.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamAssignError.ts")]
+pub struct DataStreamAssignError {
+    pub status: u16,
+    pub reason: String,
+}
+
+/// The outcome for one index of an assign request.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamAssignResult.ts")]
+pub struct DataStreamAssignResult {
+    pub index: String,
+    /// True when the index is now a backing index of the stream.
+    pub added: bool,
+    /// Why the index was not added.
+    pub add_error: Option<DataStreamAssignError>,
+    /// True when the stream's policy was written to the index.
+    pub policy_applied: bool,
+    /// Why the policy was not written to an index that was added.
+    pub policy_error: Option<DataStreamAssignError>,
+}
+
+/// Answer of the assign request. Each index is its own request to Elasticsearch, so one failure
+/// never undoes the others: `results` says exactly what happened to each.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamAssignResponse.ts")]
+pub struct DataStreamAssignResponse {
+    pub stream: String,
+    /// The policy that was asked to be applied, if any.
+    pub policy: Option<String>,
+    pub added: u32,
+    pub failed: u32,
+    /// Indices that were added but did not get the policy.
+    pub policy_failed: u32,
+    pub results: Vec<DataStreamAssignResult>,
+}
