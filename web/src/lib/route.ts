@@ -4,7 +4,7 @@ export type Route =
   | { name: 'login'; next: string | undefined }
   | { name: 'connect' }
   | { name: 'diagnostics' }
-  | { name: 'cluster'; cluster: string; tab: string; arg?: string }
+  | { name: 'cluster'; cluster: string; tab: string; arg?: string; sub?: string }
   | { name: 'notfound'; hash: string };
 
 /** A `next` target is only ever an in-app hash route, never the login page itself. */
@@ -27,15 +27,17 @@ export function parseHash(hash: string): Route {
   if (head === 'login') {
     return { name: 'login', next: safeNext(new URLSearchParams(queryPart).get('next')) };
   }
-  if (head === 'c' && segments.length >= 2 && segments.length <= 4) {
+  if (head === 'c' && segments.length >= 2 && segments.length <= 5) {
     try {
-      // `#/c/<cluster>/<tab>/<arg>`: detail views (`index/<name>`, `node/<name>`) carry the name in `arg`.
+      // `#/c/<cluster>/<tab>/<arg>[/<sub>]`: detail views (`index/<name>`, `node/<name>`) carry the name
+      // in `arg` and may name one of their sections in `sub` (`node/<name>/shards`).
       const route: Route = {
         name: 'cluster',
         cluster: decodeURIComponent(segments[1] ?? ''),
         tab: decodeURIComponent(segments[2] ?? ''),
       };
-      if (segments.length === 4) route.arg = decodeURIComponent(segments[3] ?? '');
+      if (segments.length >= 4) route.arg = decodeURIComponent(segments[3] ?? '');
+      if (segments.length === 5) route.sub = decodeURIComponent(segments[4] ?? '');
       return route;
     } catch {
       return { name: 'notfound', hash };
@@ -44,11 +46,13 @@ export function parseHash(hash: string): Route {
   return { name: 'notfound', hash };
 }
 
-export function clusterHash(cluster: string, tab?: string, arg?: string): string {
+export function clusterHash(cluster: string, tab?: string, arg?: string, sub?: string): string {
   const base = `#/c/${encodeURIComponent(cluster)}`;
   if (!tab) return base;
   const withTab = `${base}/${encodeURIComponent(tab)}`;
-  return arg === undefined ? withTab : `${withTab}/${encodeURIComponent(arg)}`;
+  if (arg === undefined) return withTab;
+  const withArg = `${withTab}/${encodeURIComponent(arg)}`;
+  return sub === undefined ? withArg : `${withArg}/${encodeURIComponent(sub)}`;
 }
 
 export const DIAGNOSTICS_HASH = '#/diagnostics';

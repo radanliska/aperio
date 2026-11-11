@@ -255,7 +255,7 @@ struct IndexMatcher {
 }
 
 /// Parses the `shard_state` list (unassigned, relocating, initializing, started).
-fn parse_shard_states(value: Option<&str>) -> Result<Option<u8>, QueryError> {
+pub(crate) fn parse_shard_states(value: Option<&str>) -> Result<Option<u8>, QueryError> {
     Ok(parse_list(value, |v| {
         if v.eq_ignore_ascii_case("unassigned") {
             Ok(state_bit(ShardState::Unassigned))

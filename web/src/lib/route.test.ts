@@ -21,9 +21,16 @@ describe('route', () => {
   it('parses detail routes with an argument and round-trips awkward names', () => {
     expect(parseHash('#/c/prod/index/logs-1')).toEqual({ name: 'cluster', cluster: 'prod', tab: 'index', arg: 'logs-1' });
     expect(parseHash('#/c/prod/node/es%2Fhot')).toEqual({ name: 'cluster', cluster: 'prod', tab: 'node', arg: 'es/hot' });
-    expect(parseHash('#/c/prod/index/a/b/c')).toEqual({ name: 'notfound', hash: '#/c/prod/index/a/b/c' });
+    expect(parseHash('#/c/prod/index/a/b/c/d')).toEqual({ name: 'notfound', hash: '#/c/prod/index/a/b/c/d' });
     expect(clusterHash('prod', 'index', '.kibana_1')).toBe('#/c/prod/index/.kibana_1');
     expect(parseHash(clusterHash('p', 'node', 'a b%c'))).toMatchObject({ tab: 'node', arg: 'a b%c' });
+  });
+
+  it('parses a section of a detail route', () => {
+    expect(parseHash('#/c/prod/node/es-1/shards')).toEqual({ name: 'cluster', cluster: 'prod', tab: 'node', arg: 'es-1', sub: 'shards' });
+    expect(clusterHash('prod', 'node', 'es 1', 'shards')).toBe('#/c/prod/node/es%201/shards');
+    expect(parseHash(clusterHash('prod', 'node', 'a/b', 'shards'))).toMatchObject({ arg: 'a/b', sub: 'shards' });
+    expect(parseHash('#/c/prod/node/es-1')).not.toHaveProperty('sub');
   });
 
   it('round-trips cluster ids with special characters', () => {

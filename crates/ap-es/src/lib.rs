@@ -24,6 +24,7 @@ pub mod error;
 pub mod events;
 pub mod grid;
 pub mod ilm;
+pub mod nodeshards;
 pub mod nodestats;
 pub mod ops;
 pub mod overview;
@@ -46,6 +47,7 @@ pub use client::{
 };
 pub use error::{EsError, EsFailure};
 pub use grid::{grid, shards_of};
+pub use nodeshards::{NodeShardsAnswer, node_shards};
 pub use overview::overview;
 pub use query::{
     DEFAULT_LIMIT, MAX_LIMIT, QueryError, count_filter, etag, etag_matches, indices_window,
