@@ -513,18 +513,38 @@ pub fn indices_window(s: &ClusterSnapshot, q: &WindowQuery) -> Result<IndexWindo
         offset: paging.offset,
         rows,
         limits: s.limits.to_option(),
+        watermarks: None,
     })
 }
 
 /// A window of the node list (`GET nodes`). `health` and `status` do not apply to nodes.
 pub fn nodes_window(s: &ClusterSnapshot, q: &WindowQuery) -> Result<NodeWindow, QueryError> {
+    nodes_window_with(s, q, None)
+}
+
+/// [`nodes_window`] with the cluster's disk watermarks: rows carry `disk_marks`, the window
+/// carries the watermarks, and `sort=watermark` orders by the distance to the next mark.
+pub fn nodes_window_with(
+    s: &ClusterSnapshot,
+    q: &WindowQuery,
+    watermarks: Option<&ap_api::Watermarks>,
+) -> Result<NodeWindow, QueryError> {
     let field = NodeSort::parse(q.sort.as_deref())?;
     let paging = Paging::new(q)?;
     let matcher = NameMatcher::new(q.q.as_deref());
     let roles = RoleFilter::parse(q.role.as_deref(), q.role_mode.as_deref())?;
     let attrs = AttrFilter::parse(q.attr.as_deref())?;
 
-    let perm = s.nodes.sorted(field, paging.dir);
+    let by_mark;
+    let perm: &[u32] = match (field, watermarks) {
+        (NodeSort::Watermark, Some(w)) => {
+            by_mark = s
+                .nodes
+                .sorted_by_watermark(paging.dir, |total| crate::watermarks::marks_for(w, total));
+            &by_mark
+        }
+        _ => s.nodes.sorted(field, paging.dir),
+    };
     let keep = (!matcher.is_any() || roles.is_some() || attrs.is_some()).then(|| {
         mask(s.nodes.len(), |i| {
             (matcher.is_any() || matcher.matches(s.nodes.names_lc.get(i)))
@@ -533,7 +553,16 @@ pub fn nodes_window(s: &ClusterSnapshot, q: &WindowQuery) -> Result<NodeWindow, 
         })
     });
     let (ids, matched) = cut(perm, keep.as_deref(), paging.offset, paging.limit);
-    let rows: Vec<NodeRow> = ids.iter().map(|&i| s.nodes.row(i as usize)).collect();
+    let rows: Vec<NodeRow> = ids
+        .iter()
+        .map(|&i| {
+            let mut row = s.nodes.row(i as usize);
+            if let (Some(w), Some(total)) = (watermarks, row.disk_total_bytes) {
+                row.disk_marks = crate::watermarks::marks_for(w, total);
+            }
+            row
+        })
+        .collect();
     Ok(Window {
         version: s.version,
         taken_at: s.taken_at,
@@ -542,6 +571,7 @@ pub fn nodes_window(s: &ClusterSnapshot, q: &WindowQuery) -> Result<NodeWindow, 
         offset: paging.offset,
         rows,
         limits: s.limits.to_option(),
+        watermarks: watermarks.cloned(),
     })
 }
 
@@ -817,6 +847,79 @@ mod tests {
         let mut desc = asc.clone();
         desc.reverse();
         assert_eq!(rows("desc"), desc);
+    }
+
+    #[test]
+    fn nodes_sort_by_distance_to_the_next_watermark() {
+        // Disks of 1000 bytes: a is at 800 (50 to low at 85 %), b at 880 (20 to high), c at 960
+        // (past flood stage, 10 over), d reports no disk figures.
+        let nodes = r#"[
+          {"name":"a","ip":"1","node.role":"d","master":"*","disk.total":"1000","disk.used":"800"},
+          {"name":"b","ip":"2","node.role":"d","master":"-","disk.total":"1000","disk.used":"880"},
+          {"name":"c","ip":"3","node.role":"d","master":"-","disk.total":"1000","disk.used":"960"},
+          {"name":"d","ip":"4","node.role":"d","master":"-"}
+        ]"#;
+        let s = ClusterSnapshot::from_bodies(
+            crate::snapshot::testdata::INDICES.as_bytes(),
+            crate::snapshot::testdata::SHARDS.as_bytes(),
+            nodes.as_bytes(),
+            crate::snapshot::testdata::HEALTH.as_bytes(),
+            true,
+            1_000,
+        )
+        .expect("snapshot");
+        let mut w = crate::watermarks::defaults(None);
+        // Free-bytes form keeps the arithmetic obvious: 150 / 100 / 50 bytes free are needed,
+        // so the marks are at 850 / 900 / 950 used.
+        for (m, b) in [(&mut w.low, 150), (&mut w.high, 100), (&mut w.flood, 50)] {
+            m.kind = "bytes".into();
+            m.percent = None;
+            m.bytes = Some(b);
+            m.max_headroom_bytes = None;
+        }
+        let rows = |dir: &str, w: Option<&ap_api::Watermarks>| {
+            nodes_window_with(
+                &s,
+                &WindowQuery {
+                    sort: Some("watermark".into()),
+                    dir: Some(dir.into()),
+                    ..q()
+                },
+                w,
+            )
+            .expect("window")
+        };
+        let names = |win: &NodeWindow| win.rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+        let asc = rows("asc", Some(&w));
+        // c: -10, b: 20, a: 50, d unknown (last in both directions).
+        assert_eq!(names(&asc), ["c", "b", "a", "d"]);
+        assert_eq!(names(&rows("desc", Some(&w))), ["a", "b", "c", "d"]);
+        let b = asc.rows.iter().find(|r| r.name == "b").unwrap();
+        assert_eq!(
+            b.disk_marks,
+            Some(ap_api::DiskMarks {
+                low: 850,
+                high: 900,
+                flood: 950
+            })
+        );
+        assert!(
+            asc.rows
+                .iter()
+                .find(|r| r.name == "d")
+                .unwrap()
+                .disk_marks
+                .is_none()
+        );
+        assert!(asc.watermarks.is_some());
+        // Switched off: no marks, order falls back to the name.
+        let mut off = w.clone();
+        off.enabled = false;
+        let r = rows("asc", Some(&off));
+        assert_eq!(names(&r), ["a", "b", "c", "d"]);
+        assert!(r.rows.iter().all(|x| x.disk_marks.is_none()));
+        // Without watermarks at all (plain `nodes_window`) the sort key is accepted and ties by name.
+        assert_eq!(names(&rows("asc", None)), ["a", "b", "c", "d"]);
     }
 
     #[test]

@@ -487,6 +487,59 @@ pub struct NodeRow {
     /// account may not read them.
     #[serde(default)]
     pub attrs: Vec<NodeAttr>,
+    /// Used bytes at which this node's disk reaches each watermark; null when the disk figures
+    /// are unknown or the disk threshold decider is off.
+    #[serde(default)]
+    pub disk_marks: Option<DiskMarks>,
+}
+
+/// Used disk space (bytes) at which one node reaches each disk watermark: the used space at or
+/// above which the watermark applies. Computed on the server from the cluster's [`Watermarks`]
+/// and the size of the node's disk (percentages and the `max_headroom` caps, or free-bytes forms).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DiskMarks.ts")]
+pub struct DiskMarks {
+    #[ts(type = "number")]
+    pub low: u64,
+    #[ts(type = "number")]
+    pub high: u64,
+    #[ts(type = "number")]
+    pub flood: u64,
+}
+
+/// One disk watermark as the cluster states it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "WatermarkMark.ts")]
+pub struct WatermarkMark {
+    /// The setting as written (`85%`, `0.85`, `500gb`).
+    pub raw: String,
+    /// `percent` (used space at or above this share of the disk) or `bytes` (free space at or
+    /// below this size).
+    pub kind: String,
+    /// The share of used space for `percent` (0-100), null for `bytes`.
+    pub percent: Option<f64>,
+    /// The free space for `bytes`, null for `percent`.
+    #[ts(type = "number | null")]
+    pub bytes: Option<u64>,
+    /// `max_headroom` of a `percent` mark: the free space needed never exceeds it (null: none).
+    #[ts(type = "number | null")]
+    pub max_headroom_bytes: Option<u64>,
+}
+
+/// The disk allocation watermarks of a cluster (`cluster.routing.allocation.disk.*`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "Watermarks.ts")]
+pub struct Watermarks {
+    /// `cluster.routing.allocation.disk.threshold_enabled`; when false nothing is marked.
+    pub enabled: bool,
+    /// `cluster` (read from the cluster settings, with Elasticsearch's own defaults for what is
+    /// not set) or `default` (could not be read, the defaults 85/90/95 % are assumed).
+    pub source: String,
+    /// Why the defaults are used, for the `default` source.
+    pub note: Option<String>,
+    pub low: WatermarkMark,
+    pub high: WatermarkMark,
+    pub flood: WatermarkMark,
 }
 
 /// One node attribute (name and value) of a [`NodeRow`].
@@ -513,6 +566,10 @@ pub struct Window<T: TS> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub limits: Option<Limits>,
+    /// The disk watermarks the `disk_marks` of node rows come from; only in node windows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub watermarks: Option<Watermarks>,
 }
 
 pub type IndexWindow = Window<IndexRow>;

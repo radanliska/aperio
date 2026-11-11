@@ -334,3 +334,40 @@ async fn an_account_without_cluster_privileges_is_refused() {
         "{v}"
     );
 }
+
+#[tokio::test]
+async fn the_move_uses_the_watermarks_of_the_cluster_and_says_where_they_come_from() {
+    let (h, _) = setup().await;
+    let r = mv(&h, regex_all("warm")).await;
+    assert_eq!(r["watermarks"]["source"], "cluster");
+    assert_eq!(r["watermarks"]["low"]["raw"], "85%");
+    assert!(
+        r["warnings"].as_array().unwrap().iter().any(|w| w
+            .as_str()
+            .unwrap()
+            .contains("read from the cluster settings")),
+        "{r}"
+    );
+    // A write through the settings API shows up at once (the cached read is dropped).
+    let put = h
+        .put(
+            "/api/c/mock/settings",
+            &json!({"persistent": {"cluster.routing.allocation.disk.watermark.low": "40%"}}),
+        )
+        .await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.body_text());
+    let r = mv(&h, regex_all("warm")).await;
+    assert_eq!(r["watermarks"]["low"]["raw"], "40%");
+    // An account that may not read the cluster settings gets the defaults, labeled (a new
+    // session, the cached read of the first one is still valid for a minute).
+    let (h, mock) = setup().await;
+    mock.restrict().restrict_all_cluster();
+    let r = mv(&h, regex_all("warm")).await;
+    assert_eq!(r["watermarks"]["source"], "default");
+    assert!(
+        r["watermarks"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("may not read")
+    );
+}

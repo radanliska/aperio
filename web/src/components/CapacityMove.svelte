@@ -82,8 +82,10 @@
     sharedTitle: 'Nodes that carry more than one tier role count in each of those tiers.',
     overLow: 'over low watermark',
     overHigh: 'over high watermark',
-    overLowTitle: 'After the move the tier is above the default low disk watermark (85 %): no new shards are allocated to its nodes.',
-    overHighTitle: 'After the move the tier is above the default high disk watermark (90 %): shards are moved away from its nodes.',
+    overFlood: 'over flood stage',
+    overLowTitle: 'After the move the tier is above the low disk watermark of the cluster: no new shards are allocated to its nodes.',
+    overHighTitle: 'After the move the tier is above the high disk watermark of the cluster: shards are moved away from its nodes.',
+    overFloodTitle: 'After the move the tier is above the flood stage disk watermark of the cluster: indices with a shard on its nodes become read-only.',
     noTiers: 'No node with a tier role was found.',
     sourcesTitle: 'Where the data comes from',
     sourceOther: 'nodes without a tier role',
@@ -335,7 +337,9 @@
                 <td class="num delta {deltaClass(t.delta)}" title={TEXT.exact(Math.abs(t.delta))}>{formatDelta(t.delta)}</td>
                 <td class="num">
                   {formatPctChange(t.used_pct_before, t.used_pct_after)}
-                  {#if t.over_high_after}
+                  {#if t.over_flood_after}
+                    <span class="badge errbadge" title={TEXT.overFloodTitle} data-testid="cap-over-flood">{TEXT.overFlood}</span>
+                  {:else if t.over_high_after}
                     <span class="badge errbadge" title={TEXT.overHighTitle} data-testid="cap-over-high">{TEXT.overHigh}</span>
                   {:else if t.over_low_after}
                     <span class="badge warnbadge" title={TEXT.overLowTitle} data-testid="cap-over-low">{TEXT.overLow}</span>

@@ -46,6 +46,8 @@ test('a move estimate with a regular expression shows the cards and the tier tab
   await expect(page.getByTestId('cap-calc')).toBeEnabled();
   await page.getByTestId('cap-calc').click();
   await expect(page.getByTestId('cap-result')).toBeVisible();
+  // The warnings name where the disk watermarks come from.
+  await expect(page.getByTestId('cap-warnings')).toContainText(/watermarks read from the cluster settings \(low 85%, high 90%, flood stage 95%\)/);
   for (const id of ['cap-card-matched', 'cap-card-moving', 'cap-card-shards', 'cap-card-data', 'cap-card-already', 'cap-card-duration']) {
     await expect(page.getByTestId(id)).toBeVisible();
   }

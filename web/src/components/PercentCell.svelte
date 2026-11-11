@@ -3,8 +3,20 @@
 
   // `label` replaces the percentage text (absolute figures such as "3.2 / 8 GB"); the bar and the
   // warning level always come from `value`.
-  let { value, label = null }: { value: number | null; label?: string | null } = $props();
-  const level = $derived(value === null ? 'ok' : percentLevel(value));
+  // `marks` draw ticks on the bar (disk watermarks, positions in percent of the bar) and `levelFrom`
+  // replaces the percentage thresholds with the level the marks say.
+  let {
+    value,
+    label = null,
+    marks = [],
+    levelFrom = null,
+  }: {
+    value: number | null;
+    label?: string | null;
+    marks?: { name: string; pct: number; title: string }[];
+    levelFrom?: 'ok' | 'warn' | 'crit' | null;
+  } = $props();
+  const level = $derived(value === null ? 'ok' : (levelFrom ?? percentLevel(value)));
   const levelText = $derived(level === 'ok' ? 'normal' : level === 'warn' ? 'warning' : 'critical');
 </script>
 
@@ -15,7 +27,14 @@
     class="pct {level}"
     title={label ? `${label} (${formatPercent(value)}, ${levelText})` : `${formatPercent(value)} (${levelText})`}
   >
-    <span class="bar"><span class="fill" style:width="{Math.min(100, Math.max(0, value))}%"></span></span>
+    <span class="bar"
+      ><span class="fill" style:width="{Math.min(100, Math.max(0, value))}%"></span>{#each marks as m (m.name)}<span
+          class="mark {m.name}"
+          data-mark={m.name}
+          style:left="{m.pct}%"
+          title={m.title}
+        ></span>{/each}</span
+    >
     <span class="num" class:abs={label !== null}>{label ?? formatPercent(value)}</span>
   </span>
 {/if}
@@ -34,6 +53,21 @@
     background: var(--bar-bg);
     overflow: hidden;
     min-width: 24px;
+    position: relative;
+  }
+  .mark {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--text-muted);
+  }
+  .mark.high {
+    background: var(--warn-text);
+  }
+  .mark.flood {
+    background: var(--error);
   }
   .fill {
     display: block;

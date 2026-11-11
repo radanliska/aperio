@@ -19,7 +19,9 @@ used_after: number,
  */
 delta: number, used_pct_before: number, used_pct_after: number, 
 /**
- * After the move the tier is over the default low (85 %) or high (90 %) disk watermark,
- * the defaults of Elasticsearch (the configured values are not read).
+ * After the move the tier is over the low, high, or flood stage disk watermark of the
+ * cluster (see `CapacityMoveResult::watermarks`): the tier's use passes the sum of the
+ * used bytes at which each of its nodes reaches the mark. Always false when the watermarks
+ * are switched off.
  */
-over_low_after: boolean, over_high_after: boolean, };
+over_low_after: boolean, over_high_after: boolean, over_flood_after: boolean, };

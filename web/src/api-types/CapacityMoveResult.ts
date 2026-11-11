@@ -5,6 +5,7 @@ import type { CapacityIndex } from "./CapacityIndex";
 import type { CapacitySource } from "./CapacitySource";
 import type { CapacityTier } from "./CapacityTier";
 import type { CapacityUnplaceable } from "./CapacityUnplaceable";
+import type { Watermarks } from "./Watermarks";
 
 /**
  * Result of `POST /api/c/{c}/capacity/move`.
@@ -37,4 +38,8 @@ unplaceable: Array<CapacityUnplaceable>,
 /**
  * The 25 biggest indices of the selection by moving bytes.
  */
-top: Array<CapacityIndex>, warnings: Array<string>, };
+top: Array<CapacityIndex>, warnings: Array<string>, 
+/**
+ * The disk watermarks the tier figures use, and where they come from (`source`).
+ */
+watermarks: Watermarks, };

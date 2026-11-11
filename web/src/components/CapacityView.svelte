@@ -17,7 +17,7 @@
     note: 'Analysis only: nothing is changed in the cluster. The numbers are estimates.',
     hintLabel: 'About the estimates',
     hint:
-      'Sizes come from the current index statistics and include replicas. Each shard copy is assumed to move once, to a node of the target tier, and two copies of a shard never share a node. Disk figures are the totals and used space of the nodes that carry the tier role, and the watermarks are the Elasticsearch defaults (85 % low, 90 % high). Durations are an order of magnitude, not a promise.',
+      'Sizes come from the current index statistics and include replicas. Each shard copy is assumed to move once, to a node of the target tier, and two copies of a shard never share a node. Disk figures are the totals and used space of the nodes that carry the tier role, and the watermarks are the ones configured in the cluster (the Elasticsearch defaults when they cannot be read; the result says which). Durations are an order of magnitude, not a promise.',
   };
 
   let { ctx }: { ctx: ClusterContext } = $props();

@@ -277,6 +277,18 @@ async fn main() {
             let _ = nodes_window(&snap, &nheap);
         }))
     );
+    let wm = ap_es::watermarks::defaults(None);
+    let nmark = WindowQuery {
+        sort: Some("watermark".into()),
+        dir: Some("asc".into()),
+        ..q()
+    };
+    println!(
+        "nodes sort watermark + marks    {} (median, rows carry disk_marks)",
+        ms(median(50, || {
+            let _ = ap_es::nodes_window_with(&snap, &nmark, Some(&wm));
+        }))
+    );
 
     // Cold cost of every permutation of a fresh snapshot (what a lazy design defers).
     let fresh = fetch_snapshot(&client, &auth).await.expect("snapshot");

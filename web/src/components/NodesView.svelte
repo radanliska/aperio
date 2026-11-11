@@ -7,6 +7,8 @@
   import { loadKnownZones, resetZoneSelection } from '../lib/nodeZones';
   import { formatCpuCores, formatUsedOfMax, pctOf } from '../lib/nodeUnits';
   import { loadNodeUnits, saveNodeUnits, type NodeUnits } from '../lib/prefs';
+  import type { Watermarks } from '../api-types/Watermarks';
+  import { markLevel, markPositions, markTitle, nextMark, toMarkText, watermarkSource } from '../lib/watermarks';
   import { api } from '../lib/api';
   import { clusterHash } from '../lib/route';
   import { WindowedList } from '../lib/windowed.svelte';
@@ -76,10 +78,21 @@
     const label = formatCpuCores(pct, cores);
     return label === null ? { value: null, label: null } : { value: pct, label };
   }
+  // The disk watermarks come with every node window; the latest answer is kept for the legend.
+  let watermarks = $state.raw<Watermarks | null>(null);
+  const fetchWindow = fetchNodeWindow(untrack(() => ctx.apiBase));
   const list = new WindowedList<NodeRow, NodeQuery>({
     query: copyNodeQuery(view),
-    fetchPage: fetchNodeWindow(untrack(() => ctx.apiBase)),
+    fetchPage: async (query, offset, limit, signal) => {
+      const w = await fetchWindow(query, offset, limit, signal);
+      watermarks = w.watermarks ?? null;
+      return w;
+    },
   });
+  const marksNote = $derived(watermarkSource(watermarks));
+  const MARKS_HINT =
+    'The ticks on the disk bar are the disk watermarks of the cluster: low (grey), high (orange), and flood stage (red). Above low, Elasticsearch stops allocating new shards to the node; above high it moves shards away; at flood stage it makes the indices with a shard on the node read-only. ' +
+    '"To watermark" is the room left to the next mark that is not reached yet; sort by it to find the nodes closest to trouble (a node past flood stage comes first). A percentage mark can be capped by a maximum headroom on big disks, and a mark can also be a free-space size such as 500gb.';
 
   $effect(() => {
     // Mount/unmount only: nothing in here may be tracked, or the list would be destroyed on state changes.
@@ -107,7 +120,8 @@
     { key: 'ram', label: 'RAM', sort: 'ram', width: absolute ? '190px' : '120px' },
     { key: 'cpu', label: 'CPU', sort: 'cpu', width: absolute ? '200px' : '120px' },
     { key: 'load', label: 'Load', sort: 'load', width: '70px', align: 'right' },
-    { key: 'disk', label: 'Disk', sort: 'disk', width: absolute ? '210px' : '120px' },
+    { key: 'disk', label: 'Disk', sort: 'disk', width: absolute ? '210px' : '130px' },
+    ...(watermarks?.enabled ? [{ key: 'mark', label: 'To watermark', sort: 'watermark', width: '210px' }] : []),
     { key: 'shards', label: 'Shards', sort: 'shards', width: '84px', align: 'right' },
     { key: 'version', label: 'Version', sort: 'version', width: '90px' },
   ]);
@@ -179,6 +193,13 @@
     </NodeRoleFilter>
   </div>
 
+  {#if marksNote}
+    <p class="marksnote" data-testid="nodes-marks-note">
+      {marksNote}
+      {#if watermarks?.enabled}<Hint text={MARKS_HINT} label="About the disk watermarks" />{/if}
+    </p>
+  {/if}
+
   <VirtualTable
     {list}
     {columns}
@@ -186,7 +207,7 @@
     dir={view.dir}
     {onsort}
     label="Nodes"
-    minWidth={1190}
+    minWidth={watermarks?.enabled ? 1400 : 1190}
     emptyText={hasNodeFilter(view) ? 'No nodes match the filter.' : 'No nodes.'}
   >
     {#snippet cell(row: NodeRow, col: Column)}
@@ -230,12 +251,22 @@
       {:else if col.key === 'load'}
         {formatLoad(row.load_1m)}
       {:else if col.key === 'disk'}
+        {@const next = nextMark(row.disk_used_bytes, row.disk_marks)}
+        {@const ticks = row.disk_marks
+          ? markPositions(row.disk_total_bytes, row.disk_marks).map((m) => ({
+              ...m,
+              title: markTitle(m.name, watermarks, row.disk_marks![m.name]),
+            }))
+          : []}
         {#if absolute}
           {@const c = bytesCell(row.disk_pct, row.disk_used_bytes, row.disk_total_bytes)}
-          <PercentCell value={c.value} label={c.label} />
+          <PercentCell value={c.value} label={c.label} marks={ticks} levelFrom={next ? markLevel(next) : null} />
         {:else}
-          <PercentCell value={row.disk_pct} />
+          <PercentCell value={row.disk_pct} marks={ticks} levelFrom={next ? markLevel(next) : null} />
         {/if}
+      {:else if col.key === 'mark'}
+        {@const next = nextMark(row.disk_used_bytes, row.disk_marks)}
+        <span class="mark-text {markLevel(next)}" data-testid="node-to-mark" title={toMarkText(next)}>{toMarkText(next)}</span>
       {:else if col.key === 'shards'}
         <span
           class="mono"
@@ -264,6 +295,26 @@
     gap: 12px;
     padding: 8px 16px;
     flex-wrap: wrap;
+  }
+  .marksnote {
+    margin: 0;
+    padding: 0 16px 6px;
+    color: var(--text-muted);
+    font-size: 12.5px;
+  }
+  .mark-text {
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mark-text.warn {
+    color: var(--warn-text);
+    font-weight: 600;
+  }
+  .mark-text.crit {
+    color: var(--error);
+    font-weight: 600;
   }
   .search input {
     width: 320px;

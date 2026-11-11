@@ -517,6 +517,7 @@ impl NodeTable {
                     value: value.to_owned(),
                 })
                 .collect(),
+            disk_marks: None,
         }
     }
 
@@ -616,7 +617,25 @@ impl NodeTable {
                 NodeSort::Shards => perm_by_key(names, dir, |i| {
                     Some(u64::from(self.shard_count.get(i).copied().unwrap_or(0)))
                 }),
+                // Needs the watermarks (`sorted_by_watermark`); by name when asked without them.
+                NodeSort::Watermark => names.perm(dir),
             }
+        })
+    }
+
+    /// Row ids ordered by the distance to the next disk watermark (smallest first when `Asc`; a
+    /// node past flood stage has a negative distance and comes first). Nodes without disk figures
+    /// sort last in both directions, ties by name. Not cached: the marks come with the request.
+    pub fn sorted_by_watermark(
+        &self,
+        dir: SortDir,
+        marks: impl Fn(u64) -> Option<ap_api::DiskMarks>,
+    ) -> Box<[u32]> {
+        perm_by_key(&self.name_order, dir, |i| {
+            let total = self.disk_total.get(i).copied().and_then(opt_u)?;
+            let used = self.disk_used.get(i).copied().and_then(opt_u)?;
+            let m = marks(total)?;
+            Some(i64_key(crate::watermarks::distance_to_next(used, &m)))
         })
     }
 
