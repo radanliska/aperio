@@ -37,7 +37,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = "2.5.8"
 zeroize = "1.9.1"
-brotli-decompressor = "5"
+brotli-decompressor = "6"
 mime_guess = "2"
 
 [dev-dependencies]
