@@ -28,6 +28,7 @@ cargo test -p ap-mockes
 | `--no-security-api` | off | `GET _security/_authenticate` answers 405, like a cluster whose access control is ReadonlyREST or a proxy and that has no `_security` API (everything else works) |
 | `--snapshots N` | unset | replace the 14 snapshots of the repository `ap-fs` with `N` synthetic ones (the repositories `ap-fs` and `ap-s3` always exist) |
 | `--ilm-managed N` | `120` | number of indices that have an ILM policy, spread over the indices, some in every phase, one in thirteen with a failed step |
+| `--ilm-by-age` | off | the phase of the synthetic managed indices follows their age (the latest phase of the policy whose `min_age` has passed, never `delete`: that step has not run yet) and every fifth one has a lifecycle date a few days after its creation (rolled over), so `_ilm/explain` returns `age`, `lifecycle_date_millis`, and `phase` that agree; used by the Capacity planner tests. The nodes are tiered without a flag (hot, warm, cold, general data, with `disk.total` and `disk.used`), the indices sit on the tier of their age, and `--relocating N` shows active recoveries with `bytes_recovered` and `time` |
 | `--ilm-stop-delay-ms MS` | `0` | after `POST _ilm/stop` the mode stays `STOPPING` for `MS` milliseconds, then `STOPPED` |
 | `--restrict-cluster` | off | the account holds no cluster privilege (see "Restricted accounts") |
 | `--grant-cluster CSV` | unset | the account holds exactly these cluster privileges, for example `monitor,manage_ilm`; implies a restricted account |

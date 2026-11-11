@@ -22,6 +22,7 @@ pub mod aliases;
 pub mod analysis;
 pub mod auth;
 pub mod capabilities;
+pub mod capacity;
 pub mod cat;
 pub mod cluster_session;
 pub mod clusters;
@@ -198,6 +199,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/c/{c}/ilm/indices/{name}/assign",
             post(ilm::assign).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/capacity/move",
+            post(capacity::move_estimate).layer(DefaultBodyLimit::max(capacity::BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/capacity/ilm",
+            post(capacity::ilm_what_if).layer(DefaultBodyLimit::max(capacity::BODY_LIMIT)),
         )
         .route("/c/{c}/data-streams", get(datastreams::list))
         .route("/c/{c}/data-streams/{name}", get(datastreams::detail))

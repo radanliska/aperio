@@ -11,7 +11,7 @@
 //! deleting one that is in use is refused like Elasticsearch does.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use axum::routing::{get, post};
 
@@ -84,6 +84,8 @@ enum Mode {
 pub struct Ilm {
     policies: Mutex<BTreeMap<String, PolicyDef>>,
     managed: AtomicUsize,
+    /// Phase of the synthetic managed indices follows their age (`--ilm-by-age`).
+    by_age: AtomicBool,
     mode: Mutex<Mode>,
     stop_delay_ms: AtomicU64,
     /// States changed by a request (a retry, a move, an assignment), by index name.
@@ -187,6 +189,7 @@ impl Default for Ilm {
         Ilm {
             policies: Mutex::new(map),
             managed: AtomicUsize::new(DEFAULT_MANAGED),
+            by_age: AtomicBool::new(false),
             mode: Mutex::new(Mode::Running),
             stop_delay_ms: AtomicU64::new(0),
             explicit: Mutex::new(HashMap::new()),
@@ -223,6 +226,13 @@ impl Ilm {
             Mode::Stopping(_) => "STOPPING",
             Mode::Stopped => "STOPPED",
         }
+    }
+
+    /// Make the phase of the synthetic managed indices follow their age: the latest phase of
+    /// the policy whose `min_age` has passed (never `delete`: that step has not run yet), and a
+    /// lifecycle date later than the creation for every fifth index (it was rolled over).
+    pub fn set_by_age(&self, on: bool) {
+        self.by_age.store(on, Ordering::Relaxed);
     }
 
     /// Names of the policies (tests).
@@ -287,6 +297,7 @@ fn synthetic_state(
     policies: &BTreeMap<String, PolicyDef>,
     idx: &Index,
     k: usize,
+    by_age: bool,
 ) -> Option<IdxState> {
     let name = SYNTHETIC_POLICIES[k % SYNTHETIC_POLICIES.len()];
     let policy = policies.get(name)?;
@@ -295,7 +306,33 @@ fn synthetic_state(
         .copied()
         .filter(|p| phase_present(policy, p))
         .collect();
-    let phase = present.get((mix(k as u64 + 17) % present.len().max(1) as u64) as usize)?;
+    let (phase, lifecycle_ms) = if by_age {
+        // Every fifth index was rolled over a few days after its creation.
+        let lifecycle = if k.is_multiple_of(5) {
+            idx.created_ms + (1 + (mix(k as u64 + 31) % 5) as i64) * 86_400_000
+        } else {
+            idx.created_ms
+        };
+        let age = NOW_MS - lifecycle;
+        let start = |p: &str| -> i64 {
+            policy
+                .policy
+                .get("phases")
+                .and_then(|ph| ph.get(p))
+                .and_then(|ph| ph.get("min_age"))
+                .and_then(Value::as_str)
+                .map_or(0, age_ms)
+        };
+        let phase = present
+            .iter()
+            .rfind(|p| **p != "delete" && start(p) <= age)
+            .copied()
+            .unwrap_or("hot");
+        (phase, lifecycle)
+    } else {
+        let phase = present.get((mix(k as u64 + 17) % present.len().max(1) as u64) as usize)?;
+        (*phase, idx.created_ms)
+    };
     let action = first_action(policy, phase).unwrap_or_else(|| "complete".to_owned());
     let step = first_step(&action);
     let failed = (k % 13 == 5).then(|| {
@@ -320,11 +357,11 @@ fn synthetic_state(
     });
     Some(IdxState {
         policy: name.to_owned(),
-        phase: (*phase).to_owned(),
+        phase: phase.to_owned(),
         action,
         step,
-        phase_time_ms: idx.created_ms + 3_600_000,
-        lifecycle_ms: idx.created_ms,
+        phase_time_ms: lifecycle_ms + 3_600_000,
+        lifecycle_ms,
         failed,
     })
 }
@@ -410,7 +447,12 @@ impl Locked<'_> {
             return Some(s.clone());
         }
         let k = self.ilm.synthetic(pos, self.total)?;
-        synthetic_state(&self.policies, idx, k)
+        synthetic_state(
+            &self.policies,
+            idx,
+            k,
+            self.ilm.by_age.load(Ordering::Relaxed),
+        )
     }
 }
 
@@ -441,6 +483,23 @@ fn not_found_policy(name: &str) -> ApiError {
 }
 
 /// ES's `TimeValue` text: `3.2d`, `13.7h`, `5.1m`, `12s`, `40ms`.
+/// Milliseconds of a `min_age` such as `7d`, `36h`, or `0ms`; 0 for anything else.
+fn age_ms(text: &str) -> i64 {
+    let split = text
+        .find(|c: char| c.is_ascii_alphabetic())
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let n: f64 = number.parse().unwrap_or(0.0);
+    let per = match unit {
+        "d" => 86_400_000.0,
+        "h" => 3_600_000.0,
+        "m" => 60_000.0,
+        "s" => 1_000.0,
+        _ => 1.0,
+    };
+    (n * per) as i64
+}
+
 fn age_text(ms: i64) -> String {
     let ms = ms.max(0) as f64;
     let (value, unit) = if ms >= 86_400_000.0 {

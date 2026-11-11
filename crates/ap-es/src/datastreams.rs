@@ -305,6 +305,18 @@ fn totals_of<'a>(
 }
 
 impl DataStreamTable {
+    /// Names of the backing indices of the streams whose name `matches`.
+    pub fn backing_of_streams(
+        &self,
+        matches: impl Fn(&str) -> bool,
+    ) -> std::collections::HashSet<String> {
+        self.streams
+            .iter()
+            .filter(|s| matches(&s.name))
+            .flat_map(|s| s.backing.iter().map(|b| b.name.clone()))
+            .collect()
+    }
+
     pub fn len(&self) -> usize {
         self.streams.len()
     }

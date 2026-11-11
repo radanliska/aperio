@@ -9,6 +9,7 @@ pub mod aliases;
 pub mod analysis;
 pub mod cache;
 pub mod capabilities;
+pub mod capacity;
 pub mod cat;
 pub mod catalog;
 pub mod client;
