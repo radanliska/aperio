@@ -92,6 +92,70 @@ export function formatProgress(p: number | null | undefined): string {
   return p < 10 && p > 0 ? `${p.toFixed(1)}%` : `${Math.round(p)}%`;
 }
 
+/** A recovery younger than this has no usable pace yet. */
+export const MIN_ESTIMATE_AGE_MS = 5000;
+
+/**
+ * Time left of one recovery, extrapolated from its progress so far: `elapsed * (1 - p) / p` with
+ * `p = bytes_recovered / bytes_to_copy`. Null when the progress is zero or unknown, or the recovery is
+ * too young to say; zero when it has copied everything.
+ */
+export function remainingMs(
+  row: Pick<RelocationRow, 'bytes_recovered' | 'bytes_to_copy' | 'time_ms'>,
+): number | null {
+  const { bytes_recovered: done, bytes_to_copy: total, time_ms: elapsed } = row;
+  if (done === null || total === null || elapsed === null) return null;
+  if (!Number.isFinite(done) || !Number.isFinite(total) || !Number.isFinite(elapsed)) return null;
+  if (total <= 0 || done <= 0 || elapsed < MIN_ESTIMATE_AGE_MS) return null;
+  const p = Math.min(1, done / total);
+  if (p >= 1) return 0;
+  return (elapsed * (1 - p)) / p;
+}
+
+/** `~3 m 05 s`; an em dash when there is no estimate. */
+export function formatEstimate(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return EM_DASH;
+  if (ms < 1000) return '~0 s';
+  return `~${formatDuration(Math.round(ms / 1000) * 1000)}`;
+}
+
+/**
+ * Observed aggregate copy speed over all active recoveries, from the growth of the summed
+ * `bytes_recovered` between two refreshes, smoothed. A recovery that finishes leaves the sum, so a
+ * drop restarts the measurement instead of giving a negative speed.
+ */
+export class ThroughputTracker {
+  private lastAt: number | null = null;
+  private lastBytes = 0;
+  /** Bytes per second, or null until two usable samples exist. */
+  rate: number | null = null;
+
+  push(takenAt: number, recovered: number): number | null {
+    if (!Number.isFinite(takenAt) || !Number.isFinite(recovered)) return this.rate;
+    if (this.lastAt !== null && takenAt === this.lastAt) return this.rate;
+    if (this.lastAt === null || takenAt < this.lastAt || recovered < this.lastBytes) {
+      if (this.lastAt !== null && takenAt >= this.lastAt && recovered < this.lastBytes) this.rate = null;
+      this.lastAt = takenAt;
+      this.lastBytes = recovered;
+      return this.rate;
+    }
+    const seconds = (takenAt - this.lastAt) / 1000;
+    const inst = (recovered - this.lastBytes) / seconds;
+    this.rate = this.rate === null ? inst : this.rate * 0.6 + inst * 0.4;
+    this.lastAt = takenAt;
+    this.lastBytes = recovered;
+    return this.rate;
+  }
+}
+
+/** Approximate time to finish every active recovery: bytes left over the observed speed. Null when unknown. */
+export function overallEstimateMs(bytesRemaining: number, rate: number | null): number | null {
+  if (!Number.isFinite(bytesRemaining) || bytesRemaining < 0) return null;
+  if (bytesRemaining === 0) return 0;
+  if (rate === null || !Number.isFinite(rate) || rate <= 0) return null;
+  return (bytesRemaining / rate) * 1000;
+}
+
 export interface NodeBar {
   name: string;
   incoming: number;

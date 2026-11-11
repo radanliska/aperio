@@ -29,6 +29,8 @@ test('the tab lists the active moves with progress, totals, the per-node strip, 
   expect(num(await page.getByTestId('reloc-moving').innerText())).toBe(MOVING);
   await expect(page.getByTestId('reloc-count')).toHaveText(`${MOVING} recoveries`);
   await expect(page.getByTestId('reloc-totals')).toContainText('left of');
+  await expect(page.getByRole('columnheader', { name: /Estimated/ })).toBeVisible();
+  await expect(page.getByTestId('reloc-overall-eta')).toContainText(/left at|measuring/);
 
   // Rows: a progress bar with a numeric value, a source, an arrow and a target.
   expect(await rows(page).count()).toBeGreaterThan(5);

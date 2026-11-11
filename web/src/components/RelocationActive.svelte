@@ -7,7 +7,11 @@
     NODE_STRIP_COLLAPSED,
     REASON_HELP,
     emptyActiveText,
+    ThroughputTracker,
     formatDuration,
+    formatEstimate,
+    overallEstimateMs,
+    remainingMs,
     formatProgress,
     nextMoveSort,
     nodeBars,
@@ -70,6 +74,7 @@
     { key: 'bytes', label: 'Bytes copied', sort: 'progress', width: 'minmax(250px, 1fr)' },
     { key: 'files', label: 'Files', sort: 'files', width: '110px' },
     { key: 'time', label: 'Elapsed', sort: 'time', width: '90px', align: 'right' },
+    { key: 'eta', label: 'Estimated', width: '100px', align: 'right' },
   ];
 
   const onsort = (field: string) => Object.assign(view, nextMoveSort(view, field));
@@ -94,6 +99,14 @@
   const overall = $derived(
     summary.bytes_to_copy > 0 ? Math.min(100, (summary.bytes_recovered * 100) / summary.bytes_to_copy) : null,
   );
+  const tracker = new ThroughputTracker();
+  let rate = $state<number | null>(null);
+  $effect(() => {
+    const at = source.takenAt;
+    const done = summary.bytes_recovered;
+    if (at !== null) rate = untrack(() => tracker.push(at, done));
+  });
+  const overallEta = $derived(overallEstimateMs(summary.bytes_remaining, rate));
   const bars = $derived(nodeBars(source.nodes));
   const visibleBars = $derived(showAllNodes ? bars : bars.slice(0, NODE_STRIP_COLLAPSED));
   const asOf = $derived(source.takenAt === null ? '' : new Date(source.takenAt).toLocaleTimeString([], { hour12: false }));
@@ -110,6 +123,12 @@
   const BYTES_HINT =
     'Bytes left to copy over all active recoveries (the filter does not change it), out of the bytes those recoveries have to copy in total. ' +
     'The bar and its percent show bytes copied so far. Recoveries that have not reported a size yet count as zero.';
+  const ETA_ROW_HINT =
+    'Estimated time left of this recovery, extrapolated from the share of bytes copied so far over its elapsed time. ' +
+    'Shown only once the recovery is at least 5 seconds old and has copied something. The speed can change, so it is approximate.';
+  const OVERALL_HINT =
+    'Approximate time to finish all active recoveries: the bytes left divided by the speed observed over the last refreshes (all recoveries together). ' +
+    'It needs two refreshes to measure and changes as recoveries start and finish.';
   const idle = $derived(list.matched !== null && total === 0 && view.q.trim() === '');
 </script>
 
@@ -131,6 +150,9 @@
                 text={BYTES_HINT}
                 label="About the byte totals"
               />
+              <span class="eta" data-testid="reloc-overall-eta" title={OVERALL_HINT}
+                >{#if overallEta !== null && rate !== null}about {formatEstimate(overallEta)} left at {formatBytes(rate)}/s (approximate){:else}time left: measuring&hellip;{/if}</span
+              >
             </span>
           {/if}
         {/if}
@@ -210,7 +232,7 @@
       dir={view.dir}
       {onsort}
       label="Active shard moves"
-      minWidth={1180}
+      minWidth={1280}
       emptyText={emptyActiveText(view.q)}
     >
       {#snippet cell(row: RelocationRow, col: Column)}
@@ -244,6 +266,8 @@
           <span title="{formatInt(row.files_recovered)} of {formatInt(row.files_to_copy)} files">{formatProgress(row.files_percent)}</span>
         {:else if col.key === 'time'}
           <span class="mono">{formatDuration(row.time_ms)}</span>
+        {:else if col.key === 'eta'}
+          <span class="mono" title={ETA_ROW_HINT}>{formatEstimate(remainingMs(row))}</span>
         {/if}
       {/snippet}
     </VirtualTable>
@@ -287,6 +311,10 @@
     display: inline-flex;
     gap: 6px;
     align-items: center;
+  }
+  .eta {
+    color: var(--text-muted);
+    font-size: 12.5px;
   }
   .mini {
     width: 120px;
