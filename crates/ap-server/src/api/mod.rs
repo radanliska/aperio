@@ -215,6 +215,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/c/{c}/data-streams", get(datastreams::list))
         .route("/c/{c}/data-streams/{name}", get(datastreams::detail))
+        .route(
+            "/c/{c}/data-streams/{name}/candidates",
+            get(datastreams::candidates_of),
+        )
+        .route(
+            "/c/{c}/data-streams/{name}/assign",
+            post(datastreams::assign).layer(DefaultBodyLimit::max(datastreams::ASSIGN_BODY_LIMIT)),
+        )
         .route("/c/{c}/templates/{kind}", get(templates::list))
         .route(
             "/c/{c}/templates/{kind}/{name}",

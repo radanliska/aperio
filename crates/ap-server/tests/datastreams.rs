@@ -330,3 +330,306 @@ async fn a_refusal_of_the_list_is_the_usual_error() {
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body_text());
     assert_eq!(r.value()["error"]["es"]["status"], 403);
 }
+
+// ---- adding existing indices to a stream ----
+
+/// Names of indices that can be added (plain, visible, not backing any stream).
+async fn spare_indices(h: &Harness, n: usize) -> Vec<String> {
+    let w = h
+        .get("/api/c/mock/indices?limit=500&sort=name")
+        .await
+        .value();
+    rows(&w)
+        .iter()
+        .map(|r| r["name"].as_str().unwrap().to_owned())
+        .filter(|name| !name.starts_with('.') && r_status_open(&w, name))
+        .take(n)
+        .collect()
+}
+
+fn r_status_open(w: &Value, name: &str) -> bool {
+    rows(w)
+        .iter()
+        .any(|r| r["name"] == name && r["status"] == "open")
+}
+
+/// A stream with an ILM policy and one without, from the list.
+async fn streams_by_policy(h: &Harness) -> (String, String, String) {
+    let w = list(h, "limit=500").await;
+    let with = rows(&w)
+        .iter()
+        .find(|r| r["ilm_policy"].is_string())
+        .expect("a stream with a policy");
+    let without = rows(&w)
+        .iter()
+        .find(|r| r["ilm_policy"].is_null())
+        .expect("a stream without a policy");
+    (
+        with["name"].as_str().unwrap().to_owned(),
+        with["ilm_policy"].as_str().unwrap().to_owned(),
+        without["name"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[tokio::test]
+async fn candidates_leave_out_hidden_and_backing_indices_and_search_by_name() {
+    let (h, _) = setup().await;
+    let (stream, _, _) = streams_by_policy(&h).await;
+    let all = mock_streams(&h).await;
+    let backing: Vec<&String> = all.iter().flat_map(|(_, b)| b).collect();
+    let path = format!("/api/c/mock/data-streams/{stream}/candidates");
+    let r = h.get(&format!("{path}?limit=100")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body_text());
+    let w = r.value();
+    assert!(w["matched"].as_u64().unwrap() > 20);
+    assert_eq!(
+        w["rows"].as_array().unwrap().len(),
+        100.min(w["matched"].as_u64().unwrap() as usize)
+    );
+    for row in rows(&w) {
+        let name = row["name"].as_str().unwrap();
+        assert!(!name.starts_with('.'), "{name}");
+        assert!(!backing.contains(&&name.to_owned()), "{name}");
+    }
+    let names: Vec<&str> = rows(&w)
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names
+            .windows(2)
+            .all(|p| p[0].to_lowercase() <= p[1].to_lowercase())
+    );
+
+    // Search and paging happen on the server; the default window is small.
+    let piece = &names[0][..4];
+    let r = h.get(&format!("{path}?q={piece}")).await.value();
+    assert!(r["matched"].as_u64().unwrap() < w["matched"].as_u64().unwrap() || piece.len() < 4);
+    assert!(r["rows"].as_array().unwrap().len() <= 20);
+    assert_eq!(r["total"], w["total"]);
+    let p2 = h.get(&format!("{path}?limit=5&offset=5")).await.value();
+    assert_eq!(p2["offset"], 5);
+    assert_eq!(rows(&p2)[0]["name"], names[5]);
+
+    // ETag, unknown stream, bad query.
+    let first = h.get(&format!("{path}?limit=5")).await;
+    let tag = first.header("etag").unwrap().to_owned();
+    let again = h
+        .get_with(&format!("{path}?limit=5"), &[("if-none-match", &tag)])
+        .await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+    let r = h
+        .get("/api/c/mock/data-streams/no-such-stream/candidates")
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = h.get(&format!("{path}?limit=abc")).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn assign_adds_the_indices_and_writes_the_policy_of_the_stream() {
+    let (h, _) = setup().await;
+    let (stream, policy, _) = streams_by_policy(&h).await;
+    let spare = spare_indices(&h, 2).await;
+    let before = h
+        .get(&format!("/api/c/mock/data-streams/{stream}"))
+        .await
+        .value();
+    let r = h
+        .post(
+            &format!("/api/c/mock/data-streams/{stream}/assign"),
+            &serde_json::json!({"indices": spare, "apply_policy": true}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body_text());
+    let a = r.value();
+    assert_eq!(
+        (
+            a["added"].as_u64(),
+            a["failed"].as_u64(),
+            a["policy_failed"].as_u64()
+        ),
+        (Some(2), Some(0), Some(0))
+    );
+    assert_eq!(a["policy"], policy.as_str());
+    for (i, name) in spare.iter().enumerate() {
+        let res = &a["results"][i];
+        assert_eq!(res["index"], name.as_str());
+        assert_eq!(
+            (&res["added"], &res["policy_applied"]),
+            (&Value::Bool(true), &Value::Bool(true))
+        );
+    }
+
+    // The stream (list and detail, fresh: the caches were dropped) holds them as backing indices.
+    let after = h
+        .get(&format!("/api/c/mock/data-streams/{stream}"))
+        .await
+        .value();
+    assert_eq!(
+        after["backing"].as_array().unwrap().len(),
+        before["backing"].as_array().unwrap().len() + 2
+    );
+    let listed: Vec<&str> = after["backing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["name"].as_str().unwrap())
+        .collect();
+    assert!(spare.iter().all(|n| listed.contains(&n.as_str())));
+    let row = rows(&list(&h, "limit=500").await)
+        .iter()
+        .find(|r| r["name"] == stream.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(
+        row["indices"],
+        before["backing"].as_array().unwrap().len() + 2
+    );
+
+    // The index detail now names the stream and carries the policy.
+    let d = h
+        .get(&format!(
+            "/api/c/mock/indices/{}?sections=settings",
+            spare[0]
+        ))
+        .await
+        .value();
+    assert_eq!(d["data_stream"], stream.as_str());
+    assert_eq!(
+        d["settings"]["data"]["settings"]["index.lifecycle.name"],
+        policy.as_str()
+    );
+
+    // They are no candidates any more.
+    let c = h
+        .get(&format!(
+            "/api/c/mock/data-streams/{stream}/candidates?q={}&limit=100",
+            spare[0]
+        ))
+        .await
+        .value();
+    assert!(rows(&c).iter().all(|r| r["name"] != spare[0].as_str()));
+}
+
+#[tokio::test]
+async fn assign_without_the_policy_option_leaves_the_settings_alone() {
+    let (h, _) = setup().await;
+    let (_, _, plain_stream) = streams_by_policy(&h).await;
+    let spare = spare_indices(&h, 1).await;
+    let r = h
+        .post(
+            &format!("/api/c/mock/data-streams/{plain_stream}/assign"),
+            &serde_json::json!({"indices": spare}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body_text());
+    let a = r.value();
+    assert_eq!(a["added"], 1);
+    assert!(a["policy"].is_null());
+    assert_eq!(a["results"][0]["policy_applied"], false);
+    let d = h
+        .get(&format!(
+            "/api/c/mock/indices/{}?sections=settings",
+            spare[0]
+        ))
+        .await
+        .value();
+    assert!(
+        d["settings"]["data"]["settings"]
+            .get("index.lifecycle.name")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn assign_reports_each_index_when_some_cannot_be_added() {
+    let (h, _) = setup().await;
+    let (stream, _, _) = streams_by_policy(&h).await;
+    let spare = spare_indices(&h, 1).await;
+    let r = h
+        .post(
+            &format!("/api/c/mock/data-streams/{stream}/assign"),
+            &serde_json::json!({"indices": [spare[0], "no-such-index-xyz"], "apply_policy": true}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body_text());
+    let a = r.value();
+    assert_eq!(
+        (a["added"].as_u64(), a["failed"].as_u64()),
+        (Some(1), Some(1))
+    );
+    assert_eq!(a["results"][0]["added"], true);
+    let bad = &a["results"][1];
+    assert_eq!(bad["added"], false);
+    assert_eq!(bad["add_error"]["status"], 404);
+    assert!(
+        bad["add_error"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("no such index")
+    );
+    assert_eq!(bad["policy_applied"], false);
+    assert!(bad["policy_error"].is_null());
+}
+
+#[tokio::test]
+async fn assign_refuses_a_bad_request_before_anything_is_written() {
+    let (h, _) = setup().await;
+    let (stream, _, plain_stream) = streams_by_policy(&h).await;
+    let all = mock_streams(&h).await;
+    let backed = all.iter().find(|(n, _)| n == &stream).unwrap().1[0].clone();
+    let spare = spare_indices(&h, 1).await;
+    let path = format!("/api/c/mock/data-streams/{stream}/assign");
+    for (body, why) in [
+        (serde_json::json!({"indices": []}), "empty"),
+        (serde_json::json!({"indices": [backed]}), "already backing"),
+        (serde_json::json!({"indices": [".kibana"]}), "hidden"),
+        (
+            serde_json::json!({"indices": [spare[0], spare[0]]}),
+            "twice",
+        ),
+        (serde_json::json!({"indices": ["a*"]}), "wildcard"),
+        (
+            serde_json::json!({"indices": spare, "bogus": 1}),
+            "unknown field",
+        ),
+        (
+            serde_json::json!({"indices": (0..101).map(|i| format!("i{i}")).collect::<Vec<_>>()}),
+            "too many",
+        ),
+    ] {
+        let r = h.post(&path, &body).await;
+        assert_eq!(
+            r.status,
+            StatusCode::BAD_REQUEST,
+            "{why}: {}",
+            r.body_text()
+        );
+    }
+    // The stream has no policy to apply.
+    let r = h
+        .post(
+            &format!("/api/c/mock/data-streams/{plain_stream}/assign"),
+            &serde_json::json!({"indices": spare, "apply_policy": true}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body_text().contains("no ILM policy"));
+    let r = h
+        .post(
+            "/api/c/mock/data-streams/no-such-stream/assign",
+            &serde_json::json!({"indices": spare}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // Nothing was added by any of them.
+    let d = h
+        .get(&format!(
+            "/api/c/mock/indices/{}?sections=settings",
+            spare[0]
+        ))
+        .await
+        .value();
+    assert!(d.get("data_stream").is_none());
+}
