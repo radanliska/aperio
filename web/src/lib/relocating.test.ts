@@ -7,7 +7,11 @@ import {
   decisionClass,
   emptyActiveText,
   estimateHelp,
+  ThroughputTracker,
   formatDuration,
+  formatEstimate,
+  overallEstimateMs,
+  remainingMs,
   formatProgress,
   moveParams,
   moveSizeText,
@@ -388,5 +392,57 @@ describe('view state', () => {
     expect(relocatingViewFor(ctx).active.q).toBe('x');
     expect(relocatingViewFor({} as never).active.q).toBe('');
     expect(a.plannedAvailable).toBeNull();
+  });
+});
+
+describe('remaining time estimate', () => {
+  const row = (done: number | null, total: number | null, time: number | null) => ({
+    bytes_recovered: done,
+    bytes_to_copy: total,
+    time_ms: time,
+  });
+
+  it('extrapolates from the progress so far', () => {
+    expect(remainingMs(row(250, 1000, 60_000))).toBe(180_000);
+    expect(remainingMs(row(500, 1000, 10_000))).toBe(10_000);
+    expect(remainingMs(row(1000, 1000, 10_000))).toBe(0);
+    expect(remainingMs(row(1200, 1000, 10_000))).toBe(0);
+  });
+
+  it('has no estimate without progress, a size, or enough age', () => {
+    expect(remainingMs(row(0, 1000, 60_000))).toBeNull();
+    expect(remainingMs(row(null, 1000, 60_000))).toBeNull();
+    expect(remainingMs(row(10, null, 60_000))).toBeNull();
+    expect(remainingMs(row(10, 0, 60_000))).toBeNull();
+    expect(remainingMs(row(10, 1000, null))).toBeNull();
+    expect(remainingMs(row(10, 1000, 4999))).toBeNull();
+    expect(remainingMs(row(10, 1000, 5000))).not.toBeNull();
+    expect(remainingMs(row(Number.NaN, 1000, 60_000))).toBeNull();
+  });
+
+  it('formats with a tilde', () => {
+    expect(formatEstimate(185_000)).toBe('~3 m 05 s');
+    expect(formatEstimate(300)).toBe('~0 s');
+    expect(formatEstimate(null)).toBe('\u2014');
+    expect(formatEstimate(-1)).toBe('\u2014');
+  });
+
+  it('measures the aggregate speed between refreshes and survives finished recoveries', () => {
+    const t = new ThroughputTracker();
+    expect(t.push(1000, 0)).toBeNull();
+    expect(t.push(1000, 500)).toBeNull(); // same instant
+    expect(t.push(3000, 2000)).toBe(1000);
+    expect(t.push(5000, 6000)).toBeCloseTo(1000 * 0.6 + 2000 * 0.4);
+    expect(t.push(7000, 100)).toBeNull(); // a recovery finished: restart
+    expect(t.push(9000, 1100)).toBe(500);
+    expect(t.push(8000, 2000)).toBe(500); // clock went back: ignored as a new baseline
+  });
+
+  it('estimates the whole list from bytes left and the speed', () => {
+    expect(overallEstimateMs(5000, 1000)).toBe(5000);
+    expect(overallEstimateMs(0, null)).toBe(0);
+    expect(overallEstimateMs(5000, null)).toBeNull();
+    expect(overallEstimateMs(5000, 0)).toBeNull();
+    expect(overallEstimateMs(-1, 10)).toBeNull();
   });
 });
