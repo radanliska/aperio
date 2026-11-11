@@ -410,6 +410,7 @@ MOCK_EXTRA="--indices 300 --nodes 12" group analysis 10s
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --ilm-stop-delay-ms 1500" group ilm 10s
 # The size and document columns of the ILM index table and the retention view of the policy table.
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group ilm-columns 10s
+MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group ilm-usage 10s
 # Create index (backlog item 18): the mock implements PUT /{index}, the index definition reads, and _simulate_index over three fixed templates.
 MOCK_EXTRA="--indices 300 --nodes 12" group create-index 10s
 # Templates (backlog item 20): the mock keeps composable, component, and legacy templates in memory (seeded with a few, fresh per group).

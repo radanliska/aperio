@@ -23,6 +23,8 @@ import {
   phaseTimeline,
   policyBodyText,
   policyNameProblem,
+  POLICY_DESC_FIRST,
+  POLICY_SORT_FIELDS,
   policyParams,
   putPolicyWrite,
   removeWrite,
@@ -244,5 +246,36 @@ describe('mode', () => {
     expect([canStop('STOPPING'), canStart('STOPPING')]).toEqual([false, true]);
     expect([canStop('STOPPED'), canStart('STOPPED')]).toEqual([false, true]);
     expect([canStop(null), canStart(null)]).toEqual([false, false]);
+  });
+});
+
+describe('policy usage', () => {
+  it('asks for the sizes only when told to', () => {
+    expect(policyParams({ sort: '', dir: 'asc', q: '' }, 0, 200).usage).toBeUndefined();
+    expect(policyParams({ sort: '', dir: 'asc', q: '', usage: false }, 0, 200).usage).toBeUndefined();
+    expect(policyParams({ sort: 'data', dir: 'desc', q: '', usage: true }, 0, 200)).toMatchObject({ usage: true, sort: 'data', dir: 'desc' });
+  });
+  it('knows the data sort and starts it with the biggest', () => {
+    expect(POLICY_SORT_FIELDS).toContain('data');
+    expect(nextSort({ sort: 'name', dir: 'asc' }, 'data', POLICY_DESC_FIRST)).toEqual({ sort: 'data', dir: 'desc' });
+    expect(nextSort({ sort: 'data', dir: 'desc' }, 'data', POLICY_DESC_FIRST)).toEqual({ sort: 'data', dir: 'asc' });
+    // Other columns keep starting ascending.
+    expect(nextSort({ sort: 'name', dir: 'asc' }, 'indices', POLICY_DESC_FIRST)).toEqual({ sort: 'indices', dir: 'asc' });
+  });
+});
+
+describe('the remembered policy view', () => {
+  it('defaults to retention, remembers usage, and ignores junk', async () => {
+    const { loadPolicyView, savePolicyView } = await import('./prefs');
+    const { storage } = await import('./storage');
+    storage.remove('ap.ilmPolicyView');
+    expect(loadPolicyView()).toBe('retention');
+    savePolicyView('usage');
+    expect(loadPolicyView()).toBe('usage');
+    storage.set('ap.ilmPolicyView', '"sizes"');
+    expect(loadPolicyView()).toBe('retention');
+    storage.set('ap.ilmPolicyView', 'not json');
+    expect(loadPolicyView()).toBe('retention');
+    storage.remove('ap.ilmPolicyView');
   });
 });

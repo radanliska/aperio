@@ -12,7 +12,8 @@ limit: number | null,
  * `name` (default), `version`, `modified`, `phases`, `indices`, `data_streams`,
  * `templates`, `retention` (total time until delete), `hot`, `warm`, `cold`, `frozen`,
  * or `delete` (the duration in that tier; a policy that never deletes sorts as the
- * longest); unknown is a 400.
+ * longest), or `data` (the size of the indices that use the policy; implies `usage`);
+ * unknown is a 400.
  */
 sort: string | null, 
 /**
@@ -23,4 +24,9 @@ dir: string | null,
  * Case-insensitive substring of the policy name, or a glob over the whole name when it
  * contains `*`.
  */
-q: string | null, };
+q: string | null, 
+/**
+ * Fill `data_bytes` of the rows (needs the cluster snapshot; off by default so that the
+ * retention view never waits for it).
+ */
+usage: boolean | null, };

@@ -26,13 +26,17 @@ pub struct IlmPolicyQuery {
     /// `name` (default), `version`, `modified`, `phases`, `indices`, `data_streams`,
     /// `templates`, `retention` (total time until delete), `hot`, `warm`, `cold`, `frozen`,
     /// or `delete` (the duration in that tier; a policy that never deletes sorts as the
-    /// longest); unknown is a 400.
+    /// longest), or `data` (the size of the indices that use the policy; implies `usage`);
+    /// unknown is a 400.
     pub sort: Option<String>,
     /// `asc` (default) or `desc`.
     pub dir: Option<String>,
     /// Case-insensitive substring of the policy name, or a glob over the whole name when it
     /// contains `*`.
     pub q: Option<String>,
+    /// Fill `data_bytes` of the rows (needs the cluster snapshot; off by default so that the
+    /// retention view never waits for it).
+    pub usage: Option<bool>,
 }
 
 /// One phase of a policy in the list: which phase, when it starts, and what it does.
@@ -91,6 +95,11 @@ pub struct IlmPolicyRow {
     pub in_use_data_streams: u32,
     /// Composable index templates that name the policy.
     pub in_use_templates: u32,
+    /// Total size (primaries and replicas) of the indices that use the policy, from the cluster
+    /// snapshot. Only with `usage`; null otherwise, and null when the sizes are unavailable.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub data_bytes: Option<u64>,
 }
 
 /// `GET /api/c/{c}/ilm/policies`: a window of the sorted, searched list.
@@ -106,6 +115,11 @@ pub struct IlmPolicyWindow {
     pub matched: u32,
     pub offset: u32,
     pub rows: Vec<IlmPolicyRow>,
+    /// With `usage`: why the sizes are missing (the account may not list the indices, the
+    /// snapshot could not be loaded); absent when they are there or were not asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub usage_note: Option<String>,
 }
 
 /// Who uses a policy. The lists are cut at 200 names each; the totals are exact.

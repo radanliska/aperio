@@ -17,4 +17,9 @@ in_use_indices: number, in_use_data_streams: number,
 /**
  * Composable index templates that name the policy.
  */
-in_use_templates: number, };
+in_use_templates: number, 
+/**
+ * Total size (primaries and replicas) of the indices that use the policy, from the cluster
+ * snapshot. Only with `usage`; null otherwise, and null when the sizes are unavailable.
+ */
+data_bytes: number | null, };

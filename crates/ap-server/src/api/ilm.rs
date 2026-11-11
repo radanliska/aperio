@@ -17,8 +17,8 @@ use ap_es::detail::validate_index_name;
 use ap_es::ilm::{
     ExplainFetch, WriteCall, assign_call, delete_policy_call, fetch_explain, fetch_policies,
     index_detail, index_window, mode_call, move_call, parse_assign, parse_move, policy_detail,
-    policy_window, put_policy_call, remove_call, retry_call, send, status, validate_index_query,
-    validate_policy_name,
+    policy_window, policy_window_usage, put_policy_call, remove_call, retry_call, send, status,
+    validate_index_query, validate_policy_name,
 };
 use ap_es::{etag, etag_matches};
 use axum::Json;
@@ -146,8 +146,21 @@ pub async fn policies(
         })
         .await?;
     let version = u64::try_from(table.taken_at).unwrap_or(0);
-    etagged(&headers, &uri, version, || async {
-        Ok(policy_window(table, query).await?)
+    if !ap_es::ilm::wants_usage(&query) {
+        return etagged(&headers, &uri, version, || async {
+            Ok(policy_window(table, query).await?)
+        })
+        .await;
+    }
+    // The sizes come from the cluster snapshot (cached as everywhere); a snapshot that cannot be
+    // loaded only leaves the sizes out. Whether it was there is part of the tag.
+    let snapshot = super::load_snapshot(&state, &creds)
+        .await
+        .map_err(|e| tracing::debug!(error = ?e.kind(), "no snapshot for the policy sizes"))
+        .ok();
+    let tag_version = version.wrapping_mul(2) + u64::from(snapshot.is_some());
+    etagged(&headers, &uri, tag_version, || async {
+        Ok(policy_window_usage(table, query, snapshot).await?)
     })
     .await
 }

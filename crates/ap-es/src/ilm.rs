@@ -26,7 +26,7 @@ use crate::client::{BasicAuth, EsClient, WriteMethod};
 use crate::detail::{path_segment, validate_index_name};
 use crate::error::EsError;
 use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, NameMatcher, QueryError};
-use crate::snapshot::now_ms;
+use crate::snapshot::{ClusterSnapshot, now_ms};
 use crate::ttlcache::TtlCache;
 
 /// Explain rows kept; more are dropped and the window says `truncated`.
@@ -436,6 +436,44 @@ fn retention_sort_key(r: &IlmRetention, column: PolicyColumn) -> Option<i64> {
 #[derive(Default)]
 struct Count(u32);
 
+/// The indices that use a policy, as 64-bit hashes of their names: enough to join them with the
+/// sizes of the cluster snapshot later (8 bytes per index instead of the name; a collision among
+/// 100,000 names has a probability of about 3e-10).
+#[derive(Default)]
+struct NameHashes(Vec<u64>);
+
+/// Hash of an index name for [`NameHashes`] and the join.
+fn name_hash(name: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = rustc_hash::FxHasher::default();
+    name.hash(&mut h);
+    h.finish()
+}
+
+impl<'de> Deserialize<'de> for NameHashes {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = NameHashes;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an array of names")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<NameHashes, A::Error> {
+                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(1 << 20));
+                while let Some(name) = seq.next_element::<std::borrow::Cow<'de, str>>()? {
+                    out.push(name_hash(&name));
+                }
+                out.shrink_to_fit();
+                Ok(NameHashes(out))
+            }
+            fn visit_unit<E>(self) -> Result<NameHashes, E> {
+                Ok(NameHashes::default())
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
 impl<'de> Deserialize<'de> for Count {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         struct V;
@@ -462,7 +500,7 @@ impl<'de> Deserialize<'de> for Count {
 #[derive(Deserialize, Default)]
 struct InUseCounts {
     #[serde(default)]
-    indices: Count,
+    indices: NameHashes,
     #[serde(default)]
     data_streams: Count,
     #[serde(default)]
@@ -490,6 +528,10 @@ struct PolicyBody {
 /// The policy list as an immutable table.
 pub struct PolicyTable {
     rows: Vec<IlmPolicyRow>,
+    /// Per row (same order): hashes of the names of the indices that use the policy.
+    index_hashes: Vec<Vec<u64>>,
+    /// Per row: the total size of those indices, filled on the first request that wants it.
+    data_bytes: std::sync::OnceLock<Vec<u64>>,
     /// Per policy: the actions of the warm, cold, and frozen phases that change the size of an
     /// index (`warm: shrink`), for the capacity planner. Policies without any are absent.
     unmodelled: HashMap<String, Vec<String>>,
@@ -522,30 +564,40 @@ pub fn parse_policies(bytes: &[u8], taken_at: i64) -> Result<PolicyTable, EsErro
             }
         }
     }
-    let mut rows: Vec<IlmPolicyRow> = items
+    let mut rows: Vec<(IlmPolicyRow, Vec<u64>)> = items
         .into_iter()
-        .map(|(name, item)| IlmPolicyRow {
-            phases: item
-                .policy
-                .as_ref()
-                .map(|p| phase_summaries(&p.phases))
-                .unwrap_or_default(),
-            retention: item
-                .policy
-                .as_ref()
-                .map(|p| retention(&p.phases))
-                .unwrap_or_default(),
-            version: item.version,
-            modified_ms: modified_ms(item.modified_date.as_ref()),
-            in_use_indices: item.in_use_by.indices.0,
-            in_use_data_streams: item.in_use_by.data_streams.0,
-            in_use_templates: item.in_use_by.composable_templates.0,
-            name,
+        .map(|(name, item)| {
+            let hashes = item.in_use_by.indices.0;
+            (
+                IlmPolicyRow {
+                    phases: item
+                        .policy
+                        .as_ref()
+                        .map(|p| phase_summaries(&p.phases))
+                        .unwrap_or_default(),
+                    retention: item
+                        .policy
+                        .as_ref()
+                        .map(|p| retention(&p.phases))
+                        .unwrap_or_default(),
+                    version: item.version,
+                    modified_ms: modified_ms(item.modified_date.as_ref()),
+                    in_use_indices: u32::try_from(hashes.len()).unwrap_or(u32::MAX),
+                    in_use_data_streams: item.in_use_by.data_streams.0,
+                    in_use_templates: item.in_use_by.composable_templates.0,
+                    data_bytes: None,
+                    name,
+                },
+                hashes,
+            )
         })
         .collect();
-    rows.sort_by(|a, b| cmp_ci(&a.name, &b.name).then_with(|| a.name.cmp(&b.name)));
+    rows.sort_by(|(a, _), (b, _)| cmp_ci(&a.name, &b.name).then_with(|| a.name.cmp(&b.name)));
+    let (rows, index_hashes) = rows.into_iter().unzip();
     Ok(PolicyTable {
         rows,
+        index_hashes,
+        data_bytes: std::sync::OnceLock::new(),
         unmodelled,
         taken_at,
     })
@@ -607,6 +659,7 @@ enum PolicyColumn {
     Cold,
     Frozen,
     Delete,
+    Data,
 }
 
 impl PolicyColumn {
@@ -625,6 +678,7 @@ impl PolicyColumn {
             "cold" => Self::Cold,
             "frozen" => Self::Frozen,
             "delete" => Self::Delete,
+            "data" => Self::Data,
             other => return Err(bad(format!("unknown sort column {other:?}"))),
         })
     }
@@ -649,8 +703,45 @@ impl PolicyTable {
         self.rows.is_empty()
     }
 
+    /// The total size (primaries and replicas) of the indices that use each policy, one value per
+    /// row of [`PolicyTable::rows`]: the names the policy list holds (as hashes) joined with the
+    /// store sizes of the cluster snapshot. Worked out once per table (a few milliseconds on
+    /// 50,000 indices) and kept with it; an index that the snapshot does not know, or a closed
+    /// one, counts 0. Pure CPU: run it on the blocking pool.
+    pub fn data_bytes(&self, snap: &ClusterSnapshot) -> &[u64] {
+        self.data_bytes.get_or_init(|| {
+            let t = &snap.indices;
+            let mut sizes: rustc_hash::FxHashMap<u64, u64> =
+                rustc_hash::FxHashMap::with_capacity_and_hasher(t.len(), Default::default());
+            for i in 0..t.len() {
+                if let Some(b) = t.store_of(i) {
+                    sizes.insert(name_hash(t.name(i)), b);
+                }
+            }
+            self.index_hashes
+                .iter()
+                .map(|hashes| {
+                    hashes
+                        .iter()
+                        .filter_map(|h| sizes.get(h))
+                        .fold(0u64, |acc, &b| acc.saturating_add(b))
+                })
+                .collect()
+        })
+    }
+
     /// Search, sort and cut one window. Pure CPU: see [`policy_window`].
     pub fn window(&self, query: &IlmPolicyQuery) -> Result<IlmPolicyWindow, QueryError> {
+        self.window_with(query, None)
+    }
+
+    /// [`PolicyTable::window`] with the sizes of [`PolicyTable::data_bytes`]: rows then carry
+    /// `data_bytes` and the sort `data` has something to sort by.
+    pub fn window_with(
+        &self,
+        query: &IlmPolicyQuery,
+        sizes: Option<&[u64]>,
+    ) -> Result<IlmPolicyWindow, QueryError> {
         let offset = query.offset.unwrap_or(0) as usize;
         let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize;
         let desc = parse_dir(query.dir.as_deref())?;
@@ -667,7 +758,7 @@ impl PolicyTable {
             })
             .collect();
         if let Some(column) = sort {
-            self.sort_ids(&mut ids, column, desc);
+            self.sort_ids(&mut ids, column, desc, sizes);
         } else if desc {
             ids.reverse();
         }
@@ -675,7 +766,11 @@ impl PolicyTable {
         let end = matched.min(offset.saturating_add(limit));
         let rows = ids[offset.min(end)..end]
             .iter()
-            .map(|&i| self.rows[i as usize].clone())
+            .map(|&i| {
+                let mut row = self.rows[i as usize].clone();
+                row.data_bytes = sizes.and_then(|s| s.get(i as usize).copied());
+                row
+            })
             .collect();
         Ok(IlmPolicyWindow {
             version: u64::try_from(self.taken_at).unwrap_or(0),
@@ -684,14 +779,18 @@ impl PolicyTable {
             matched: matched as u32,
             offset: offset.min(u32::MAX as usize) as u32,
             rows,
+            usage_note: None,
         })
     }
 
     /// Stable sort; policies without a version or date come last in both directions, ties keep
     /// the name order.
-    fn sort_ids(&self, ids: &mut [u32], column: PolicyColumn, desc: bool) {
-        let number = |r: &IlmPolicyRow| -> Option<i64> {
+    fn sort_ids(&self, ids: &mut [u32], column: PolicyColumn, desc: bool, sizes: Option<&[u64]>) {
+        let number = |i: u32, r: &IlmPolicyRow| -> Option<i64> {
             match column {
+                PolicyColumn::Data => sizes
+                    .and_then(|s| s.get(i as usize))
+                    .map(|&b| i64::try_from(b).unwrap_or(i64::MAX)),
                 PolicyColumn::Version => r.version.map(|v| v as i64),
                 PolicyColumn::Modified => r.modified_ms,
                 PolicyColumn::Phases => Some(r.phases.len() as i64),
@@ -706,7 +805,7 @@ impl PolicyTable {
             let o = if column == PolicyColumn::Name {
                 cmp_ci(&ra.name, &rb.name)
             } else {
-                match (number(ra), number(rb)) {
+                match (number(a, ra), number(b, rb)) {
                     (Some(x), Some(y)) => x.cmp(&y),
                     (None, None) => Ordering::Equal,
                     (None, Some(_)) => return Ordering::Greater,
@@ -732,6 +831,50 @@ pub async fn policy_window(
             tracing::error!(error = %e, "ilm policy window task failed");
             bad("internal error while reading the policies")
         })?
+}
+
+/// Whether the request wants the sizes: `usage=true`, or the sort `data`.
+pub fn wants_usage(query: &IlmPolicyQuery) -> bool {
+    query.usage == Some(true) || query.sort.as_deref() == Some("data")
+}
+
+/// Why the sizes of a snapshot cannot be trusted, or `None` when they can: the account may not
+/// list the indices (the table would be empty, not zero).
+pub fn usage_problem(snap: &ClusterSnapshot) -> Option<String> {
+    snap.limits
+        .unavailable
+        .iter()
+        .find(|u| u.source == "indices")
+        .map(|_| "The account may not list the indices, so their sizes are unknown.".to_owned())
+}
+
+/// The window with `data_bytes` (see [`PolicyTable::data_bytes`]) on the blocking pool. `snapshot`
+/// is `None` when it could not be loaded; the rows then have no size and `usage_note` says why.
+pub async fn policy_window_usage(
+    table: Arc<PolicyTable>,
+    query: IlmPolicyQuery,
+    snapshot: Option<Arc<ClusterSnapshot>>,
+) -> Result<IlmPolicyWindow, QueryError> {
+    let Some(snap) = snapshot else {
+        let mut w = policy_window(table, query).await?;
+        w.usage_note =
+            Some("The sizes need the cluster snapshot, which could not be loaded.".to_owned());
+        return Ok(w);
+    };
+    if let Some(note) = usage_problem(&snap) {
+        let mut w = policy_window(table, query).await?;
+        w.usage_note = Some(note);
+        return Ok(w);
+    }
+    tokio::task::spawn_blocking(move || {
+        let sizes = table.data_bytes(&snap);
+        table.window_with(&query, Some(sizes))
+    })
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "ilm policy usage task failed");
+        bad("internal error while reading the policies")
+    })?
 }
 
 // ---- one policy ----
