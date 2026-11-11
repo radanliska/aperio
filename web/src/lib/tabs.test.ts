@@ -18,7 +18,7 @@ describe('visibleTabs', () => {
 describe('Data inspect group', () => {
   const group = buildNav(visibleTabs(false)).find((n) => n.kind === 'group' && n.id === 'inspect');
   it('lists its screens alphabetically', () => {
-    expect(group?.kind === 'group' && group.tabs.map((t) => t.label)).toEqual(['Analysis', 'Cat', 'Data Streams', 'Indices']);
+    expect(group?.kind === 'group' && group.tabs.map((t) => t.label)).toEqual(['Analysis', 'Capacity planner', 'Cat', 'Data Streams', 'Indices']);
   });
   it('opens on Indices', () => {
     expect(group?.kind === 'group' && group.tabs[defaultIndex(group.tabs)]?.id).toBe('indices');

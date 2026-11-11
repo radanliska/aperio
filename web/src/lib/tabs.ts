@@ -14,6 +14,7 @@ import AliasesLazy from '../components/AliasesLazy.svelte';
 import SnapshotsLazy from '../components/SnapshotsLazy.svelte';
 import IlmLazy from '../components/IlmLazy.svelte';
 import AnalysisView from '../components/AnalysisView.svelte';
+import CapacityLazy from '../components/CapacityLazy.svelte';
 import DataStreamsLazy from '../components/DataStreamsLazy.svelte';
 import TemplatesLazy from '../components/TemplatesLazy.svelte';
 import CreateIndexLazy from '../components/CreateIndexLazy.svelte';
@@ -50,6 +51,7 @@ export const tabs: readonly TabDef[] = [
   { id: 'grid', label: 'Overview', component: OverviewView },
   { id: 'nodes', label: 'Nodes', component: NodesView },
   { id: 'analysis', label: 'Analysis', group: 'inspect', component: AnalysisView },
+  { id: 'capacity', label: 'Capacity planner', group: 'inspect', component: CapacityLazy },
   { id: 'cat', label: 'Cat', group: 'inspect', component: CatView },
   // Also the deep link of one data stream: `#/c/<cluster>/datastreams/<name>` (the route argument is the name).
   { id: 'datastreams', label: 'Data Streams', group: 'inspect', component: DataStreamsLazy },

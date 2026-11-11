@@ -6,6 +6,7 @@ const tabs: NavTab[] = [
   { id: 'grid', label: 'Overview', component: C },
   { id: 'nodes', label: 'Nodes', component: C },
   { id: 'analysis', label: 'Analysis', group: 'inspect' },
+  { id: 'capacity', label: 'Capacity planner', group: 'inspect', component: C },
   { id: 'cat', label: 'Cat', group: 'inspect', component: C },
   { id: 'datastreams', label: 'Data Streams', group: 'inspect', component: C },
   { id: 'indices', label: 'Indices', group: 'inspect', component: C, groupDefault: true },
@@ -25,6 +26,7 @@ describe('buildNav', () => {
     const g = nav[2];
     expect(g?.kind === 'group' && g.tabs.map((t) => [t.id, t.soon])).toEqual([
       ['analysis', true],
+      ['capacity', false],
       ['cat', false],
       ['datastreams', false],
       ['indices', false],
@@ -34,7 +36,7 @@ describe('buildNav', () => {
     const g = nav[2];
     if (g?.kind !== 'group') throw new Error('not a group');
     expect(g.tabs.filter((t) => t.isDefault).map((t) => t.id)).toEqual(['indices']);
-    expect(defaultIndex(g.tabs)).toBe(3);
+    expect(defaultIndex(g.tabs)).toBe(4);
     const ops = nav[4];
     expect(ops?.kind === 'group' && defaultIndex(ops.tabs)).toBe(0);
   });
@@ -63,7 +65,7 @@ describe('filterEntries', () => {
   const all = switcherEntries(tabs);
   const ids = (q: string) => filterEntries(all, q).map((e) => e.id);
   it('lists every screen for an empty query, hidden ones excluded', () => {
-    expect(ids('')).toEqual(['grid', 'nodes', 'analysis', 'cat', 'datastreams', 'indices', 'create-index', 'relocating', 'events']);
+    expect(ids('')).toEqual(['grid', 'nodes', 'analysis', 'capacity', 'cat', 'datastreams', 'indices', 'create-index', 'relocating', 'events']);
   });
   it('matches case-insensitively and ranks prefixes first', () => {
     expect(ids('IN')[0]).toBe('indices');
@@ -71,7 +73,7 @@ describe('filterEntries', () => {
     expect(ids('index')).toEqual(['create-index']);
   });
   it('matches group names', () => {
-    expect(ids('inspect')).toEqual(['analysis', 'cat', 'datastreams', 'indices']);
+    expect(ids('inspect')).toEqual(['analysis', 'capacity', 'cat', 'datastreams', 'indices']);
     expect(ids('cluster operations')).toEqual(['relocating']);
   });
   it('matches subsequences after substrings', () => {
