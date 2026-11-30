@@ -306,6 +306,26 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/capacity/ilm", &["POST"]),
     ("/c/{c}/capacity/switch", &["POST"]),
     ("/c/{c}/template-simulate", &["POST"]),
+    ("/c/{c}/healthcheck", &["GET"]),
+    ("/c/{c}/forcemerge/advice", &["GET"]),
+    ("/c/{c}/forcemerge/ilm", &["GET"]),
+    ("/c/{c}/threadpools", &["GET"]),
+    ("/c/{c}/tasks", &["GET"]),
+    ("/c/{c}/tasks/{task_id}/cancel", &["POST"]),
+    ("/c/{c}/pending-tasks", &["GET"]),
+    ("/c/{c}/indexing-pressure", &["GET"]),
+    ("/c/{c}/hot-threads", &["GET"]),
+    ("/c/{c}/rates", &["GET"]),
+    ("/c/{c}/rates/indices", &["GET"]),
+    ("/c/{c}/rates/datastreams", &["GET"]),
+    ("/c/{c}/rates/index/{name}", &["GET"]),
+    ("/c/{c}/hotspots/nodes", &["GET"]),
+    ("/c/{c}/hotspots/shards", &["GET"]),
+    ("/c/{c}/hotspots/skew", &["GET"]),
+    ("/c/{c}/hotspots/placement", &["GET"]),
+    ("/c/{c}/searchanalysis/shapes", &["GET"]),
+    ("/c/{c}/searchanalysis/indices", &["GET"]),
+    ("/c/{c}/searchanalysis/profile", &["POST"]),
 ];
 
 /// `(template, methods)` pairs as found in `src/api/mod.rs`.
@@ -366,6 +386,7 @@ fn fill_c(template: &str, cluster: &str) -> String {
         template
             .replace("{c}", cluster)
             .replace("{name}", "logs-1")
+            .replace("{task_id}", "node-1:42")
             .replace("{index}", "logs-1")
             .replace("{kind}", "composable")
             .replace("{api}", "shards")
