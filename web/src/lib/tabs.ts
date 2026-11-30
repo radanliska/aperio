@@ -12,6 +12,7 @@ import RelocatingView from '../components/RelocatingView.svelte';
 import ConsoleLazy from '../components/ConsoleLazy.svelte';
 import AliasesLazy from '../components/AliasesLazy.svelte';
 import SnapshotsLazy from '../components/SnapshotsLazy.svelte';
+import OpsLazy from '../components/OpsLazy.svelte';
 import IlmLazy from '../components/IlmLazy.svelte';
 import AnalysisView from '../components/AnalysisView.svelte';
 import CapacityLazy from '../components/CapacityLazy.svelte';
@@ -56,6 +57,7 @@ export const tabs: readonly TabDef[] = [
   // Also the deep link of one data stream: `#/c/<cluster>/datastreams/<name>` (the route argument is the name).
   { id: 'datastreams', label: 'Data Streams', group: 'inspect', component: DataStreamsLazy },
   { id: 'indices', label: 'Indices', group: 'inspect', component: IndicesView, groupDefault: true },
+  { id: 'ops', label: 'Tasks and thread pools', group: 'inspect', component: OpsLazy },
   { id: 'create-index', label: 'Create index', group: 'work', component: CreateIndexLazy },
   { id: 'aliases', label: 'Aliases', group: 'work', component: AliasesLazy },
   { id: 'templates', label: 'Templates', group: 'work', component: TemplatesLazy },
