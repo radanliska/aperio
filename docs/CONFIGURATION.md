@@ -197,6 +197,36 @@ Defaults of the browser UI. The section is read by the browser through `GET /api
 | `ui.public_cluster_list` | bool, `true` | with an application login: `true` shows the cluster names before sign-in and lets `basic` and `none` clusters be used without the application session (see "What the application login gates" in section 4); `false` keeps the application login in front of everything and hides the list until sign-in. No effect without an application login. Overridden by `--ui-public-cluster-list` / `APERIO_UI_PUBLIC_CLUSTER_LIST`. Not sent to the browser: the browser learns it by asking for the list |
 | `ui.theme` | string, `"system"` | the color theme of a browser whose user has not picked one: `"system"` follows the operating system (light or dark, and it changes with it), `"light"`, or `"dark"`. Anything else stops the start. Overridden by `--ui-theme` / `APERIO_UI_THEME`. Each user can change it with the switch at the right end of the top bar; that choice is kept in the browser (`localStorage`) and wins over this default |
 
+### 4.12 `[health_check]`
+
+Thresholds of the Health check screen (`GET /api/c/{c}/healthcheck`). Every key is optional; the defaults are the values shown. Each warning / critical pair needs warning not above critical (for the license days, critical not above warning), and every value must be at least 1. An unusable range stops the start.
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `health_check.pending_tasks_warning` | integer, `10` | master queue length (`_cluster/pending_tasks`) at which the check warns |
+| `health_check.pending_tasks_critical` | integer, `100` | master queue length at which the check is critical |
+| `health_check.shards_per_node_warning` | integer, `800` | shard copies on one data node at which the check warns (frozen-only nodes get three times the limits) |
+| `health_check.shards_per_node_critical` | integer, `1000` | shard copies on one data node at which the check is critical |
+| `health_check.shards_per_gb_heap_warning` | integer, `20` | shard copies per GB of heap on a data node: warning |
+| `health_check.shards_per_gb_heap_critical` | integer, `40` | shard copies per GB of heap on a data node: critical |
+| `health_check.tiny_shard_mb` | integer, `10` | primary shards below this size (MB) count as tiny |
+| `health_check.tiny_shards_warning` | integer, `1000` | warning once this many tiny primary shards exist |
+| `health_check.huge_shard_gb_warning` | integer, `50` | size of one primary shard in GB: warning |
+| `health_check.huge_shard_gb_critical` | integer, `100` | size of one primary shard in GB: critical |
+| `health_check.heap_warning_percent` | integer, `85` | JVM heap in use per node: warning |
+| `health_check.heap_critical_percent` | integer, `95` | JVM heap in use per node: critical |
+| `health_check.cpu_warning_percent` | integer, `90` | CPU use per node (`_cat/nodes`, a momentary value): warning |
+| `health_check.cpu_critical_percent` | integer, `98` | CPU use per node: critical |
+| `health_check.file_descriptors_warning_percent` | integer, `80` | open file descriptors of the Elasticsearch process against its limit: warning |
+| `health_check.file_descriptors_critical_percent` | integer, `95` | open file descriptors against the limit: critical |
+| `health_check.rejections_warning` | integer, `1` | thread pool (and indexing pressure) rejections of one node since it started: warning |
+| `health_check.rejections_critical` | integer, `1000` | rejections of one node since it started: critical |
+| `health_check.license_warning_days` | integer, `30` | days left before the license expires: warning (an expired license is always critical) |
+| `health_check.license_critical_days` | integer, `7` | days left before the license expires: critical; must not exceed the warning value |
+| `health_check.slm_max_snapshot_age_hours` | integer, `48` | a snapshot policy whose last success is older than this many hours is a warning |
+
+The check results are cached for 15 seconds per cluster and user, so several browser tabs share one run. A check that the account may not run (403) or that fails is shown as "Not checked", never as OK. Unused features (ILM, snapshots) are shown as "Not used".
+
 ## 5. The session key
 
 A 32-byte secret that encrypts the session cookie and the cluster cookies (XChaCha20-Poly1305) and, through derived sub-keys, signs manual-connection tokens and keys the per-user caches. Generate it with `openssl rand -base64 32`. Sources, first match wins: `APERIO_SESSION_KEY`, then `server.session_key_file`, then **a random key generated in memory at start, with a warning** ("no session key configured: using a random key; sessions end at restart and replicas will not share them"): fine for a one-line `docker run` or a single process, not for replicas or a service that restarts. A configured but malformed key stops the start. All replicas must share it; rotating it logs every user out once and invalidates cluster cookies and connection tokens (`DEPLOYMENT.md` section 5).

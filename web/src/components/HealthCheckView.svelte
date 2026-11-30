@@ -1,0 +1,366 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import type { HealthCheckResponse } from '../api-types/HealthCheckResponse';
+  import { api } from '../lib/api';
+  import { followRefresh } from '../lib/autorefresh';
+  import type { ClusterContext } from '../lib/cluster.svelte';
+  import { formatDateTime } from '../lib/format';
+  import {
+    FILTERS,
+    filterChecks,
+    filterCount,
+    filterLabel,
+    linkHref,
+    linkLabel,
+    MIN_REFRESH_MS,
+    NOT_RUN_HINT,
+    overallStatus,
+    refreshIntervalMs,
+    sortChecks,
+    statusLabel,
+    summaryText,
+    whyText,
+    type StatusFilter,
+  } from '../lib/healthcheck';
+  import ErrorView from './ErrorView.svelte';
+  import Hint from './Hint.svelte';
+
+  const TEXT = {
+    refresh: 'Refresh',
+    loading: 'Running the checks…',
+    summary: 'Result of the health check',
+    filters: 'Filter by status',
+    list: 'Checks',
+    empty: 'No check has this status.',
+    why: 'Why it matters',
+    offenders: 'Worst offenders',
+    more: 'Showing the worst {shown} of {total}.',
+    hint: 'A read-only check of common cluster problems, run with your own account. A check that cannot run is shown as not checked, never as OK. Results are cached for 15 seconds.',
+    hintLabel: 'About the health check',
+    notRun: NOT_RUN_HINT,
+    checkedAt: 'Checked',
+    expand: 'Show details of',
+    noDetail: 'Nothing more to show.',
+  };
+
+  let { ctx }: { ctx: ClusterContext; arg?: string; sub?: string } = $props();
+  const apiBase = untrack(() => ctx.apiBase);
+
+  let data = $state.raw<HealthCheckResponse | null>(null);
+  let error = $state<unknown>(null);
+  let loading = $state(false);
+  let filter = $state<StatusFilter>('all');
+  let open = $state<Record<string, boolean>>({});
+  let first = true;
+  let controller: AbortController | null = null;
+
+  async function load(): Promise<void> {
+    controller?.abort();
+    const mine = new AbortController();
+    controller = mine;
+    loading = true;
+    try {
+      const r = await api.get<HealthCheckResponse>(`${apiBase}/healthcheck`, undefined, mine.signal);
+      if (controller !== mine) return;
+      data = r;
+      error = null;
+      if (first) {
+        first = false;
+        // Open what needs attention on the first load; later runs keep the choices of the user.
+        open = Object.fromEntries(r.checks.filter((c) => c.status === 'critical').map((c) => [c.id, true]));
+      }
+    } catch (e) {
+      if (mine.signal.aborted) return;
+      error = e;
+    } finally {
+      if (controller === mine) loading = false;
+    }
+  }
+
+  const rows = $derived(data ? filterChecks(sortChecks(data.checks), filter) : []);
+
+  $effect(() => {
+    untrack(() => void load());
+    return () => controller?.abort();
+  });
+  // Every refresh interval, but not more often than every 30 s (the server caches a run for 15 s).
+  $effect(() => followRefresh(refreshIntervalMs(ctx.refreshMs), (h) => ctx.onInvalidate(h), () => void load(), MIN_REFRESH_MS));
+
+  function toggle(id: string): void {
+    open = { ...open, [id]: !open[id] };
+  }
+</script>
+
+<div class="view health" data-testid="health-view">
+  <div class="toolbar">
+    <button type="button" onclick={() => void load()} disabled={loading} data-testid="health-refresh">{TEXT.refresh}</button>
+    <Hint text={TEXT.hint} label={TEXT.hintLabel} />
+    {#if data}<span class="when">{TEXT.checkedAt} {formatDateTime(data.taken_at)}</span>{/if}
+  </div>
+
+  {#if error && !data}
+    <ErrorView {error} onretry={() => void load()} />
+  {:else if !data}
+    <p class="state" role="status">{TEXT.loading}</p>
+  {:else}
+    {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
+
+    <section class="bar {overallStatus(data.counts)}" aria-label={TEXT.summary} data-testid="health-summary">
+      <strong>{summaryText(data.counts)}</strong>
+    </section>
+
+    <div class="filters" role="group" aria-label={TEXT.filters}>
+      {#each FILTERS as f (f)}
+        <button type="button" class="chip {f}" aria-pressed={filter === f} onclick={() => (filter = f)} data-testid="health-filter-{f}">
+          {filterLabel(f)} <span class="n">{filterCount(data.counts, f)}</span>
+        </button>
+      {/each}
+    </div>
+
+    {#if rows.length === 0}
+      <p class="state" data-testid="health-empty">{TEXT.empty}</p>
+    {:else}
+      <ul class="checks" aria-label={TEXT.list}>
+        {#each rows as c (c.id)}
+          {@const expanded = !!open[c.id]}
+          <li class="check {c.status}" data-testid="health-check-{c.id}">
+            <button type="button" class="head" aria-expanded={expanded} aria-controls="hc-{c.id}" onclick={() => toggle(c.id)}>
+              <span class="badge {c.status}">{statusLabel(c.status)}</span>
+              <span class="title">{c.title}</span>
+              <span class="sum">{c.summary}</span>
+              <span class="chev" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+              <span class="sr">{TEXT.expand} {c.title}</span>
+            </button>
+            {#if expanded}
+              <div class="body" id="hc-{c.id}">
+                {#if whyText(c.id)}<p class="why"><strong>{TEXT.why}:</strong> {whyText(c.id)}</p>{/if}
+                {#if c.status === 'not_checked'}<p class="note">{TEXT.notRun}</p>{/if}
+                {#if c.note}<p class="note">{c.note}</p>{/if}
+                {#if c.detail}
+                  <div class="scroll">
+                    <table aria-label="{TEXT.offenders}: {c.title}">
+                      <thead>
+                        <tr>{#each c.detail.columns as col (col)}<th scope="col">{col}</th>{/each}</tr>
+                      </thead>
+                      <tbody>
+                        {#each c.detail.rows as r, i (i)}
+                          <tr>{#each r as cell, j (j)}<td>{cell}</td>{/each}</tr>
+                        {/each}
+                      </tbody>
+                    </table>
+                  </div>
+                  {#if c.detail.total > c.detail.rows.length}
+                    <p class="note">{TEXT.more.replace('{shown}', String(c.detail.rows.length)).replace('{total}', String(c.detail.total))}</p>
+                  {/if}
+                {:else if !c.note && c.status !== 'not_checked' && !whyText(c.id)}
+                  <p class="note">{TEXT.noDetail}</p>
+                {/if}
+                {#if c.link}<p class="go"><a href={linkHref(ctx.id, c.link)}>{linkLabel(c.link)}</a></p>{/if}
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .view {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 16px;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    flex-wrap: wrap;
+  }
+  .when {
+    margin-left: auto;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  .state {
+    text-align: center;
+    color: var(--text-muted);
+    padding: 40px 16px;
+  }
+  .bar {
+    margin: 0 16px 8px;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-left: 6px solid var(--text-muted);
+    border-radius: 6px;
+    background: var(--surface);
+    overflow-wrap: anywhere;
+  }
+  .bar.critical {
+    border-left-color: var(--error);
+  }
+  .bar.warning {
+    border-left-color: var(--warn);
+  }
+  .bar.ok {
+    border-left-color: var(--ok);
+  }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 16px 8px;
+  }
+  .chip {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .chip[aria-pressed='true'] {
+    font-weight: 600;
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .n {
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .checks {
+    list-style: none;
+    margin: 0;
+    padding: 0 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .check {
+    border: 1px solid var(--border);
+    border-left: 6px solid var(--text-muted);
+    border-radius: 6px;
+    background: var(--surface);
+  }
+  .check.critical {
+    border-left-color: var(--error);
+  }
+  .check.warning {
+    border-left-color: var(--warn);
+  }
+  .check.ok {
+    border-left-color: var(--ok);
+  }
+  .head {
+    all: unset;
+    box-sizing: border-box;
+    width: 100%;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    grid-template-areas: 'badge title chev' 'sum sum sum';
+    gap: 2px 10px;
+    align-items: center;
+    padding: 8px 12px;
+    cursor: pointer;
+  }
+  .head:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .badge {
+    grid-area: badge;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 1px 8px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .badge.critical {
+    color: var(--error);
+    border-color: var(--error);
+  }
+  .badge.warning {
+    color: var(--warn-text);
+    border-color: var(--warn);
+  }
+  .badge.ok {
+    color: var(--ok);
+    border-color: var(--ok);
+  }
+  .badge.not_checked,
+  .badge.not_used {
+    color: var(--text-muted);
+  }
+  .title {
+    grid-area: title;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .sum {
+    grid-area: sum;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+  .chev {
+    grid-area: chev;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .body {
+    padding: 4px 12px 12px;
+    border-top: 1px solid var(--border);
+  }
+  .why,
+  .note,
+  .go {
+    margin: 6px 0;
+    overflow-wrap: anywhere;
+  }
+  .note {
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  table {
+    border-collapse: collapse;
+    min-width: 100%;
+  }
+  th,
+  td {
+    text-align: left;
+    padding: 4px 10px 4px 0;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+  th {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+  @media (max-width: 700px) {
+    .toolbar,
+    .filters,
+    .checks {
+      padding-left: 8px;
+      padding-right: 8px;
+    }
+    .bar {
+      margin-left: 8px;
+      margin-right: 8px;
+    }
+    .when {
+      margin-left: 0;
+      flex-basis: 100%;
+    }
+  }
+</style>

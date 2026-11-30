@@ -33,6 +33,7 @@ pub mod debug;
 pub mod detail;
 pub mod events;
 pub mod grid;
+pub mod healthcheck;
 pub mod ilm;
 pub mod node_detail;
 pub mod ops;
@@ -108,6 +109,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/c/{c}/indices/{name}/settings",
             put(detail::put_settings).layer(DefaultBodyLimit::max(SETTINGS_BODY_LIMIT)),
         )
+        .route("/c/{c}/healthcheck", get(healthcheck::health_check))
         .route("/c/{c}/threadpools", get(opsinsight::thread_pools))
         .route("/c/{c}/tasks", get(opsinsight::tasks))
         .route("/c/{c}/tasks/{task_id}/cancel", post(opsinsight::cancel))

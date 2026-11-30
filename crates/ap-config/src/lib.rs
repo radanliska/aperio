@@ -40,6 +40,8 @@ pub struct Config {
     #[serde(default)]
     pub ui: UiConfig,
     #[serde(default)]
+    pub health_check: HealthCheckConfig,
+    #[serde(default)]
     pub auth: AuthConfig,
     #[serde(default)]
     pub clusters: Vec<ClusterConfig>,
@@ -82,6 +84,7 @@ impl Config {
         }
         self.console.validate()?;
         self.debug.validate()?;
+        self.health_check.validate()?;
         if self.session.idle_timeout.is_zero() || self.session.max_age.is_zero() {
             return Err(ConfigError::Invalid(
                 "session.idle_timeout and session.max_age must be greater than zero".into(),
@@ -247,6 +250,204 @@ impl Default for CacheConfig {
             refresh_interval: Duration::from_secs(10),
             max_inflight_per_cluster: 4,
         }
+    }
+}
+
+/// Defaults of the thresholds of the cluster health check, in one place.
+pub mod health_check_defaults {
+    pub const PENDING_TASKS_WARNING: u32 = 10;
+    pub const PENDING_TASKS_CRITICAL: u32 = 100;
+    pub const SHARDS_PER_NODE_WARNING: u32 = 800;
+    pub const SHARDS_PER_NODE_CRITICAL: u32 = 1000;
+    pub const SHARDS_PER_GB_HEAP_WARNING: u32 = 20;
+    pub const SHARDS_PER_GB_HEAP_CRITICAL: u32 = 40;
+    pub const TINY_SHARD_MB: u32 = 10;
+    pub const TINY_SHARDS_WARNING: u32 = 1000;
+    pub const HUGE_SHARD_GB_WARNING: u32 = 50;
+    pub const HUGE_SHARD_GB_CRITICAL: u32 = 100;
+    pub const HEAP_WARNING_PERCENT: u32 = 85;
+    pub const HEAP_CRITICAL_PERCENT: u32 = 95;
+    pub const CPU_WARNING_PERCENT: u32 = 90;
+    pub const CPU_CRITICAL_PERCENT: u32 = 98;
+    pub const FILE_DESCRIPTORS_WARNING_PERCENT: u32 = 80;
+    pub const FILE_DESCRIPTORS_CRITICAL_PERCENT: u32 = 95;
+    pub const REJECTIONS_WARNING: u32 = 1;
+    pub const REJECTIONS_CRITICAL: u32 = 1000;
+    pub const LICENSE_WARNING_DAYS: u32 = 30;
+    pub const LICENSE_CRITICAL_DAYS: u32 = 7;
+    pub const SLM_MAX_SNAPSHOT_AGE_HOURS: u32 = 48;
+}
+
+/// Thresholds of the cluster health check page (`[health_check]`). Every key is optional.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HealthCheckConfig {
+    pub pending_tasks_warning: u32,
+    pub pending_tasks_critical: u32,
+    pub shards_per_node_warning: u32,
+    pub shards_per_node_critical: u32,
+    pub shards_per_gb_heap_warning: u32,
+    pub shards_per_gb_heap_critical: u32,
+    pub tiny_shard_mb: u32,
+    pub tiny_shards_warning: u32,
+    pub huge_shard_gb_warning: u32,
+    pub huge_shard_gb_critical: u32,
+    pub heap_warning_percent: u32,
+    pub heap_critical_percent: u32,
+    pub cpu_warning_percent: u32,
+    pub cpu_critical_percent: u32,
+    pub file_descriptors_warning_percent: u32,
+    pub file_descriptors_critical_percent: u32,
+    pub rejections_warning: u32,
+    pub rejections_critical: u32,
+    pub license_warning_days: u32,
+    pub license_critical_days: u32,
+    pub slm_max_snapshot_age_hours: u32,
+}
+
+impl Default for HealthCheckConfig {
+    fn default() -> Self {
+        use health_check_defaults as d;
+        Self {
+            pending_tasks_warning: d::PENDING_TASKS_WARNING,
+            pending_tasks_critical: d::PENDING_TASKS_CRITICAL,
+            shards_per_node_warning: d::SHARDS_PER_NODE_WARNING,
+            shards_per_node_critical: d::SHARDS_PER_NODE_CRITICAL,
+            shards_per_gb_heap_warning: d::SHARDS_PER_GB_HEAP_WARNING,
+            shards_per_gb_heap_critical: d::SHARDS_PER_GB_HEAP_CRITICAL,
+            tiny_shard_mb: d::TINY_SHARD_MB,
+            tiny_shards_warning: d::TINY_SHARDS_WARNING,
+            huge_shard_gb_warning: d::HUGE_SHARD_GB_WARNING,
+            huge_shard_gb_critical: d::HUGE_SHARD_GB_CRITICAL,
+            heap_warning_percent: d::HEAP_WARNING_PERCENT,
+            heap_critical_percent: d::HEAP_CRITICAL_PERCENT,
+            cpu_warning_percent: d::CPU_WARNING_PERCENT,
+            cpu_critical_percent: d::CPU_CRITICAL_PERCENT,
+            file_descriptors_warning_percent: d::FILE_DESCRIPTORS_WARNING_PERCENT,
+            file_descriptors_critical_percent: d::FILE_DESCRIPTORS_CRITICAL_PERCENT,
+            rejections_warning: d::REJECTIONS_WARNING,
+            rejections_critical: d::REJECTIONS_CRITICAL,
+            license_warning_days: d::LICENSE_WARNING_DAYS,
+            license_critical_days: d::LICENSE_CRITICAL_DAYS,
+            slm_max_snapshot_age_hours: d::SLM_MAX_SNAPSHOT_AGE_HOURS,
+        }
+    }
+}
+
+impl HealthCheckConfig {
+    /// A pair "warning / critical" where critical must not be below warning (for the days of the
+    /// license the order is reversed: critical is the nearer date).
+    fn pair(
+        (warn_key, crit_key): (&str, &str),
+        warning: u32,
+        critical: u32,
+        max: u32,
+        reversed: bool,
+    ) -> Result<(), ConfigError> {
+        let in_range = |v: u32| (1..=max).contains(&v);
+        if !in_range(warning) || !in_range(critical) {
+            return Err(ConfigError::Invalid(format!(
+                "health_check.{warn_key} and health_check.{crit_key} must be between 1 and {max}"
+            )));
+        }
+        let ordered = if reversed {
+            critical <= warning
+        } else {
+            warning <= critical
+        };
+        if !ordered {
+            return Err(ConfigError::Invalid(if reversed {
+                format!("health_check.{crit_key} must not be larger than health_check.{warn_key}")
+            } else {
+                format!("health_check.{warn_key} must not be larger than health_check.{crit_key}")
+            }));
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        Self::pair(
+            ("pending_tasks_warning", "pending_tasks_critical"),
+            self.pending_tasks_warning,
+            self.pending_tasks_critical,
+            1_000_000,
+            false,
+        )?;
+        Self::pair(
+            ("shards_per_node_warning", "shards_per_node_critical"),
+            self.shards_per_node_warning,
+            self.shards_per_node_critical,
+            100_000,
+            false,
+        )?;
+        Self::pair(
+            ("shards_per_gb_heap_warning", "shards_per_gb_heap_critical"),
+            self.shards_per_gb_heap_warning,
+            self.shards_per_gb_heap_critical,
+            10_000,
+            false,
+        )?;
+        Self::pair(
+            ("huge_shard_gb_warning", "huge_shard_gb_critical"),
+            self.huge_shard_gb_warning,
+            self.huge_shard_gb_critical,
+            100_000,
+            false,
+        )?;
+        Self::pair(
+            ("heap_warning_percent", "heap_critical_percent"),
+            self.heap_warning_percent,
+            self.heap_critical_percent,
+            100,
+            false,
+        )?;
+        Self::pair(
+            ("cpu_warning_percent", "cpu_critical_percent"),
+            self.cpu_warning_percent,
+            self.cpu_critical_percent,
+            100,
+            false,
+        )?;
+        Self::pair(
+            (
+                "file_descriptors_warning_percent",
+                "file_descriptors_critical_percent",
+            ),
+            self.file_descriptors_warning_percent,
+            self.file_descriptors_critical_percent,
+            100,
+            false,
+        )?;
+        Self::pair(
+            ("rejections_warning", "rejections_critical"),
+            self.rejections_warning,
+            self.rejections_critical,
+            u32::MAX,
+            false,
+        )?;
+        Self::pair(
+            ("license_warning_days", "license_critical_days"),
+            self.license_warning_days,
+            self.license_critical_days,
+            3650,
+            true,
+        )?;
+        for (name, v, max) in [
+            ("tiny_shard_mb", self.tiny_shard_mb, 100_000),
+            ("tiny_shards_warning", self.tiny_shards_warning, 100_000_000),
+            (
+                "slm_max_snapshot_age_hours",
+                self.slm_max_snapshot_age_hours,
+                87_600,
+            ),
+        ] {
+            if !(1..=max).contains(&v) {
+                return Err(ConfigError::Invalid(format!(
+                    "health_check.{name} must be between 1 and {max}"
+                )));
+            }
+        }
+        Ok(())
     }
 }
 

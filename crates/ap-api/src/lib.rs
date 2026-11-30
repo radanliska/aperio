@@ -19,6 +19,8 @@ pub use catalog::*;
 pub mod detail;
 pub use detail::*;
 
+pub mod healthcheck;
+pub use healthcheck::*;
 pub mod opsinsight;
 pub use opsinsight::*;
 pub mod hotspots;

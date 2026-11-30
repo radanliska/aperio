@@ -20,6 +20,7 @@ const SECTIONS: &[(&str, &str)] = &[
     ("console", "[console]"),
     ("debug", "[debug]"),
     ("ui", "[ui]"),
+    ("health_check", "[health_check]"),
     ("auth", "[auth]"),
     ("auth.ldap", "[auth.ldap]"),
     ("clusters[]", "[[clusters]]"),

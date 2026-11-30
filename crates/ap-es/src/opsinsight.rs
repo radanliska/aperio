@@ -323,6 +323,37 @@ impl OpsInsightCache {
         run_build(build).await
     }
 
+    /// The cached thread pool counters of every node (single-flight, 2 s), without the sample
+    /// ring: the health check only needs the totals.
+    pub async fn thread_pool_raw(
+        &self,
+        client: &EsClient,
+        auth: &BasicAuth,
+        cluster: &str,
+        user_key: &str,
+    ) -> Result<Arc<ThreadPoolRaw>, EsError> {
+        self.thread_pools
+            .get(cluster, user_key, || {
+                fetch_parse(client, auth, THREAD_POOL_PATH, parse_thread_pools)
+            })
+            .await
+    }
+
+    /// The cached indexing pressure of every node (single-flight, 2 s), without the sample ring.
+    pub async fn pressure_raw(
+        &self,
+        client: &EsClient,
+        auth: &BasicAuth,
+        cluster: &str,
+        user_key: &str,
+    ) -> Result<Arc<PressureRaw>, EsError> {
+        self.pressure
+            .get(cluster, user_key, || {
+                fetch_parse(client, auth, PRESSURE_PATH, parse_pressure)
+            })
+            .await
+    }
+
     /// The master's pending tasks (single-flight, 1 s).
     pub async fn pending_tasks(
         &self,

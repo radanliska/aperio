@@ -88,6 +88,8 @@ pub struct AppState {
     pub relocation_cache: ap_es::relocating::RelocationCache,
     /// Thread pools, tasks, master queue, indexing pressure, and their sample rings of the Tasks and thread pools page.
     pub ops_insight: ap_es::opsinsight::OpsInsightCache,
+    /// The finished runs of the health check, one per (cluster, user), 15 seconds.
+    pub health_check: ap_es::healthcheck::HealthCheckCache,
     /// What the account may do at cluster level, one answer per (cluster, user), a minute (ARCHITECTURE 5.25).
     pub capability_cache: ap_es::capabilities::CapabilityCache,
     pub throttle: LoginThrottle,
@@ -208,6 +210,7 @@ impl AppState {
             ),
             relocation_cache: ap_es::relocating::RelocationCache::default(),
             ops_insight: ap_es::opsinsight::OpsInsightCache::default(),
+            health_check: ap_es::healthcheck::HealthCheckCache::default(),
             capability_cache: ap_es::capabilities::CapabilityCache::default(),
             tokens: TokenSigner::new(&master),
             cache_key: master.derive("aperio-cache-key-v1"),
@@ -565,6 +568,7 @@ pub fn spawn_background_tasks(state: &Arc<AppState>) {
             state.data_stream_stats_cache.sweep();
             state.relocation_cache.sweep();
             state.ops_insight.sweep();
+            state.health_check.sweep();
             state.capability_cache.sweep();
             if stats.released + stats.removed > 0 {
                 tracing::debug!(
