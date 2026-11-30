@@ -6,15 +6,18 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ap_api::{
-    CancelTaskResponse, HotThreadsQuery, HotThreadsResponse, IndexingPressureResponse,
-    PendingTasksQuery, PendingTasksResponse, TasksQuery, TasksResponse, ThreadPoolsQuery,
-    ThreadPoolsResponse,
+    CancelTaskResponse, DataStreamRatesResponse, HotThreadsQuery, HotThreadsResponse,
+    IndexRateResponse, IndexRatesQuery, IndexRatesResponse, IndexingPressureResponse,
+    PendingTasksQuery, PendingTasksResponse, RatesResponse, TasksQuery, TasksResponse,
+    ThreadPoolsQuery, ThreadPoolsResponse,
 };
+use ap_es::detail::validate_index_name;
 use ap_es::nodestats::validate_node_name;
 use ap_es::opsinsight::{
     TasksParsed, ThreadPoolsParsed, cancel_task, fetch_hot_threads, parse_pending_limit,
     validate_task_id,
 };
+use ap_es::rates::IndexRatesParsed;
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderValue, header};
@@ -131,5 +134,63 @@ pub async fn hot_threads(
     validate_node_name(node)?;
     let (client, auth) = es_context(&creds)?;
     let body: HotThreadsResponse = fetch_hot_threads(&client, &auth, node).await?;
+    Ok(private_json(body))
+}
+
+/// `GET /c/{c}/rates`: cluster totals with a short history and one row per node.
+pub async fn rates(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+) -> Result<Response, ApiErr> {
+    let (client, auth) = es_context(&creds)?;
+    let body: RatesResponse = state
+        .ops_insight
+        .rates(&client, &auth, &creds.cluster, &creds.cache_key)
+        .await?;
+    Ok(private_json(body))
+}
+
+/// `GET /c/{c}/rates/indices?sort=&limit=&q=`: the busiest indices.
+pub async fn index_rates(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<IndexRatesQuery>,
+) -> Result<Response, ApiErr> {
+    let parsed = IndexRatesParsed::parse(&query)?;
+    let (client, auth) = es_context(&creds)?;
+    let body: IndexRatesResponse = state
+        .ops_insight
+        .index_rates(&client, &auth, &creds.cluster, &creds.cache_key, parsed)
+        .await?;
+    Ok(private_json(body))
+}
+
+/// `GET /c/{c}/rates/datastreams?sort=&limit=&q=`: the busiest data streams.
+pub async fn data_stream_rates(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<IndexRatesQuery>,
+) -> Result<Response, ApiErr> {
+    let parsed = IndexRatesParsed::parse(&query)?;
+    let (client, auth) = es_context(&creds)?;
+    let body: DataStreamRatesResponse = state
+        .ops_insight
+        .data_stream_rates(&client, &auth, &creds.cluster, &creds.cache_key, parsed)
+        .await?;
+    Ok(private_json(body))
+}
+
+/// `GET /c/{c}/rates/index/{name}`: the rates of one index.
+pub async fn index_rate(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiPath((_cluster, name)): ApiPath<(String, String)>,
+) -> Result<Response, ApiErr> {
+    validate_index_name(&name)?;
+    let (client, auth) = es_context(&creds)?;
+    let body: IndexRateResponse = state
+        .ops_insight
+        .index_rate(&client, &auth, &creds.cluster, &creds.cache_key, &name)
+        .await?;
     Ok(private_json(body))
 }

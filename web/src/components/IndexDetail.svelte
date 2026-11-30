@@ -24,6 +24,7 @@
   import IndexShards from './IndexShards.svelte';
   import IndexStatsView from './IndexStatsView.svelte';
   import MappingTree from './MappingTree.svelte';
+  import RateChips from './RateChips.svelte';
   import SettingsEditor from './SettingsEditor.svelte';
 
   let { ctx, arg, sub: routeSub }: { ctx: ClusterContext; arg?: string; sub?: string } = $props();
@@ -210,6 +211,7 @@
         <div><dt>Store size</dt><dd>{formatBytes(row.store_bytes)}</dd></div>
         <div><dt>Created</dt><dd>{formatDateTime(row.created)}</dd></div>
       </dl>
+      {#if closed !== true}<RateChips {ctx} kind="index" {name} />{/if}
     {:else if rowError}
       <span class="muted">The summary could not be loaded.</span>
     {/if}

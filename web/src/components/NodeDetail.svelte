@@ -13,6 +13,7 @@
   import ErrorView from './ErrorView.svelte';
   import Gauge from './Gauge.svelte';
   import NodeShards from './NodeShards.svelte';
+  import RateChips from './RateChips.svelte';
 
   let { ctx, arg, sub }: { ctx: ClusterContext; arg?: string; sub?: string } = $props();
 
@@ -107,6 +108,7 @@
           {#each info.roles as r (r)}<span class="role">{r}</span>{/each}
         </span>
       {/if}
+      <RateChips {ctx} kind="node" name={info?.name ?? name} />
       <span class="spacer"></span>
       {#if stats?.timestamp}<span class="muted small">stats taken {formatDateTime(stats.timestamp)}</span>{/if}
     </div>

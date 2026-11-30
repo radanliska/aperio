@@ -32,6 +32,7 @@ pub mod opsinsight;
 pub mod overview;
 mod parse;
 pub mod query;
+pub mod rates;
 pub mod relocating;
 pub mod routing;
 pub mod sampling;

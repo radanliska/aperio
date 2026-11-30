@@ -117,6 +117,13 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(opsinsight::indexing_pressure),
         )
         .route("/c/{c}/hot-threads", get(opsinsight::hot_threads))
+        .route("/c/{c}/rates", get(opsinsight::rates))
+        .route("/c/{c}/rates/indices", get(opsinsight::index_rates))
+        .route(
+            "/c/{c}/rates/datastreams",
+            get(opsinsight::data_stream_rates),
+        )
+        .route("/c/{c}/rates/index/{name}", get(opsinsight::index_rate))
         .route("/c/{c}/relocations", get(relocating::active))
         .route("/c/{c}/relocations/planned", get(relocating::planned))
         .route("/c/{c}/relocations/settings", get(relocating::settings))

@@ -28,7 +28,8 @@ use crate::detail::path_segment;
 use crate::error::EsError;
 use crate::nodestats::validate_node_name;
 use crate::query::QueryError;
-use crate::sampling::{Ring, Sampler, approx_queue_wait_ms};
+use crate::rates::{IndexCounters, RatesRaw};
+use crate::sampling::{PairStore, Ring, Sampler, Stamped, approx_queue_wait_ms};
 use crate::snapshot::now_ms;
 use crate::ttlcache::TtlCache;
 
@@ -46,9 +47,9 @@ const MAX_PENDING_SOURCE_CHARS: usize = 300;
 /// Hot threads text cap in bytes.
 pub const MAX_HOT_THREADS_BYTES: usize = 200_000;
 /// Points of a pool history.
-const HISTORY_POINTS: usize = 60;
+pub(crate) const HISTORY_POINTS: usize = 60;
 /// Windows of the rates and of the queue growth.
-const RATE_WINDOW_MS: i64 = 30_000;
+pub(crate) const RATE_WINDOW_MS: i64 = 30_000;
 const GROWTH_WINDOW_MS: i64 = 60_000;
 /// Bodies at or below this size are parsed inline.
 const INLINE_PARSE_LIMIT: usize = 64 * 1024;
@@ -80,7 +81,7 @@ const PRESSURE_PATH: &str =
 
 // ---------------------------------------------------------------- shared helpers
 
-fn bad(message: impl Into<String>) -> QueryError {
+pub(crate) fn bad(message: impl Into<String>) -> QueryError {
     QueryError::BadRequest(message.into())
 }
 
@@ -88,7 +89,7 @@ fn clamp32(n: u64) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-fn len32(n: usize) -> u32 {
+pub(crate) fn len32(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
@@ -157,7 +158,7 @@ fn finding(code: &str, severity: FindingSeverity, value: f64) -> OpsFinding {
 
 /// Fetches `path` and parses the body with `parse`: inline for small bodies, on the blocking
 /// pool for big ones.
-async fn fetch_parse<T, F>(
+pub(crate) async fn fetch_parse<T, F>(
     client: &EsClient,
     auth: &BasicAuth,
     path: &str,
@@ -184,7 +185,7 @@ where
     })?
 }
 
-fn json_err(what: &str, e: serde_json::Error) -> EsError {
+pub(crate) fn json_err(what: &str, e: serde_json::Error) -> EsError {
     EsError::Invalid(format!("cannot parse {what}: {e}"))
 }
 
@@ -198,6 +199,12 @@ pub struct OpsInsightCache {
     tasks: TtlCache<TasksRaw>,
     pending: TtlCache<PendingTasksResponse>,
     pressure: TtlCache<PressureRaw>,
+    pub(crate) rates: TtlCache<RatesRaw>,
+    pub(crate) index_counters: TtlCache<Stamped<IndexCounters>>,
+    /// The latest and a reference sample of the per-index counters (the busiest indices).
+    pub(crate) index_pairs: PairStore<IndexCounters>,
+    /// The same for single-index lookups (tiny samples, many series).
+    pub(crate) index_one_pairs: PairStore<IndexCounters>,
     pub sampler: Sampler,
 }
 
@@ -210,6 +217,10 @@ impl Default for OpsInsightCache {
             tasks: TtlCache::new(TASKS_TTL),
             pending: TtlCache::new(PENDING_TTL),
             pressure: TtlCache::new(PRESSURE_TTL),
+            rates: TtlCache::new(crate::rates::RATES_TTL),
+            index_counters: TtlCache::new(crate::rates::INDEX_COUNTERS_TTL),
+            index_pairs: PairStore::new(crate::rates::MAX_INDEX_PAIRS),
+            index_one_pairs: PairStore::new(crate::rates::MAX_INDEX_ONE_PAIRS),
             sampler: Sampler::default(),
         }
     }
@@ -224,6 +235,10 @@ impl OpsInsightCache {
             + self.tasks.sweep()
             + self.pending.sweep()
             + self.pressure.sweep()
+            + self.rates.sweep()
+            + self.index_counters.sweep()
+            + self.index_pairs.sweep()
+            + self.index_one_pairs.sweep()
             + self.sampler.sweep()
     }
 
@@ -341,7 +356,7 @@ impl OpsInsightCache {
 }
 
 /// Runs a build (a few passes over every row of the cluster) on the blocking pool.
-async fn run_build<T: Send + 'static>(
+pub(crate) async fn run_build<T: Send + 'static>(
     build: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, EsError> {
     tokio::task::spawn_blocking(build).await.map_err(|e| {
@@ -781,7 +796,7 @@ fn sort_pool_rows(rows: &mut [ThreadPoolRow], sort: PoolSort, desc: bool) {
     });
 }
 
-fn sum_opt(values: impl Iterator<Item = Option<f64>>) -> Option<f64> {
+pub(crate) fn sum_opt(values: impl Iterator<Item = Option<f64>>) -> Option<f64> {
     let mut any = false;
     let mut sum = 0.0;
     for v in values.flatten() {

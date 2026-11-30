@@ -1,0 +1,99 @@
+<script lang="ts">
+  // Two small chips with the indexing and search rate of the cluster, of one node, or of one
+  // index. One cheap request per refresh; nothing is shown when the account may not read the
+  // counters. Rates are sampled while someone watches, so the first sample shows dashes.
+  import { untrack } from 'svelte';
+  import type { IndexRateResponse } from '../api-types/IndexRateResponse';
+  import type { RatesResponse } from '../api-types/RatesResponse';
+  import { api } from '../lib/api';
+  import { followRefresh } from '../lib/autorefresh';
+  import type { ClusterContext } from '../lib/cluster.svelte';
+  import { formatDocsRate, formatQueryRate, indexRatePath, WAIT_NOTE } from '../lib/rates';
+  import Hint from './Hint.svelte';
+
+  let { ctx, kind, name = '' }: { ctx: ClusterContext; kind: 'cluster' | 'node' | 'index'; name?: string } = $props();
+
+  const TEXT = {
+    indexing: 'Indexing',
+    search: 'Search',
+    hint: 'Sampled while someone watches, so approximate. Rates appear after the second refresh. Indexing counts every copy of a document (primary and replica); the split is not available.',
+    hintLabel: 'About rates',
+  };
+
+  const apiBase = untrack(() => ctx.apiBase);
+  let indexing = $state<number | null>(null);
+  let search = $state<number | null>(null);
+  let shown = $state(false);
+  let controller: AbortController | null = null;
+
+  async function load(): Promise<void> {
+    controller?.abort();
+    const mine = new AbortController();
+    controller = mine;
+    try {
+      if (kind === 'index') {
+        const r = await api.get<IndexRateResponse>(`${apiBase}/${indexRatePath(name)}`, undefined, mine.signal);
+        if (controller !== mine) return;
+        indexing = r.indexing_per_s;
+        search = r.search_per_s;
+        shown = r.found;
+      } else {
+        const r = await api.get<RatesResponse>(`${apiBase}/rates`, undefined, mine.signal);
+        if (controller !== mine) return;
+        if (kind === 'cluster') {
+          indexing = r.totals.indexing_per_s;
+          search = r.totals.search_per_s;
+          shown = true;
+        } else {
+          const n = r.nodes.find((x) => x.node === name);
+          indexing = n?.indexing_per_s ?? null;
+          search = n?.search_per_s ?? null;
+          shown = n !== undefined;
+        }
+      }
+    } catch {
+      if (!mine.signal.aborted) shown = false;
+    }
+  }
+
+  $effect(() => {
+    if (kind !== 'cluster' && name === '') return;
+    untrack(() => void load());
+    return () => controller?.abort();
+  });
+  $effect(() => {
+    if (kind !== 'cluster' && name === '') return;
+    return followRefresh(ctx.refreshMs, (h) => ctx.onInvalidate(h), () => void load(), 2000);
+  });
+</script>
+
+{#if shown}
+  <span class="chips" data-testid="rate-chips-{kind}">
+    <span class="chip" title={indexing === null ? WAIT_NOTE : undefined}><span class="lbl">{TEXT.indexing}</span> <strong>{formatDocsRate(indexing)}</strong></span>
+    <span class="chip" title={search === null ? WAIT_NOTE : undefined}><span class="lbl">{TEXT.search}</span> <strong>{formatQueryRate(search)}</strong></span>
+    <Hint text={TEXT.hint} label={TEXT.hintLabel} />
+  </span>
+{/if}
+
+<style>
+  .chips {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .chip {
+    display: inline-flex;
+    gap: 5px;
+    align-items: baseline;
+    padding: 1px 9px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .lbl {
+    color: var(--text-muted);
+  }
+</style>

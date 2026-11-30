@@ -21,6 +21,8 @@ pub use detail::*;
 
 pub mod opsinsight;
 pub use opsinsight::*;
+pub mod rates;
+pub use rates::*;
 
 pub mod relocating;
 pub use relocating::*;

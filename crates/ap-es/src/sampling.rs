@@ -391,3 +391,133 @@ impl Sampler {
         self.len() == 0
     }
 }
+
+// ---------------------------------------------------------------- pair store
+
+/// Longest span a [`PairStore`] reference sample may lag behind the newest one before it moves
+/// forward (rates then cover between that span and about twice it, depending on the refresh).
+pub const PAIR_WINDOW_MS: i64 = 30_000;
+
+/// A value with the epoch ms it was taken at.
+#[derive(Debug)]
+pub struct Stamped<T> {
+    pub at_ms: i64,
+    pub value: T,
+}
+
+/// The reference (older) and the latest sample of one series.
+pub struct Pair<T> {
+    /// None until a second sample was stored.
+    pub base: Option<Arc<Stamped<T>>>,
+    pub cur: Arc<Stamped<T>>,
+}
+
+struct PairSlot<T> {
+    base: Option<Arc<Stamped<T>>>,
+    cur: Arc<Stamped<T>>,
+    last_used_ms: u64,
+}
+
+/// For series too big for a [`Ring`] (a counter per index of a 50,000-index cluster): only TWO
+/// samples are kept per (cluster, user key, series), the latest and a reference up to about
+/// [`PAIR_WINDOW_MS`] older, so a rate is a two-point difference. Like the rings it is
+/// request-driven, drops a series nobody asked for during [`IDLE_DROP`], and caps the series.
+pub struct PairStore<T> {
+    epoch: Instant,
+    max_slots: usize,
+    slots: Mutex<HashMap<(String, String, String), PairSlot<T>>>,
+}
+
+impl<T> PairStore<T> {
+    pub fn new(max_slots: usize) -> Self {
+        Self {
+            epoch: Instant::now(),
+            max_slots,
+            slots: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Offers `new` as the latest sample. It replaces the stored latest one only when it is at
+    /// least [`MIN_SPACING_MS`] newer; the old latest then becomes the reference when there is no
+    /// reference yet or the reference is older than [`PAIR_WINDOW_MS`]. Returns what is stored.
+    pub fn advance(
+        &self,
+        cluster: &str,
+        user_key: &str,
+        series: &str,
+        new: Arc<Stamped<T>>,
+    ) -> Pair<T> {
+        let now = self.now_ms();
+        let idle = IDLE_DROP.as_millis() as u64;
+        let key = (cluster.to_owned(), user_key.to_owned(), series.to_owned());
+        let mut map = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, s| now.saturating_sub(s.last_used_ms) < idle);
+        if !map.contains_key(&key) {
+            while map.len() >= self.max_slots {
+                let Some(oldest) = map
+                    .iter()
+                    .min_by_key(|(_, s)| s.last_used_ms)
+                    .map(|(k, _)| k.clone())
+                else {
+                    break;
+                };
+                map.remove(&oldest);
+            }
+            map.insert(
+                key,
+                PairSlot {
+                    base: None,
+                    cur: Arc::clone(&new),
+                    last_used_ms: now,
+                },
+            );
+            return Pair {
+                base: None,
+                cur: new,
+            };
+        }
+        let Some(slot) = map.get_mut(&key) else {
+            return Pair {
+                base: None,
+                cur: new,
+            };
+        };
+        slot.last_used_ms = now;
+        if new.at_ms - slot.cur.at_ms >= MIN_SPACING_MS {
+            let old = std::mem::replace(&mut slot.cur, new);
+            if slot
+                .base
+                .as_ref()
+                .is_none_or(|b| slot.cur.at_ms - b.at_ms > PAIR_WINDOW_MS)
+            {
+                slot.base = Some(old);
+            }
+        }
+        Pair {
+            base: slot.base.clone(),
+            cur: Arc::clone(&slot.cur),
+        }
+    }
+
+    /// Drops idle series; returns how many were dropped.
+    pub fn sweep(&self) -> usize {
+        let now = self.now_ms();
+        let idle = IDLE_DROP.as_millis() as u64;
+        let mut map = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let before = map.len();
+        map.retain(|_, s| now.saturating_sub(s.last_used_ms) < idle);
+        before - map.len()
+    }
+
+    pub fn len(&self) -> usize {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}

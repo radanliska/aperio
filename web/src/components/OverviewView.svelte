@@ -4,6 +4,7 @@
   import { affectedOnly, closedSelected, toggleAffected } from '../lib/windows';
   import { TEXT as LIMIT_TEXT, isDerived, isLimited, refusalOf, refusedSources } from '../lib/restricted';
   import GridView from './GridView.svelte';
+  import RateChips from './RateChips.svelte';
   import RestrictedNote from './RestrictedNote.svelte';
   import ShardMatrix from './ShardMatrix.svelte';
 
@@ -62,6 +63,7 @@
       data-testid="affected-only"
       onclick={() => toggleAffected(view)}>Show only affected indices</button
     >
+    <RateChips {ctx} kind="cluster" />
     <div class="seg" role="group" aria-label="Overview view">
       {#each MODES as m (m.id)}
         <button
