@@ -38,15 +38,16 @@
 
   /**
    * Starts `a` on `target` (a copy is taken, so later selection changes do not matter): asks for
-   * confirmation where the rules of `needsConfirm` say so, then runs the operation.
+   * confirmation where the rules of `needsConfirm` say so, then runs the operation. `preset` fills the
+ * parameters of the confirmation (the advisor starts a force merge with `maxSegments: '1'`).
    */
-  export function start(a: IndexAction, target: Selection) {
+  export function start(a: IndexAction, target: Selection, preset?: { maxSegments?: string }) {
     if (phase !== 'idle') return;
     if (target.mode === 'names' ? target.names.size === 0 : target.count === 0) return;
     action = a;
     const v = target;
     snapshot = v.mode === 'names' ? { mode: 'names', names: new Set(v.names) } : { ...v, filter: { ...v.filter } };
-    maxSegments = '';
+    maxSegments = preset?.maxSegments ?? '';
     expunge = false;
     if (needsConfirm(a, snapshot)) phase = 'confirm';
     else void execute();

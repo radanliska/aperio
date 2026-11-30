@@ -69,6 +69,16 @@ timeout = "60s"                 # total time of one request
 # license_critical_days = 7
 # slm_max_snapshot_age_hours = 48
 
+# Thresholds of the Force merge advisor; all optional, the values shown are the defaults.
+# See docs/CONFIGURATION.md.
+# [force_merge]
+# min_segments_per_shard = 5         # average segments per primary shard from which a merge is worth it
+# min_deleted_percent = 10           # share of deleted documents from which a merge reclaims space
+# min_age_days = 2                   # younger indices (since rollover or creation) are skipped; 0 = off
+# min_remaining_lifetime_days = 7    # indices that ILM deletes sooner are skipped; 0 = off
+# min_shard_gb = 1                   # primary shards smaller than this are skipped; 0 = off
+# max_candidates = 100               # indices whose segments are read per request
+
 # Extended debug mode for troubleshooting: structured diagnostics (never credentials, cookies,
 # headers, or document data), off by default. Switch it on here, with --debug [debug|trace] /
 # APERIO_DEBUG=1|debug|trace, or at run time with Ctrl+K ("Switch on debug mode"). See docs/CONFIGURATION.md.

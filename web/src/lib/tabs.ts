@@ -13,6 +13,7 @@ import ConsoleLazy from '../components/ConsoleLazy.svelte';
 import AliasesLazy from '../components/AliasesLazy.svelte';
 import SnapshotsLazy from '../components/SnapshotsLazy.svelte';
 import OpsLazy from '../components/OpsLazy.svelte';
+import ForceMergeLazy from '../components/ForceMergeLazy.svelte';
 import HealthCheckLazy from '../components/HealthCheckLazy.svelte';
 import IlmLazy from '../components/IlmLazy.svelte';
 import AnalysisView from '../components/AnalysisView.svelte';
@@ -57,6 +58,7 @@ export const tabs: readonly TabDef[] = [
   { id: 'cat', label: 'Cat', group: 'inspect', component: CatView },
   // Also the deep link of one data stream: `#/c/<cluster>/datastreams/<name>` (the route argument is the name).
   { id: 'datastreams', label: 'Data Streams', group: 'inspect', component: DataStreamsLazy },
+  { id: 'forcemerge', label: 'Force merge advisor', group: 'inspect', component: ForceMergeLazy },
   { id: 'health', label: 'Health check', group: 'inspect', component: HealthCheckLazy },
   { id: 'indices', label: 'Indices', group: 'inspect', component: IndicesView, groupDefault: true },
   { id: 'ops', label: 'Tasks and thread pools', group: 'inspect', component: OpsLazy },

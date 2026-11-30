@@ -23,6 +23,7 @@ pub mod diff;
 pub mod dsassign;
 pub mod error;
 pub mod events;
+pub mod forcemerge;
 pub mod grid;
 pub mod healthcheck;
 pub mod hotspots;

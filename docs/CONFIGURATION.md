@@ -227,6 +227,21 @@ Thresholds of the Health check screen (`GET /api/c/{c}/healthcheck`). Every key 
 
 The check results are cached for 15 seconds per cluster and user, so several browser tabs share one run. A check that the account may not run (403) or that fails is shown as "Not checked", never as OK. Unused features (ILM, snapshots) are shown as "Not used".
 
+### 4.13 `[force_merge]`
+
+Thresholds of the Force merge advisor (`GET /api/c/{c}/forcemerge/advice`). Every key is optional; the defaults are the values shown. An out-of-range value stops the start.
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `force_merge.min_segments_per_shard` | integer, `5` | average number of segments per primary shard from which a merge is recommended (2 to 1000) |
+| `force_merge.min_deleted_percent` | integer, `10` | share of deleted documents (of all documents in the segments) from which a merge is recommended because it reclaims space (1 to 100) |
+| `force_merge.min_age_days` | integer, `2` | an index younger than this many days since rollover (ILM) or creation is skipped; `0` switches the check off |
+| `force_merge.min_remaining_lifetime_days` | integer, `7` | an index that ILM (delete `min_age` minus the age of the index) or the data stream retention deletes sooner is skipped; `0` switches the check off |
+| `force_merge.min_shard_gb` | integer, `1` | indices whose average primary shard is smaller than this many GB are skipped; `0` switches the check off |
+| `force_merge.max_candidates` | integer, `100` | the most indices whose segments are read for one request (1 to 200); only candidates of the requested page are read |
+
+The advice is cached for 10 seconds per cluster, user, and query. Nothing is merged by the advisor itself: "Force merge selected" opens the same confirmation as the Indices screen.
+
 ## 5. The session key
 
 A 32-byte secret that encrypts the session cookie and the cluster cookies (XChaCha20-Poly1305) and, through derived sub-keys, signs manual-connection tokens and keys the per-user caches. Generate it with `openssl rand -base64 32`. Sources, first match wins: `APERIO_SESSION_KEY`, then `server.session_key_file`, then **a random key generated in memory at start, with a warning** ("no session key configured: using a random key; sessions end at restart and replicas will not share them"): fine for a one-line `docker run` or a single process, not for replicas or a service that restarts. A configured but malformed key stops the start. All replicas must share it; rotating it logs every user out once and invalidates cluster cookies and connection tokens (`DEPLOYMENT.md` section 5).

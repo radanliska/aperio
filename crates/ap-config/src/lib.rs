@@ -42,6 +42,8 @@ pub struct Config {
     #[serde(default)]
     pub health_check: HealthCheckConfig,
     #[serde(default)]
+    pub force_merge: ForceMergeConfig,
+    #[serde(default)]
     pub auth: AuthConfig,
     #[serde(default)]
     pub clusters: Vec<ClusterConfig>,
@@ -85,6 +87,7 @@ impl Config {
         self.console.validate()?;
         self.debug.validate()?;
         self.health_check.validate()?;
+        self.force_merge.validate()?;
         if self.session.idle_timeout.is_zero() || self.session.max_age.is_zero() {
             return Err(ConfigError::Invalid(
                 "session.idle_timeout and session.max_age must be greater than zero".into(),
@@ -444,6 +447,72 @@ impl HealthCheckConfig {
             if !(1..=max).contains(&v) {
                 return Err(ConfigError::Invalid(format!(
                     "health_check.{name} must be between 1 and {max}"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Defaults of the thresholds of the force merge advisor, in one place.
+pub mod force_merge_defaults {
+    pub const MIN_SEGMENTS_PER_SHARD: u32 = 5;
+    pub const MIN_DELETED_PERCENT: u32 = 10;
+    pub const MIN_AGE_DAYS: u32 = 2;
+    pub const MIN_REMAINING_LIFETIME_DAYS: u32 = 7;
+    pub const MIN_SHARD_GB: u32 = 1;
+    pub const MAX_CANDIDATES: u32 = 100;
+}
+
+/// Thresholds of the force merge advisor (`[force_merge]`). Every key is optional.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ForceMergeConfig {
+    pub min_segments_per_shard: u32,
+    pub min_deleted_percent: u32,
+    pub min_age_days: u32,
+    pub min_remaining_lifetime_days: u32,
+    pub min_shard_gb: u32,
+    pub max_candidates: u32,
+}
+
+impl Default for ForceMergeConfig {
+    fn default() -> Self {
+        use force_merge_defaults as d;
+        Self {
+            min_segments_per_shard: d::MIN_SEGMENTS_PER_SHARD,
+            min_deleted_percent: d::MIN_DELETED_PERCENT,
+            min_age_days: d::MIN_AGE_DAYS,
+            min_remaining_lifetime_days: d::MIN_REMAINING_LIFETIME_DAYS,
+            min_shard_gb: d::MIN_SHARD_GB,
+            max_candidates: d::MAX_CANDIDATES,
+        }
+    }
+}
+
+impl ForceMergeConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        for (name, v, min, max) in [
+            (
+                "min_segments_per_shard",
+                self.min_segments_per_shard,
+                2,
+                1_000,
+            ),
+            ("min_deleted_percent", self.min_deleted_percent, 1, 100),
+            ("min_age_days", self.min_age_days, 0, 3_650),
+            (
+                "min_remaining_lifetime_days",
+                self.min_remaining_lifetime_days,
+                0,
+                3_650,
+            ),
+            ("min_shard_gb", self.min_shard_gb, 0, 100_000),
+            ("max_candidates", self.max_candidates, 1, 200),
+        ] {
+            if !(min..=max).contains(&v) {
+                return Err(ConfigError::Invalid(format!(
+                    "force_merge.{name} must be between {min} and {max}"
                 )));
             }
         }

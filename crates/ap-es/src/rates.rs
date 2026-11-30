@@ -709,6 +709,36 @@ pub fn changed_indices(
     }
 }
 
+/// What the two samples say about the use of the indices, for the force merge advisor.
+#[derive(Debug, Clone, Default)]
+pub struct IndexActivity {
+    /// False until two samples exist (`indexing` is then empty and means nothing).
+    pub ready: bool,
+    /// Indices that were indexing between the samples.
+    pub indexing: std::collections::HashSet<String>,
+    /// Indices with documents whose search counter is still zero (since their shards started).
+    pub never_searched: std::collections::HashSet<String>,
+}
+
+/// See [`IndexActivity`]. Pure.
+pub fn index_activity(
+    base: Option<&Stamped<IndexCounters>>,
+    cur: &Stamped<IndexCounters>,
+) -> IndexActivity {
+    let active = changed_indices(base, cur);
+    IndexActivity {
+        ready: active.ready,
+        indexing: active.rows.into_iter().map(|r| r.0).collect(),
+        never_searched: cur
+            .value
+            .rows
+            .iter()
+            .filter(|r| r.search == Some(0) && r.docs.unwrap_or(0) > 0)
+            .map(|r| r.name.clone())
+            .collect(),
+    }
+}
+
 /// See [`changed_indices`].
 #[derive(Debug, Clone, Default)]
 pub struct ActiveIndices {
@@ -773,6 +803,19 @@ impl OpsInsightCache {
     ) -> Result<ActiveIndices, EsError> {
         let pair = self.index_pair(client, auth, cluster, user_key).await?;
         run_build(move || changed_indices(pair.base.as_deref(), &pair.cur)).await
+    }
+
+    /// Which indices are indexing now and which were never searched (the same shared
+    /// `_cat/indices` call as [`Self::active_indices`]).
+    pub async fn index_activity(
+        &self,
+        client: &EsClient,
+        auth: &BasicAuth,
+        cluster: &str,
+        user_key: &str,
+    ) -> Result<IndexActivity, EsError> {
+        let pair = self.index_pair(client, auth, cluster, user_key).await?;
+        run_build(move || index_activity(pair.base.as_deref(), &pair.cur)).await
     }
 
     /// The busiest indices.

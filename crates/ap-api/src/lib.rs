@@ -19,6 +19,8 @@ pub use catalog::*;
 pub mod detail;
 pub use detail::*;
 
+pub mod forcemerge;
+pub use forcemerge::*;
 pub mod healthcheck;
 pub use healthcheck::*;
 pub mod opsinsight;

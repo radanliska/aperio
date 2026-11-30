@@ -21,6 +21,7 @@ const SECTIONS: &[(&str, &str)] = &[
     ("debug", "[debug]"),
     ("ui", "[ui]"),
     ("health_check", "[health_check]"),
+    ("force_merge", "[force_merge]"),
     ("auth", "[auth]"),
     ("auth.ldap", "[auth.ldap]"),
     ("clusters[]", "[[clusters]]"),

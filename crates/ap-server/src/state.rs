@@ -90,6 +90,8 @@ pub struct AppState {
     pub ops_insight: ap_es::opsinsight::OpsInsightCache,
     /// The finished runs of the health check, one per (cluster, user), 15 seconds.
     pub health_check: ap_es::healthcheck::HealthCheckCache,
+    /// The advice of the force merge advisor, 10 seconds per (cluster, user, query).
+    pub force_merge: ap_es::forcemerge::ForceMergeCache,
     /// What the account may do at cluster level, one answer per (cluster, user), a minute (ARCHITECTURE 5.25).
     pub capability_cache: ap_es::capabilities::CapabilityCache,
     pub throttle: LoginThrottle,
@@ -211,6 +213,7 @@ impl AppState {
             relocation_cache: ap_es::relocating::RelocationCache::default(),
             ops_insight: ap_es::opsinsight::OpsInsightCache::default(),
             health_check: ap_es::healthcheck::HealthCheckCache::default(),
+            force_merge: ap_es::forcemerge::ForceMergeCache::default(),
             capability_cache: ap_es::capabilities::CapabilityCache::default(),
             tokens: TokenSigner::new(&master),
             cache_key: master.derive("aperio-cache-key-v1"),
@@ -569,6 +572,7 @@ pub fn spawn_background_tasks(state: &Arc<AppState>) {
             state.relocation_cache.sweep();
             state.ops_insight.sweep();
             state.health_check.sweep();
+            state.force_merge.sweep();
             state.capability_cache.sweep();
             if stats.released + stats.removed > 0 {
                 tracing::debug!(

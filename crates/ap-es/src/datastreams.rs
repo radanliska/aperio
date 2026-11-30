@@ -92,6 +92,16 @@ struct Totals {
 /// The totals of every stream against one snapshot, in the order of the streams.
 type Joined = Arc<Vec<Totals>>;
 
+/// See [`DataStreamTable::backing_facts`].
+#[derive(Debug, Clone, Copy)]
+pub struct BackingFacts<'a> {
+    pub stream: &'a str,
+    pub newest: bool,
+    /// `data_retention` of the data stream lifecycle (for example `30d`), when it has one.
+    pub retention: Option<&'a str>,
+    pub policy: Option<&'a str>,
+}
+
 /// The data streams of one cluster and user, immutable (the join with the snapshot is cached
 /// inside).
 #[derive(Debug)]
@@ -356,6 +366,27 @@ impl DataStreamTable {
                 }
             }
             map
+        })
+    }
+
+    /// What the stream of a backing index says about it: whether it is the newest (write) index,
+    /// the stream's retention, and the policy of the backing index. `None` for any other index.
+    pub fn backing_facts(&self, index: &str) -> Option<BackingFacts<'_>> {
+        let at = *self.backing_map().get(index)?;
+        let s = self.streams.get(at as usize)?;
+        Some(BackingFacts {
+            stream: &s.name,
+            newest: s.backing.last().is_some_and(|b| b.name == index),
+            retention: s.retention.as_deref(),
+            policy: s
+                .backing
+                .iter()
+                .find(|b| b.name == index)
+                .and_then(|b| b.ilm_policy.as_deref())
+                .or(s
+                    .ilm_policy
+                    .as_deref()
+                    .filter(|_| s.retention_kind == "ilm")),
         })
     }
 
