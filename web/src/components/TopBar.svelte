@@ -7,6 +7,7 @@
   import { DIAGNOSTICS_HASH, clusterHash, loginHash } from '../lib/route';
   import { router } from '../lib/router.svelte';
   import { REFRESH_OPTIONS } from '../lib/prefs';
+  import ClusterSwitcher from './ClusterSwitcher.svelte';
   import HealthDot from './HealthDot.svelte';
   import LimitsIndicator from './LimitsIndicator.svelte';
   import StreamIndicator from './StreamIndicator.svelte';
@@ -48,7 +49,11 @@
 
   {#if ctx}
     <div class="cluster">
-      <a class="cname" href="#/connect" title="Switch cluster">{clusterName}</a>
+      {#if ctx.id.startsWith('m.')}
+        <a class="cname" href="#/connect" title="Switch cluster">{clusterName}</a>
+      {:else}
+        <ClusterSwitcher currentId={ctx.id} currentTab={router.route.name === 'cluster' ? router.route.tab : undefined} label={clusterName} />
+      {/if}
       {#if summary}
         <span class="ver">ES {summary.es_version}</span>
         {#if summary.insecure}
