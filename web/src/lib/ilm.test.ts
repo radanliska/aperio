@@ -10,6 +10,7 @@ import {
   emptyIndexQuery,
   hasIndexFilters,
   ilmHash,
+  ilmPolicyIndicesHash,
   indexParams,
   isRiskyWrite,
   modeTone,
@@ -277,5 +278,14 @@ describe('the remembered policy view', () => {
     storage.set('ap.ilmPolicyView', 'not json');
     expect(loadPolicyView()).toBe('retention');
     storage.remove('ap.ilmPolicyView');
+  });
+});
+
+describe('policy filter route', () => {
+  it('opens the Indices tab filtered by a policy, names with colons kept whole', () => {
+    expect(ilmPolicyIndicesHash('c1', 'logs')).toBe('#/c/c1/ilm/policy%3Alogs');
+    expect(parseIlmArg('policy:logs')).toMatchObject({ tab: 'indices', policy: 'logs' });
+    expect(parseIlmArg('policy:a:b')).toMatchObject({ tab: 'indices', policy: 'a:b' });
+    expect(parseIlmArg('policy:')).toMatchObject({ tab: 'indices', policy: undefined });
   });
 });
