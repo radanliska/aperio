@@ -2,6 +2,28 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## Unreleased
+
+### Added
+- **Tasks and thread pools** (Data inspect): thread pools per node and pool with queue, rejections and completions per second, an approximate queue wait (labeled approximate, since Elasticsearch does not expose it), per-pool skew and sparklines; running tasks with presets, filters, summaries, parent and child grouping and a confirmed *Cancel*; the master pending-task queue; indexing pressure per node; hot threads on demand; a findings strip over all of it. A small server-side sampler keeps recent counters only while someone watches (request-driven, nothing stored on disk, nothing kept for idle users).
+- **Rates:** indexing and search rates for the cluster, nodes, the busiest indices and data streams, and one index, shown on the new *Rates* section, the Overview, the node detail and the index detail.
+- **Hot spots:** hot nodes against the tier average, hot shards among a bounded set of sampled candidates, skew of the shards of one index, and an uneven shard placement check, with findings.
+- **Health check** (Data inspect): about twenty read-only checks of the cluster with severity, offenders, links to the screen that fixes them, and thresholds in the new `[health_check]` section. A check that is not allowed or cannot be read is shown as not checked, never as healthy.
+- **Force merge advisor** (Data inspect): a verdict for each index (recommended, optional, not useful, write index), with segments per shard, deleted share, estimated reclaimed space and transient disk need; an ILM view with ready-to-paste policy snippets; the action runs through the existing force merge flow. Thresholds are in the new `[force_merge]` section.
+- **Search analysis** (Data inspect): live query shapes from running searches (literals masked, memory only), search statistics per index and node, an inspector that profiles a pasted query, and checks for common query anti-patterns.
+- **Cluster switcher:** the cluster name in the top bar opens a list of the configured clusters; the current section is kept when the target has it.
+- **Snapshots:** the name of a repository opens its snapshots.
+- **ILM policies:** the index count of a policy links to the ILM indices filtered by that policy.
+- **Prefetch and cache:** after the first screen the browser warms the cheap list screens at low priority (`[ui] prefetch`, and `prefetch` per cluster); the server refuses prefetch for heavy endpoints and backs off when busy. The new `[cache]` section sets the freshness of slow-changing and fast-changing data; stale data is served while it is refreshed in the background, and responses carry `X-Aperio-Data-Age`.
+- **Kubernetes:** a Helm chart (`charts/aperio`), Argo CD examples, and a chart workflow.
+
+### Fixed
+- The processor counts read from `_nodes/os` were cached per cluster only, so counts fetched under one account could be reused for another. They are now cached per cluster and account.
+
+### Changed
+- Slow-changing lists (aliases, templates, ILM policies, data streams, repositories) stay fresh for 30 seconds instead of 5 (`[cache] ttl_static_secs`).
+- The tabs of **Data inspect** now include Force merge advisor, Health check, Search analysis, and Tasks and thread pools, in alphabetical order.
+
 ## 0.4.0 (2026-11-11)
 
 ### Added

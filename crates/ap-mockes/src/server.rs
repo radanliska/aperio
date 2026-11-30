@@ -836,6 +836,7 @@ fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>) -> Value {
         let ram_used = node.ram_used();
         let heap_used = node.heap_used();
         let disk_free = node.disk_total - node.disk_used();
+        let ctr = crate::cat::node_counters(c.seed, i, crate::cat::uptime_ms());
         let mut stats = json!({
             "timestamp": NOW_MS,
             "name": node.name,
@@ -848,8 +849,11 @@ fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>) -> Value {
                 "docs": {"count": docs[i], "deleted": docs[i] / 64},
                 "store": {"size_in_bytes": store[i]},
                 "shard_stats": {"total_count": shards[i]},
-                "search": {"query_total": h % 90_000_000, "query_time_in_millis": h % 40_000_000},
-                "indexing": {"index_total": h % 500_000_000, "index_time_in_millis": h % 90_000_000},
+                "search": {"query_total": ctr[2], "query_time_in_millis": ctr[2] * 3,
+                           "fetch_total": ctr[3], "fetch_time_in_millis": ctr[3] * 2},
+                "indexing": {"index_total": ctr[0], "index_time_in_millis": ctr[0] / 4,
+                             "delete_total": ctr[1]},
+                "get": {"total": ctr[4], "time_in_millis": ctr[4] / 8},
             },
             "os": {
                 "timestamp": NOW_MS,

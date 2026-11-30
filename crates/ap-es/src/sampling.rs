@@ -302,6 +302,9 @@ type Key = (String, String, &'static str);
 /// The rings of all users, with idle cleanup and a cap.
 pub struct Sampler {
     epoch: Instant,
+    /// Test-only extra elapsed time, so the idle drop can be tested without waiting.
+    #[cfg(test)]
+    skew_ms: AtomicU64,
     rings: Mutex<HashMap<Key, Arc<Slot>>>,
 }
 
@@ -309,6 +312,8 @@ impl Default for Sampler {
     fn default() -> Self {
         Self {
             epoch: Instant::now(),
+            #[cfg(test)]
+            skew_ms: AtomicU64::new(0),
             rings: Mutex::new(HashMap::new()),
         }
     }
@@ -316,7 +321,10 @@ impl Default for Sampler {
 
 impl Sampler {
     fn now_ms(&self) -> u64 {
-        u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
+        let ms = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        #[cfg(test)]
+        let ms = ms.saturating_add(self.skew_ms.load(Ordering::Relaxed));
+        ms
     }
 
     /// Notes a request for (`cluster`, `user_key`, `series`) and stores a sample taken at
@@ -424,6 +432,9 @@ struct PairSlot<T> {
 /// request-driven, drops a series nobody asked for during [`IDLE_DROP`], and caps the series.
 pub struct PairStore<T> {
     epoch: Instant,
+    /// Test-only extra elapsed time, so the idle drop can be tested without waiting.
+    #[cfg(test)]
+    skew_ms: AtomicU64,
     max_slots: usize,
     slots: Mutex<HashMap<(String, String, String), PairSlot<T>>>,
 }
@@ -432,13 +443,18 @@ impl<T> PairStore<T> {
     pub fn new(max_slots: usize) -> Self {
         Self {
             epoch: Instant::now(),
+            #[cfg(test)]
+            skew_ms: AtomicU64::new(0),
             max_slots,
             slots: Mutex::new(HashMap::new()),
         }
     }
 
     fn now_ms(&self) -> u64 {
-        u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
+        let ms = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        #[cfg(test)]
+        let ms = ms.saturating_add(self.skew_ms.load(Ordering::Relaxed));
+        ms
     }
 
     /// Offers `new` as the latest sample. It replaces the stored latest one only when it is at
@@ -699,5 +715,67 @@ mod tests {
         p.advance("c", "u", "c", stamped(0, 3));
         assert!(p.len() <= 2);
         assert_eq!(p.sweep(), 0);
+    }
+
+    const IDLE_MS: u64 = IDLE_DROP.as_millis() as u64;
+
+    #[test]
+    fn sampler_drops_idle_rings_and_a_request_refreshes_the_timer() {
+        let s = Sampler::default();
+        s.record("c", "u", "x", 0, || vals(1));
+        s.skew_ms.store(IDLE_MS - 1_000, Ordering::Relaxed);
+        assert_eq!(s.sweep(), 0, "kept just before the idle limit");
+        // A request refreshes the timer.
+        s.record("c", "u", "x", 5_000, || vals(2));
+        s.skew_ms.store(2 * IDLE_MS - 2_000, Ordering::Relaxed);
+        assert_eq!(s.sweep(), 0, "the refresh restarted the idle timer");
+        s.skew_ms.store(2 * IDLE_MS, Ordering::Relaxed);
+        assert_eq!(s.sweep(), 1);
+        assert!(s.is_empty());
+    }
+
+    #[test]
+    fn sampler_evicts_idle_rings_on_record() {
+        let s = Sampler::default();
+        s.record("c", "old", "x", 0, || vals(1));
+        s.skew_ms.store(IDLE_MS, Ordering::Relaxed);
+        s.record("c", "new", "x", 0, || vals(1));
+        assert_eq!(s.len(), 1);
+    }
+
+    #[test]
+    fn sampler_total_cap_evicts_the_least_recently_used_ring() {
+        let s = Sampler::default();
+        for i in 0..MAX_RINGS {
+            s.skew_ms.store(i as u64, Ordering::Relaxed);
+            s.record("c", &format!("u{i}"), "x", 0, || vals(1));
+        }
+        assert_eq!(s.len(), MAX_RINGS);
+        s.skew_ms.store(MAX_RINGS as u64, Ordering::Relaxed);
+        s.record("c", "extra", "x", 0, || vals(1));
+        assert_eq!(s.len(), MAX_RINGS);
+        let map = s.rings.lock().unwrap();
+        assert!(!map.contains_key(&("c".to_owned(), "u0".to_owned(), "x")));
+        assert!(map.contains_key(&("c".to_owned(), "extra".to_owned(), "x")));
+    }
+
+    #[test]
+    fn pair_store_drops_idle_series_and_a_request_refreshes_the_timer() {
+        let p = PairStore::new(4);
+        p.advance("c", "u", "s", stamped(0, 1));
+        p.skew_ms.store(IDLE_MS - 1_000, Ordering::Relaxed);
+        assert_eq!(p.sweep(), 0, "kept just before the idle limit");
+        p.advance("c", "u", "s", stamped(5_000, 2));
+        p.skew_ms.store(2 * IDLE_MS - 2_000, Ordering::Relaxed);
+        assert_eq!(p.sweep(), 0, "the refresh restarted the idle timer");
+        p.skew_ms.store(2 * IDLE_MS, Ordering::Relaxed);
+        assert_eq!(p.sweep(), 1);
+        assert!(p.is_empty());
+        // An idle series restarts without a reference.
+        p.advance("c", "u", "s", stamped(0, 1));
+        p.skew_ms.store(4 * IDLE_MS, Ordering::Relaxed);
+        let pair = p.advance("c", "u", "s", stamped(10_000, 2));
+        assert!(pair.base.is_none());
+        assert_eq!(pair.cur.value, 2);
     }
 }

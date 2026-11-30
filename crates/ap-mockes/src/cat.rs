@@ -40,6 +40,17 @@ const I_CREATION_DATE_STRING: usize = 9;
 const I_STORE_SIZE: usize = 10;
 const I_PRI_STORE_SIZE: usize = 11;
 const I_DATASET_SIZE: usize = 12;
+const I_INDEXING_TOTAL: usize = 13;
+#[allow(dead_code)]
+const I_QUERY_TOTAL: usize = 14;
+const I_QUERY_TIME: usize = 15;
+#[allow(dead_code)]
+const I_FETCH_TOTAL: usize = 16;
+const I_FETCH_TIME: usize = 17;
+#[allow(dead_code)]
+const I_SCROLL_TOTAL: usize = 18;
+const I_SCROLL_TIME: usize = 19;
+const I_OPEN_CONTEXTS: usize = 20;
 
 pub const INDEX_COLS: &[Col] = &[
     col("health", &["h"], false),
@@ -55,6 +66,14 @@ pub const INDEX_COLS: &[Col] = &[
     col("store.size", &["ss", "storeSize"], true),
     col("pri.store.size", &[], true),
     col("dataset.size", &[], true),
+    col("indexing.index_total", &["iito"], true),
+    col("search.query_total", &["sqto"], true),
+    col("search.query_time", &["sqti"], true),
+    col("search.fetch_total", &["sfto"], true),
+    col("search.fetch_time", &["sfti"], true),
+    col("search.scroll_total", &["scto"], true),
+    col("search.scroll_time", &["scti"], true),
+    col("search.open_contexts", &["soc"], true),
 ];
 const INDEX_DEFAULT: &[&str] = &[
     "health",
@@ -214,6 +233,70 @@ pub struct CatParams {
     pub json: bool,
     /// `health=` filter of `_cat/indices`.
     pub health: Option<String>,
+    /// `time=ms`: durations as plain milliseconds instead of `5.4h`.
+    pub time_ms: bool,
+}
+
+/// Milliseconds since the mock started; drives the growing counters.
+pub fn uptime_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    u64::try_from(
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_millis(),
+    )
+    .unwrap_or(u64::MAX)
+}
+
+/// Monotonic counters of one index at `ms` after start, derived from its uuid only: about 2% of
+/// the indices are busy, 18% are light, the rest are almost idle.
+/// Returns [index_total, query_total, query_time_ms, fetch_total, fetch_time_ms, scroll_total,
+/// scroll_time_ms, open_contexts].
+fn index_counters(uuid: u128, ms: u64) -> [u64; 8] {
+    let h = mix((uuid as u64) ^ ((uuid >> 64) as u64));
+    // Operations per second times 1000 for indexing and for search.
+    let (ir, qr) = match h % 50 {
+        0 => (
+            400_000 + (h >> 8) % 1_200_000,
+            300_000 + (h >> 12) % 900_000,
+        ),
+        1..=9 => (1_000 + (h >> 8) % 20_000, 500 + (h >> 12) % 10_000),
+        _ => ((h >> 8) % 300, (h >> 12) % 200),
+    };
+    let grow = |rate: u64| rate.saturating_mul(ms) / 1_000_000;
+    let query = h % 1_000_000 + grow(qr);
+    let fetch = h % 400_000 + grow(qr) * 4 / 5;
+    let scroll = h % 5_000 + grow(qr) / 50;
+    [
+        h % 5_000_000 + grow(ir),
+        query,
+        query * (2 + h % 7),
+        fetch,
+        fetch * (1 + h % 3),
+        scroll,
+        scroll * (20 + h % 30),
+        if h.is_multiple_of(50) {
+            1 + (ms / 1000) % 4
+        } else {
+            0
+        },
+    ]
+}
+
+/// Growing node counters at `ms` after start with an uneven share (node 0 is the busiest):
+/// [index_total, delete_total, query_total, fetch_total, get_total].
+pub fn node_counters(seed: u64, node: usize, ms: u64) -> [u64; 5] {
+    let h = mix(seed ^ ((node as u64 + 1) * 0x51ED));
+    let w = if node == 0 { 8 } else { 1 + h % 3 };
+    let grow = |rate: u64| rate.saturating_mul(w).saturating_mul(ms) / 1000;
+    [
+        h % 500_000_000 + grow(1_500),
+        h % 2_000_000 + grow(40),
+        h % 90_000_000 + grow(600),
+        h % 40_000_000 + grow(450),
+        h % 30_000_000 + grow(300),
+    ]
 }
 
 fn flag(q: &HashMap<String, String>, key: &str) -> bool {
@@ -268,6 +351,7 @@ impl CatParams {
             verbose: flag(q, "v"),
             json,
             health: q.get("health").cloned(),
+            time_ms: q.get("time").is_some_and(|t| t == "ms"),
         })
     }
 
@@ -380,7 +464,12 @@ fn index_cell(c: &Cluster, row: u32, col: usize, p: &CatParams, out: &mut Vec<u8
         I_UUID => out.extend_from_slice(uuid_string(idx.uuid).as_bytes()),
         I_PRI => push_u64(out, u64::from(idx.pri)),
         I_REP => push_u64(out, u64::from(idx.rep)),
-        I_DOCS_COUNT | I_DOCS_DELETED | I_STORE_SIZE | I_PRI_STORE_SIZE | I_DATASET_SIZE
+        I_DOCS_COUNT
+        | I_DOCS_DELETED
+        | I_STORE_SIZE
+        | I_PRI_STORE_SIZE
+        | I_DATASET_SIZE
+        | I_INDEXING_TOTAL..=I_OPEN_CONTEXTS
             if idx.closed =>
         {
             return false;
@@ -391,6 +480,14 @@ fn index_cell(c: &Cluster, row: u32, col: usize, p: &CatParams, out: &mut Vec<u8
         I_CREATION_DATE_STRING => out.extend_from_slice(iso_millis(idx.created_ms).as_bytes()),
         I_STORE_SIZE | I_DATASET_SIZE => push_size(out, idx.store, p.unit),
         I_PRI_STORE_SIZE => push_size(out, idx.pri_store, p.unit),
+        I_INDEXING_TOTAL..=I_OPEN_CONTEXTS => {
+            let v = index_counters(idx.uuid, uptime_ms())[col - I_INDEXING_TOTAL];
+            if matches!(col, I_QUERY_TIME | I_FETCH_TIME | I_SCROLL_TIME) && !p.time_ms {
+                push_duration(out, i64::try_from(v).unwrap_or(i64::MAX));
+            } else {
+                push_u64(out, v);
+            }
+        }
         _ => return false,
     }
     true
