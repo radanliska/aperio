@@ -1,0 +1,47 @@
+# Values for the chart CI: switches on every optional object so lint and kubeconform see them all.
+replicaCount: 2
+secret:
+  existingSecret: aperio-session
+extraCA:
+  secretName: aperio-ca
+ingress:
+  enabled: true
+  className: nginx
+  hosts:
+    - aperio.example.com
+  tls:
+    - secretName: aperio-tls
+      hosts:
+        - aperio.example.com
+podDisruptionBudget:
+  enabled: true
+networkPolicy:
+  enabled: true
+  restrictEgress: true
+  egressRules:
+    - ports:
+        - port: 9200
+          protocol: TCP
+config:
+  server:
+    base_path: /aperio/
+  session:
+    idle_timeout: 24h
+    max_age: 7d
+  safeguards:
+    custom_url_allowlist:
+      - "*.example.com"
+  auth:
+    provider: ldap
+    ldap:
+      url: ldaps://ldap.example.com:636
+      user_dn_template: "cn={username},ou=users,dc=example,dc=com"
+      ca_file: /etc/aperio/ca/ldap-ca.pem
+  clusters:
+    - id: prod
+      name: Production
+      url: https://es.example.com:9200
+      ca_file: /etc/aperio/ca/es-ca.pem
+  ca_bundles:
+    - name: corp
+      file: /etc/aperio/ca/corp-ca.pem

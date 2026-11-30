@@ -1,0 +1,30 @@
+Aperio {{ .Chart.AppVersion }} is installed as {{ include "aperio.fullname" . }}.
+{{- if .Values.ingress.enabled }}
+
+Open it over https (the session cookie is Secure, so plain http does not work except on localhost):
+{{- range .Values.ingress.hosts }}
+  https://{{ . }}{{ include "aperio.basePath" $ }}
+{{- end }}
+{{- else }}
+
+No Ingress is enabled. Try it from your machine with:
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "aperio.fullname" . }} 9000:{{ .Values.service.port }}
+and open http://localhost:9000{{ include "aperio.basePath" . }} (the cookie is accepted on localhost only).
+{{- end }}
+{{- if not .Values.secret.existingSecret }}
+
+The session key lives in the Secret "{{ include "aperio.fullname" . }}" (key "{{ .Values.secret.sessionKeyKey }}"). Helm keeps it
+across upgrades with `lookup`, but Argo CD and `helm template` cannot: there, create your own Secret and set
+secret.existingSecret, or every sync logs all users out.
+{{- end }}
+{{- if eq .Values.config.auth.provider "none" }}
+
+WARNING: config.auth.provider is "none": nobody logs in to Aperio itself, so anyone who can reach the
+Service can use it (each cluster still asks for its own Elasticsearch account unless it is set to "none").
+Put it behind an authenticating proxy or use provider "ldap".
+{{- end }}
+{{- if gt (int .Values.replicaCount) 1 }}
+
+replicaCount is above 1: every replica keeps its own snapshot cache of each cluster, so the load on
+Elasticsearch grows with the replica count. All replicas share the session key, so no sticky sessions are needed.
+{{- end }}
