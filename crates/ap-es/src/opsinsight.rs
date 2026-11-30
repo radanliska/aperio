@@ -1759,3 +1759,202 @@ pub fn hot_threads_response(node: &str, bytes: &[u8]) -> HotThreadsResponse {
         truncated,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_id_accepted_forms() {
+        for id in [
+            "abc:1",
+            "oTUltX4IQMOUUVeiohTt8A:124",
+            "node_1-x:0",
+            "N:123456789012345678",
+        ] {
+            assert!(validate_task_id(id).is_ok(), "{id}");
+        }
+        let long_ok = format!("{}:5", "a".repeat(64));
+        assert!(validate_task_id(&long_ok).is_ok());
+    }
+
+    #[test]
+    fn task_id_rejected_forms() {
+        let too_long_node = format!("{}:5", "a".repeat(65));
+        let too_many_digits = format!("abc:{}", "1".repeat(19));
+        for id in [
+            "",
+            ":",
+            ":5",
+            "abc:",
+            "abc",
+            "abc123",
+            "../etc:1",
+            "abc/../x:1",
+            "abc:1/../x",
+            "abc/def:1",
+            "abc:1/_cancel",
+            "ab c:1",
+            "abc:1 2",
+            " abc:1",
+            "abc:1\n",
+            "abc:-1",
+            "abc:1a",
+            "abc:1:2",
+            "abc:1?x=1",
+            "a%2fb:1",
+            "abc:\u{661}",
+            "\u{e9}:1",
+            too_long_node.as_str(),
+            too_many_digits.as_str(),
+        ] {
+            assert!(validate_task_id(id).is_err(), "{id:?}");
+        }
+    }
+
+    fn fact(node: &str, pool: &str, queue: u64) -> PoolFact {
+        PoolFact {
+            node: node.to_owned(),
+            pool: pool.to_owned(),
+            queue,
+            queue_size: None,
+            queue_before: None,
+            rejected_per_s: None,
+        }
+    }
+
+    fn codes(f: &[OpsFinding]) -> Vec<&str> {
+        f.iter().map(|x| x.code.as_str()).collect()
+    }
+
+    #[test]
+    fn pool_findings_queue_near_limit() {
+        let mut f = fact("n1", "write", 60);
+        f.queue_size = Some(100);
+        let out = thread_pool_findings(&[f.clone()]);
+        assert_eq!(codes(&out), ["queue_near_limit"]);
+        assert_eq!(out[0].severity, FindingSeverity::Warn);
+        f.queue = 80;
+        assert_eq!(
+            thread_pool_findings(&[f.clone()])[0].severity,
+            FindingSeverity::Crit
+        );
+        f.queue = 49;
+        assert!(thread_pool_findings(&[f.clone()]).is_empty());
+        // Unbounded queue or empty queue: nothing.
+        f.queue_size = Some(0);
+        f.queue = 60;
+        assert!(thread_pool_findings(&[f]).is_empty());
+    }
+
+    #[test]
+    fn pool_findings_queue_growing() {
+        let mut f = fact("n1", "search", 30);
+        f.queue_before = Some((10, 60.0));
+        let out = thread_pool_findings(&[f.clone()]);
+        assert_eq!(codes(&out), ["queue_growing"]);
+        assert_eq!(out[0].severity, FindingSeverity::Warn);
+        assert_eq!(out[0].window_s, Some(60.0));
+        // Grew by less than 10 or less than 1.5x: no finding.
+        f.queue = 19;
+        assert!(thread_pool_findings(&[f.clone()]).is_empty());
+        f.queue_before = Some((100, 60.0));
+        f.queue = 120;
+        assert!(thread_pool_findings(&[f.clone()]).is_empty());
+        f.queue_before = Some((10, 60.0));
+        f.queue = 1_000;
+        assert_eq!(
+            thread_pool_findings(&[f])[0].severity,
+            FindingSeverity::Crit
+        );
+    }
+
+    #[test]
+    fn pool_findings_rejections() {
+        let mut f = fact("n1", "write", 0);
+        f.rejected_per_s = Some(0.0);
+        assert!(thread_pool_findings(&[f.clone()]).is_empty());
+        f.rejected_per_s = Some(0.5);
+        let out = thread_pool_findings(&[f.clone()]);
+        assert_eq!(codes(&out), ["rejections_rising"]);
+        assert_eq!(out[0].severity, FindingSeverity::Warn);
+        f.rejected_per_s = Some(10.0);
+        assert_eq!(
+            thread_pool_findings(&[f])[0].severity,
+            FindingSeverity::Crit
+        );
+    }
+
+    #[test]
+    fn pool_findings_hot_node_needs_enough_nodes_and_share() {
+        let hot = [
+            fact("n1", "write", 90),
+            fact("n2", "write", 5),
+            fact("n3", "write", 5),
+        ];
+        let out = thread_pool_findings(&hot);
+        let h = out.iter().find(|x| x.code == "hot_node_queue").unwrap();
+        assert_eq!(h.node.as_deref(), Some("n1"));
+        assert_eq!(h.reference, Some(100.0));
+        assert_eq!(h.share_percent, Some(90.0));
+        // Only two nodes: never hot.
+        assert!(!codes(&thread_pool_findings(&hot[..2])).contains(&"hot_node_queue"));
+        // Spread evenly: not hot.
+        let even = [
+            fact("n1", "write", 30),
+            fact("n2", "write", 30),
+            fact("n3", "write", 30),
+        ];
+        assert!(!codes(&thread_pool_findings(&even)).contains(&"hot_node_queue"));
+        // Total below the minimum: not hot.
+        let small = [
+            fact("n1", "write", 10),
+            fact("n2", "write", 0),
+            fact("n3", "write", 0),
+        ];
+        assert!(!codes(&thread_pool_findings(&small)).contains(&"hot_node_queue"));
+    }
+
+    #[test]
+    fn pool_findings_hot_node_rejections() {
+        let mut a = fact("n1", "write", 0);
+        let mut b = fact("n2", "write", 0);
+        let c = fact("n3", "write", 0);
+        a.rejected_per_s = Some(8.0);
+        b.rejected_per_s = Some(1.0);
+        let out = thread_pool_findings(&[a, b, c]);
+        let h = out
+            .iter()
+            .find(|x| x.code == "hot_node_rejections")
+            .unwrap();
+        assert_eq!(h.node.as_deref(), Some("n1"));
+        assert_eq!(h.reference, Some(9.0));
+    }
+
+    #[test]
+    fn task_findings_thresholds_order_and_cap() {
+        assert!(task_findings(&[]).is_empty());
+        assert!(task_findings(&[("n".into(), 59_999)]).is_empty());
+        let out = task_findings(&[
+            ("a".into(), 60_000),
+            ("b".into(), 300_000),
+            ("c".into(), 120_000),
+        ]);
+        assert_eq!(
+            out.iter()
+                .map(|x| x.node.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            ["b", "c", "a"]
+        );
+        assert_eq!(out[0].severity, FindingSeverity::Crit);
+        assert_eq!(out[1].severity, FindingSeverity::Warn);
+        let many: Vec<(String, u64)> = (0..20).map(|i| (format!("n{i}"), 100_000 + i)).collect();
+        assert_eq!(task_findings(&many).len(), 5);
+    }
+
+    #[test]
+    fn truncate_chars_counts_characters() {
+        assert_eq!(truncate_chars("abc", 5), "abc");
+        assert!(truncate_chars("abcdef", 3).chars().count() <= 4);
+    }
+}

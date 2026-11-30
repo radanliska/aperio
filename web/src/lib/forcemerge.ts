@@ -222,13 +222,13 @@ export function noteText(n: ForceMergeNote): string {
 
 /** The thresholds in effect, one short line each, for the page. */
 export function thresholdLines(t: ForceMergeThresholds): string[] {
-  const off = (v: number, text: string) => (v === 0 ? `${text.split(' ')[0]} check off` : text);
+  const off = (v: number, label: string, text: string) => (v === 0 ? `${label} check is off` : text);
   return [
     `At least ${t.min_segments_per_shard} segments per shard on average`,
     `At least ${t.min_deleted_percent} % deleted documents`,
-    off(t.min_age_days, `Older than ${t.min_age_days} days since rollover or creation`),
-    off(t.min_remaining_lifetime_days, `Deleted in more than ${t.min_remaining_lifetime_days} days`),
-    off(t.min_shard_gb, `Primary shards of at least ${t.min_shard_gb} GB`),
+    off(t.min_age_days, 'Age', `Older than ${t.min_age_days} days since rollover or creation`),
+    off(t.min_remaining_lifetime_days, 'Remaining lifetime', `Deleted in more than ${t.min_remaining_lifetime_days} days`),
+    off(t.min_shard_gb, 'Shard size', `Primary shards of at least ${t.min_shard_gb} GB`),
     `Segments are read for at most ${t.max_candidates} indices per request`,
   ];
 }

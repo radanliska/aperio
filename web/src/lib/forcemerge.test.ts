@@ -183,8 +183,8 @@ describe('reasons and notes', () => {
     expect(lines).toHaveLength(6);
     expect(lines[0]).toBe('At least 10 segments per shard on average');
     const off = thresholdLines({ ...T, min_age_days: 0, min_shard_gb: 0 });
-    expect(off).toContain('Older check off');
-    expect(off).toContain('Primary check off');
+    expect(off).toContain('Age check is off');
+    expect(off).toContain('Shard size check is off');
   });
 
   it('labels severities', () => {

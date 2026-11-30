@@ -942,4 +942,37 @@ mod tests {
         assert_eq!(raw.clone().decode(1 << 20).expect("decode").len(), 10_000);
         assert!(raw.decode(100).is_err());
     }
+
+    #[test]
+    fn own_core_cache_is_separate_but_clones_and_background_handles_share() {
+        let client = EsClient::new(
+            &EsTarget {
+                base_url: "http://127.0.0.1:9".to_owned(),
+                insecure: false,
+                ca_pem: None,
+            },
+            ClientOptions::default(),
+        )
+        .expect("client");
+        let own = client.with_own_core_cache();
+        client
+            .core_cache()
+            .store(Some(std::collections::HashMap::from([(
+                "n1".to_owned(),
+                8,
+            )])));
+        assert_eq!(client.core_cache().get().get("n1"), Some(&8));
+        assert!(
+            own.core_cache().get().is_empty(),
+            "not visible via the other client"
+        );
+        assert_eq!(client.clone().core_cache().get().len(), 1);
+        assert_eq!(client.for_background().core_cache().get().len(), 1);
+        own.core_cache()
+            .store(Some(std::collections::HashMap::from([(
+                "n2".to_owned(),
+                2,
+            )])));
+        assert!(client.core_cache().get().get("n2").is_none());
+    }
 }

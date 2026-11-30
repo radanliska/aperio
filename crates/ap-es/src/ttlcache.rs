@@ -506,4 +506,133 @@ mod tests {
             .expect("v");
         assert_eq!(*v, 1);
     }
+
+    fn tuned(soft_ms: u64, hard_ms: u64) -> TtlCache<u32> {
+        TtlCache::<u32>::new(Duration::from_millis(soft_ms)).tuned(
+            Duration::from_millis(soft_ms),
+            Duration::from_millis(hard_ms),
+            64,
+            Arc::default(),
+        )
+    }
+
+    fn failure(status: u16) -> crate::error::EsFailure {
+        crate::error::EsFailure {
+            status,
+            kind: None,
+            reason: None,
+            privilege: None,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn swr_fresh_stale_and_expired() {
+        let cache = tuned(100, 400);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fetch = |calls: &Arc<AtomicUsize>, v: u32| {
+            let calls = Arc::clone(calls);
+            move |_bg: bool| async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                Ok(v)
+            }
+        };
+        let first = cache.get_swr("c", "u", fetch(&calls, 1)).await.expect("v");
+        assert_eq!(*first.value, 1);
+        // Fresh: served without a fetch.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let v = cache.get_swr("c", "u", fetch(&calls, 2)).await.expect("v");
+        assert_eq!(*v.value, 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // Between soft and hard: the old value at once, exactly one background refresh.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        for _ in 0..5 {
+            let v = cache.get_swr("c", "u", fetch(&calls, 2)).await.expect("v");
+            assert_eq!(*v.value, 1, "stale value is served at once");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "one refresh only");
+        let v = cache.get_swr("c", "u", fetch(&calls, 3)).await.expect("v");
+        assert_eq!(*v.value, 2, "refreshed value is served");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        // Past the hard TTL the old value is never served.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let v = cache.get_swr("c", "u", fetch(&calls, 9)).await.expect("v");
+        assert_eq!(*v.value, 9);
+        assert_eq!(v.age, Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn swr_never_serves_an_older_generation() {
+        let cache = tuned(1000, 4000);
+        cache
+            .get_swr("c", "u", |_| async { Ok(1) })
+            .await
+            .expect("v");
+        cache.invalidate_cluster("c");
+        let v = cache
+            .get_swr("c", "u", |_| async { Ok(2) })
+            .await
+            .expect("v");
+        assert_eq!(*v.value, 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn swr_background_refusal_drops_the_value() {
+        for refusal in [401u16, 403] {
+            let cache = tuned(100, 4000);
+            cache
+                .get_swr("c", "u", |_| async { Ok(1) })
+                .await
+                .expect("v");
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let v = cache
+                .get_swr("c", "u", move |bg| async move {
+                    assert!(bg, "runs in the background");
+                    Err(if refusal == 401 {
+                        EsError::Unauthorized(failure(401))
+                    } else {
+                        EsError::Forbidden(failure(403))
+                    })
+                })
+                .await
+                .expect("stale value at once");
+            assert_eq!(*v.value, 1);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            // The value is gone: the next call fetches in the foreground (after the error TTL).
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            let v = cache
+                .get_swr("c", "u", |bg| async move {
+                    assert!(!bg);
+                    Ok(5)
+                })
+                .await
+                .expect("v");
+            assert_eq!(*v.value, 5, "refusal {refusal} dropped the old value");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn swr_keys_are_per_cluster_and_user() {
+        let cache = tuned(1000, 4000);
+        cache
+            .get_swr("c", "alice", |_| async { Ok(1) })
+            .await
+            .expect("v");
+        let bob = cache
+            .get_swr("c", "bob", |_| async { Ok(2) })
+            .await
+            .expect("v");
+        assert_eq!(*bob.value, 2, "bob does not see alice's value");
+        let other = cache
+            .get_swr("d", "alice", |_| async { Ok(3) })
+            .await
+            .expect("v");
+        assert_eq!(*other.value, 3, "another cluster is separate");
+        let alice = cache
+            .get_swr("c", "alice", |_| async { Ok(4) })
+            .await
+            .expect("v");
+        assert_eq!(*alice.value, 1);
+    }
 }

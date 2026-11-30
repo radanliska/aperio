@@ -521,3 +521,183 @@ impl<T> PairStore<T> {
         self.len() == 0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vals(v: u64) -> Vec<(String, u64)> {
+        vec![("a".to_owned(), v)]
+    }
+
+    #[test]
+    fn rate_between_normal_and_edge_cases() {
+        assert_eq!(rate_between(100, 300, 2_000), Some(100.0));
+        assert_eq!(rate_between(5, 5, 1_000), Some(0.0));
+        // Counter went down: no rate, never negative.
+        assert_eq!(rate_between(300, 100, 2_000), None);
+        // Zero, negative, and too short spans.
+        assert_eq!(rate_between(1, 2, 0), None);
+        assert_eq!(rate_between(1, 2, -5_000), None);
+        assert_eq!(rate_between(1, 2, MIN_RATE_ELAPSED_MS - 1), None);
+        // Extreme values stay finite.
+        let r = rate_between(0, u64::MAX, 1_000).unwrap();
+        assert!(r.is_finite() && r > 0.0);
+    }
+
+    #[test]
+    fn rate_with_reset_restarts_after_the_reset() {
+        assert_eq!(rate_with_reset(&[]), None);
+        assert_eq!(rate_with_reset(&[(0, 1)]), None);
+        assert_eq!(rate_with_reset(&[(0, 0), (10_000, 100)]), Some(10.0));
+        // Reset at the last point: nothing to compute a rate from.
+        assert_eq!(
+            rate_with_reset(&[(0, 100), (5_000, 200), (10_000, 3)]),
+            None
+        );
+        // After the reset only the later points count: 10 -> 60 over 5 s.
+        let pts = [(0, 1_000), (5_000, 2_000), (10_000, 10), (15_000, 60)];
+        assert_eq!(rate_with_reset(&pts), Some(10.0));
+        // Two resets: the last one wins.
+        let pts = [
+            (0, 50),
+            (5_000, 5),
+            (10_000, 100),
+            (15_000, 1),
+            (20_000, 21),
+        ];
+        assert_eq!(rate_with_reset(&pts), Some(4.0));
+        // Too short a span after the reset.
+        assert_eq!(rate_with_reset(&[(0, 100), (5_000, 1), (5_500, 9)]), None);
+        // Equal timestamps (zero elapsed).
+        assert_eq!(rate_with_reset(&[(1_000, 1), (1_000, 9)]), None);
+    }
+
+    #[test]
+    fn queue_wait_estimates() {
+        assert_eq!(approx_queue_wait_ms(0, None), Some(0));
+        assert_eq!(approx_queue_wait_ms(0, Some(0.0)), Some(0));
+        assert_eq!(approx_queue_wait_ms(10, None), None);
+        assert_eq!(approx_queue_wait_ms(10, Some(0.01)), None);
+        assert_eq!(approx_queue_wait_ms(10, Some(f64::NAN)), None);
+        assert_eq!(approx_queue_wait_ms(10, Some(f64::INFINITY)), None);
+        assert_eq!(approx_queue_wait_ms(10, Some(-5.0)), None);
+        assert_eq!(approx_queue_wait_ms(10, Some(5.0)), Some(2_000));
+        // Capped at one hour.
+        assert_eq!(approx_queue_wait_ms(u64::MAX, Some(0.05)), Some(3_600_000));
+        assert_eq!(approx_queue_wait_ms(1_000_000, Some(0.1)), Some(3_600_000));
+    }
+
+    #[test]
+    fn ring_enforces_min_spacing() {
+        let mut ring = Ring::default();
+        assert!(ring.is_empty());
+        assert!(ring.push(10_000, vals(1)));
+        assert!(!ring.push(10_000 + MIN_SPACING_MS - 1, vals(2)));
+        assert_eq!(ring.len(), 1);
+        assert!(ring.push(10_000 + MIN_SPACING_MS, vals(3)));
+        assert_eq!(ring.len(), 2);
+        assert_eq!(ring.points("a"), vec![(10_000, 1), (12_000, 3)]);
+        assert_eq!(ring.span_ms(), 2_000);
+        assert!(ring.points("missing").is_empty());
+    }
+
+    #[test]
+    fn ring_keeps_at_most_max_samples() {
+        let mut ring = Ring::default();
+        for i in 0..(MAX_SAMPLES as i64 + 10) {
+            assert!(ring.push(i * MIN_SPACING_MS, vals(i as u64)));
+        }
+        assert_eq!(ring.len(), 90);
+        let points = ring.points("a");
+        // The oldest ten were dropped.
+        assert_eq!(points.first().unwrap().1, 10);
+        assert_eq!(points.last().unwrap().1, 99);
+        assert_eq!(ring.times(3).len(), 3);
+    }
+
+    #[test]
+    fn ring_handles_late_keys_and_counter_rate() {
+        let mut ring = Ring::default();
+        ring.push(0, vals(0));
+        ring.push(10_000, vec![("a".to_owned(), 100), ("b".to_owned(), 7)]);
+        // "b" has one point only, so no rate; "a" does.
+        assert_eq!(ring.counter_rate("a", 60_000), Some(10.0));
+        assert_eq!(ring.counter_rate("b", 60_000), None);
+        assert_eq!(ring.points("b"), vec![(10_000, 7)]);
+    }
+
+    #[test]
+    fn sampler_records_spaced_samples_and_calls_values_lazily() {
+        let s = Sampler::default();
+        assert!(s.is_empty());
+        let h = s.record("c", "u", "x", 0, || vals(1));
+        let mut called = false;
+        s.record("c", "u", "x", 500, || {
+            called = true;
+            vals(2)
+        });
+        assert!(!called, "values must not be built for a skipped sample");
+        let h2 = s.record("c", "u", "x", 3_000, || vals(3));
+        assert_eq!(h.read(Ring::len), 2);
+        assert_eq!(h2.read(|r| r.points("a")), vec![(0, 1), (3_000, 3)]);
+        // Another user gets its own ring.
+        s.record("c", "other", "x", 0, || vals(1));
+        assert_eq!(s.len(), 2);
+        assert_eq!(s.sweep(), 0);
+    }
+
+    #[test]
+    fn sampler_caps_the_number_of_rings() {
+        let s = Sampler::default();
+        for i in 0..(MAX_RINGS + 5) {
+            s.record("c", &format!("u{i}"), "x", 0, || vals(1));
+        }
+        assert!(s.len() <= MAX_RINGS);
+    }
+
+    fn stamped(at_ms: i64, v: u32) -> Arc<Stamped<u32>> {
+        Arc::new(Stamped { at_ms, value: v })
+    }
+
+    #[test]
+    fn pair_store_first_sample_has_no_reference() {
+        let p = PairStore::new(4);
+        let pair = p.advance("c", "u", "s", stamped(0, 1));
+        assert!(pair.base.is_none());
+        assert_eq!(pair.cur.value, 1);
+        assert_eq!(p.len(), 1);
+    }
+
+    #[test]
+    fn pair_store_keeps_latest_and_moves_reference_after_window() {
+        let p = PairStore::new(4);
+        p.advance("c", "u", "s", stamped(0, 1));
+        // Too close to the latest: ignored.
+        let pair = p.advance("c", "u", "s", stamped(MIN_SPACING_MS - 1, 9));
+        assert_eq!(pair.cur.value, 1);
+        assert!(pair.base.is_none());
+        // Second sample: the old latest becomes the reference.
+        let pair = p.advance("c", "u", "s", stamped(5_000, 2));
+        assert_eq!((pair.base.unwrap().value, pair.cur.value), (1, 2));
+        // Within the window the reference stays, the latest moves.
+        let pair = p.advance("c", "u", "s", stamped(20_000, 3));
+        assert_eq!((pair.base.unwrap().value, pair.cur.value), (1, 3));
+        let pair = p.advance("c", "u", "s", stamped(30_000, 4));
+        assert_eq!((pair.base.unwrap().value, pair.cur.value), (1, 4));
+        // Past 30 s from the reference: the previous latest becomes the reference.
+        let pair = p.advance("c", "u", "s", stamped(35_000, 5));
+        let base = pair.base.unwrap();
+        assert_eq!((base.at_ms, base.value, pair.cur.value), (30_000, 4, 5));
+    }
+
+    #[test]
+    fn pair_store_separates_series_and_caps_slots() {
+        let p = PairStore::new(2);
+        p.advance("c", "u", "a", stamped(0, 1));
+        p.advance("c", "u", "b", stamped(0, 2));
+        p.advance("c", "u", "c", stamped(0, 3));
+        assert!(p.len() <= 2);
+        assert_eq!(p.sweep(), 0);
+    }
+}

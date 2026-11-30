@@ -863,3 +863,94 @@ impl OpsInsightCache {
         Ok(build_index_rate(pair.base.as_deref(), &pair.cur, name))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn share_and_deviation_cases() {
+        assert_eq!(share_and_deviation(None, Some(10.0), 2), (None, None));
+        assert_eq!(share_and_deviation(Some(1.0), None, 2), (None, None));
+        assert_eq!(share_and_deviation(Some(1.0), Some(0.0), 2), (None, None));
+        assert_eq!(share_and_deviation(Some(1.0), Some(-3.0), 2), (None, None));
+        assert_eq!(
+            share_and_deviation(Some(1.0), Some(f64::NAN), 2),
+            (None, None)
+        );
+        assert_eq!(share_and_deviation(Some(1.0), Some(10.0), 0), (None, None));
+        // 4 of 10 with 2 nodes: share 40 %, average 5 -> -20 %.
+        let (s, d) = share_and_deviation(Some(4.0), Some(10.0), 2);
+        assert!((s.unwrap() - 40.0).abs() < 1e-9);
+        assert!((d.unwrap() + 20.0).abs() < 1e-9);
+        // The average node deviates by zero.
+        assert_eq!(share_and_deviation(Some(5.0), Some(10.0), 2).1, Some(0.0));
+    }
+
+    #[test]
+    fn data_stream_of_backing_indices() {
+        assert_eq!(
+            data_stream_of(".ds-logs-app-2024.05.01-000001"),
+            Some("logs-app")
+        );
+        assert_eq!(data_stream_of(".ds-a-2024.05.01-123456"), Some("a"));
+        assert_eq!(data_stream_of("logs-app"), None);
+        assert_eq!(data_stream_of(".ds-logs-2024.05.01-1"), None);
+        assert_eq!(data_stream_of(".ds-logs-2024-05-01-000001"), None);
+        assert_eq!(data_stream_of(".ds--2024.05.01-000001"), None);
+        assert_eq!(data_stream_of(".ds-2024.05.01-000001"), None);
+        assert_eq!(data_stream_of(".ds-x-2024.05.01-00000a"), None);
+    }
+
+    #[test]
+    fn metric_keys_round_trip() {
+        let k = node_key("node1", "q");
+        assert_eq!(metric_group(&k), Some(1));
+        assert_eq!(metric_group(&node_key("n", "d")), Some(4));
+        assert_eq!(metric_group(&node_key("n", "zzz")), None);
+    }
+
+    #[test]
+    fn cmp_rate_desc_puts_missing_last() {
+        let mut v = vec![None, Some(1.0), Some(5.0), None, Some(3.0)];
+        v.sort_by(|a, b| cmp_rate_desc(*a, *b));
+        assert_eq!(v, [Some(5.0), Some(3.0), Some(1.0), None, None]);
+    }
+
+    fn query(f: impl FnOnce(&mut IndexRatesQuery)) -> Result<IndexRatesParsed, QueryError> {
+        let mut q = IndexRatesQuery {
+            sort: None,
+            limit: None,
+            q: None,
+        };
+        f(&mut q);
+        IndexRatesParsed::parse(&q)
+    }
+
+    #[test]
+    fn index_rates_query_parsing() {
+        let p = query(|_| {}).unwrap();
+        assert_eq!(p.sort_name(), "indexing");
+        assert_eq!(p.limit, DEFAULT_LIMIT as usize);
+        assert!(p.q.is_none());
+        assert_eq!(
+            query(|q| q.sort = Some("search".into()))
+                .unwrap()
+                .sort_name(),
+            "search"
+        );
+        assert!(query(|q| q.sort = Some("nope".into())).is_err());
+        assert!(query(|q| q.limit = Some(0)).is_err());
+        assert_eq!(
+            query(|q| q.limit = Some(5_000)).unwrap().limit,
+            MAX_LIMIT as usize
+        );
+        assert_eq!(
+            query(|q| q.q = Some("  FOO ".into())).unwrap().q.as_deref(),
+            Some("foo")
+        );
+        assert!(query(|q| q.q = Some("   ".into())).unwrap().q.is_none());
+        assert!(query(|q| q.q = Some("a".repeat(256))).is_err());
+        assert!(query(|q| q.q = Some("a".repeat(255))).is_ok());
+    }
+}
