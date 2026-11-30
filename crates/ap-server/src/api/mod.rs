@@ -36,6 +36,7 @@ pub mod grid;
 pub mod ilm;
 pub mod node_detail;
 pub mod ops;
+pub mod opsinsight;
 pub mod relocating;
 pub mod settings;
 pub mod snapshots;
@@ -107,6 +108,15 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/c/{c}/indices/{name}/settings",
             put(detail::put_settings).layer(DefaultBodyLimit::max(SETTINGS_BODY_LIMIT)),
         )
+        .route("/c/{c}/threadpools", get(opsinsight::thread_pools))
+        .route("/c/{c}/tasks", get(opsinsight::tasks))
+        .route("/c/{c}/tasks/{task_id}/cancel", post(opsinsight::cancel))
+        .route("/c/{c}/pending-tasks", get(opsinsight::pending_tasks))
+        .route(
+            "/c/{c}/indexing-pressure",
+            get(opsinsight::indexing_pressure),
+        )
+        .route("/c/{c}/hot-threads", get(opsinsight::hot_threads))
         .route("/c/{c}/relocations", get(relocating::active))
         .route("/c/{c}/relocations/planned", get(relocating::planned))
         .route("/c/{c}/relocations/settings", get(relocating::settings))

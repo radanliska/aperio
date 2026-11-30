@@ -19,6 +19,9 @@ pub use catalog::*;
 pub mod detail;
 pub use detail::*;
 
+pub mod opsinsight;
+pub use opsinsight::*;
+
 pub mod relocating;
 pub use relocating::*;
 
