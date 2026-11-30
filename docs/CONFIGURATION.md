@@ -86,6 +86,9 @@ When a presented cookie is rejected the server logs one `info` line per reason p
 |---|---|---|
 | `cache.refresh_interval` | duration, `"10s"` | how often a cluster snapshot is refreshed while somebody uses it. Minimum `1s`. A refresh never starts sooner than twice the duration of the previous one, so a slow cluster is not hammered. It is also the latency of live events (a change shows up within about one interval). Raise it for very large production clusters |
 | `cache.max_inflight_per_cluster` | integer, `4` | cap on concurrent requests to one cluster (shared by refreshes, detail reads, and bulk-operation batches; the snapshot refreshes together never take the last slot, so with 4 they use at most 3 and one stays for everything else). Allowed range 1 to 256 |
+| `cache.ttl_static_secs` | integer seconds, `30` | how long slow-changing list data (aliases, templates, ILM policies, repositories, data streams) is served as fresh per user and cluster. After that it is still served at once for up to four times this long while one background refresh runs (stale-while-revalidate, ARCHITECTURE 3.7); the answer's `X-Aperio-Data-Age` header says how old it is. Writes through Aperio drop it at once. Allowed range 1 to 3600 |
+| `cache.ttl_dynamic_secs` | integer seconds, `5` | the same for fast-changing data (ILM explain tables, snapshot lists); the hard limit is twice this, so such data is never older than twice the value. The sampled screens (tasks, rates, hot spots, search analysis, health check) and the snapshot refresh (`cache.refresh_interval`) are not affected. Allowed range 1 to 300 |
+| `cache.max_entries` | integer, `64` | entries (one per cluster and account) each of those caches holds; the least recently used is dropped first. Allowed range 8 to 4096 |
 
 ### 4.5 `[auth]` and `[auth.ldap]`
 
@@ -109,6 +112,7 @@ With provider `ldap`, without an `[auth.ldap]` section and without `--dev-auth` 
 | `clusters[].ca_file` | string, `""` | PEM file with the CA(s) to trust for this cluster (added to the platform store, which stays trusted) |
 | `clusters[].auth` | string, unset | where the cluster's credentials come from: `"login"`, `"basic"`, or `"none"` (section 4.8). Unset: `login` when an application login exists (LDAP or `--dev-auth`), otherwise `basic`. `login` without an application login stops the start, naming the cluster |
 | `clusters[].auth_check` | string, `"authenticate"` | how the account typed for a `basic` cluster is verified at sign-in: `"authenticate"` calls `GET /_security/_authenticate` (Elasticsearch's own security); `"root"` calls `GET /` and treats a 200 as accepted and a 401 as refused, for a cluster whose access control sits in front of Elasticsearch (the ReadonlyREST plugin or a proxy) and that has no `_security` API. Any other value, or `"root"` on a cluster whose mode is not `basic`, stops the start. A typed URL chooses the same check in the Connect form ("Account check", sent as `auth_check` in `POST /api/connect`) |
+| `clusters[].prefetch` | bool, unset | `false` turns the browser's background prefetch off for this cluster (a fragile production cluster); unset follows `ui.prefetch`. `true` does not override `ui.prefetch = false` |
 
 There is no cluster-level service account: requests run under a person's own Elasticsearch account (the application login's, or one typed for the cluster), and Elasticsearch enforces permissions; the UI shows a 403 with the missing privilege.
 
@@ -196,6 +200,7 @@ Defaults of the browser UI. The section is read by the browser through `GET /api
 |---|---|---|
 | `ui.public_cluster_list` | bool, `true` | with an application login: `true` shows the cluster names before sign-in and lets `basic` and `none` clusters be used without the application session (see "What the application login gates" in section 4); `false` keeps the application login in front of everything and hides the list until sign-in. No effect without an application login. Overridden by `--ui-public-cluster-list` / `APERIO_UI_PUBLIC_CLUSTER_LIST`. Not sent to the browser: the browser learns it by asking for the list |
 | `ui.theme` | string, `"system"` | the color theme of a browser whose user has not picked one: `"system"` follows the operating system (light or dark, and it changes with it), `"light"`, or `"dark"`. Anything else stops the start. Overridden by `--ui-theme` / `APERIO_UI_THEME`. Each user can change it with the switch at the right end of the top bar; that choice is kept in the browser (`localStorage`) and wins over this default |
+| `ui.prefetch` | bool, `true` | the browser may load the screens a user has not opened yet in the background, at low priority, so that they open instantly (ARCHITECTURE 3.7). Prefetch requests only reach the cheap list endpoints and are refused with 429 while the cluster is busy. `false` turns it off for every cluster (the server then refuses such requests); a single cluster can opt out with `clusters[].prefetch = false`
 
 ### 4.12 `[health_check]`
 

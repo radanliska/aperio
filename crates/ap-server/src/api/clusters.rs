@@ -33,6 +33,7 @@ pub async fn list(
             name: cluster.name.clone(),
             insecure: cluster.insecure,
             auth: state.resolve_target(&cluster.id)?.mode,
+            prefetch: state.config.prefetch_enabled(&cluster.id),
         });
     }
     Ok(Json(ClustersResponse {
@@ -66,5 +67,6 @@ pub async fn connect(
     Ok(Json(ConnectResponse {
         cluster: format!("{PREFIX}{}", state.tokens.sign(&payload)),
         auth: payload.auth,
+        prefetch: state.config.ui.prefetch,
     }))
 }

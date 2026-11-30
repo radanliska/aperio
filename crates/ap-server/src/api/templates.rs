@@ -53,12 +53,13 @@ pub async fn list(
 ) -> Result<Response, ApiErr> {
     let kind = Kind::parse(&kind)?;
     let (client, auth) = es_context(&creds)?;
-    let table = state
+    let fetched = state
         .template_cache
-        .get(&creds.cluster, &creds.cache_key, || {
-            fetch_tables(&client, &auth)
+        .get_swr(&creds.cluster, &creds.cache_key, move |bg| async move {
+            fetch_tables(&client.scoped(bg), &auth).await
         })
         .await?;
+    let (table, age) = (fetched.value, fetched.age);
     if kind == Kind::Legacy
         && let Some(error) = legacy_error(&table)
     {
@@ -79,6 +80,7 @@ pub async fn list(
     } else {
         Json(template_window(table, kind, query).await?).into_response()
     };
+    super::set_data_age(&mut response, age);
     let out = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(&tag) {
         out.insert(header::ETAG, value);

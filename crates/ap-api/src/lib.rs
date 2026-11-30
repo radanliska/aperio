@@ -255,6 +255,9 @@ pub struct ClusterInfo {
     /// cluster cannot be told here (its cookie is only sent to that cluster's own routes): ask
     /// `GET /api/c/{c}/session`.
     pub auth: ClusterAuthMode,
+    /// Whether the browser may prefetch screens of this cluster in the background
+    /// (`ui.prefetch` and `clusters[].prefetch`). The server refuses prefetch requests when false.
+    pub prefetch: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -302,6 +305,8 @@ pub struct ConnectResponse {
     pub cluster: String,
     /// The mode the token carries (the effective one when the request left it out).
     pub auth: ClusterAuthMode,
+    /// Whether the browser may prefetch screens of this cluster (`ui.prefetch`).
+    pub prefetch: bool,
 }
 
 // ---- summary ----

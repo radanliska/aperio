@@ -8,9 +8,9 @@ import { errorBody, json, stubApi, stubLocation } from './testkit';
 
 const LIST: ClustersResponse = {
   clusters: [
-    { id: 'prod', name: 'Production', insecure: false, auth: 'basic' },
-    { id: 'dev', name: 'Development', insecure: false, auth: 'none' },
-    { id: 'corp', name: 'Corporate', insecure: false, auth: 'login' },
+    { id: 'prod', name: 'Production', insecure: false, auth: 'basic', prefetch: true },
+    { id: 'dev', name: 'Development', insecure: false, auth: 'none', prefetch: true },
+    { id: 'corp', name: 'Corporate', insecure: false, auth: 'login', prefetch: true },
   ],
   safeguards: {} as ClustersResponse['safeguards'],
   login_required: true,

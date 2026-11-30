@@ -74,6 +74,16 @@ impl Default for IlmCaches {
 }
 
 impl IlmCaches {
+    /// Policies are slow-changing, the explain tables fast-changing.
+    pub fn with_classes(classes: &crate::ttlcache::CacheClasses) -> Self {
+        Self {
+            policies: classes.static_cache(),
+            explain: classes.dynamic_cache(),
+        }
+    }
+}
+
+impl IlmCaches {
     /// A write changed what the tables show: the next read fetches again.
     pub fn invalidate_cluster(&self, cluster: &str) {
         self.policies.invalidate_cluster(cluster);

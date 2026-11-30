@@ -61,13 +61,25 @@ fn log_write(creds: &ClusterCreds, op: &str, count: usize, ok: bool, started: In
 /// The snapshot lists and recoveries show a change at the next read.
 fn invalidate(state: &AppState, creds: &ClusterCreds) {
     state.snapshot_cache.invalidate_cluster(&creds.cluster);
+    state.repository_cache.invalidate_cluster(&creds.cluster);
 }
 
 // ---- repositories ----
 
-pub async fn repositories(creds: ClusterCreds) -> Result<Json<RepositoryList>, ApiErr> {
+pub async fn repositories(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+) -> Result<Response, ApiErr> {
     let (client, auth) = es_context(&creds)?;
-    Ok(Json(fetch_repositories(&client, &auth).await?))
+    let fetched = state
+        .repository_cache
+        .get_swr(&creds.cluster, &creds.cache_key, move |bg| async move {
+            fetch_repositories(&client.scoped(bg), &auth).await
+        })
+        .await?;
+    let mut response = Json(RepositoryList::clone(&fetched.value)).into_response();
+    super::set_data_age(&mut response, fetched.age);
+    Ok(response)
 }
 
 pub async fn put_repo(
@@ -143,10 +155,14 @@ pub async fn list(
     let (client, auth) = es_context(&creds)?;
     // One table per (cluster, user, repository); the unit separator cannot be in a user key.
     let key = format!("{}\u{1f}{repo}", creds.cache_key);
-    let table = state
+    let fetched = state
         .snapshot_cache
-        .get(&creds.cluster, &key, || fetch_table(&client, &auth, &repo))
+        .get_swr(&creds.cluster, &key, {
+            let repo = repo.clone();
+            move |bg| async move { fetch_table(&client.scoped(bg), &auth, &repo).await }
+        })
         .await?;
+    let (table, age) = (fetched.value, fetched.age);
     let version = u64::try_from(table.taken_at).unwrap_or(0);
     let tag = etag(
         version,
@@ -162,6 +178,7 @@ pub async fn list(
     } else {
         Json(snapshot_window(table, query).await?).into_response()
     };
+    super::set_data_age(&mut response, age);
     let out = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(&tag) {
         out.insert(header::ETAG, value);

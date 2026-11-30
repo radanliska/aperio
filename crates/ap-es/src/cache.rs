@@ -491,7 +491,9 @@ impl CacheRegistry {
         user_key: &str,
         client: &EsClient,
     ) -> Arc<ClusterCache> {
-        self.get_or_create_with(cluster_id, user_key, || Arc::new(client.clone()))
+        self.get_or_create_with(cluster_id, user_key, || {
+            Arc::new(client.with_own_core_cache())
+        })
     }
 
     /// Like [`CacheRegistry::get_or_create`] with a custom source (tests).

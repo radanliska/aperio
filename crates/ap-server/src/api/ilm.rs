@@ -138,19 +138,22 @@ pub async fn policies(
     uri: Uri,
 ) -> Result<Response, ApiErr> {
     let (client, auth) = es_context(&creds)?;
-    let table = state
+    let fetched = state
         .ilm_cache
         .policies
-        .get(&creds.cluster, &creds.cache_key, || {
-            fetch_policies(&client, &auth)
+        .get_swr(&creds.cluster, &creds.cache_key, move |bg| async move {
+            fetch_policies(&client.scoped(bg), &auth).await
         })
         .await?;
+    let (table, age) = (fetched.value, fetched.age);
     let version = u64::try_from(table.taken_at).unwrap_or(0);
     if !ap_es::ilm::wants_usage(&query) {
-        return etagged(&headers, &uri, version, || async {
+        let mut response = etagged(&headers, &uri, version, || async {
             Ok(policy_window(table, query).await?)
         })
-        .await;
+        .await?;
+        super::set_data_age(&mut response, age);
+        return Ok(response);
     }
     // The sizes come from the cluster snapshot (cached as everywhere); a snapshot that cannot be
     // loaded only leaves the sizes out. Whether it was there is part of the tag.
@@ -159,10 +162,12 @@ pub async fn policies(
         .map_err(|e| tracing::debug!(error = ?e.kind(), "no snapshot for the policy sizes"))
         .ok();
     let tag_version = version.wrapping_mul(2) + u64::from(snapshot.is_some());
-    etagged(&headers, &uri, tag_version, || async {
+    let mut response = etagged(&headers, &uri, tag_version, || async {
         Ok(policy_window_usage(table, query, snapshot).await?)
     })
-    .await
+    .await?;
+    super::set_data_age(&mut response, age);
+    Ok(response)
 }
 
 pub async fn policy(
@@ -207,19 +212,22 @@ pub async fn indices(
     let fetch = ExplainFetch::from_query(&query)?;
     let (client, auth) = es_context(&creds)?;
     let key = format!("{}\u{1}{}", creds.cache_key, fetch.key());
-    let table = state
+    let fetched = state
         .ilm_cache
         .explain
-        .get(&creds.cluster, &key, || {
-            fetch_explain(&client, &auth, &fetch)
+        .get_swr(&creds.cluster, &key, move |bg| async move {
+            fetch_explain(&client.scoped(bg), &auth, &fetch).await
         })
         .await?;
+    let (table, age) = (fetched.value, fetched.age);
     let version = u64::try_from(table.taken_at).unwrap_or(0);
-    etagged(&headers, &uri, version, || async {
+    let mut response = etagged(&headers, &uri, version, || async {
         let window: IlmIndexWindow = index_window(table, query).await?;
         Ok(window)
     })
-    .await
+    .await?;
+    super::set_data_age(&mut response, age);
+    Ok(response)
 }
 
 pub async fn of_index(

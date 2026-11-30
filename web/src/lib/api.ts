@@ -187,6 +187,8 @@ export interface RequestOptions {
   base?: string;
   /** Do not call the global 401 handler (the login request itself). */
   noAuthRedirect?: boolean;
+  /** Extra request headers (the background prefetch marker). */
+  headers?: Record<string, string>;
 }
 
 type UnauthorizedHandler = () => void;
@@ -377,6 +379,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     init.body = JSON.stringify(opts.body);
   }
   if (opts.signal) init.signal = opts.signal;
+  if (opts.headers) Object.assign(headers, opts.headers);
 
   const t0 = diagOn() ? diagNow() : -1;
   let res: Response;
@@ -473,6 +476,9 @@ export const api = {
   put: <T>(path: string, body?: unknown, signal?: AbortSignal) =>
     request<T>(path, { method: 'PUT', body, signal }),
   delete: <T>(path: string, signal?: AbortSignal) => request<T>(path, { method: 'DELETE', signal }),
+  /** A low-priority background GET (the server may answer 429 with Retry-After when it is busy). */
+  prefetch: <T>(path: string, query?: RequestOptions['query'], signal?: AbortSignal) =>
+    request<T>(path, { query, signal, headers: { 'X-Aperio-Prefetch': '1' } }),
 };
 
 /** Response of GET api/healthz. Extra fields are allowed so the backend can evolve. */

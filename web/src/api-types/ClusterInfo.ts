@@ -7,4 +7,9 @@ export type ClusterInfo = { id: string, name: string, insecure: boolean,
  * cluster cannot be told here (its cookie is only sent to that cluster's own routes): ask
  * `GET /api/c/{c}/session`.
  */
-auth: ClusterAuthMode, };
+auth: ClusterAuthMode, 
+/**
+ * Whether the browser may prefetch screens of this cluster in the background
+ * (`ui.prefetch` and `clusters[].prefetch`). The server refuses prefetch requests when false.
+ */
+prefetch: boolean, };

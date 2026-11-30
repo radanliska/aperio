@@ -6,6 +6,7 @@
   import { clusters } from '../lib/clusters.svelte';
   import { clearLastCluster, saveLastCluster } from '../lib/prefs';
   import { clusterHash } from '../lib/route';
+  import { startPrefetch } from '../lib/prefetch';
   import { navigate } from '../lib/router.svelte';
   import { DEFAULT_TAB, findTab } from '../lib/tabs';
   import ClusterNeedsCredentials from './ClusterNeedsCredentials.svelte';
@@ -53,6 +54,12 @@
   $effect(() => {
     if (phase !== 'ready') return;
     return untrack(() => ctx.start());
+  });
+
+  // Background preloading of the other screens once the first one has rendered (see lib/prefetch.ts).
+  $effect(() => {
+    if (phase !== 'ready' || !ctx.summary || clusterAuth.needsSignIn(cluster)) return;
+    return untrack(() => startPrefetch(cluster, clusters.info(cluster)?.prefetch));
   });
 
   // 401 `cluster_unauthenticated` (any data call, or the event stream) blocks the cluster: stop all

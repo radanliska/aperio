@@ -49,6 +49,9 @@ pub struct ResolvedCluster {
     pub mode: ClusterAuthMode,
     /// How an account typed for this cluster is verified at sign-in (mode `basic` only).
     pub check: CredentialCheck,
+    /// Whether the browser's background prefetch is allowed for this cluster (`ui.prefetch`
+    /// and `clusters[].prefetch`).
+    pub prefetch: bool,
 }
 
 /// Cache key of anonymous access (mode `none`): one shared snapshot for every visitor, which is
@@ -70,12 +73,16 @@ pub struct AppState {
     pub auth: Option<Arc<dyn AuthProvider>>,
     pub sessions: SessionCodec,
     pub caches: CacheRegistry,
+    /// The TTL classes (`[cache]`) of the list-screen caches below and their hit counters.
+    pub cache_classes: ap_es::ttlcache::CacheClasses,
     /// Short-lived `_cat` tables of the Cat browser (ARCHITECTURE 5.10).
     pub cat_cache: ap_es::cat::CatCache,
     /// The alias list of the Aliases screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.18).
     pub alias_cache: ap_es::ttlcache::TtlCache<ap_es::aliases::AliasTable>,
     /// The snapshot list of one repository per (cluster, user, repository), a few seconds (ARCHITECTURE 5.20).
     pub snapshot_cache: ap_es::ttlcache::TtlCache<ap_es::snapshots::SnapshotTable>,
+    /// The repository list of the Snapshots screen, one per (cluster, user), static class.
+    pub repository_cache: ap_es::ttlcache::TtlCache<ap_api::RepositoryList>,
     /// The policy list and the explain tables of the ILM screen, a few seconds (ARCHITECTURE 5.20).
     pub ilm_cache: ap_es::ilm::IlmCaches,
     /// The composable, component, and legacy template lists of the Templates screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.20).
@@ -184,6 +191,7 @@ impl AppState {
                     client,
                     mode,
                     check: cluster.auth_check,
+                    prefetch: config.prefetch_enabled(&cluster.id),
                 },
             );
         }
@@ -199,14 +207,16 @@ impl AppState {
         let refresh_interval_ms =
             u64::try_from(config.cache.refresh_interval.as_millis()).unwrap_or(u64::MAX);
 
+        let classes = ap_es::ttlcache::CacheClasses::from_config(&config.cache);
         Ok(Self {
             caches: CacheRegistry::new(CacheSettings::from_config(&config.cache)),
             cat_cache: ap_es::cat::CatCache::default(),
-            alias_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
-            snapshot_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
-            ilm_cache: ap_es::ilm::IlmCaches::default(),
-            template_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
-            data_stream_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
+            alias_cache: classes.static_cache(),
+            snapshot_cache: classes.dynamic_cache(),
+            repository_cache: classes.static_cache(),
+            ilm_cache: ap_es::ilm::IlmCaches::with_classes(&classes),
+            template_cache: classes.static_cache(),
+            data_stream_cache: classes.static_cache(),
             data_stream_stats_cache: ap_es::ttlcache::TtlCache::new(
                 std::time::Duration::from_secs(30),
             ),
@@ -215,6 +225,7 @@ impl AppState {
             health_check: ap_es::healthcheck::HealthCheckCache::default(),
             force_merge: ap_es::forcemerge::ForceMergeCache::default(),
             capability_cache: ap_es::capabilities::CapabilityCache::default(),
+            cache_classes: classes,
             tokens: TokenSigner::new(&master),
             cache_key: master.derive("aperio-cache-key-v1"),
             sessions,
@@ -480,6 +491,7 @@ impl AppState {
                 AccountCheck::Authenticate => CredentialCheck::Authenticate,
                 AccountCheck::Root => CredentialCheck::Root,
             },
+            prefetch: self.config.ui.prefetch,
         })
     }
 

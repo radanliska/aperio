@@ -254,6 +254,14 @@ pub async fn cluster_layer(
         .as_deref()
         .and_then(|c| state.resolve_target(c).ok());
     let mode = target.as_ref().map(|t| t.mode);
+    if let Some(refusal) = crate::prefetch::gate(
+        req.headers(),
+        req.method(),
+        req.uri().path(),
+        target.as_ref(),
+    ) {
+        return refusal.into_response();
+    }
 
     let mut action = CookieAction::None;
     let mut signed_in: Option<Arc<Session>> = None;

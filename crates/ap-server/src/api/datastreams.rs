@@ -62,9 +62,10 @@ pub async fn list(
     let (table, snapshot, last) = tokio::join!(
         state
             .data_stream_cache
-            .get(&creds.cluster, &creds.cache_key, || fetch_table(
-                &client, &auth
-            )),
+            .get_swr(&creds.cluster, &creds.cache_key, {
+                let (client, auth) = (client.clone(), auth.clone());
+                move |bg| async move { fetch_table(&client.scoped(bg), &auth).await }
+            }),
         load_snapshot(&state, &creds),
         async {
             if want_last {
@@ -75,6 +76,7 @@ pub async fn list(
         },
     );
     let table = table?;
+    let (table, age) = (table.value, table.age);
     let snapshot = snapshot.ok();
     let last = last.filter(|_| want_last);
     let version = table.version(snapshot.as_deref(), last.as_deref());
@@ -96,6 +98,7 @@ pub async fn list(
         ap_debug::note("rows", window.rows.len() as u64);
         Json(window).into_response()
     };
+    super::set_data_age(&mut response, age);
     let out = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(&tag) {
         out.insert(header::ETAG, value);

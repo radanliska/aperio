@@ -149,6 +149,7 @@ pub async fn console(
                 state.caches.invalidate_cluster(&creds.cluster);
                 state.alias_cache.invalidate_cluster(&creds.cluster);
                 state.snapshot_cache.invalidate_cluster(&creds.cluster);
+                state.repository_cache.invalidate_cluster(&creds.cluster);
                 state.ilm_cache.invalidate_cluster(&creds.cluster);
                 state.template_cache.invalidate_cluster(&creds.cluster);
                 state.data_stream_cache.invalidate_cluster(&creds.cluster);

@@ -143,16 +143,41 @@ Every cache is in memory, per cluster and user (key = cluster + user + a keyed p
 |---|---|---|---|
 | Cluster snapshot (indices, shards, nodes, health) | `cache.refresh_interval` (10 s); served stale up to three intervals; idle snapshot released after six intervals, the entry after twelve (3.2) | 2,048 entries | bulk operations, relocation, allocation, index settings changes of the replica count, index create, a snapshot restore, the ILM index actions, and any successful `POST`, `PUT`, or `DELETE` of the console |
 | `_cat` tables (5.10) | 5 s, idle 30 s | 32 tables, 200,000 rows | expiry only |
-| Aliases (5.18), templates (5.21), ILM policies and explain tables (5.22), snapshot lists (5.23) | 5 s each (explain per name filter and flags) | 64 tables per kind (`TtlCache`, idle 60 s); 200,000 alias rows, 50,000 explain rows, 20,000 snapshots | a write through their own API, or a successful write through the console |
+| Aliases (5.18), templates (5.21), ILM policies (5.22), repository list (5.23), data stream list (5.28): the static class | `cache.ttl_static_secs` (30 s) fresh, served stale up to four times that (3.7) | `cache.max_entries` (64) tables per kind (`TtlCache`, idle 60 s); 200,000 alias rows | a write through their own API, or a successful write through the console |
+| ILM explain tables (5.22), snapshot lists (5.23): the dynamic class | `cache.ttl_dynamic_secs` (5 s) fresh, served stale up to twice that (explain per name filter and flags) | as above; 50,000 explain rows, 20,000 snapshots | as above |
 | Relocating (5.16): active recoveries, desired balance, limits, permission check | 2 s, 5 s, 15 s, 5 min | `TtlCache` as above | `PUT /settings` makes the limits stale; a failed fetch is shared for 1 s |
 | Disk watermarks (`_cluster/settings`, 5.2) | 60 s | `TtlCache` as above | `PUT /settings` and a console write drop it; a refusal gives the defaults (kept 60 s), another failure gives the defaults for 1 s |
-| Processor counts (`_nodes/os`, 3.2) | 5 min (60 s when a node is missing) | one per cluster client | expiry only |
+| Processor counts (`_nodes/os`, 3.2) | 5 min (60 s when a node is missing) | one per (cluster, user) snapshot cache (`EsClient::with_own_core_cache`) | expiry only |
 | Settings catalog (5.9) | the browser keeps it 1 h (ETag) | static data | a new binary |
 | Web assets (chapter 8) | `/assets/*` one year, immutable; everything else `no-cache` with ETag | embedded | a new binary |
 
 API answers carry `Cache-Control: no-store`, except the ETag reads (windows, grid, overview, cat, lists), which are `private, no-cache`.
 
 Limits and timeouts: requests to Elasticsearch time out after 30 s (10 s to connect) and a response is capped at 1 GiB; the console, create index, and analyze have their own totals (60 s, 60 s, 30 s); at most `cache.max_inflight_per_cluster` (4) requests per cluster run at once, and the snapshot refreshes of all users together take at most one fewer of those slots (`EsClient::for_background`; with a cap of 1 there is no reserve), so that a detail read, a `_cat` table, or an ILM page never queues behind every refresh (measured in PERFORMANCE.md); a user may hold 16 event streams per cluster (the anonymous visitors of a cluster in mode `none` share 512), with a keepalive every 15 s; LDAP connects in 10 s and a whole login takes at most 15 s; shutdown takes at most 10 s (chapter 9). Body, target, and header limits are in 5.1.
+
+### 3.7 Cache keys, TTL classes, stale-while-revalidate, and prefetch
+
+**Key audit.** Every cache that holds data fetched under a person's account is keyed by the cluster AND `ClusterCreds::cache_key` (`AppState::cache_key`: user name plus a keyed hash of the password; one constant for mode `none`, which has no identity), so an answer fetched under a privileged account is never served to an account with fewer privileges. Where a cache has more dimensions, the key is the cache key plus them (a unit separator joins them).
+
+| Cache | Key |
+|---|---|
+| Cluster snapshot (`CacheRegistry`) | cluster, cache key |
+| `_cat` tables (`CatCache`) | cluster, cache key, api, `h`, `active_only` |
+| Aliases, templates, data stream list, data stream last writes, repository list (`TtlCache`) | cluster, cache key |
+| ILM policies and explain tables | cluster, cache key (explain: plus the name filter and flags) |
+| Snapshot lists | cluster, cache key plus repository |
+| Relocating (active, planned, settings), disk watermarks, capabilities, health check, force merge advice | cluster, cache key (advice: plus the query) |
+| Capacity planner estimates | cluster, cache key plus the fetch key |
+| Ops insight: thread pools, tasks, pending tasks, indexing pressure, node names, rates, hot spot samples, their sample rings and pair stores, search analysis counters and shape stores | cluster, cache key (rings and pairs: plus the series) |
+| Processor counts (`_nodes/os`) | one per (cluster, cache key) snapshot cache (fixed in the prefetch change: it used to be one per cluster client, so counts fetched under one account reached every user's snapshot) |
+| Live event hub | belongs to the snapshot cache of the (cluster, cache key) |
+| Client and connection pools, the in-flight cap | per cluster target; they hold no data |
+
+**TTL classes.** The list-screen caches fall into two classes set by `[cache]` (CONFIGURATION 4.4): static (aliases, templates, ILM policies, repositories, data streams; `ttl_static_secs`, default 30 s) and dynamic (ILM explain tables, snapshot lists; `ttl_dynamic_secs`, default 5 s, as before). The TTL is the soft one: the entry is fresh for that long. The hard TTL is four times (static) or twice (dynamic) the soft one, so a dynamic answer is never older than twice its configured value. The sampled caches (ops insight, rates, hot spots, search analysis, health check, force merge advice), the relocating caches, capabilities, and the snapshot refresh interval keep their own fixed values and are not part of a class. `cache.max_entries` bounds the entries of each class cache.
+
+**Stale-while-revalidate** (`TtlCache::get_swr`). A value older than the soft TTL and younger than the hard TTL is returned at once, and ONE background task per entry refreshes it through the same single-flight lock (a foreground reader that arrives later waits for that fetch, as before). The task owns clones of the client and credentials of the request that triggered it (nothing is stored; it uses `EsClient::for_background`, which leaves a slot free) and is abandoned after 30 s. A 401 or 403 in the background drops the old value; another failure keeps it until the hard TTL; nothing older than the hard TTL is ever served. Every write through the API or the console invalidates the affected caches by bumping a generation, and a value of an older generation is never served, stale or not. The list answers (`indices`, `nodes`, `aliases`, `templates/{kind}`, `data-streams`, `ilm/policies`, `ilm/indices`, `repositories`, `repositories/{repo}/snapshots`) carry `X-Aperio-Data-Age`: the age in whole seconds of the data (0 when fetched for the request; for `indices` and `nodes` the age of the cluster snapshot). Diagnostics (`cache_classes` in the bundle) counts hits, stale-served answers, and misses per class.
+
+**Prefetch.** The browser may load screens the user has not opened yet with `X-Aperio-Prefetch: 1` (`crates/ap-server/src/prefetch.rs`, enforced in `cluster_layer`). Only `GET` on the cheap list routes is allowed (`/summary`, `/indices`, `/nodes`, `/aliases`, `/repositories`, `/repositories/{repo}/snapshots`, `/ilm/policies`, `/data-streams`, `/templates/{kind}`, `/cat`, `/settings/catalog`); every other route (tasks, hot threads, segments, rates, hot spots, search analysis, force merge advice, the health check, mappings, the console, ILM explain with sizes, ...) answers `403`. `403` also when prefetch is off for the cluster. The request is let in only while fewer than half of the cluster's in-flight slots are in use; otherwise `429` with `Retry-After: 2` and the standard error body, and it never waits for a slot. `ui.prefetch` and `clusters[].prefetch` switch it off; the effective value per cluster is `prefetch` in `GET /api/clusters` (and in the `POST /api/connect` answer).
 
 ## 4. Login and identity
 

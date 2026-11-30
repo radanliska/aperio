@@ -84,6 +84,21 @@ impl Config {
                 "cache.max_inflight_per_cluster must be between 1 and 256".into(),
             ));
         }
+        if !(1..=3600).contains(&self.cache.ttl_static_secs) {
+            return Err(ConfigError::Invalid(
+                "cache.ttl_static_secs must be between 1 and 3600".into(),
+            ));
+        }
+        if !(1..=300).contains(&self.cache.ttl_dynamic_secs) {
+            return Err(ConfigError::Invalid(
+                "cache.ttl_dynamic_secs must be between 1 and 300".into(),
+            ));
+        }
+        if !(8..=4096).contains(&self.cache.max_entries) {
+            return Err(ConfigError::Invalid(
+                "cache.max_entries must be between 8 and 4096".into(),
+            ));
+        }
         self.console.validate()?;
         self.debug.validate()?;
         self.health_check.validate()?;
@@ -245,6 +260,21 @@ pub struct CacheConfig {
     #[serde(with = "duration_str")]
     pub refresh_interval: Duration,
     pub max_inflight_per_cluster: usize,
+    /// Seconds a slow-changing answer (templates, ILM policies, aliases, data stream list) is
+    /// served as fresh; the hard limit is four times this.
+    pub ttl_static_secs: u32,
+    /// Seconds a fast-changing answer (snapshot lists, ILM explain) is served as fresh; the
+    /// hard limit is twice this.
+    pub ttl_dynamic_secs: u32,
+    /// Entries one of those caches holds (one per cluster and account).
+    pub max_entries: usize,
+}
+
+/// Ranges and defaults of the cache TTLs, in one place.
+pub mod cache_defaults {
+    pub const TTL_STATIC_SECS: u32 = 30;
+    pub const TTL_DYNAMIC_SECS: u32 = 5;
+    pub const MAX_ENTRIES: usize = 64;
 }
 
 impl Default for CacheConfig {
@@ -252,6 +282,9 @@ impl Default for CacheConfig {
         Self {
             refresh_interval: Duration::from_secs(10),
             max_inflight_per_cluster: 4,
+            ttl_static_secs: cache_defaults::TTL_STATIC_SECS,
+            ttl_dynamic_secs: cache_defaults::TTL_DYNAMIC_SECS,
+            max_entries: cache_defaults::MAX_ENTRIES,
         }
     }
 }
@@ -608,6 +641,9 @@ pub struct UiConfig {
     /// front of everything, so the cluster list stays hidden until sign-in. Without an
     /// application login the key has no effect.
     pub public_cluster_list: bool,
+    /// Whether the browser may load the screens a user has not opened yet in the background
+    /// (low priority requests). A cluster can turn it off for itself (`clusters[].prefetch`).
+    pub prefetch: bool,
 }
 
 impl Default for UiConfig {
@@ -615,6 +651,7 @@ impl Default for UiConfig {
         Self {
             theme: ThemeSetting::System,
             public_cluster_list: true,
+            prefetch: true,
         }
     }
 }
@@ -763,6 +800,23 @@ pub struct ClusterConfig {
     /// `basic`; anything else with a non-default value is refused at start.
     #[serde(default)]
     pub auth_check: CredentialCheck,
+    /// `false` turns the browser's background prefetch off for this cluster (the server then
+    /// refuses prefetch requests to it). Unset: the value of `ui.prefetch`.
+    #[serde(default)]
+    pub prefetch: Option<bool>,
+}
+
+impl Config {
+    /// Whether background prefetch is allowed for the predefined cluster `id`.
+    pub fn prefetch_enabled(&self, id: &str) -> bool {
+        self.ui.prefetch
+            && self
+                .clusters
+                .iter()
+                .find(|c| c.id == id)
+                .and_then(|c| c.prefetch)
+                .unwrap_or(true)
+    }
 }
 
 /// How the credentials typed for a `basic` cluster are verified at sign-in.

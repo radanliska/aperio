@@ -38,6 +38,11 @@ max_age = "12h"             # absolute lifetime from login
 [cache]
 refresh_interval = "10s"    # snapshot interval; a refresh never starts sooner than 2x the last one took
 max_inflight_per_cluster = 4
+# How long list data is served as fresh (seconds); after that it is still served at once, for up to
+# 4x (static) or 2x (dynamic) as long, while one background refresh runs. See docs/CONFIGURATION.md.
+# ttl_static_secs = 30        # aliases, templates, ILM policies, repositories, data streams
+# ttl_dynamic_secs = 5        # ILM explain tables, snapshot lists
+# max_entries = 64            # entries per cache (one per cluster and account)
 
 [console]                   # the REST console (one request at a time, as the signed-in user)
 max_request_bytes = 10485760    # largest request body (10 MiB)
@@ -93,6 +98,8 @@ timeout = "60s"                 # total time of one request
 # [ui]
 # theme = "system"              # "system" (follow the OS), "light", or "dark"; each user can still switch in the top bar.
 #                               # --ui-theme / APERIO_UI_THEME override it. See docs/CONFIGURATION.md.
+# prefetch = true               # the browser loads screens the user has not opened yet in the background; false = never
+#                               # (a single cluster can opt out with `prefetch = false` in its [[clusters]] block)
 # public_cluster_list = true    # with LDAP: cluster names are visible before sign-in and only "login" clusters need the
 #                               # LDAP session ("none" clusters are then open to everybody who reaches Aperio). false: the LDAP
 #                               # login comes first and hides everything. --ui-public-cluster-list / APERIO_UI_PUBLIC_CLUSTER_LIST override it.
@@ -125,6 +132,7 @@ ca_file = ""                # custom CA bundle (PEM) for this cluster
 # (default, GET /_security/_authenticate) or "root" (GET /), for clusters whose access control is
 # ReadonlyREST or a proxy and that have no _security API.
 # auth_check = "root"
+# prefetch = false          # no background prefetch from the browser for this (fragile) cluster
 
 # [[clusters]]
 # id = "dev"

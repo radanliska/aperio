@@ -342,6 +342,26 @@ async fn method_not_allowed() -> ApiErr {
     )
 }
 
+/// Response header with the age in whole seconds of the cached data an answer was built from
+/// (0 when it was fetched for this request). The browser shows "data from N s ago".
+pub const DATA_AGE_HEADER: &str = "x-aperio-data-age";
+
+/// Sets [`DATA_AGE_HEADER`] on `response`.
+pub(crate) fn set_data_age(response: &mut Response, age: std::time::Duration) {
+    response.headers_mut().insert(
+        axum::http::HeaderName::from_static(DATA_AGE_HEADER),
+        HeaderValue::from(age.as_secs()),
+    );
+}
+
+/// Age of a cluster snapshot taken at `taken_at_ms` (unix milliseconds).
+fn snapshot_age(taken_at_ms: i64) -> std::time::Duration {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    std::time::Duration::from_millis(u64::try_from(now.saturating_sub(taken_at_ms)).unwrap_or(0))
+}
+
 /// The cached snapshot of the request's cluster for the caller, refreshed when stale.
 async fn load_snapshot(
     state: &AppState,
