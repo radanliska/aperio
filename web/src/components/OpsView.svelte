@@ -4,6 +4,7 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { findingSentence, mergeFindings, NO_FINDINGS, severityLabel } from '../lib/opsinsight';
   import { clusterHash } from '../lib/route';
+  import HotspotsPanel from './HotspotsPanel.svelte';
   import HotThreadsPanel from './HotThreadsPanel.svelte';
   import IndexingPressurePanel from './IndexingPressurePanel.svelte';
   import MasterQueuePanel from './MasterQueuePanel.svelte';
@@ -19,15 +20,16 @@
     pressure: 'Indexing pressure',
     threads: 'Hot threads',
     rates: 'Rates',
+    hotspots: 'Hot spots',
     findings: 'Findings',
     note: 'Findings come from the data loaded in this view so far.',
   };
 
-  type Sub = 'pools' | 'tasks' | 'queue' | 'pressure' | 'threads' | 'rates';
+  type Sub = 'pools' | 'tasks' | 'queue' | 'pressure' | 'threads' | 'rates' | 'hotspots';
 
   let { ctx, arg, sub }: { ctx: ClusterContext; arg?: string; sub?: string } = $props();
 
-  const section = $derived<Sub>(arg === 'tasks' ? 'tasks' : arg === 'queue' ? 'queue' : arg === 'pressure' ? 'pressure' : arg === 'threads' ? 'threads' : arg === 'rates' ? 'rates' : 'pools');
+  const section = $derived<Sub>(arg === 'tasks' ? 'tasks' : arg === 'queue' ? 'queue' : arg === 'pressure' ? 'pressure' : arg === 'threads' ? 'threads' : arg === 'rates' ? 'rates' : arg === 'hotspots' ? 'hotspots' : 'pools');
   const apiBase = untrack(() => ctx.apiBase);
 
   let bySource = $state.raw<Record<string, OpsFinding[]>>({});
@@ -44,6 +46,7 @@
     { id: 'pressure', arg: 'pressure', label: TEXT.pressure },
     { id: 'threads', arg: 'threads', label: TEXT.threads },
     { id: 'rates', arg: 'rates', label: TEXT.rates },
+    { id: 'hotspots', arg: 'hotspots', label: TEXT.hotspots },
   ];
 </script>
 
@@ -80,6 +83,8 @@
       <IndexingPressurePanel {ctx} {apiBase} onfindings={(l) => report('pressure', l)} />
     {:else if section === 'rates'}
       <RatesPanel {ctx} {apiBase} />
+    {:else if section === 'hotspots'}
+      <HotspotsPanel {ctx} {apiBase} onfindings={(l) => report('hotspots', l)} />
     {:else if section === 'threads'}
       <HotThreadsPanel {apiBase} initialNode={sub ?? ''} />
     {:else}

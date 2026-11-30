@@ -308,6 +308,15 @@ fn totals_of<'a>(
 }
 
 impl DataStreamTable {
+    /// The newest backing index (the write index) of every stream that has one. The list of
+    /// Elasticsearch is oldest first.
+    pub fn newest_backing(&self) -> Vec<&str> {
+        self.streams
+            .iter()
+            .filter_map(|s| s.backing.last().map(|b| b.name.as_str()))
+            .collect()
+    }
+
     /// Names of the backing indices of the streams whose name `matches`.
     pub fn backing_of_streams(
         &self,

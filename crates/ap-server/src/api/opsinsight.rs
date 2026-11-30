@@ -6,12 +6,16 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ap_api::{
-    CancelTaskResponse, DataStreamRatesResponse, HotThreadsQuery, HotThreadsResponse,
-    IndexRateResponse, IndexRatesQuery, IndexRatesResponse, IndexingPressureResponse,
-    PendingTasksQuery, PendingTasksResponse, RatesResponse, TasksQuery, TasksResponse,
+    CancelTaskResponse, DataStreamRatesResponse, HotNodesResponse, HotShardsQuery,
+    HotShardsResponse, HotThreadsQuery, HotThreadsResponse, IndexRateResponse, IndexRatesQuery,
+    IndexRatesResponse, IndexingPressureResponse, PendingTasksQuery, PendingTasksResponse,
+    PlacementResponse, RatesResponse, SkewQuery, SkewResponse, TasksQuery, TasksResponse,
     ThreadPoolsQuery, ThreadPoolsResponse,
 };
+use ap_es::aliases::fetch_table as fetch_aliases;
+use ap_es::datastreams::fetch_table as fetch_data_streams;
 use ap_es::detail::validate_index_name;
+use ap_es::hotspots::{CandidateLists, HotShardsParsed, build_placement, data_nodes, fetch_skew};
 use ap_es::nodestats::validate_node_name;
 use ap_es::opsinsight::{
     TasksParsed, ThreadPoolsParsed, cancel_task, fetch_hot_threads, parse_pending_limit,
@@ -25,6 +29,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
 use super::detail::{ApiPath, es_context};
+use super::load_snapshot;
 use crate::cluster_auth::ClusterCreds;
 use crate::error::ApiErr;
 use crate::extract::ApiQuery;
@@ -192,5 +197,110 @@ pub async fn index_rate(
         .ops_insight
         .index_rate(&client, &auth, &creds.cluster, &creds.cache_key, &name)
         .await?;
+    Ok(private_json(body))
+}
+
+/// `GET /c/{c}/hotspots/nodes`: per data node the indexing rate, its share and deviation from
+/// the tier average, the write pool, and the indexing pressure. No new Elasticsearch call beyond
+/// the cached sources of the rates, thread pool, and pressure views and the snapshot.
+pub async fn hotspot_nodes(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+) -> Result<Response, ApiErr> {
+    let (client, auth) = es_context(&creds)?;
+    let snapshot = load_snapshot(&state, &creds).await?;
+    let nodes = data_nodes(&snapshot);
+    let body: HotNodesResponse = state
+        .ops_insight
+        .hot_nodes(&client, &auth, &creds.cluster, &creds.cache_key, nodes)
+        .await?;
+    Ok(private_json(body))
+}
+
+/// `GET /c/{c}/hotspots/shards?limit=&primary=`: the top shards by indexing rate over the
+/// sampled candidate indices only (never the shards of the whole cluster).
+pub async fn hotspot_shards(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<HotShardsQuery>,
+) -> Result<Response, ApiErr> {
+    let parsed = HotShardsParsed::parse(&query)?;
+    let (client, auth) = es_context(&creds)?;
+    // Best effort: a source that cannot be read is reported as unavailable in the answer.
+    let (streams, aliases) = tokio::join!(
+        state
+            .data_stream_cache
+            .get(&creds.cluster, &creds.cache_key, || {
+                fetch_data_streams(&client, &auth)
+            }),
+        state
+            .alias_cache
+            .get(&creds.cluster, &creds.cache_key, || fetch_aliases(
+                &client, &auth
+            )),
+    );
+    let lists = CandidateLists {
+        data_stream_write: streams
+            .ok()
+            .map(|t| t.newest_backing().into_iter().map(str::to_owned).collect()),
+        alias_write: aliases.ok().map(|t| t.write_indices()),
+    };
+    let body: HotShardsResponse = state
+        .ops_insight
+        .hot_shards(
+            &client,
+            &auth,
+            &creds.cluster,
+            &creds.cache_key,
+            parsed,
+            lists,
+        )
+        .await?;
+    Ok(private_json(body))
+}
+
+/// `GET /c/{c}/hotspots/skew?index=`: docs and size per primary shard of one index, from one
+/// `_cat/shards/<index>` call.
+pub async fn hotspot_skew(
+    creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<SkewQuery>,
+) -> Result<Response, ApiErr> {
+    let index = query
+        .index
+        .as_deref()
+        .ok_or_else(|| ApiErr::bad_request("index is required"))?;
+    validate_index_name(index)?;
+    let (client, auth) = es_context(&creds)?;
+    let body: SkewResponse = fetch_skew(&client, &auth, index).await?;
+    Ok(private_json(body))
+}
+
+/// `GET /c/{c}/hotspots/placement`: shard counts per data node and tier, and write indices with
+/// fewer primaries than their tier has data nodes, from the snapshot and the data stream list.
+pub async fn hotspot_placement(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+) -> Result<Response, ApiErr> {
+    let (client, auth) = es_context(&creds)?;
+    let (snapshot, streams, active) = tokio::join!(
+        load_snapshot(&state, &creds),
+        state
+            .data_stream_cache
+            .get(&creds.cluster, &creds.cache_key, || {
+                fetch_data_streams(&client, &auth)
+            }),
+        state
+            .ops_insight
+            .placement_activity(&client, &auth, &creds.cluster, &creds.cache_key),
+    );
+    let snapshot = snapshot?;
+    let newest: Option<Vec<String>> = streams
+        .ok()
+        .map(|t| t.newest_backing().into_iter().map(str::to_owned).collect());
+    let body: PlacementResponse = tokio::task::spawn_blocking(move || {
+        build_placement(&snapshot, newest.as_deref(), active.as_ref())
+    })
+    .await
+    .map_err(|e| ApiErr::internal(format!("placement task failed: {e}")))?;
     Ok(private_json(body))
 }

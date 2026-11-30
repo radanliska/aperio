@@ -8,6 +8,7 @@ import type { FindingSeverity } from '../api-types/FindingSeverity';
 import type { OpsFinding } from '../api-types/OpsFinding';
 import type { ThreadPoolPoint } from '../api-types/ThreadPoolPoint';
 import { EM_DASH, formatBytes, formatInt } from './format';
+import { formatRatio, tierLabel } from './hotspots';
 
 // ---------------------------------------------------------------- numbers
 
@@ -95,7 +96,7 @@ export function mergeFindings(...lists: ReadonlyArray<readonly OpsFinding[] | un
   const out: OpsFinding[] = [];
   for (const list of lists) {
     for (const f of list ?? []) {
-      const key = JSON.stringify([f.code, f.node, f.pool, f.value]);
+      const key = JSON.stringify([f.code, f.node, f.pool, f.index, f.shard, f.tier, f.metric, f.value]);
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(f);
@@ -131,6 +132,16 @@ export function findingSentence(f: OpsFinding): string {
       return `Indexing memory on ${node} is at ${formatPct(f.value)} of its limit${f.reference ? ` (${formatBytes(f.reference)})` : ''}; new bulk requests may get 429.`;
     case 'indexing_rejections':
       return `Indexing pressure on ${node} rejects ${rate(f.value)} requests per second${win}.`;
+    case 'hot_node_indexing':
+      return `${node} carries ${Math.round(f.value)}% of the indexing in the cluster; the average node of its ${tierLabel(f.tier ?? 'data')} tier carries ${Math.round(f.reference ?? 0)}%${f.value > 0 && f.reference ? ` (${formatRatio(f.value / f.reference)} the average)` : ''}.`;
+    case 'hot_shard':
+      return `Shard ${f.shard ?? '?'} of ${f.index ?? 'an index'} on ${node} receives ${f.reference ? formatRatio(f.value / f.reference) : 'much more than'} the average indexing rate of its sampled copies (${rate(f.value)} docs/s against ${rate(f.reference ?? 0)} docs/s).`;
+    case 'shard_skew':
+      return `Index ${f.index ?? ''} is skewed: its largest primary shard (${f.shard ?? '?'}${f.node ? ` on ${f.node}` : ''}) holds ${formatRatio(f.value)} the average ${f.metric === 'docs' ? 'document count' : 'size'} of its primaries.`;
+    case 'uneven_shard_count':
+      return `${node} holds ${num(f.value)} shards, ${f.reference ? formatRatio(f.value / f.reference) : 'much more than'} the average of the ${tierLabel(f.tier ?? 'data')} tier (${num(f.reference)}).`;
+    case 'idle_nodes_for_write_index':
+      return `Write index ${f.index ?? ''} has ${num(f.value)} ${f.value === 1 ? 'primary' : 'primaries'} but its ${tierLabel(f.tier ?? 'data')} tier has ${num(f.reference)} data nodes, so ${num((f.reference ?? 0) - f.value)} of them take no part in writing it.`;
     default:
       return `${f.code.replace(/_/g, ' ')}${f.node ? ` on ${f.node}` : ''}${f.pool ? ` (${f.pool})` : ''}.`;
   }

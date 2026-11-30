@@ -123,7 +123,7 @@ fn parse_dir(dir: Option<&str>) -> Result<Option<bool>, QueryError> {
     }
 }
 
-fn severity_rank(s: FindingSeverity) -> u8 {
+pub(crate) fn severity_rank(s: FindingSeverity) -> u8 {
     match s {
         FindingSeverity::Crit => 0,
         FindingSeverity::Warn => 1,
@@ -131,7 +131,7 @@ fn severity_rank(s: FindingSeverity) -> u8 {
     }
 }
 
-fn sort_findings(findings: &mut Vec<OpsFinding>) {
+pub(crate) fn sort_findings(findings: &mut Vec<OpsFinding>) {
     findings.sort_by(|a, b| {
         severity_rank(a.severity)
             .cmp(&severity_rank(b.severity))
@@ -139,16 +139,22 @@ fn sort_findings(findings: &mut Vec<OpsFinding>) {
             .then_with(|| a.code.cmp(&b.code))
             .then_with(|| a.node.cmp(&b.node))
             .then_with(|| a.pool.cmp(&b.pool))
+            .then_with(|| a.index.cmp(&b.index))
+            .then_with(|| a.shard.cmp(&b.shard))
     });
     findings.truncate(MAX_FINDINGS);
 }
 
-fn finding(code: &str, severity: FindingSeverity, value: f64) -> OpsFinding {
+pub(crate) fn finding(code: &str, severity: FindingSeverity, value: f64) -> OpsFinding {
     OpsFinding {
         code: code.to_owned(),
         severity,
         node: None,
         pool: None,
+        index: None,
+        shard: None,
+        tier: None,
+        metric: None,
         value,
         reference: None,
         share_percent: None,
@@ -205,6 +211,9 @@ pub struct OpsInsightCache {
     pub(crate) index_pairs: PairStore<IndexCounters>,
     /// The same for single-index lookups (tiny samples, many series).
     pub(crate) index_one_pairs: PairStore<IndexCounters>,
+    /// The sampled shards of the candidate indices (single-flight, 2 s) and their pair of samples.
+    pub(crate) shard_samples: TtlCache<Stamped<crate::hotspots::ShardSample>>,
+    pub(crate) shard_pairs: PairStore<crate::hotspots::ShardSample>,
     pub sampler: Sampler,
 }
 
@@ -221,6 +230,8 @@ impl Default for OpsInsightCache {
             index_counters: TtlCache::new(crate::rates::INDEX_COUNTERS_TTL),
             index_pairs: PairStore::new(crate::rates::MAX_INDEX_PAIRS),
             index_one_pairs: PairStore::new(crate::rates::MAX_INDEX_ONE_PAIRS),
+            shard_samples: TtlCache::new(crate::hotspots::SHARD_SAMPLE_TTL),
+            shard_pairs: PairStore::new(crate::hotspots::MAX_SHARD_PAIRS),
             sampler: Sampler::default(),
         }
     }
@@ -239,6 +250,8 @@ impl OpsInsightCache {
             + self.index_counters.sweep()
             + self.index_pairs.sweep()
             + self.index_one_pairs.sweep()
+            + self.shard_samples.sweep()
+            + self.shard_pairs.sweep()
             + self.sampler.sweep()
     }
 

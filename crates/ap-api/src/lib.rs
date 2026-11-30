@@ -21,6 +21,8 @@ pub use detail::*;
 
 pub mod opsinsight;
 pub use opsinsight::*;
+pub mod hotspots;
+pub use hotspots::*;
 pub mod rates;
 pub use rates::*;
 

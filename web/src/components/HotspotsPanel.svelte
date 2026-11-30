@@ -1,0 +1,628 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import type { HotNodesResponse } from '../api-types/HotNodesResponse';
+  import type { HotShardsResponse } from '../api-types/HotShardsResponse';
+  import type { OpsFinding } from '../api-types/OpsFinding';
+  import type { PlacementResponse } from '../api-types/PlacementResponse';
+  import type { SkewResponse } from '../api-types/SkewResponse';
+  import { api } from '../lib/api';
+  import { followRefresh } from '../lib/autorefresh';
+  import type { ClusterContext } from '../lib/cluster.svelte';
+  import { EM_DASH, formatBytes, formatInt } from '../lib/format';
+  import {
+    NODES_SHOWN,
+    SHARD_LIMITS,
+    barPercent,
+    buildShardsQuery,
+    buildSkewQuery,
+    coverageText,
+    factorOf,
+    formatRatio,
+    markerPosition,
+    maxOf,
+    placementNote,
+    shardKind,
+    skewBarText,
+    skewInputProblem,
+    sourceText,
+    tierDeviationWord,
+    tierHeading,
+    waitingText,
+    windowNote,
+    type PrimaryChoice,
+  } from '../lib/hotspots';
+  import { findingSentence, queueLevel, rejectionLevel, severityLabel } from '../lib/opsinsight';
+  import { formatDocsRate, formatShare, formatDeviation } from '../lib/rates';
+  import { clusterHash } from '../lib/route';
+  import ErrorView from './ErrorView.svelte';
+  import Hint from './Hint.svelte';
+
+  const TEXT = {
+    refresh: 'Refresh',
+    hint: 'Rates are sampled approximations: the server compares the indexing counters of Elasticsearch between two samples, and it samples only while someone has this page open. The counters count every copy of a document, so a replica doubles the write work of a document: a node that holds many replicas is busy too. Elasticsearch gives the indexing counters of an index as one total, so a hot index does not show which copy is busy; the shard table below does, but only for the sampled candidate indices.',
+    hintLabel: 'About hot spots',
+    loading: 'Loading…',
+    nodesHead: 'Hot nodes',
+    nodesTable: 'Indexing rate per data node, compared to the average of its tier',
+    nodesNote: 'The marker on each bar is the average of the node\'s tier. A node is flagged when it indexes at least twice its tier average and carries at least a quarter of the cluster, in a cluster with at least three data nodes.',
+    noNodes: 'No data node was found.',
+    poolsMissing: 'The write thread pool is not readable with this account, so queue and rejections are not shown.',
+    pressureMissing: 'Indexing pressure is not readable with this account.',
+    showAll: (n: number) => `Show all ${formatInt(n)} nodes`,
+    showFewer: 'Show fewer',
+    cols: { node: 'Node', indexing: 'Indexing', share: 'Share of cluster', vs: 'Compared to tier average', queue: 'Write queue', rejected: 'Rejections', pressure: 'Indexing pressure' },
+    hot: 'Hot',
+    shardsHead: 'Hot shards',
+    shardsTable: 'Shard copies by indexing rate',
+    primaryChoice: 'Copies to list',
+    choices: [
+      { id: 'any' as PrimaryChoice, label: 'All copies' },
+      { id: 'true' as PrimaryChoice, label: 'Primaries' },
+      { id: 'false' as PrimaryChoice, label: 'Replicas' },
+    ],
+    limitLabel: 'Rows',
+    noShards: 'No sampled shard has an indexing rate above zero in the current window.',
+    shardCols: { index: 'Index', shard: 'Shard', kind: 'Copy', node: 'Node', rate: 'Indexing', docs: 'Documents', size: 'Size', act: 'Skew' },
+    checkSkew: 'Check skew',
+    skewHead: 'Skew inside one index',
+    skewHint: 'Compares the primary shards of one index: documents and size per shard, and the largest against the average. Replicas hold the same data as their primary. Uneven shards usually come from routing by a key with a few very common values.',
+    skewLabel: 'Index name',
+    skewPlaceholder: 'Exact index name',
+    skewCheck: 'Check skew',
+    skewTable: 'Documents and size per primary shard',
+    skewWaiting: 'Type an exact index name, or choose Check skew in the hot shard table.',
+    skewNotFound: 'Elasticsearch lists no shard for this name.',
+    skewCols: { shard: 'Shard', node: 'Node', docs: 'Documents', size: 'Size' },
+    placeHead: 'Placement',
+    placeTable: (tier: string) => `Shard copies per node, ${tier}`,
+    placeCols: { node: 'Node', shards: 'Shard copies', primaries: 'Primaries' },
+    noPlacement: 'No data node was found.',
+    avg: (n: number) => `Average ${n.toFixed(1)}`,
+    findings: 'Findings of this view',
+    noFindings: 'Nothing unusual in the current sample.',
+  };
+
+  let { ctx, apiBase, onfindings }: { ctx: ClusterContext; apiBase: string; onfindings?: (list: OpsFinding[]) => void } = $props();
+
+  // ---- hot nodes
+  let nodes = $state.raw<HotNodesResponse | null>(null);
+  let nodesError = $state<unknown>(null);
+  let nodesAll = $state(false);
+  let nodesController: AbortController | null = null;
+
+  async function loadNodes(): Promise<void> {
+    nodesController?.abort();
+    const mine = new AbortController();
+    nodesController = mine;
+    try {
+      const r = await api.get<HotNodesResponse>(`${apiBase}/hotspots/nodes`, undefined, mine.signal);
+      if (nodesController !== mine) return;
+      nodes = r;
+      nodesError = null;
+    } catch (e) {
+      if (!mine.signal.aborted) nodesError = e;
+    }
+  }
+
+  // ---- hot shards
+  let primary = $state<PrimaryChoice>('any');
+  let limit = $state(25);
+  let shards = $state.raw<HotShardsResponse | null>(null);
+  let shardsError = $state<unknown>(null);
+  let shardsController: AbortController | null = null;
+
+  async function loadShards(): Promise<void> {
+    shardsController?.abort();
+    const mine = new AbortController();
+    shardsController = mine;
+    try {
+      const r = await api.get<HotShardsResponse>(`${apiBase}/hotspots/shards`, buildShardsQuery(primary, limit), mine.signal);
+      if (shardsController !== mine) return;
+      shards = r;
+      shardsError = null;
+    } catch (e) {
+      if (!mine.signal.aborted) shardsError = e;
+    }
+  }
+
+  // ---- skew
+  let skewText = $state('');
+  let skewIndex = $state('');
+  let skewProblem = $state<string | null>(null);
+  let skew = $state.raw<SkewResponse | null>(null);
+  let skewError = $state<unknown>(null);
+  let skewController: AbortController | null = null;
+
+  async function loadSkew(): Promise<void> {
+    if (!skewIndex) return;
+    skewController?.abort();
+    const mine = new AbortController();
+    skewController = mine;
+    try {
+      const r = await api.get<SkewResponse>(`${apiBase}/hotspots/skew`, buildSkewQuery(skewIndex), mine.signal);
+      if (skewController !== mine) return;
+      skew = r;
+      skewError = null;
+    } catch (e) {
+      if (!mine.signal.aborted) skewError = e;
+    }
+  }
+
+  function checkSkew(name: string): void {
+    skewText = name;
+    skewProblem = skewInputProblem(name);
+    if (skewProblem) return;
+    skewIndex = name.trim();
+    skew = null;
+    skewError = null;
+    void loadSkew();
+  }
+
+  // ---- placement
+  let placement = $state.raw<PlacementResponse | null>(null);
+  let placementError = $state<unknown>(null);
+  let placementController: AbortController | null = null;
+
+  async function loadPlacement(): Promise<void> {
+    placementController?.abort();
+    const mine = new AbortController();
+    placementController = mine;
+    try {
+      const r = await api.get<PlacementResponse>(`${apiBase}/hotspots/placement`, undefined, mine.signal);
+      if (placementController !== mine) return;
+      placement = r;
+      placementError = null;
+    } catch (e) {
+      if (!mine.signal.aborted) placementError = e;
+    }
+  }
+
+  function refreshAll(): void {
+    void loadNodes();
+    void loadShards();
+    void loadPlacement();
+    void loadSkew();
+  }
+
+  function changeShards(): void {
+    shards = null;
+    void loadShards();
+  }
+
+  $effect(() => {
+    untrack(() => refreshAll());
+    return () => {
+      nodesController?.abort();
+      shardsController?.abort();
+      skewController?.abort();
+      placementController?.abort();
+    };
+  });
+  $effect(() => followRefresh(ctx.refreshMs, (h) => ctx.onInvalidate(h), () => refreshAll(), 2000));
+
+  const allFindings = $derived<OpsFinding[]>([...(nodes?.findings ?? []), ...(shards?.findings ?? []), ...(skew?.findings ?? []), ...(placement?.findings ?? [])]);
+  $effect(() => {
+    const list = allFindings;
+    untrack(() => onfindings?.(list));
+  });
+
+  const nodeMax = $derived(maxOf(nodes?.nodes.map((n) => n.indexing_per_s) ?? []));
+  const nodeRows = $derived(nodes ? (nodesAll ? nodes.nodes : nodes.nodes.slice(0, NODES_SHOWN)) : []);
+  const shardMax = $derived(maxOf(shards?.rows.map((r) => r.indexing_per_s) ?? []));
+  const skewDocsMax = $derived(maxOf(skew?.shards.map((s) => s.docs) ?? []));
+  const skewSizeMax = $derived(maxOf(skew?.shards.map((s) => s.size_bytes) ?? []));
+  const placeMax = $derived(maxOf(placement?.tiers.flatMap((t) => t.nodes.map((n) => n.shards)) ?? []));
+
+  function submitSkew(e: Event): void {
+    e.preventDefault();
+    checkSkew(skewText);
+  }
+</script>
+
+<div class="panel" data-testid="hotspots-panel">
+  <div class="toolbar">
+    <button type="button" onclick={refreshAll}>{TEXT.refresh}</button>
+    <Hint text={TEXT.hint} label={TEXT.hintLabel} />
+    {#if nodes && windowNote(nodes.sample_count < 2 ? null : nodes.window_s)}<span class="grow" role="status">{windowNote(nodes.window_s)}</span>{/if}
+  </div>
+
+  <!-- ---------------------------------------------------------- hot nodes -->
+  <h2 class="sec">{TEXT.nodesHead}</h2>
+  {#if nodesError && !nodes}
+    <ErrorView error={nodesError} onretry={() => void loadNodes()} />
+  {:else if !nodes}
+    <p class="state" role="status">{TEXT.loading}</p>
+  {:else}
+    {#if nodesError}<ErrorView error={nodesError} compact onretry={() => void loadNodes()} />{/if}
+    {#if !nodes.ready}<p class="note" data-testid="hotnodes-wait">{waitingText('nodes')}</p>{/if}
+    {#if !nodes.thread_pools_available}<p class="note">{TEXT.poolsMissing}</p>{/if}
+    {#if !nodes.pressure_available}<p class="note">{TEXT.pressureMissing}</p>{/if}
+    <p class="note">{TEXT.nodesNote}</p>
+    {#if nodes.nodes.length === 0}
+      <p class="state">{TEXT.noNodes}</p>
+    {:else}
+      {#each nodes.tiers as tier (tier.tier)}
+        {@const rows = nodeRows.filter((n) => n.tier === tier.tier)}
+        {#if rows.length > 0}
+          <h3 class="tier">{tierHeading(tier.tier)} <span class="muted">({formatInt(tier.nodes)} {tier.nodes === 1 ? 'node' : 'nodes'}, average {formatDocsRate(tier.average_per_s)})</span></h3>
+          <div class="scroll">
+            <table aria-label="{TEXT.nodesTable}: {tierHeading(tier.tier)}" data-testid="hotnodes-table">
+              <thead>
+                <tr>
+                  <th scope="col">{TEXT.cols.node}</th>
+                  <th scope="col">{TEXT.cols.indexing}</th>
+                  <th scope="col" class="num">{TEXT.cols.share}</th>
+                  <th scope="col" class="num">{TEXT.cols.vs}</th>
+                  <th scope="col" class="num">{TEXT.cols.queue}</th>
+                  <th scope="col" class="num">{TEXT.cols.rejected}</th>
+                  <th scope="col" class="num">{TEXT.cols.pressure}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each rows as n (n.node)}
+                  <tr data-testid="hotnodes-row" class:hotrow={n.hot}>
+                    <td>
+                      <a href={clusterHash(ctx.id, 'node', n.node)}>{n.node}</a>
+                      {#if n.hot}<span class="badge crit" data-testid="hotnodes-hot">{TEXT.hot}</span>{/if}
+                    </td>
+                    <td class="ratecell">
+                      <div class="bar" aria-hidden="true">
+                        <span class="fill" style:width="{barPercent(n.indexing_per_s, nodeMax)}%"></span>
+                        {#if n.tier_average_per_s !== null}<span class="mark" style:left="{markerPosition(n.tier_average_per_s, nodeMax)}%"></span>{/if}
+                      </div>
+                      <span class="rv">{formatDocsRate(n.indexing_per_s)}</span>
+                    </td>
+                    <td class="num">{formatShare(n.share_percent)}</td>
+                    <td class="num">
+                      {formatDeviation(n.deviation_percent)}
+                      {#if factorOf(n.indexing_per_s, n.tier_average_per_s) !== null}<span class="muted"> ({formatRatio(factorOf(n.indexing_per_s, n.tier_average_per_s))})</span>{/if}
+                      <span class="sr"> ({tierDeviationWord(n.deviation_percent)})</span>
+                    </td>
+                    <td class="num">
+                      {#if n.write_queue === null}{EM_DASH}{:else}
+                        <span class="badge {queueLevel(n.write_queue, null)}">{n.write_queue > 0 ? `${formatInt(n.write_queue)} waiting` : 'empty'}</span>
+                      {/if}
+                    </td>
+                    <td class="num">
+                      {#if n.write_rejected_per_s === null}{EM_DASH}{:else}
+                        <span class="badge {rejectionLevel(0, n.write_rejected_per_s)}">{n.write_rejected_per_s > 0 ? `${n.write_rejected_per_s.toFixed(1)}/s rejected` : 'none'}</span>
+                      {/if}
+                    </td>
+                    <td class="num">{n.pressure_percent === null ? EM_DASH : formatShare(n.pressure_percent)}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
+      {/each}
+      {#if nodes.nodes.length > NODES_SHOWN}
+        <div class="pager">
+          <button type="button" onclick={() => (nodesAll = !nodesAll)} aria-pressed={nodesAll}>{nodesAll ? TEXT.showFewer : TEXT.showAll(nodes.nodes.length)}</button>
+        </div>
+      {/if}
+    {/if}
+  {/if}
+
+  <!-- ---------------------------------------------------------- hot shards -->
+  <h2 class="sec">{TEXT.shardsHead}</h2>
+  <div class="toolbar">
+    <div class="seg" role="group" aria-label={TEXT.primaryChoice}>
+      {#each TEXT.choices as c (c.id)}
+        <button type="button" class="segbtn" aria-pressed={primary === c.id} data-testid="hotshards-copy-{c.id}" onclick={() => { primary = c.id; changeShards(); }}>{c.label}</button>
+      {/each}
+    </div>
+    <label>
+      {TEXT.limitLabel}
+      <select bind:value={limit} onchange={changeShards} data-testid="hotshards-limit">
+        {#each SHARD_LIMITS as n (n)}<option value={n}>{n}</option>{/each}
+      </select>
+    </label>
+  </div>
+  {#if shardsError && !shards}
+    <ErrorView error={shardsError} onretry={() => void loadShards()} />
+  {:else if !shards}
+    <p class="state" role="status">{TEXT.loading}</p>
+  {:else}
+    {#if shardsError}<ErrorView error={shardsError} compact onretry={() => void loadShards()} />{/if}
+    <p class="note" data-testid="hotshards-coverage">{coverageText(shards.candidates, shards.candidates_capped, shards.max_candidates)}</p>
+    <ul class="sources" aria-label="Candidate sources">
+      {#each shards.sources as s (s.source)}<li>{sourceText(s)}</li>{/each}
+    </ul>
+    {#if !shards.ready}
+      <p class="state" data-testid="hotshards-wait">{waitingText('shards')}</p>
+    {:else if shards.rows.length === 0}
+      <p class="state" data-testid="hotshards-empty">{TEXT.noShards}</p>
+    {:else}
+      <p class="note" role="status">{windowNote(shards.window_s)} {formatInt(shards.rows.length)} of {formatInt(shards.matching)} shown, from {formatInt(shards.sampled_shards)} sampled shard copies.</p>
+      <div class="scroll">
+        <table aria-label={TEXT.shardsTable} data-testid="hotshards-table">
+          <thead>
+            <tr>
+              <th scope="col">{TEXT.shardCols.index}</th>
+              <th scope="col" class="num">{TEXT.shardCols.shard}</th>
+              <th scope="col">{TEXT.shardCols.kind}</th>
+              <th scope="col">{TEXT.shardCols.node}</th>
+              <th scope="col">{TEXT.shardCols.rate}</th>
+              <th scope="col" class="num">{TEXT.shardCols.docs}</th>
+              <th scope="col" class="num">{TEXT.shardCols.size}</th>
+              <th scope="col">{TEXT.shardCols.act}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each shards.rows as r (`${r.index}/${r.shard}/${r.primary}/${r.node}`)}
+              <tr data-testid="hotshards-row">
+                <td class="mono"><a href={clusterHash(ctx.id, 'index', r.index)}>{r.index}</a></td>
+                <td class="num">{r.shard}</td>
+                <td>{shardKind(r.primary)}</td>
+                <td>{#if r.node}<a href={clusterHash(ctx.id, 'node', r.node)}>{r.node}</a>{:else}{EM_DASH}{/if}</td>
+                <td class="ratecell">
+                  <div class="bar" aria-hidden="true"><span class="fill" style:width="{barPercent(r.indexing_per_s, shardMax)}%"></span></div>
+                  <span class="rv">{formatDocsRate(r.indexing_per_s)}</span>
+                </td>
+                <td class="num">{r.docs === null ? EM_DASH : formatInt(r.docs)}</td>
+                <td class="num">{r.size_bytes === null ? EM_DASH : formatBytes(r.size_bytes)}</td>
+                <td><button type="button" class="linkbtn" onclick={() => checkSkew(r.index)} aria-label="{TEXT.checkSkew}: {r.index}">{TEXT.checkSkew}</button></td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
+  {/if}
+
+  <!-- ---------------------------------------------------------- skew -->
+  <h2 class="sec">{TEXT.skewHead} <Hint text={TEXT.skewHint} label="About skew" /></h2>
+  <form class="toolbar" onsubmit={submitSkew}>
+    <label>
+      {TEXT.skewLabel}
+      <input type="text" bind:value={skewText} placeholder={TEXT.skewPlaceholder} spellcheck="false" autocomplete="off" aria-invalid={skewProblem ? 'true' : undefined} aria-describedby={skewProblem ? 'skew-problem' : undefined} data-testid="skew-input" />
+    </label>
+    <button type="submit" data-testid="skew-check">{TEXT.skewCheck}</button>
+    {#if skewProblem}<span id="skew-problem" class="warn-v" role="alert">{skewProblem}</span>{/if}
+  </form>
+  {#if skewError && !skew}
+    <ErrorView error={skewError} onretry={() => void loadSkew()} />
+  {:else if !skewIndex}
+    <p class="note">{TEXT.skewWaiting}</p>
+  {:else if !skew}
+    <p class="state" role="status">{TEXT.loading}</p>
+  {:else if !skew.found}
+    <p class="state" data-testid="skew-notfound">{TEXT.skewNotFound}</p>
+  {:else}
+    {#if skewError}<ErrorView error={skewError} compact onretry={() => void loadSkew()} />{/if}
+    <p class="note" role="status" data-testid="skew-summary">
+      <strong class="mono">{skew.index}</strong>: {formatInt(skew.primaries)} {skew.primaries === 1 ? 'primary shard' : 'primary shards'}, {formatInt(skew.replicas)} {skew.replicas === 1 ? 'replica' : 'replicas'} each.
+      Documents: largest is {formatRatio(skew.docs_ratio)} the average. Size: largest is {formatRatio(skew.size_ratio)} the average.
+      {#if skew.findings.length === 0 && skew.primaries >= 2}No skew worth reporting.{/if}
+    </p>
+    <div class="scroll">
+      <table aria-label={TEXT.skewTable} data-testid="skew-table">
+        <thead>
+          <tr>
+            <th scope="col" class="num">{TEXT.skewCols.shard}</th>
+            <th scope="col">{TEXT.skewCols.node}</th>
+            <th scope="col">{TEXT.skewCols.docs}</th>
+            <th scope="col">{TEXT.skewCols.size}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each skew.shards as s (s.shard)}
+            <tr data-testid="skew-row">
+              <td class="num">{s.shard}</td>
+              <td>{#if s.node}<a href={clusterHash(ctx.id, 'node', s.node)}>{s.node}</a>{:else}{EM_DASH}{/if}</td>
+              <td class="ratecell">
+                <div class="bar" role="img" aria-label={skewBarText('docs', s.shard, s.docs === null ? EM_DASH : formatInt(s.docs), factorOf(s.docs, skew.docs_average))}>
+                  <span class="fill" style:width="{barPercent(s.docs, skewDocsMax)}%"></span>
+                  {#if skew.docs_average !== null}<span class="mark" style:left="{markerPosition(skew.docs_average, skewDocsMax)}%"></span>{/if}
+                </div>
+                <span class="rv">{s.docs === null ? EM_DASH : formatInt(s.docs)}</span>
+              </td>
+              <td class="ratecell">
+                <div class="bar" role="img" aria-label={skewBarText('size', s.shard, s.size_bytes === null ? EM_DASH : formatBytes(s.size_bytes), factorOf(s.size_bytes, skew.size_average))}>
+                  <span class="fill" style:width="{barPercent(s.size_bytes, skewSizeMax)}%"></span>
+                  {#if skew.size_average !== null}<span class="mark" style:left="{markerPosition(skew.size_average, skewSizeMax)}%"></span>{/if}
+                </div>
+                <span class="rv">{s.size_bytes === null ? EM_DASH : formatBytes(s.size_bytes)}</span>
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    <p class="note">The marker on each bar is the average over the primary shards.</p>
+    {#if skew.findings.length > 0}
+      <ul class="finds" aria-label={TEXT.findings}>
+        {#each skew.findings as f, i (i)}<li class={f.severity}><strong>{severityLabel(f.severity)}:</strong> {findingSentence(f)}</li>{/each}
+      </ul>
+    {/if}
+  {/if}
+
+  <!-- ---------------------------------------------------------- placement -->
+  <h2 class="sec">{TEXT.placeHead}</h2>
+  {#if placementError && !placement}
+    <ErrorView error={placementError} onretry={() => void loadPlacement()} />
+  {:else if !placement}
+    <p class="state" role="status">{TEXT.loading}</p>
+  {:else}
+    {#if placementError}<ErrorView error={placementError} compact onretry={() => void loadPlacement()} />{/if}
+    {#each placement.notes as n (n)}<p class="note">{placementNote(n)}</p>{/each}
+    {#if placement.findings.length > 0}
+      <ul class="finds" aria-label={TEXT.findings} data-testid="placement-findings">
+        {#each placement.findings as f, i (i)}<li class={f.severity}><strong>{severityLabel(f.severity)}:</strong> {findingSentence(f)}</li>{/each}
+      </ul>
+    {:else}
+      <p class="note">{TEXT.noFindings}</p>
+    {/if}
+    {#if placement.tiers.length === 0}
+      <p class="state">{TEXT.noPlacement}</p>
+    {:else}
+      {#each placement.tiers as t (t.tier)}
+        <h3 class="tier">{tierHeading(t.tier)} <span class="muted">({TEXT.avg(t.average_shards)}, {formatInt(t.min_shards)} to {formatInt(t.max_shards)})</span></h3>
+        <div class="scroll">
+          <table aria-label={TEXT.placeTable(tierHeading(t.tier))} data-testid="placement-table">
+            <thead>
+              <tr>
+                <th scope="col">{TEXT.placeCols.node}</th>
+                <th scope="col">{TEXT.placeCols.shards}</th>
+                <th scope="col" class="num">{TEXT.placeCols.primaries}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each t.nodes.slice(0, nodesAll ? undefined : NODES_SHOWN) as n (n.node)}
+                <tr>
+                  <td><a href={clusterHash(ctx.id, 'node', n.node)}>{n.node}</a></td>
+                  <td class="ratecell">
+                    <div class="bar" aria-hidden="true">
+                      <span class="fill" style:width="{barPercent(n.shards, placeMax)}%"></span>
+                      <span class="mark" style:left="{markerPosition(t.average_shards, placeMax)}%"></span>
+                    </div>
+                    <span class="rv">{formatInt(n.shards)}</span>
+                  </td>
+                  <td class="num">{formatInt(n.primaries)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        {#if t.nodes.length > NODES_SHOWN && !nodesAll}<p class="note">Showing the {NODES_SHOWN} nodes with the most shards of {formatInt(t.nodes.length)}. Use Show all nodes above to list every node.</p>{/if}
+      {/each}
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .panel {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 24px;
+  }
+  .sec {
+    margin: 14px 16px 0;
+    font-size: 15px;
+  }
+  .tier {
+    margin: 10px 16px 4px;
+    font-size: 13.5px;
+  }
+  .muted {
+    color: var(--text-muted);
+    font-weight: normal;
+  }
+  .sources {
+    margin: 0;
+    padding: 0 16px 4px 32px;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  .ratecell {
+    min-width: 170px;
+  }
+  .bar {
+    position: relative;
+    height: 6px;
+    background: var(--bar-bg);
+    border-radius: 3px;
+  }
+  .fill {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    border-radius: 3px;
+  }
+  .mark {
+    position: absolute;
+    top: -3px;
+    width: 2px;
+    height: 12px;
+    background: var(--text);
+    transform: translateX(-1px);
+  }
+  .rv {
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .badge {
+    display: inline-block;
+    padding: 0 7px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    font-size: 12px;
+    line-height: 18px;
+    white-space: nowrap;
+  }
+  .badge.warn {
+    border-color: var(--warn);
+    color: var(--warn-text);
+    font-weight: 600;
+  }
+  .badge.crit {
+    border-color: var(--error);
+    color: var(--error);
+    font-weight: 700;
+  }
+  .hotrow {
+    background: color-mix(in srgb, var(--warn) 8%, transparent);
+  }
+  .finds {
+    list-style: none;
+    margin: 6px 16px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .finds li {
+    padding: 3px 10px;
+    border-left: 4px solid var(--border);
+    border-radius: 3px;
+    overflow-wrap: anywhere;
+  }
+  .finds li.crit {
+    border-left-color: var(--error);
+    background: color-mix(in srgb, var(--error) 10%, var(--surface));
+  }
+  .finds li.warn {
+    border-left-color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 12%, var(--surface));
+  }
+  .finds li.info {
+    border-left-color: var(--accent);
+  }
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .segbtn {
+    border: 0;
+    border-radius: 0;
+    padding: 3px 14px;
+    background: var(--surface);
+  }
+  .segbtn + .segbtn {
+    border-left: 1px solid var(--border);
+  }
+  .segbtn[aria-pressed='true'] {
+    background: var(--accent-soft);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  input[type='text'] {
+    min-width: 0;
+    width: min(100%, 320px);
+  }
+  @media (max-width: 700px) {
+    .sec,
+    .tier,
+    .finds {
+      margin-left: 8px;
+      margin-right: 8px;
+    }
+    .sources {
+      padding-left: 24px;
+    }
+  }
+</style>

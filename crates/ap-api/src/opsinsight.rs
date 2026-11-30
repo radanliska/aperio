@@ -30,6 +30,17 @@ pub enum FindingSeverity {
 /// - `indexing_pressure_high`: `value` is the percent of the limit in use, `reference` the limit
 ///   in bytes.
 /// - `indexing_rejections`: `value` is rejections per second, `window_s` the window.
+/// - `hot_node_indexing` (hot spots): `value` is the node's share of the cluster indexing rate in
+///   percent, `reference` the average share of a node of its `tier`. Critical while the node's
+///   write pool rejects requests.
+/// - `hot_shard`: `value` is the shard's indexing rate per second, `reference` the average rate of
+///   the sampled copies of the same kind (primary or replica) of `index`, `shard`, `node`.
+/// - `shard_skew`: `value` is the largest primary over the average (`metric` is `docs` or
+///   `size`), `reference` the average, `shard` and `node` the largest shard.
+/// - `uneven_shard_count`: `value` is the shard count of `node`, `reference` the average of its
+///   `tier`.
+/// - `idle_nodes_for_write_index`: `value` is the number of primaries of `index`, `reference` the
+///   number of data nodes of its `tier`.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "OpsFinding.ts")]
 pub struct OpsFinding {
@@ -37,6 +48,14 @@ pub struct OpsFinding {
     pub severity: FindingSeverity,
     pub node: Option<String>,
     pub pool: Option<String>,
+    /// Index name (hot spots findings).
+    pub index: Option<String>,
+    /// Shard number (hot spots findings).
+    pub shard: Option<u32>,
+    /// Node tier (`data_hot`, `data_warm`, ..., or `data`; hot spots findings).
+    pub tier: Option<String>,
+    /// What a number measures (`docs` or `size`; skew findings).
+    pub metric: Option<String>,
     pub value: f64,
     pub reference: Option<f64>,
     pub share_percent: Option<f64>,

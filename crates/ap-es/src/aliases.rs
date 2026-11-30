@@ -202,6 +202,33 @@ impl Column {
 }
 
 impl AliasTable {
+    /// The indices that receive writes through an alias: the one flagged `is_write_index`, or
+    /// the only index of an alias that is not flagged `false`. Sorted, without duplicates.
+    pub fn write_indices(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut at = 0;
+        while at < self.rows.len() {
+            // Rows are sorted by alias: one run per alias (compared case-insensitively, like the sort).
+            let mut end = at + 1;
+            while end < self.rows.len()
+                && cmp_ci(&self.rows[end].alias, &self.rows[at].alias).is_eq()
+            {
+                end += 1;
+            }
+            let run = &self.rows[at..end];
+            if let Some(w) = run.iter().find(|r| r.is_write_index == Some(true)) {
+                out.push(w.index.clone());
+            } else if run.len() == 1 && run[0].is_write_index != Some(false) {
+                out.push(run[0].index.clone());
+            }
+            at = end;
+        }
+        out.retain(|n| !n.is_empty());
+        out.sort();
+        out.dedup();
+        out
+    }
+
     pub fn len(&self) -> usize {
         self.rows.len()
     }

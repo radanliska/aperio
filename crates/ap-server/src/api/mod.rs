@@ -124,6 +124,13 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(opsinsight::data_stream_rates),
         )
         .route("/c/{c}/rates/index/{name}", get(opsinsight::index_rate))
+        .route("/c/{c}/hotspots/nodes", get(opsinsight::hotspot_nodes))
+        .route("/c/{c}/hotspots/shards", get(opsinsight::hotspot_shards))
+        .route("/c/{c}/hotspots/skew", get(opsinsight::hotspot_skew))
+        .route(
+            "/c/{c}/hotspots/placement",
+            get(opsinsight::hotspot_placement),
+        )
         .route("/c/{c}/relocations", get(relocating::active))
         .route("/c/{c}/relocations/planned", get(relocating::planned))
         .route("/c/{c}/relocations/settings", get(relocating::settings))

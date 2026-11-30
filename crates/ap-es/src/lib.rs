@@ -24,6 +24,7 @@ pub mod dsassign;
 pub mod error;
 pub mod events;
 pub mod grid;
+pub mod hotspots;
 pub mod ilm;
 pub mod nodeshards;
 pub mod nodestats;

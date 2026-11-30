@@ -16,5 +16,32 @@ import type { FindingSeverity } from "./FindingSeverity";
  * - `indexing_pressure_high`: `value` is the percent of the limit in use, `reference` the limit
  *   in bytes.
  * - `indexing_rejections`: `value` is rejections per second, `window_s` the window.
+ * - `hot_node_indexing` (hot spots): `value` is the node's share of the cluster indexing rate in
+ *   percent, `reference` the average share of a node of its `tier`. Critical while the node's
+ *   write pool rejects requests.
+ * - `hot_shard`: `value` is the shard's indexing rate per second, `reference` the average rate of
+ *   the sampled copies of the same kind (primary or replica) of `index`, `shard`, `node`.
+ * - `shard_skew`: `value` is the largest primary over the average (`metric` is `docs` or
+ *   `size`), `reference` the average, `shard` and `node` the largest shard.
+ * - `uneven_shard_count`: `value` is the shard count of `node`, `reference` the average of its
+ *   `tier`.
+ * - `idle_nodes_for_write_index`: `value` is the number of primaries of `index`, `reference` the
+ *   number of data nodes of its `tier`.
  */
-export type OpsFinding = { code: string, severity: FindingSeverity, node: string | null, pool: string | null, value: number, reference: number | null, share_percent: number | null, window_s: number | null, };
+export type OpsFinding = { code: string, severity: FindingSeverity, node: string | null, pool: string | null, 
+/**
+ * Index name (hot spots findings).
+ */
+index: string | null, 
+/**
+ * Shard number (hot spots findings).
+ */
+shard: number | null, 
+/**
+ * Node tier (`data_hot`, `data_warm`, ..., or `data`; hot spots findings).
+ */
+tier: string | null, 
+/**
+ * What a number measures (`docs` or `size`; skew findings).
+ */
+metric: string | null, value: number, reference: number | null, share_percent: number | null, window_s: number | null, };

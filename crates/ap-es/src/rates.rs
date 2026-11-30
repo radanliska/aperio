@@ -308,7 +308,7 @@ pub struct IndexCounters {
 }
 
 /// `_cat` prints numbers as strings and null for a closed index.
-fn lenient_u64<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+pub(crate) fn lenient_u64<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Num {
@@ -685,6 +685,39 @@ pub fn build_index_rate(
     }
 }
 
+/// Indices whose indexing counter increased between the samples, with their rate per second,
+/// busiest first. Pure.
+pub fn changed_indices(
+    base: Option<&Stamped<IndexCounters>>,
+    cur: &Stamped<IndexCounters>,
+) -> ActiveIndices {
+    let diff = diff_counters(base, cur);
+    let mut rows: Vec<(String, f64)> = diff
+        .rated
+        .iter()
+        .filter_map(|r| {
+            r.indexing
+                .filter(|v| *v > 0.0)
+                .map(|v| (r.name.to_owned(), v))
+        })
+        .collect();
+    rows.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    ActiveIndices {
+        ready: diff.window_s.is_some(),
+        window_s: diff.window_s,
+        rows,
+    }
+}
+
+/// See [`changed_indices`].
+#[derive(Debug, Clone, Default)]
+pub struct ActiveIndices {
+    /// False until two samples exist.
+    pub ready: bool,
+    pub window_s: Option<f64>,
+    pub rows: Vec<(String, f64)>,
+}
+
 // ---------------------------------------------------------------- cache methods
 
 impl OpsInsightCache {
@@ -727,6 +760,19 @@ impl OpsInsightCache {
             })
             .await?;
         Ok(self.index_pairs.advance(cluster, user_key, "indices", cur))
+    }
+
+    /// The indices that were indexing between the two samples kept for the busiest list (one
+    /// `_cat/indices` call, single-flight and shared with that list).
+    pub async fn active_indices(
+        &self,
+        client: &EsClient,
+        auth: &BasicAuth,
+        cluster: &str,
+        user_key: &str,
+    ) -> Result<ActiveIndices, EsError> {
+        let pair = self.index_pair(client, auth, cluster, user_key).await?;
+        run_build(move || changed_indices(pair.base.as_deref(), &pair.cur)).await
     }
 
     /// The busiest indices.
