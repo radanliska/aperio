@@ -13,6 +13,7 @@ import ConsoleLazy from '../components/ConsoleLazy.svelte';
 import AliasesLazy from '../components/AliasesLazy.svelte';
 import SnapshotsLazy from '../components/SnapshotsLazy.svelte';
 import OpsLazy from '../components/OpsLazy.svelte';
+import SearchAnalysisLazy from '../components/SearchAnalysisLazy.svelte';
 import ForceMergeLazy from '../components/ForceMergeLazy.svelte';
 import HealthCheckLazy from '../components/HealthCheckLazy.svelte';
 import IlmLazy from '../components/IlmLazy.svelte';
@@ -61,6 +62,7 @@ export const tabs: readonly TabDef[] = [
   { id: 'forcemerge', label: 'Force merge advisor', group: 'inspect', component: ForceMergeLazy },
   { id: 'health', label: 'Health check', group: 'inspect', component: HealthCheckLazy },
   { id: 'indices', label: 'Indices', group: 'inspect', component: IndicesView, groupDefault: true },
+  { id: 'searchanalysis', label: 'Search analysis', group: 'inspect', component: SearchAnalysisLazy },
   { id: 'ops', label: 'Tasks and thread pools', group: 'inspect', component: OpsLazy },
   { id: 'create-index', label: 'Create index', group: 'work', component: CreateIndexLazy },
   { id: 'aliases', label: 'Aliases', group: 'work', component: AliasesLazy },

@@ -40,6 +40,7 @@ pub mod node_detail;
 pub mod ops;
 pub mod opsinsight;
 pub mod relocating;
+pub mod searchanalysis;
 pub mod settings;
 pub mod snapshots;
 pub mod summary;
@@ -135,6 +136,16 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/c/{c}/hotspots/placement",
             get(opsinsight::hotspot_placement),
+        )
+        .route("/c/{c}/searchanalysis/shapes", get(searchanalysis::shapes))
+        .route(
+            "/c/{c}/searchanalysis/indices",
+            get(searchanalysis::indices),
+        )
+        .route(
+            "/c/{c}/searchanalysis/profile",
+            post(searchanalysis::profile)
+                .layer(DefaultBodyLimit::max(searchanalysis::PROFILE_BODY_LIMIT)),
         )
         .route("/c/{c}/relocations", get(relocating::active))
         .route("/c/{c}/relocations/planned", get(relocating::planned))

@@ -39,6 +39,7 @@ pub mod rates;
 pub mod relocating;
 pub mod routing;
 pub mod sampling;
+pub mod searchanalysis;
 pub mod snapshot;
 pub mod snapshots;
 pub mod sort;

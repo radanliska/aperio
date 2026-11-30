@@ -35,7 +35,8 @@ export type ActionId =
   | 'index.create'
   | 'aliases.write'
   | 'datastreams.assign'
-  | 'tasks.cancel';
+  | 'tasks.cancel'
+  | 'search.profile';
 
 export interface ActionInfo {
   /** What the action is, for sentences: "change cluster settings". */
@@ -74,6 +75,7 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'index.settings': { what: 'change index settings', need: 'the index privilege "manage"', ror: 'indices:admin/settings/update', indexScoped: true, indexPrivilege: 'manage' },
   'index.create': { what: 'create an index', need: 'the index privilege "create_index"', ror: 'indices:admin/create', indexScoped: true, indexPrivilege: 'create_index' },
   'tasks.cancel': { what: 'cancel running tasks', need: 'the cluster privilege "manage"', ror: 'cluster:admin/tasks/cancel', indexScoped: false },
+  'search.profile': { what: 'run a profiled search', need: 'the index privilege "read" on the searched indices', ror: 'indices:data/read/search', indexScoped: false },
   'datastreams.assign': { what: 'add indices to a data stream', need: 'the index privilege "manage" on the data stream and the indices', ror: 'indices:admin/data_stream/modify', indexScoped: false },
   'aliases.write': { what: 'change aliases of an index', need: 'the index privilege "manage"', ror: 'indices:admin/aliases', indexScoped: true, indexPrivilege: 'manage' },
 };
@@ -241,6 +243,7 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
     return null;
   }
   if (a === 'tasks' && b && c === 'cancel' && verb === 'POST') return write('tasks.cancel');
+  if (a === 'searchanalysis' && b === 'profile' && verb === 'POST') return write('search.profile');
   if (a === 'data-streams' && b && c === 'assign' && verb === 'POST') return write('datastreams.assign');
   if (a === 'templates' && b && c && (verb === 'PUT' || verb === 'DELETE')) return write('templates.write');
   if (a === 'repositories' && b) {

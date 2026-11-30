@@ -29,6 +29,8 @@ pub mod hotspots;
 pub use hotspots::*;
 pub mod rates;
 pub use rates::*;
+pub mod searchanalysis;
+pub use searchanalysis::*;
 
 pub mod relocating;
 pub use relocating::*;

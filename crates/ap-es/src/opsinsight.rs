@@ -43,6 +43,8 @@ const MAX_RAW_TASKS: usize = 50_000;
 const MAX_PENDING_ROWS: usize = 500;
 /// Longest task description kept, in characters.
 const MAX_DESCRIPTION_CHARS: usize = 500;
+/// Longest description kept of a search task, for the search analysis.
+const MAX_SEARCH_DESCRIPTION_CHARS: usize = 16_000;
 const MAX_PENDING_SOURCE_CHARS: usize = 300;
 /// Hot threads text cap in bytes.
 pub const MAX_HOT_THREADS_BYTES: usize = 200_000;
@@ -202,7 +204,7 @@ pub struct OpsInsightCache {
     thread_pools: TtlCache<ThreadPoolRaw>,
     queue_sizes: TtlCache<QueueSizes>,
     node_names: TtlCache<HashMap<String, String>>,
-    tasks: TtlCache<TasksRaw>,
+    pub(crate) tasks: TtlCache<TasksRaw>,
     pending: TtlCache<PendingTasksResponse>,
     pressure: TtlCache<PressureRaw>,
     pub(crate) rates: TtlCache<RatesRaw>,
@@ -215,6 +217,7 @@ pub struct OpsInsightCache {
     pub(crate) shard_samples: TtlCache<Stamped<crate::hotspots::ShardSample>>,
     pub(crate) shard_pairs: PairStore<crate::hotspots::ShardSample>,
     pub sampler: Sampler,
+    pub(crate) search: crate::searchanalysis::SearchAnalysisCache,
 }
 
 impl Default for OpsInsightCache {
@@ -233,6 +236,7 @@ impl Default for OpsInsightCache {
             shard_samples: TtlCache::new(crate::hotspots::SHARD_SAMPLE_TTL),
             shard_pairs: PairStore::new(crate::hotspots::MAX_SHARD_PAIRS),
             sampler: Sampler::default(),
+            search: crate::searchanalysis::SearchAnalysisCache::default(),
         }
     }
 }
@@ -253,10 +257,11 @@ impl OpsInsightCache {
             + self.shard_samples.sweep()
             + self.shard_pairs.sweep()
             + self.sampler.sweep()
+            + self.search.sweep()
     }
 
     /// Node id to name. A failure (for example no privilege) only leaves ids in place of names.
-    async fn names(
+    pub(crate) async fn names(
         &self,
         client: &EsClient,
         auth: &BasicAuth,
@@ -1011,6 +1016,8 @@ pub struct TaskRaw {
     pub node_id: String,
     pub action: String,
     pub description: Option<String>,
+    /// The full description of a coordinating search task (capped), for the search analysis.
+    pub search_description: Option<String>,
     pub running_ms: u64,
     pub parent_id: Option<String>,
     pub opaque_id: Option<String>,
@@ -1069,10 +1076,16 @@ pub fn parse_tasks(body: &[u8]) -> Result<TasksRaw, EsError> {
                 .find(|(k, _)| k.eq_ignore_ascii_case("x-opaque-id"))
                 .and_then(|(_, v)| v.as_str().map(str::to_owned))
         });
+        let is_search = crate::searchanalysis::shapes::is_coordinating_search(&t.action);
         rows.push(TaskRaw {
             id: format!("{}:{}", t.node, t.id),
             node_id: t.node,
             action: t.action,
+            search_description: t
+                .description
+                .as_deref()
+                .filter(|d| !d.is_empty() && is_search)
+                .map(|d| truncate_chars(d, MAX_SEARCH_DESCRIPTION_CHARS)),
             description: t
                 .description
                 .filter(|d| !d.is_empty())
@@ -1092,7 +1105,7 @@ pub fn parse_tasks(body: &[u8]) -> Result<TasksRaw, EsError> {
     })
 }
 
-async fn fetch_tasks(client: &EsClient, auth: &BasicAuth) -> Result<TasksRaw, EsError> {
+pub(crate) async fn fetch_tasks(client: &EsClient, auth: &BasicAuth) -> Result<TasksRaw, EsError> {
     fetch_parse(client, auth, TASKS_PATH, parse_tasks).await
 }
 
