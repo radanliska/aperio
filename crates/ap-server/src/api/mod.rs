@@ -67,7 +67,7 @@ fn console_body_limit(state: &AppState) -> usize {
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
-    // Every route of a cluster goes through `cluster_layer`: it reads the cluster's credentials
+    // Every route of a cluster goes through `cluster_layer`: it reads the tab's credentials
     // cookie and answers Elasticsearch's own 401 as `cluster_unauthenticated` where that applies.
     let cluster_routes = Router::new()
         .route("/c/{c}/summary", get(summary::summary))
@@ -286,6 +286,10 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .post(cluster_session::sign_in)
                 .delete(cluster_session::sign_out)
                 .layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/session/inherit",
+            post(cluster_session::inherit).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
         )
         .route_layer(from_fn_with_state(state.clone(), cluster_layer));
 

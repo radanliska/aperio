@@ -11,9 +11,10 @@ pub mod session;
 
 pub use ldap::LdapProvider;
 pub use session::{
-    CLUSTER_COOKIE_PREFIX, COOKIE_NAME, MAX_COOKIE_MAX_AGE, NEVER_THRESHOLD, Session, SessionCodec,
-    SessionError, SessionKey, clear_cookie_header, cluster_cookie_name, is_cookie_path_safe,
-    parse_cookie, set_cookie_header,
+    CLUSTER_COOKIE_PREFIX, COOKIE_NAME, MAX_COOKIE_MAX_AGE, MAX_TAB_COOKIES, NEVER_THRESHOLD,
+    Session, SessionCodec, SessionError, SessionKey, TAB_COOKIE_PREFIX, TabCookie, TabId,
+    clear_cookie_header, cluster_cookie_name, is_cookie_path_safe, parse_cookie, set_cookie_header,
+    tab_cookie_name, tab_cookies_in, tab_cookies_to_expire, tab_id_of_cookie_name,
 };
 
 /// Credentials as submitted to `POST /api/auth/login`. Never log this type.

@@ -13,8 +13,8 @@ use crate::token::PREFIX;
 
 /// The predefined clusters with their credentials mode. Needs the application session when the
 /// server has an application login. Whether the caller is signed in to a `basic` cluster is not
-/// reported: the cluster's cookie is scoped to that cluster's own routes, so this route never
-/// receives it (see `GET /c/{c}/session`).
+/// reported: signed in is a property of one browser tab and one cluster (the tab cookie), which a
+/// list of all clusters cannot express (see `GET /c/{c}/session`).
 pub async fn list(
     MaybeSession(session): MaybeSession,
     State(state): State<Arc<AppState>>,

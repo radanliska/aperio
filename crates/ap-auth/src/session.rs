@@ -11,6 +11,10 @@
 //! associated data, so a cookie made for one cluster does not decrypt for another, and an app
 //! session cookie never decrypts as a cluster cookie or the other way round.
 //!
+//! The cookie of a browser tab (`ap_t_<tab id>`) is bound to the tab id through the associated
+//! data ([`SessionCodec::encode_tab`]) and carries a fingerprint of the cluster inside the
+//! ciphertext, so it can be told "valid, but for another cluster" apart from "corrupt".
+//!
 //! The idle timeout is sliding: the server re-issues the cookie (see
 //! [`SessionCodec::needs_refresh`]) when `last` gets old. All time-dependent functions take
 //! `now` (unix seconds) so tests are deterministic; use [`unix_now`] in production code.
@@ -28,8 +32,15 @@ use zeroize::{Zeroize, Zeroizing};
 
 /// Default cookie name.
 pub const COOKIE_NAME: &str = "ap_session";
-/// Prefix of the per-cluster cookie names (see [`cluster_cookie_name`]).
+/// Prefix of the per-cluster cookie names of earlier releases (see [`cluster_cookie_name`]).
 pub const CLUSTER_COOKIE_PREFIX: &str = "ap_c_";
+/// Prefix of the per-tab cookie names (see [`tab_cookie_name`]).
+pub const TAB_COOKIE_PREFIX: &str = "ap_t_";
+/// Shortest and longest accepted tab id, in characters.
+pub const TAB_ID_MIN_LEN: usize = 16;
+pub const TAB_ID_MAX_LEN: usize = 64;
+/// How many tab cookies a browser may keep besides the one being issued ([`tab_cookies_to_expire`]).
+pub const MAX_TAB_COOKIES: usize = 15;
 /// Environment variable holding the base64-encoded session key.
 pub const KEY_ENV_VAR: &str = "APERIO_SESSION_KEY";
 /// Associated data: binds ciphertexts to this purpose and format version.
@@ -37,6 +48,9 @@ const AAD: &[u8] = b"aperio-session-v1";
 /// Associated data of scoped cookies: this, then the scope. It never equals [`AAD`], so an
 /// unscoped cookie is not a scoped one for any scope.
 const SCOPED_AAD_PREFIX: &[u8] = b"aperio-session-v1/cluster/";
+/// Associated data of tab cookies: this, then the tab id. Distinct from [`AAD`] and from
+/// [`SCOPED_AAD_PREFIX`], so the three kinds of cookie never decrypt as one another.
+const TAB_AAD_PREFIX: &[u8] = b"aperio-session-v1/tab/";
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
@@ -245,6 +259,10 @@ struct Wire {
     p: String,
     iat: u64,
     last: u64,
+    /// Fingerprint of the cluster a tab cookie is for ([`cluster_fingerprint`]); absent in the
+    /// other kinds of cookie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    c: Option<String>,
 }
 
 impl Drop for Wire {
@@ -282,17 +300,35 @@ impl SessionCodec {
     /// [`SessionError::TooLarge`] when the username or password is over the limits or the
     /// result would exceed [`MAX_COOKIE_VALUE_LEN`].
     pub fn encode(&self, session: &Session) -> Result<String, SessionError> {
-        self.encode_with_aad(session, AAD)
+        self.encode_with_aad(session, AAD, None)
     }
 
     /// Like [`SessionCodec::encode`], but the ciphertext is bound to `scope` (for the cluster
     /// cookie: the cluster's `{c}` path segment): only [`SessionCodec::decode_scoped`] with the
     /// same scope accepts it.
     pub fn encode_scoped(&self, session: &Session, scope: &str) -> Result<String, SessionError> {
-        self.encode_with_aad(session, &scoped_aad(scope))
+        self.encode_with_aad(session, &scoped_aad(scope), None)
     }
 
-    fn encode_with_aad(&self, session: &Session, aad: &[u8]) -> Result<String, SessionError> {
+    /// Like [`SessionCodec::encode`] for the cookie of one browser tab: the ciphertext is bound to
+    /// the tab id (associated data) and names the cluster it is for inside the ciphertext, so
+    /// [`SessionCodec::decode_tab`] under another tab id fails, and the cluster cannot be changed
+    /// without the key.
+    pub fn encode_tab(
+        &self,
+        session: &Session,
+        cluster: &str,
+        tab: &TabId,
+    ) -> Result<String, SessionError> {
+        self.encode_with_aad(session, &tab_aad(tab), Some(cluster_fingerprint(cluster)))
+    }
+
+    fn encode_with_aad(
+        &self,
+        session: &Session,
+        aad: &[u8],
+        cluster: Option<String>,
+    ) -> Result<String, SessionError> {
         if session.username.len() > MAX_USERNAME_LEN || session.password.len() > MAX_PASSWORD_LEN {
             return Err(SessionError::TooLarge);
         }
@@ -301,6 +337,7 @@ impl SessionCodec {
             p: session.password.to_string(),
             iat: session.issued_at,
             last: session.last_activity,
+            c: cluster,
         };
         let plaintext =
             Zeroizing::new(serde_json::to_vec(&wire).map_err(|_| SessionError::Invalid)?);
@@ -343,6 +380,7 @@ impl SessionCodec {
         now: u64,
     ) -> Result<Session, (SessionError, Option<u64>)> {
         self.decode_inner(value, now, AAD)
+            .map(|(session, _)| session)
     }
 
     /// Like [`SessionCodec::decode`] for a cookie made by [`SessionCodec::encode_scoped`] with
@@ -356,8 +394,28 @@ impl SessionCodec {
         self.decode_with_aad(value, now, &scoped_aad(scope))
     }
 
+    /// Like [`SessionCodec::decode`] for a cookie made by [`SessionCodec::encode_tab`] under the
+    /// same tab id. A cookie of another tab id (also one copied by hand to this tab's cookie
+    /// name), an app or cluster cookie, garbage, and a tab cookie without a cluster are
+    /// [`SessionError::Invalid`]. Which cluster the cookie is for is [`TabCookie::is_for`]: the
+    /// caller decides what a cookie of another cluster means.
+    pub fn decode_tab(
+        &self,
+        value: &str,
+        now: u64,
+        tab: &TabId,
+    ) -> Result<TabCookie, SessionError> {
+        let (session, cluster) = self
+            .decode_inner(value, now, &tab_aad(tab))
+            .map_err(|(e, _)| e)?;
+        let cluster = cluster.ok_or(SessionError::Invalid)?;
+        Ok(TabCookie { session, cluster })
+    }
+
     fn decode_with_aad(&self, value: &str, now: u64, aad: &[u8]) -> Result<Session, SessionError> {
-        self.decode_inner(value, now, aad).map_err(|(e, _)| e)
+        self.decode_inner(value, now, aad)
+            .map(|(session, _)| session)
+            .map_err(|(e, _)| e)
     }
 
     fn decode_inner(
@@ -365,7 +423,7 @@ impl SessionCodec {
         value: &str,
         now: u64,
         aad: &[u8],
-    ) -> Result<Session, (SessionError, Option<u64>)> {
+    ) -> Result<(Session, Option<String>), (SessionError, Option<u64>)> {
         fn invalid() -> (SessionError, Option<u64>) {
             (SessionError::Invalid, None)
         }
@@ -401,12 +459,16 @@ impl SessionCodec {
                 Some(now.saturating_sub(wire.last)),
             ));
         }
-        Ok(Session {
-            username: std::mem::take(&mut wire.u),
-            password: Zeroizing::new(std::mem::take(&mut wire.p)),
-            issued_at: wire.iat,
-            last_activity: wire.last,
-        })
+        let cluster = wire.c.take();
+        Ok((
+            Session {
+                username: std::mem::take(&mut wire.u),
+                password: Zeroizing::new(std::mem::take(&mut wire.p)),
+                issued_at: wire.iat,
+                last_activity: wire.last,
+            },
+            cluster,
+        ))
     }
 
     /// A copy of `session` with `last` set to `now` (never moving backwards).
@@ -456,6 +518,118 @@ fn scoped_aad(scope: &str) -> Vec<u8> {
     aad.extend_from_slice(SCOPED_AAD_PREFIX);
     aad.extend_from_slice(scope.as_bytes());
     aad
+}
+
+fn tab_aad(tab: &TabId) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(TAB_AAD_PREFIX.len() + tab.0.len());
+    aad.extend_from_slice(TAB_AAD_PREFIX);
+    aad.extend_from_slice(tab.0.as_bytes());
+    aad
+}
+
+/// The id a browser tab gives itself: 16 to 64 characters of `[A-Za-z0-9_-]`, nothing else. The
+/// strict alphabet keeps it a valid cookie name suffix and rules out any separator, so
+/// `ap_t_<tab id>` is always a safe cookie name. Not a secret (the tab cookie is what protects the
+/// credentials); a value that does not parse is treated as "no tab".
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TabId(String);
+
+impl TabId {
+    /// `None` unless `id` is 16 to 64 characters of `[A-Za-z0-9_-]`.
+    pub fn parse(id: &str) -> Option<Self> {
+        let ok = (TAB_ID_MIN_LEN..=TAB_ID_MAX_LEN).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        ok.then(|| Self(id.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The content of a tab cookie ([`SessionCodec::decode_tab`]): the credentials and the cluster
+/// they were issued for.
+pub struct TabCookie {
+    pub session: Session,
+    cluster: String,
+}
+
+impl TabCookie {
+    /// True when the cookie was issued for exactly this cluster id.
+    pub fn is_for(&self, cluster: &str) -> bool {
+        self.cluster == cluster_fingerprint(cluster)
+    }
+}
+
+/// 32 hex digits of the SHA-256 of the cluster's path segment: what a tab cookie carries (inside
+/// its ciphertext) instead of the segment itself, which can be long for a typed address.
+fn cluster_fingerprint(cluster: &str) -> String {
+    use sha2::Digest as _;
+    let digest = Sha256::digest(cluster.as_bytes());
+    let mut out = String::with_capacity(32);
+    for byte in &digest[..16] {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// Name of the cookie of one browser tab: [`TAB_COOKIE_PREFIX`] and the tab id.
+pub fn tab_cookie_name(tab: &TabId) -> String {
+    format!("{TAB_COOKIE_PREFIX}{}", tab.0)
+}
+
+/// The tab id in a cookie name `ap_t_<tab id>`; `None` for any other name or an id that is not
+/// valid.
+pub fn tab_id_of_cookie_name(name: &str) -> Option<TabId> {
+    TabId::parse(name.strip_prefix(TAB_COOKIE_PREFIX)?)
+}
+
+/// Every tab cookie in the `Cookie` header values of a request: `(tab id, value)`, each tab id
+/// once (the first cookie of a name wins, as in [`parse_cookie`]). Cookies named `ap_t_` with an id
+/// that is not valid are not tab cookies and are skipped.
+pub fn tab_cookies_in<'a>(
+    cookie_headers: impl IntoIterator<Item = &'a str>,
+) -> Vec<(TabId, &'a str)> {
+    let mut out: Vec<(TabId, &str)> = Vec::new();
+    for header in cookie_headers {
+        for pair in header.split(';') {
+            let Some((name, value)) = pair.trim().split_once('=') else {
+                continue;
+            };
+            if let Some(tab) = tab_id_of_cookie_name(name)
+                && !out.iter().any(|(t, _)| *t == tab)
+            {
+                out.push((tab, value));
+            }
+        }
+    }
+    out
+}
+
+/// The tab cookies to expire when a new one is issued for `target`: the request carries
+/// `existing` (tab id and issue time; `None` for a cookie that cannot be decoded, which counts as
+/// the oldest). The cookie of `target` itself is replaced anyway and does not count; of the others
+/// at most [`MAX_TAB_COOKIES`] stay, so with the new one a browser holds at most
+/// `MAX_TAB_COOKIES + 1`. The oldest go first (ties by tab id, so the answer is deterministic).
+pub fn tab_cookies_to_expire(existing: &[(TabId, Option<u64>)], target: &TabId) -> Vec<TabId> {
+    let mut others: Vec<&(TabId, Option<u64>)> =
+        existing.iter().filter(|(tab, _)| tab != target).collect();
+    if others.len() <= MAX_TAB_COOKIES {
+        return Vec::new();
+    }
+    others.sort_by(|a, b| {
+        a.1.unwrap_or(0)
+            .cmp(&b.1.unwrap_or(0))
+            .then_with(|| a.0.as_str().cmp(b.0.as_str()))
+    });
+    let surplus = others.len() - MAX_TAB_COOKIES;
+    others
+        .into_iter()
+        .take(surplus)
+        .map(|(tab, _)| tab.clone())
+        .collect()
 }
 
 /// Name of the cookie that holds the credentials of one cluster: [`CLUSTER_COOKIE_PREFIX`] and
@@ -1107,5 +1281,189 @@ mod tests {
         let a = SessionKey::load_from(None, None).unwrap();
         let b = SessionKey::load_from(Some("  "), Some("")).unwrap();
         assert_ne!(a.0, b.0);
+    }
+
+    fn tab(id: &str) -> TabId {
+        TabId::parse(id).expect("valid tab id")
+    }
+
+    const TAB_A: &str = "aaaaaaaaaaaaaaaa";
+    const TAB_B: &str = "bbbbbbbbbbbbbbbb";
+
+    #[test]
+    fn tab_ids_are_16_to_64_characters_of_a_strict_alphabet() {
+        for ok in [
+            "a".repeat(16),
+            "A-z_0-9".repeat(10)[..64].to_owned(),
+            "0123456789abcdef".to_owned(),
+        ] {
+            assert!(TabId::parse(&ok).is_some(), "{ok}");
+        }
+        for bad in [
+            String::new(),
+            "a".repeat(15),
+            "a".repeat(65),
+            format!("{}.", "a".repeat(16)),
+            format!("{} ", "a".repeat(16)),
+            format!("{};", "a".repeat(16)),
+            format!("{}=", "a".repeat(16)),
+            format!("{}/", "a".repeat(16)),
+            format!("{}|", "a".repeat(16)),
+            format!("{}%41", "a".repeat(13)),
+            format!("{}\n", "a".repeat(16)),
+            format!("{}\u{e9}", "a".repeat(16)),
+            "\u{ff21}".repeat(16),
+        ] {
+            assert!(TabId::parse(&bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_tab_cookie_round_trips_and_names_its_cluster() {
+        let c = codec();
+        let t = tab(TAB_A);
+        let value = c.encode_tab(&session(), "prod", &t).unwrap();
+        let cookie = c.decode_tab(&value, T0 + 1, &t).unwrap();
+        assert_eq!(cookie.session.username(), "alice");
+        assert_eq!(cookie.session.password(), "s3cret-pw");
+        assert_eq!(cookie.session.issued_at(), T0);
+        assert!(cookie.is_for("prod"));
+        assert!(!cookie.is_for("prod2") && !cookie.is_for("Prod") && !cookie.is_for(""));
+        // The plaintext never shows the cluster or the credentials.
+        assert!(!value.contains("prod") && !value.contains("alice"));
+    }
+
+    #[test]
+    fn a_tab_cookie_does_not_decrypt_under_another_tab_id_or_as_another_kind() {
+        let c = codec();
+        let value = c.encode_tab(&session(), "prod", &tab(TAB_A)).unwrap();
+        assert!(matches!(
+            c.decode_tab(&value, T0, &tab(TAB_B)),
+            Err(SessionError::Invalid)
+        ));
+        assert!(c.decode(&value, T0).is_err());
+        assert!(c.decode_scoped(&value, T0, "prod").is_err());
+        assert!(
+            c.decode_scoped(&value, T0, &format!("prod|{TAB_A}"))
+                .is_err()
+        );
+        // Neither does an application or a cluster cookie decrypt as a tab cookie.
+        for other in [
+            c.encode(&session()).unwrap(),
+            c.encode_scoped(&session(), "prod").unwrap(),
+            c.encode_scoped(&session(), &format!("prod|{TAB_A}"))
+                .unwrap(),
+        ] {
+            assert!(matches!(
+                c.decode_tab(&other, T0, &tab(TAB_A)),
+                Err(SessionError::Invalid)
+            ));
+        }
+        // A tampered tab cookie.
+        let mut raw = URL_SAFE_NO_PAD.decode(&value).unwrap();
+        let last = raw.len() - 1;
+        raw[last] ^= 1;
+        assert!(
+            c.decode_tab(&URL_SAFE_NO_PAD.encode(raw), T0, &tab(TAB_A))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_tab_cookie_obeys_the_same_lifetime_rules() {
+        let c = codec();
+        let t = tab(TAB_A);
+        let value = c.encode_tab(&session(), "prod", &t).unwrap();
+        assert!(matches!(
+            c.decode_tab(&value, T0 + MAX.as_secs(), &t),
+            Err(SessionError::Expired)
+        ));
+        assert!(matches!(
+            c.decode_tab(&value, T0 + IDLE.as_secs(), &t),
+            Err(SessionError::IdleTimeout)
+        ));
+    }
+
+    #[test]
+    fn tab_cookie_names_round_trip_and_reject_foreign_names() {
+        let t = tab(TAB_A);
+        let name = tab_cookie_name(&t);
+        assert_eq!(name, format!("ap_t_{TAB_A}"));
+        assert_eq!(tab_id_of_cookie_name(&name), Some(t));
+        for bad in [
+            "ap_c_0123456789abcdef",
+            "ap_t_short",
+            "ap_session",
+            "ap_t_",
+            "",
+        ] {
+            assert_eq!(tab_id_of_cookie_name(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn tab_cookies_are_found_across_headers_and_deduplicated() {
+        let one = format!("ap_session=x; ap_t_{TAB_A}=v1; other=1; ap_t_short=z");
+        let two = format!("ap_t_{TAB_B}=v2; ap_t_{TAB_A}=again; ap_c_0123456789abcdef=old");
+        let found = tab_cookies_in([one.as_str(), two.as_str()]);
+        assert_eq!(found, vec![(tab(TAB_A), "v1"), (tab(TAB_B), "v2")]);
+        assert!(tab_cookies_in(["a=b"]).is_empty());
+    }
+
+    fn many(n: usize) -> Vec<(TabId, Option<u64>)> {
+        (0..n)
+            .map(|i| (tab(&format!("tab{i:013}")), Some(1000 + i as u64)))
+            .collect()
+    }
+
+    #[test]
+    fn up_to_the_cap_nothing_is_expired() {
+        let target = tab(TAB_A);
+        assert!(tab_cookies_to_expire(&[], &target).is_empty());
+        assert!(tab_cookies_to_expire(&many(MAX_TAB_COOKIES), &target).is_empty());
+        // The cookie being replaced does not count: 15 others plus the target is fine.
+        let mut existing = many(MAX_TAB_COOKIES);
+        existing.push((target.clone(), Some(5)));
+        assert!(tab_cookies_to_expire(&existing, &target).is_empty());
+    }
+
+    #[test]
+    fn beyond_the_cap_the_oldest_are_expired_and_undecodable_ones_first() {
+        let target = tab(TAB_A);
+        let mut existing = many(MAX_TAB_COOKIES + 3);
+        // Order in the request does not matter.
+        existing.reverse();
+        let out = tab_cookies_to_expire(&existing, &target);
+        let names: Vec<&str> = out.iter().map(TabId::as_str).collect();
+        assert_eq!(
+            names,
+            ["tab0000000000000", "tab0000000000001", "tab0000000000002"]
+        );
+        // Undecodable cookies count as the oldest of all.
+        let junk = tab("zzzzzzzzzzzzzzzz");
+        existing.push((junk.clone(), None));
+        let out = tab_cookies_to_expire(&existing, &target);
+        assert_eq!(out.len(), 4);
+        assert_eq!(out[0], junk);
+        assert_eq!(out[1].as_str(), "tab0000000000000");
+        // The target is never expired, whatever its age.
+        existing.push((target.clone(), None));
+        let out = tab_cookies_to_expire(&existing, &target);
+        assert_eq!(out.len(), 4);
+        assert!(!out.contains(&target));
+        // What stays is at most the cap besides the target.
+        assert_eq!(existing.len() - 1 - out.len(), MAX_TAB_COOKIES);
+    }
+
+    #[test]
+    fn equal_issue_times_are_expired_in_a_fixed_order() {
+        let target = tab(TAB_A);
+        let existing: Vec<_> = (0..MAX_TAB_COOKIES + 2)
+            .rev()
+            .map(|i| (tab(&format!("same{i:012}")), Some(7)))
+            .collect();
+        let out = tab_cookies_to_expire(&existing, &target);
+        let names: Vec<&str> = out.iter().map(TabId::as_str).collect();
+        assert_eq!(names, ["same000000000000", "same000000000001"]);
     }
 }

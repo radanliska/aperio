@@ -1,20 +1,27 @@
-//! `POST`, `GET`, and `DELETE /c/{c}/session`: signing in to a cluster that has its own
-//! credentials (mode `basic`), asking who is signed in, and signing out (ARCHITECTURE 5.15).
+//! `POST`, `GET`, and `DELETE /c/{c}/session` and `POST /c/{c}/session/inherit`: signing in to a
+//! cluster that has its own credentials (mode `basic`), asking who is signed in, signing out, and
+//! taking the sign-in of another browser tab over (ARCHITECTURE 5.15).
+//!
+//! The credentials live in one cookie per browser tab (`ap_t_<tab id>`), bound to the tab and to
+//! one cluster: signing in to a cluster replaces whatever the tab held before.
 
 use std::sync::Arc;
 
-use ap_api::{ClusterAuthMode, ClusterSessionInfo, ClusterSignInRequest};
+use ap_api::{ClusterAuthMode, ClusterInheritRequest, ClusterSessionInfo, ClusterSignInRequest};
 use ap_auth::session::{MAX_PASSWORD_LEN, MAX_USERNAME_LEN, unix_now};
-use ap_auth::{Session, SessionError};
+use ap_auth::{Session, SessionError, TabId, cluster_cookie_name, parse_cookie};
 use ap_config::CredentialCheck;
 use ap_es::{BasicAuth, EsError};
 use axum::Json;
 use axum::extract::{Extension, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use super::detail::ApiPath;
-use crate::cluster_auth::{ClusterGate, ClusterSession};
+use crate::cluster_auth::{
+    ClusterGate, ClusterSession, RequestTab, TabLookup, expire_surplus_tab_cookies,
+    lookup_tab_cookie,
+};
 use crate::error::ApiErr;
 use crate::extract::ApiJson;
 use crate::state::AppState;
@@ -28,6 +35,40 @@ const SECURITY_HINT: &str =
 fn set_cookie(response: &mut Response, value: &str) {
     if let Ok(value) = HeaderValue::from_str(value) {
         response.headers_mut().append(header::SET_COOKIE, value);
+    }
+}
+
+/// The tab id of a sign-in route: required, from the header only.
+fn required_tab(tab: Option<Extension<RequestTab>>) -> Result<TabId, ApiErr> {
+    tab.and_then(|Extension(RequestTab(tab))| tab)
+        .ok_or_else(ApiErr::invalid_tab_id)
+}
+
+/// Adds the cookies of a newly issued tab cookie to the answer: the cookie itself, the expiry of
+/// the oldest tab cookies when the browser holds too many, and the expiry of a per-cluster cookie
+/// of earlier releases for this cluster when the request carries one (those cookies are no longer
+/// read).
+fn issue_tab_cookie(
+    response: &mut Response,
+    state: &AppState,
+    headers: &HeaderMap,
+    cluster: &str,
+    tab: &TabId,
+    cookie: &str,
+    now: u64,
+) {
+    set_cookie(response, cookie);
+    for clear in expire_surplus_tab_cookies(state, headers, tab, now) {
+        set_cookie(response, &clear);
+    }
+    let legacy = cluster_cookie_name(cluster);
+    let has_legacy = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|v| parse_cookie(v, &legacy).is_some());
+    if has_legacy && let Some(clear) = state.clear_legacy_cluster_cookie(cluster) {
+        set_cookie(response, &clear);
     }
 }
 
@@ -102,6 +143,8 @@ pub async fn sign_in(
     _gate: ClusterGate,
     State(state): State<Arc<AppState>>,
     ApiPath(cluster): ApiPath<String>,
+    tab: Option<Extension<RequestTab>>,
+    headers: HeaderMap,
     ApiJson(request): ApiJson<ClusterSignInRequest>,
 ) -> Result<Response, ApiErr> {
     let target = state.resolve_target(&cluster)?;
@@ -120,8 +163,8 @@ pub async fn sign_in(
     {
         return Err(ApiErr::bad_request("invalid username or password format"));
     }
-    // Fails for a cluster address that is too long to be a cookie path.
-    state.cluster_cookie_path(&cluster)?;
+    // Before Elasticsearch is asked anything: a sign-in without a tab could not be kept.
+    let tab = required_tab(tab)?;
     let Ok(_slot) = state.login_slots.try_acquire() else {
         return Err(ApiErr::too_many_requests(
             "the server is busy with other sign-ins, try again shortly",
@@ -149,10 +192,11 @@ pub async fn sign_in(
         }
     }
 
-    let session = Session::new(&request.username, &request.password, unix_now());
+    let now = unix_now();
+    let session = Session::new(&request.username, &request.password, now);
     let encoded = state
         .sessions
-        .encode_scoped(&session, &cluster)
+        .encode_tab(&session, &cluster, &tab)
         .map_err(|e| match e {
             SessionError::TooLarge => ApiErr::bad_request("username or password too long"),
             _ => ApiErr::internal("cannot create session"),
@@ -161,17 +205,81 @@ pub async fn sign_in(
         username: request.username,
     })
     .into_response();
-    set_cookie(
+    // This overwrites the cookie of the tab, which is what makes one tab hold one cluster.
+    let cookie = state.tab_cookie(&tab, &encoded, state.sessions.max_age());
+    issue_tab_cookie(
         &mut response,
-        &state.cluster_cookie(&cluster, &encoded, state.sessions.max_age())?,
+        &state,
+        &headers,
+        &cluster,
+        &tab,
+        &cookie,
+        now,
     );
     Ok(response)
 }
 
-/// `GET /c/{c}/session`: who is signed in to this cluster, from the cluster cookie alone. The
-/// cookie is only sent to the cluster's own routes, so this is how the UI learns, after a page
-/// reload, whether it must show the sign-in form. It never asks Elasticsearch; the sliding renewal
-/// of the cookie is done by the cluster layer like on any other route of the cluster.
+/// `POST /c/{c}/session/inherit`: a tab opened from another one takes over the sign-in of the
+/// origin tab, for this cluster only. The new tab id is the `X-Aperio-Tab` header, the origin's
+/// is `from_tab`; the browser sends the origin tab's cookie too. Only a cookie that decrypts under
+/// `from_tab`, is not expired, and was issued for exactly this cluster is passed on; the new cookie
+/// is bound to the new tab and ends when the origin's does. Every other case, every reason, is the
+/// same 401 `cluster_unauthenticated`. The credentials never appear in the answer, and nothing is
+/// asked of Elasticsearch.
+pub async fn inherit(
+    _gate: ClusterGate,
+    State(state): State<Arc<AppState>>,
+    ApiPath(cluster): ApiPath<String>,
+    tab: Option<Extension<RequestTab>>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<ClusterInheritRequest>,
+) -> Result<Response, ApiErr> {
+    let target = state.resolve_target(&cluster)?;
+    if target.mode != ClusterAuthMode::Basic {
+        return Err(ApiErr::bad_request(
+            "this cluster does not take credentials of its own (its authentication mode is not \
+             \"basic\")",
+        ));
+    }
+    let new_tab = required_tab(tab)?;
+    let from_tab = TabId::parse(&request.from_tab).ok_or_else(ApiErr::invalid_tab_id)?;
+    if from_tab == new_tab {
+        return Err(ApiErr::invalid_tab_id());
+    }
+    let now = unix_now();
+    let TabLookup::Mine(origin) = lookup_tab_cookie(&state, &headers, &cluster, &from_tab, now)
+    else {
+        return Err(ApiErr::cluster_unauthenticated());
+    };
+    // The same account and the same absolute end as the origin: nothing is extended.
+    let inherited = state.sessions.touch(&origin, now);
+    let max_age = state.sessions.remaining_lifetime(&inherited, now);
+    if max_age.is_zero() {
+        return Err(ApiErr::cluster_unauthenticated());
+    }
+    let encoded = state
+        .sessions
+        .encode_tab(&inherited, &cluster, &new_tab)
+        .map_err(|_| ApiErr::internal("cannot create session"))?;
+    let mut response = Json(serde_json::json!({})).into_response();
+    let cookie = state.tab_cookie(&new_tab, &encoded, max_age);
+    issue_tab_cookie(
+        &mut response,
+        &state,
+        &headers,
+        &cluster,
+        &new_tab,
+        &cookie,
+        now,
+    );
+    Ok(response)
+}
+
+/// `GET /c/{c}/session`: who is signed in to this cluster in the caller's tab, from the tab cookie
+/// alone: signed in only when the cookie of the tab named by `X-Aperio-Tab` is bound to this
+/// cluster. This is how the UI learns, after a page reload or a Back navigation, whether it must
+/// show the sign-in form. It never asks Elasticsearch; the sliding renewal of the cookie is done by
+/// the cluster layer like on any other route of the cluster.
 pub async fn current(
     _gate: ClusterGate,
     ApiPath(cluster): ApiPath<String>,
@@ -193,15 +301,24 @@ pub async fn current(
     }))
 }
 
-/// Clears the cookie of the cluster. Needs no credentials, not even the application session
-/// (clearing a cookie is harmless); works for any known cluster.
+/// Signs the tab out: clears the tab's cookie, and only when it is bound to this cluster (a cookie
+/// of another cluster belongs to a sign-in that happened later in this tab and stays). Needs no
+/// credentials, not even the application session (clearing a cookie is harmless); works for any
+/// known cluster. A request without a valid tab id has nothing to clear.
 pub async fn sign_out(
     State(state): State<Arc<AppState>>,
     ApiPath(cluster): ApiPath<String>,
+    tab: Option<Extension<RequestTab>>,
+    session: Option<Extension<ClusterSession>>,
 ) -> Result<Response, ApiErr> {
     state.resolve_target(&cluster)?;
     let mut response = StatusCode::NO_CONTENT.into_response();
-    set_cookie(&mut response, &state.clear_cluster_cookie(&cluster)?);
+    // The layer found a cookie that is valid for this cluster and this tab.
+    if session.is_some()
+        && let Some(Extension(RequestTab(Some(tab)))) = tab
+    {
+        set_cookie(&mut response, &state.clear_tab_cookie(&tab));
+    }
     Ok(response)
 }
 

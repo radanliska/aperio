@@ -122,6 +122,10 @@ pub enum ErrorKind {
     /// 400: a console request that needs the user's explicit confirmation (method `DELETE`, or a
     /// `_delete_by_query` path) was sent without `confirmed: true`.
     ConfirmationRequired,
+    /// 400: the tab id of `POST /api/c/{c}/session` or `POST /api/c/{c}/session/inherit` is
+    /// missing or not 16 to 64 characters of `[A-Za-z0-9_-]` (header `X-Aperio-Tab`, or
+    /// `from_tab` of the inherit body).
+    InvalidTabId,
 }
 
 /// The error answered by Elasticsearch, when it answered.
@@ -233,6 +237,15 @@ impl std::fmt::Debug for ClusterSignInRequest {
             .field("password", &"<redacted>")
             .finish()
     }
+}
+
+/// `POST /api/c/{c}/session/inherit`: the tab to take the cluster sign-in over from. The new tab's
+/// own id is the `X-Aperio-Tab` header. The answer is `200 {}` and a cookie, or 401
+/// `cluster_unauthenticated`; credentials are never in a body.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export, export_to = "ClusterInheritRequest.ts")]
+pub struct ClusterInheritRequest {
+    pub from_tab: String,
 }
 
 /// Answer of a successful `POST /api/c/{c}/session` and of `GET /api/c/{c}/session` (who is
@@ -695,6 +708,7 @@ mod tests {
             (ErrorKind::Internal, "internal"),
             (ErrorKind::ClusterUnauthenticated, "cluster_unauthenticated"),
             (ErrorKind::InvalidCredentials, "invalid_credentials"),
+            (ErrorKind::InvalidTabId, "invalid_tab_id"),
         ] {
             assert_eq!(serde_json::to_string(&kind).unwrap(), format!("\"{name}\""));
             assert_eq!(
