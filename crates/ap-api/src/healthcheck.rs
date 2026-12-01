@@ -108,3 +108,80 @@ pub struct HealthCheckResponse {
     #[serde(default)]
     pub disabled: Vec<String>,
 }
+
+/// Query string of `GET /api/c/{c}/healthcheck/dated-streams`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DatedStreamsQuery.ts")]
+pub struct DatedStreamsQuery {
+    pub offset: Option<u32>,
+    /// Defaults to 25, capped at 200.
+    pub limit: Option<u32>,
+    /// `group`, `members`, `new`, `shards`, `size`, `forecast`, `first`, or `last`; empty keeps
+    /// the default order (still growing first); unknown is a 400.
+    pub sort: Option<String>,
+    /// `asc` (default) or `desc`.
+    pub dir: Option<String>,
+    /// Only groups with a new stream in the last 7 days.
+    pub only_active: Option<bool>,
+    /// Hide groups without a new stream in the last 30 days.
+    pub hide_resolved: Option<bool>,
+    /// Comma separated name prefixes (`logs-legacy-`) this caller hides on top of the configured
+    /// ones.
+    pub ignore: Option<String>,
+    /// Also return the names of every matching group (`names`), not only of the window.
+    pub names: Option<bool>,
+}
+
+/// One group of data streams that differ only by a date in their name.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DatedStreamGroup.ts")]
+pub struct DatedStreamGroup {
+    /// `logs-app-<date>`.
+    pub display: String,
+    /// `logs-app-`, the prefix an ignore rule matches.
+    pub base: String,
+    pub members: u32,
+    /// Streams created in the last 7 days, and per day over `window7` days.
+    pub new7: u32,
+    pub per_day7: f64,
+    pub window7: f64,
+    pub new30: u32,
+    #[ts(type = "number")]
+    pub shards: u64,
+    #[ts(type = "number")]
+    pub primary_shards: u64,
+    #[ts(type = "number")]
+    pub store: u64,
+    #[ts(type = "number")]
+    pub primary_store: u64,
+    pub forecast: String,
+    pub first: String,
+    pub last: String,
+    /// A stream was created in the last 7 days.
+    pub active: bool,
+    /// No stream was created in the last 30 days.
+    pub resolved: bool,
+    /// The numbers behind the row (exact figures, windows, forecast inputs).
+    pub tip: String,
+}
+
+/// Answer of `GET /api/c/{c}/healthcheck/dated-streams`: a window of the sorted, filtered groups.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DatedStreamsPage.ts")]
+pub struct DatedStreamsPage {
+    #[ts(type = "number")]
+    pub taken_at: i64,
+    pub offset: u32,
+    /// Groups that pass the filters.
+    pub matched: u32,
+    /// Groups after the ignore rules, still growing and not.
+    pub active: u32,
+    pub inactive: u32,
+    /// Groups hidden by the configured and the requested prefixes.
+    pub ignored: u32,
+    pub groups: Vec<DatedStreamGroup>,
+    /// `base*` patterns of every matching group; only when asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub names: Option<Vec<String>>,
+}

@@ -79,6 +79,7 @@ timeout = "60s"                 # total time of one request
 # total_fields_critical_percent = 95
 # dated_ds_warning = 5               # data streams whose names differ only by a date (logs-app-2026.12.01): warning from this many in one group
 # dated_ds_critical = 20             # critical from this many (both at least 2, critical not below warning)
+# dated_ds_ignore = ["logs-legacy-"] # dated groups whose name starts with one of these prefixes are never reported (the base before the date)
 # Checks that are not run at all (no call to Elasticsearch). Valid ids: cluster_status, unassigned_shards,
 # disk_watermarks, shards_per_node, shards_per_heap, tiny_shards, huge_shards, zero_replicas, heap, cpu,
 # master_nodes, versions, pending_tasks, thread_pool_rejections, indexing_pressure, file_descriptors,

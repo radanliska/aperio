@@ -31,6 +31,21 @@ fn the_dated_stream_thresholds_are_validated() {
 }
 
 #[test]
+fn the_dated_stream_ignore_list_is_read_and_validated() {
+    assert!(
+        Config::from_toml("")
+            .unwrap()
+            .health_check
+            .dated_ds_ignore
+            .is_empty()
+    );
+    let cfg = parse("dated_ds_ignore = [\"logs-legacy-\", \"old.\"]").unwrap();
+    assert_eq!(cfg.health_check.dated_ds_ignore, ["logs-legacy-", "old."]);
+    assert!(parse("dated_ds_ignore = [\"\"]").is_err());
+    assert!(parse("dated_ds_ignore = [\"  \"]").is_err());
+}
+
+#[test]
 fn known_ids_can_be_disabled() {
     let cfg = parse("disabled = [\"tiny_shards\", \"license\"]").unwrap();
     assert_eq!(cfg.health_check.disabled, ["tiny_shards", "license"]);

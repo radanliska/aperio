@@ -400,6 +400,9 @@ pub struct HealthCheckConfig {
     /// data stream check warns and turns critical.
     pub dated_ds_warning: u32,
     pub dated_ds_critical: u32,
+    /// Prefixes of dated data stream groups the check never reports (`logs-legacy-` hides
+    /// `logs-legacy-2026.12.01` and its siblings).
+    pub dated_ds_ignore: Vec<String>,
     /// Ids of checks that are not run at all (see [`HEALTH_CHECK_IDS`]).
     pub disabled: Vec<String>,
 }
@@ -435,6 +438,7 @@ impl Default for HealthCheckConfig {
             total_fields_critical_percent: d::TOTAL_FIELDS_CRITICAL_PERCENT,
             dated_ds_warning: d::DATED_DS_WARNING,
             dated_ds_critical: d::DATED_DS_CRITICAL,
+            dated_ds_ignore: Vec::new(),
             disabled: Vec::new(),
         }
     }
@@ -558,6 +562,11 @@ impl HealthCheckConfig {
             return Err(ConfigError::Invalid(
                 "health_check.dated_ds_warning must not be larger than health_check.dated_ds_critical"
                     .to_owned(),
+            ));
+        }
+        if self.dated_ds_ignore.iter().any(|p| p.trim().is_empty()) {
+            return Err(ConfigError::Invalid(
+                "health_check.dated_ds_ignore must not contain an empty prefix".to_owned(),
             ));
         }
         for id in &self.disabled {

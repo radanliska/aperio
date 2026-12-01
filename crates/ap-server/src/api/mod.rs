@@ -112,6 +112,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             put(detail::put_settings).layer(DefaultBodyLimit::max(SETTINGS_BODY_LIMIT)),
         )
         .route("/c/{c}/healthcheck", get(healthcheck::health_check))
+        .route(
+            "/c/{c}/healthcheck/dated-streams",
+            get(healthcheck::dated_streams),
+        )
         .route("/c/{c}/forcemerge/advice", get(forcemerge::advice))
         .route("/c/{c}/forcemerge/ilm", get(forcemerge::ilm))
         .route("/c/{c}/threadpools", get(opsinsight::thread_pools))

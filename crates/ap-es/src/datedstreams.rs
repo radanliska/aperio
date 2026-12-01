@@ -556,8 +556,88 @@ fn build_group(base: &str, kind: TokenKind, members: &[Placed], now: i64) -> Gro
     }
 }
 
-/// Groups the streams by (base, token kind) and analyzes every group; the largest group first
-/// (then the one with more shards, then by name). Streams without a time token are ignored.
+impl Group {
+    /// Still growing: a member was created in the last 7 days.
+    pub fn is_active(&self) -> bool {
+        self.last7 > 0
+    }
+
+    /// No member was created in the last 30 days.
+    pub fn is_resolved(&self) -> bool {
+        self.last30 == 0
+    }
+}
+
+/// The default order: groups that are still growing first (the most new members per day first),
+/// then the larger group, then the one with more shards, then by name.
+pub fn default_order(a: &Group, b: &Group) -> std::cmp::Ordering {
+    b.is_active()
+        .cmp(&a.is_active())
+        .then_with(|| b.per_day7.total_cmp(&a.per_day7))
+        .then(b.members.cmp(&a.members))
+        .then(b.shards.cmp(&a.shards))
+        .then_with(|| a.display.cmp(&b.display))
+}
+
+/// Whether `base` (`logs-legacy-`) starts with one of the ignored prefixes.
+pub fn is_ignored(base: &str, prefixes: &[String]) -> bool {
+    prefixes
+        .iter()
+        .any(|p| !p.trim().is_empty() && base.starts_with(p.trim()))
+}
+
+/// The columns the groups can be sorted by (the keys of the `sort` parameter).
+pub const SORT_KEYS: &[&str] = &[
+    "group", "members", "new", "shards", "size", "forecast", "first", "last",
+];
+
+/// Which groups a page lists.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Filter {
+    pub only_active: bool,
+    pub hide_resolved: bool,
+}
+
+impl Filter {
+    pub fn keeps(&self, g: &Group) -> bool {
+        (!self.only_active || g.is_active()) && (!self.hide_resolved || !g.is_resolved())
+    }
+}
+
+/// The groups that pass `filter`, sorted by `sort` (a key of [`SORT_KEYS`]; `None` or an unknown
+/// key keeps the default order), then the window `offset`/`limit`. Returns the window and how many
+/// groups passed the filter. `forecast` renders the forecast text the column sorts by.
+pub fn page<'a>(
+    groups: &'a [Group],
+    filter: Filter,
+    sort: Option<(&str, bool)>,
+    offset: usize,
+    limit: usize,
+    forecast: impl Fn(&Group) -> String,
+) -> (Vec<&'a Group>, usize) {
+    let mut kept: Vec<&Group> = groups.iter().filter(|g| filter.keeps(g)).collect();
+    if let Some((key, desc)) = sort.filter(|(k, _)| SORT_KEYS.contains(k)) {
+        kept.sort_by(|a, b| {
+            let o = match key {
+                "group" => a.display.cmp(&b.display),
+                "members" => a.members.cmp(&b.members),
+                "new" => a.per_day7.total_cmp(&b.per_day7),
+                "shards" => a.shards.cmp(&b.shards),
+                "size" => a.store.cmp(&b.store),
+                "forecast" => forecast(a).cmp(&forecast(b)),
+                "first" => a.first_created.cmp(&b.first_created),
+                _ => a.last_created.cmp(&b.last_created),
+            };
+            (if desc { o.reverse() } else { o }).then_with(|| default_order(a, b))
+        });
+    }
+    let matched = kept.len();
+    let window = kept.into_iter().skip(offset).take(limit).collect();
+    (window, matched)
+}
+
+/// Groups the streams by (base, token kind) and analyzes every group; groups that are still
+/// growing first (see [`default_order`]). Streams without a time token are ignored.
 pub fn analyze(streams: &[Member], now: i64) -> Vec<Group> {
     let mut groups: HashMap<(String, TokenKind), Vec<Placed>> = HashMap::new();
     for m in streams {
@@ -574,12 +654,7 @@ pub fn analyze(streams: &[Member], now: i64) -> Vec<Group> {
         .iter()
         .map(|((base, kind), members)| build_group(base, *kind, members, now))
         .collect();
-    out.sort_by(|a, b| {
-        b.members
-            .cmp(&a.members)
-            .then(b.shards.cmp(&a.shards))
-            .then_with(|| a.display.cmp(&b.display))
-    });
+    out.sort_by(default_order);
     out
 }
 
@@ -756,7 +831,8 @@ mod tests {
         v.extend(daily("b-", 2, 0.5, Retention::Forever));
         v.push(member("a-20261101", 3.0, 2, 100, Retention::Forever));
         v.push(member("plain", 3.0, 2, 100, Retention::Forever));
-        let g = analyze(&v, NOW);
+        let mut g = analyze(&v, NOW);
+        g.sort_by(|a, b| b.members.cmp(&a.members).then(a.display.cmp(&b.display)));
         assert_eq!(g.len(), 3);
         assert_eq!((g[0].display.as_str(), g[0].members), ("a-<date>", 3));
         assert_eq!((g[1].display.as_str(), g[1].members), ("b-<date>", 2));
@@ -1050,11 +1126,122 @@ mod tests {
     }
 
     #[test]
-    fn groups_are_listed_largest_first() {
+    fn a_faster_growing_group_comes_before_a_larger_one_and_idle_groups_last() {
         let mut v = daily("small-", 3, 0.5, Retention::Forever);
         v.extend(daily("big-", 8, 0.5, Retention::Forever));
+        v.extend(daily("idle-", 20, 20.0, Retention::Forever));
         let g = analyze(&v, NOW);
-        assert_eq!(g[0].display, "big-<date>");
-        assert_eq!(g[1].display, "small-<date>");
+        assert_eq!(g[0].display, "small-<date>");
+        assert_eq!(g[1].display, "big-<date>");
+        assert_eq!(g[2].display, "idle-<date>");
+    }
+
+    /// A mix: `grow-` (3 streams, newest today), `busy-` (6 streams in 3 days), `big-old-`
+    /// (9 streams, last one 10 days ago: not growing, not resolved), `gone-` (6 streams, last one
+    /// 60 days ago: resolved).
+    fn mixed() -> Vec<Group> {
+        let mut v = daily("grow-", 3, 0.5, Retention::Forever);
+        for i in 0..6 {
+            v.push(member(
+                &format!("busy-2026.11.{:02}", i + 1),
+                (i / 2) as f64 + 0.5,
+                2,
+                100,
+                Retention::Forever,
+            ));
+        }
+        v.extend(daily("big-old-", 9, 10.0, Retention::Forever));
+        v.extend(daily("gone-", 6, 60.0, Retention::Forever));
+        analyze(&v, NOW)
+    }
+
+    #[test]
+    fn growing_groups_come_first_by_new_per_day_then_by_size() {
+        let g = mixed();
+        let names: Vec<&str> = g.iter().map(|g| g.display.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "busy-<date>",
+                "grow-<date>",
+                "big-old-<date>",
+                "gone-<date>"
+            ]
+        );
+        assert!(g[0].is_active() && g[1].is_active());
+        assert!(!g[2].is_active() && !g[2].is_resolved());
+        assert!(!g[3].is_active() && g[3].is_resolved());
+    }
+
+    #[test]
+    fn filters_and_paging_are_applied_in_order() {
+        let g = mixed();
+        let f = |g: &Group| g.display.clone();
+        let (all, n) = page(&g, Filter::default(), None, 0, 100, f);
+        assert_eq!((all.len(), n), (4, 4));
+        let (active, n) = page(
+            &g,
+            Filter {
+                only_active: true,
+                hide_resolved: false,
+            },
+            None,
+            0,
+            100,
+            f,
+        );
+        assert_eq!((active.len(), n), (2, 2));
+        let (live, n) = page(
+            &g,
+            Filter {
+                only_active: false,
+                hide_resolved: true,
+            },
+            None,
+            0,
+            100,
+            f,
+        );
+        assert_eq!((live.len(), n), (3, 3));
+        let (w, n) = page(&g, Filter::default(), None, 1, 2, f);
+        assert_eq!(n, 4);
+        assert_eq!(w[0].display, "grow-<date>");
+        assert_eq!(w.len(), 2);
+        let (w, n) = page(&g, Filter::default(), None, 10, 2, f);
+        assert_eq!((w.len(), n), (0, 4));
+    }
+
+    #[test]
+    fn paging_sorts_by_a_column_in_both_directions() {
+        let g = mixed();
+        let f = |g: &Group| g.display.clone();
+        let (a, _) = page(&g, Filter::default(), Some(("members", false)), 0, 10, f);
+        assert_eq!(a[0].display, "grow-<date>");
+        assert_eq!(a[3].display, "big-old-<date>");
+        let (d, _) = page(&g, Filter::default(), Some(("group", true)), 0, 10, f);
+        assert_eq!(d[0].display, "grow-<date>");
+        assert_eq!(d[3].display, "big-old-<date>");
+        // an unknown key keeps the default order
+        let (u, _) = page(&g, Filter::default(), Some(("nope", false)), 0, 10, f);
+        assert_eq!(u[0].display, "busy-<date>");
+        for key in SORT_KEYS {
+            let (w, n) = page(&g, Filter::default(), Some((key, false)), 0, 10, f);
+            assert_eq!((w.len(), n), (4, 4), "{key}");
+        }
+    }
+
+    #[test]
+    fn ignored_prefixes_match_the_start_of_the_base() {
+        let p = vec![
+            "logs-legacy-".to_owned(),
+            " old- ".to_owned(),
+            String::new(),
+        ];
+        assert!(is_ignored("logs-legacy-", &p));
+        assert!(is_ignored("logs-legacy-app-", &p));
+        assert!(is_ignored("old-x-", &p));
+        assert!(!is_ignored("logs-", &p));
+        assert!(!is_ignored("new-logs-legacy-", &p));
+        assert!(!is_ignored("anything", &[String::new()]));
     }
 }
