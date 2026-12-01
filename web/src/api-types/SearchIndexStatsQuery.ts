@@ -5,9 +5,15 @@
  */
 export type SearchIndexStatsQuery = { 
 /**
- * `avg_ms` (default), `queries`, `fetch_ms`, or `open_contexts`.
+ * `avg_ms` (default), `index`, `queries`, `query_ms`, `fetches`, `fetch_ms`, `scrolls`, or
+ * `open_contexts`.
  */
 sort: string | null, 
+/**
+ * `asc` or `desc`; defaults to ascending for `index` and descending for the numbers. An
+ * index without a value (no queries yet) is last in both directions, ties go by name.
+ */
+dir: string | null, 
 /**
  * Defaults to 25, at most 100.
  */
