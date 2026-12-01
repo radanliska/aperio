@@ -1,6 +1,10 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { NodeRow } from '../api-types/NodeRow';
+  import type { RatesResponse } from '../api-types/RatesResponse';
+  import { followRefresh } from '../lib/autorefresh';
+  import { nodeRateCell, nodeRateMap, nodeRateTitle, type NodeRateMap } from '../lib/nodeRates';
+  import { formatBareRate } from '../lib/rates';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatInt, formatLoad, roleLabel } from '../lib/format';
   import { resetRoleSelection } from '../lib/nodeRoleFilter';
@@ -90,6 +94,34 @@
     },
   });
   const marksNote = $derived(watermarkSource(watermarks));
+
+  // Indexing and search rates per node: one cheap `GET rates` per refresh (not per row), merged by
+  // node name when a row is rendered. Not sortable: the rates come from a separate sample, not
+  // from the snapshot the server sorts, so a server-side sort would order by a different moment
+  // than the figures shown. No right to read the counters (or no answer): the columns are hidden.
+  let rateMap = $state.raw<NodeRateMap>(new Map());
+  let ratesShown = $state(false);
+  let rateController: AbortController | null = null;
+  async function loadRates(): Promise<void> {
+    rateController?.abort();
+    const mine = new AbortController();
+    rateController = mine;
+    try {
+      const r = await api.get<RatesResponse>(`${untrack(() => ctx.apiBase)}/rates`, undefined, mine.signal);
+      if (rateController !== mine) return;
+      rateMap = nodeRateMap(r);
+      ratesShown = true;
+    } catch {
+      if (!mine.signal.aborted) ratesShown = false;
+    }
+  }
+  $effect(() => {
+    untrack(() => void loadRates());
+    return () => rateController?.abort();
+  });
+  $effect(() => followRefresh(ctx.refreshMs, (h) => ctx.onInvalidate(h), () => void loadRates(), 2000));
+  const RATES_HINT =
+    'Indexing/s and Search/s are documents indexed and queries run per second on the node, from the node counters sampled while someone watches (an approximation; a dash until the second refresh). The small bar is the share of the cluster indexing the node carries. These two columns cannot be sorted.';
   const MARKS_HINT =
     'The ticks on the disk bar are the disk watermarks of the cluster: low (grey), high (orange), and flood stage (red). Above low, Elasticsearch stops allocating new shards to the node; above high it moves shards away; at flood stage it makes the indices with a shard on the node read-only. ' +
     '"To watermark" is the room left to the next mark that is not reached yet; sort by it to find the nodes closest to trouble (a node past flood stage comes first). A percentage mark can be capped by a maximum headroom on big disks, and a mark can also be a free-space size such as 500gb.';
@@ -120,6 +152,12 @@
     { key: 'ram', label: 'RAM', sort: 'ram', width: absolute ? '190px' : '120px' },
     { key: 'cpu', label: 'CPU', sort: 'cpu', width: absolute ? '200px' : '120px' },
     { key: 'load', label: 'Load', sort: 'load', width: '70px', align: 'right' },
+    ...(ratesShown
+      ? [
+          { key: 'indexing', label: 'Indexing/s', width: '150px' },
+          { key: 'search', label: 'Search/s', width: '84px', align: 'right' as const },
+        ]
+      : []),
     { key: 'disk', label: 'Disk', sort: 'disk', width: absolute ? '210px' : '130px' },
     ...(watermarks?.enabled ? [{ key: 'mark', label: 'To watermark', sort: 'watermark', width: '210px' }] : []),
     { key: 'shards', label: 'Shards', sort: 'shards', width: '84px', align: 'right' },
@@ -193,6 +231,13 @@
     </NodeRoleFilter>
   </div>
 
+  {#if ratesShown}
+    <p class="marksnote" data-testid="nodes-rates-note">
+      Indexing/s and Search/s are sampled approximations and appear after the second refresh.
+      <Hint text={RATES_HINT} label="About the node rates" />
+    </p>
+  {/if}
+
   {#if marksNote}
     <p class="marksnote" data-testid="nodes-marks-note">
       {marksNote}
@@ -207,7 +252,7 @@
     dir={view.dir}
     {onsort}
     label="Nodes"
-    minWidth={watermarks?.enabled ? 1400 : 1190}
+    minWidth={(watermarks?.enabled ? 1400 : 1190) + (ratesShown ? 234 : 0)}
     emptyText={hasNodeFilter(view) ? 'No nodes match the filter.' : 'No nodes.'}
   >
     {#snippet cell(row: NodeRow, col: Column)}
@@ -250,6 +295,15 @@
         {/if}
       {:else if col.key === 'load'}
         {formatLoad(row.load_1m)}
+      {:else if col.key === 'indexing'}
+        {@const rc = nodeRateCell(rateMap, row.name)}
+        <span class="ratecell" title={nodeRateTitle('indexing', rc)} data-testid="node-indexing">
+          <span class="ratebar" aria-hidden="true"><span class="ratefill" style:width="{rc.barPercent}%"></span></span>
+          <span class="ratenum mono">{formatBareRate(rc.indexing)}</span>
+        </span>
+      {:else if col.key === 'search'}
+        {@const rc = nodeRateCell(rateMap, row.name)}
+        <span class="mono" title={nodeRateTitle('search', rc)} data-testid="node-search">{formatBareRate(rc.search)}</span>
       {:else if col.key === 'disk'}
         {@const next = nextMark(row.disk_used_bytes, row.disk_marks)}
         {@const ticks = row.disk_marks
@@ -301,6 +355,29 @@
     padding: 0 16px 6px;
     color: var(--text-muted);
     font-size: 12.5px;
+  }
+  .ratecell {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+  }
+  .ratebar {
+    flex: 1;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--bar-bg);
+    overflow: hidden;
+    min-width: 24px;
+  }
+  .ratefill {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+  }
+  .ratenum {
+    min-width: 40px;
+    text-align: right;
   }
   .mark-text {
     font-size: 12.5px;

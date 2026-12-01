@@ -11,6 +11,7 @@ use ap_api::{
     GridBucket, GridCols, GridData, GridQuery, GridResponse, GridRow, ShardRow, ShardsResponse,
 };
 
+use crate::gridrate::RateSource;
 use crate::query::{QueryError, node_row_mask, select};
 use crate::snapshot::ClusterSnapshot;
 use crate::sort::{NodeSort, SortDir};
@@ -131,8 +132,109 @@ fn param(
     }
 }
 
-/// Answers `GET grid` for one snapshot.
+/// What the cells and tiles are colored by (`GET grid?metric=`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metric {
+    /// Shard state and density; the answer carries no extra numbers.
+    State,
+    /// Store bytes of the shard copies, from the snapshot.
+    Size,
+    /// Indexing docs/s from the counter samples of the Rates screen.
+    Rate,
+}
+
+impl Metric {
+    pub fn parse(value: Option<&str>) -> Result<Self, QueryError> {
+        match value.map(str::trim).filter(|v| !v.is_empty()) {
+            None | Some("state") => Ok(Self::State),
+            Some("size") => Ok(Self::Size),
+            Some("rate") => Ok(Self::Rate),
+            Some(other) => Err(bad(format!(
+                "unknown metric {other:?}: use state, size, or rate"
+            ))),
+        }
+    }
+}
+
+/// The per-cell number to add up besides the shard counts.
+enum Layer<'a> {
+    State,
+    Size,
+    Rate(&'a RateSource),
+}
+
+impl Layer<'_> {
+    fn active(&self) -> bool {
+        !matches!(self, Layer::State)
+    }
+
+    /// A sum as sent: whole bytes, or docs/s to two decimals (keeps the JSON short; the color
+    /// steps start at 0.1 docs/s).
+    fn finish(&self, v: f64) -> f64 {
+        match self {
+            Layer::Size => v.round(),
+            Layer::Rate(_) => (v * 100.0).round() / 100.0,
+            Layer::State => v,
+        }
+    }
+
+    /// What one assigned shard copy of index `i` is worth: the index rate divided evenly over its
+    /// assigned copies for a rate (the counters are index totals, so there is no primary/replica
+    /// split), nothing for the other layers.
+    fn unit(&self, s: &ClusterSnapshot, i: usize, rows: &[u32]) -> f64 {
+        let Layer::Rate(src) = self else { return 0.0 };
+        let Some(rate) = src.rate_of(s.indices.name(i)) else {
+            return 0.0;
+        };
+        let assigned = rows
+            .iter()
+            .filter(|&&r| s.shards.node[r as usize] != NONE_ID)
+            .count();
+        if assigned == 0 {
+            0.0
+        } else {
+            rate / assigned as f64
+        }
+    }
+
+    /// The value of one shard copy.
+    fn shard(&self, s: &ClusterSnapshot, row: usize, unit: f64) -> f64 {
+        match self {
+            Layer::State => 0.0,
+            Layer::Size => match s.shards.store[row] {
+                NULL_U64 => 0.0,
+                bytes => bytes as f64,
+            },
+            Layer::Rate(_) => {
+                if s.shards.node[row] == NONE_ID {
+                    0.0
+                } else {
+                    unit
+                }
+            }
+        }
+    }
+}
+
+/// Answers `GET grid` for one snapshot (no rate source: `metric=rate` is then not ready).
 pub fn grid(s: &ClusterSnapshot, q: &GridQuery) -> Result<GridResponse, QueryError> {
+    grid_with(s, q, None)
+}
+
+/// Answers `GET grid`. `rates` is the counter pair of the Rates screen, read without any
+/// Elasticsearch call; it only matters for `metric=rate`.
+pub fn grid_with(
+    s: &ClusterSnapshot,
+    q: &GridQuery,
+    rates: Option<&RateSource>,
+) -> Result<GridResponse, QueryError> {
+    let metric = Metric::parse(q.metric.as_deref())?;
+    let rates = rates.filter(|r| r.ready());
+    let layer = match (metric, rates) {
+        (Metric::Size, _) => Layer::Size,
+        (Metric::Rate, Some(src)) => Layer::Rate(src),
+        _ => Layer::State,
+    };
     let bucket = param(q.bucket, 1, 1, MAX_BUCKET, "bucket")?;
     let node_bucket = param(q.node_bucket, 1, 1, MAX_NODE_BUCKET, "node_bucket")?;
     let aggregate = bucket > 1;
@@ -174,20 +276,26 @@ pub fn grid(s: &ClusterSnapshot, q: &GridQuery) -> Result<GridResponse, QueryErr
     let c0 = cols.offset;
     let c1 = cols.offset + cols.names.len() as u32;
 
-    let (data, matched) = if aggregate {
+    let (data, values, matched) = if aggregate {
         let ids = selection.all();
         let matched = ids.len() as u32;
         let first = (u64::from(offset) * u64::from(bucket)).min(ids.len() as u64) as usize;
         let last = (u64::from(offset.saturating_add(limit)) * u64::from(bucket))
             .min(ids.len() as u64) as usize;
-        (
-            aggregate_tiles(s, &layout, &ids[first..last], bucket, c0, c1),
-            matched,
-        )
+        let (data, values) =
+            aggregate_tiles(s, &layout, &ids[first..last], bucket, (c0, c1), &layer);
+        (data, values, matched)
     } else {
         let (ids, matched) = selection.cut(offset, limit);
-        (slice_cells(s, &layout, &ids, c0, c1), matched)
+        let (data, values) = slice_cells(s, &layout, &ids, (c0, c1), &layer);
+        (data, values, matched)
     };
+    let (metric_name, rate_ready) = match metric {
+        Metric::State => (None, None),
+        Metric::Size => (Some("size"), None),
+        Metric::Rate => (Some("rate"), Some(rates.is_some())),
+    };
+    let rate_src = rates.filter(|_| metric == Metric::Rate);
 
     Ok(GridResponse {
         version: s.version,
@@ -198,6 +306,11 @@ pub fn grid(s: &ClusterSnapshot, q: &GridQuery) -> Result<GridResponse, QueryErr
         offset,
         cols,
         data,
+        metric: metric_name.map(str::to_owned),
+        values: layer.active().then_some(values),
+        rate_ready,
+        rate_window_s: rate_src.and_then(RateSource::window_s),
+        rate_taken_at: rate_src.map(RateSource::taken_at),
     })
 }
 
@@ -216,7 +329,13 @@ fn rows_with_shown_shards(s: &ClusterSnapshot, layout: &Layout) -> Vec<bool> {
     keep
 }
 
-fn slice_cells(s: &ClusterSnapshot, layout: &Layout, ids: &[u32], c0: u32, c1: u32) -> GridData {
+fn slice_cells(
+    s: &ClusterSnapshot,
+    layout: &Layout,
+    ids: &[u32],
+    (c0, c1): (u32, u32),
+    layer: &Layer<'_>,
+) -> (GridData, Vec<f64>) {
     let t = &s.indices;
     let by = s.shards.by_index(t.len());
     let rows: Vec<GridRow> = ids
@@ -232,11 +351,14 @@ fn slice_cells(s: &ClusterSnapshot, layout: &Layout, ids: &[u32], c0: u32, c1: u
         .collect();
 
     let mut cells: Vec<u32> = Vec::new();
-    // (column, state code, primary) of every shard of the current row.
-    let mut scratch: Vec<(u32, u32, u32)> = Vec::new();
+    let mut values: Vec<f64> = Vec::new();
+    // (column, state code, primary, value) of every shard of the current row.
+    let mut scratch: Vec<(u32, u32, u32, f64)> = Vec::new();
     for (r, &id) in ids.iter().enumerate() {
         scratch.clear();
-        for &row in by.of(id as usize) {
+        let copies = by.of(id as usize);
+        let unit = layer.unit(s, id as usize, copies);
+        for &row in copies {
             let row = row as usize;
             let col = layout.col(s.shards.node[row]);
             if col >= c0 && col < c1 {
@@ -244,24 +366,29 @@ fn slice_cells(s: &ClusterSnapshot, layout: &Layout, ids: &[u32], c0: u32, c1: u
                     col,
                     state_code(s.shards.state(row)),
                     u32::from(s.shards.is_primary(row)),
+                    layer.shard(s, row, unit),
                 ));
             }
         }
-        scratch.sort_unstable_by_key(|&(col, _, _)| col);
+        scratch.sort_unstable_by_key(|&(col, ..)| col);
         let mut at = 0;
         while at < scratch.len() {
             let col = scratch[at].0;
-            let (mut count, mut worst, mut primary) = (0u32, 0u32, 0u32);
+            let (mut count, mut worst, mut primary, mut value) = (0u32, 0u32, 0u32, 0.0f64);
             while at < scratch.len() && scratch[at].0 == col {
                 count += 1;
                 worst = worst.max(scratch[at].1);
                 primary |= scratch[at].2;
+                value += scratch[at].3;
                 at += 1;
             }
             cells.extend_from_slice(&[r as u32, col - c0, count << 3 | primary << 2 | worst]);
+            if layer.active() {
+                values.push(layer.finish(value));
+            }
         }
     }
-    GridData::Slice { rows, cells }
+    (GridData::Slice { rows, cells }, values)
 }
 
 fn aggregate_tiles(
@@ -269,9 +396,9 @@ fn aggregate_tiles(
     layout: &Layout,
     ids: &[u32],
     bucket: u32,
-    c0: u32,
-    c1: u32,
-) -> GridData {
+    (c0, c1): (u32, u32),
+    layer: &Layer<'_>,
+) -> (GridData, Vec<f64>) {
     let t = &s.indices;
     let by = s.shards.by_index(t.len());
     let ncols = (c1 - c0) as usize;
@@ -281,6 +408,7 @@ fn aggregate_tiles(
     // total, relocating, initializing, unassigned, unassigned primaries
     const W: usize = 5;
     let mut acc = vec![0u32; nbuckets * ncols * W];
+    let mut sums = vec![0.0f64; if layer.active() { nbuckets * ncols } else { 0 }];
     let mut buckets = Vec::with_capacity(nbuckets);
     for (b, chunk) in ids.chunks(bucket).enumerate() {
         let (mut red, mut yellow, mut closed) = (0u32, 0u32, 0u32);
@@ -292,13 +420,18 @@ fn aggregate_tiles(
                 Some(Health::Yellow) => yellow += 1,
                 _ => {}
             }
-            for &row in by.of(i) {
+            let copies = by.of(i);
+            let unit = layer.unit(s, i, copies);
+            for &row in copies {
                 let row = row as usize;
                 let col = layout.col(s.shards.node[row]);
                 if col < c0 || col >= c1 {
                     continue;
                 }
                 let at = (b * ncols + (col - c0) as usize) * W;
+                if layer.active() {
+                    sums[b * ncols + (col - c0) as usize] += layer.shard(s, row, unit);
+                }
                 acc[at] += 1;
                 match state_code(s.shards.state(row)) {
                     CODE_RELOCATING => acc[at + 1] += 1,
@@ -322,6 +455,7 @@ fn aggregate_tiles(
     }
 
     let mut tiles = Vec::new();
+    let mut values = Vec::new();
     for b in 0..nbuckets {
         for c in 0..ncols {
             let at = (b * ncols + c) * W;
@@ -329,10 +463,13 @@ fn aggregate_tiles(
                 tiles.push(b as u32);
                 tiles.push(c as u32);
                 tiles.extend_from_slice(&acc[at..at + W]);
+                if layer.active() {
+                    values.push(layer.finish(sums[b * ncols + c]));
+                }
             }
         }
     }
-    GridData::Aggregate { buckets, tiles }
+    (GridData::Aggregate { buckets, tiles }, values)
 }
 
 /// The shards of one index (`GET shards?index=`), ordered by shard number with the primary first.
@@ -892,6 +1029,149 @@ mod tests {
         )
         .expect("capped");
         assert_eq!(slice(&g).0.len(), 5);
+    }
+
+    fn rate_source(ready: bool) -> RateSource {
+        use crate::rates::{IndexCounters, IndexRow};
+        use crate::sampling::{Pair, Stamped};
+        use std::sync::Arc;
+        let rows = |totals: [u64; 4]| IndexCounters {
+            rows: ["idx-a", "idx-b", "idx-c", "red-1"]
+                .iter()
+                .zip(totals)
+                .map(|(n, t)| IndexRow {
+                    name: (*n).to_owned(),
+                    indexing: Some(t),
+                    search: None,
+                    docs: None,
+                    size: None,
+                })
+                .collect(),
+            truncated: false,
+        };
+        let base = Arc::new(Stamped {
+            at_ms: 0,
+            value: rows([0, 0, 0, 0]),
+        });
+        let cur = Arc::new(Stamped {
+            at_ms: 10_000,
+            value: rows([200, 100, 300, 0]),
+        });
+        let pair = Pair {
+            base: ready.then_some(base),
+            cur,
+        };
+        RateSource::new(pair, 10_000)
+    }
+
+    fn metric_q(metric: &str) -> GridQuery {
+        GridQuery {
+            metric: Some(metric.into()),
+            ..q()
+        }
+    }
+
+    #[test]
+    fn rate_layer_spreads_an_index_rate_over_its_assigned_copies() {
+        let s = snapshot();
+        let src = rate_source(true);
+        let g = grid_with(&s, &metric_q("rate"), Some(&src)).expect("grid");
+        assert_eq!(g.metric.as_deref(), Some("rate"));
+        assert_eq!(g.rate_ready, Some(true));
+        assert_eq!(g.rate_window_s, Some(10.0));
+        assert_eq!(g.rate_taken_at, Some(10_000));
+        // one value per cell, in the order of the cells: idx-a 20/s over its two assigned copies,
+        // idx-b 10/s on its only assigned copy (the unassigned one gets nothing), idx-c 30/s over
+        // two copies, red-1 has no rate
+        let values = g.values.expect("values");
+        assert_eq!(values, [10.0, 10.0, 10.0, 0.0, 15.0, 15.0, 0.0, 0.0]);
+        assert_eq!(
+            values.len() * 3,
+            slice(&grid(&s, &q()).expect("plain")).1.len()
+        );
+    }
+
+    #[test]
+    fn rate_layer_sums_per_tile_and_keeps_the_total() {
+        let s = snapshot();
+        let src = rate_source(true);
+        let g = grid_with(
+            &s,
+            &GridQuery {
+                bucket: Some(2),
+                ..metric_q("rate")
+            },
+            Some(&src),
+        )
+        .expect("grid");
+        let (_, tiles) = agg(&g);
+        let values = g.values.clone().expect("values");
+        assert_eq!(values.len() * 7, tiles.len());
+        // tiles: (0,n1) (0,n2) (1,n1) (1,n3) (1,unassigned) (2,n2) (2,unassigned)
+        assert_eq!(values, [10.0, 10.0, 25.0, 15.0, 0.0, 0.0, 0.0]);
+        assert!((values.iter().sum::<f64>() - 60.0).abs() < 1e-9);
+        // a column window keeps the values of its own tiles only
+        let g = grid_with(
+            &s,
+            &GridQuery {
+                bucket: Some(2),
+                col_offset: Some(2),
+                col_limit: Some(1),
+                ..metric_q("rate")
+            },
+            Some(&src),
+        )
+        .expect("grid");
+        assert_eq!(g.values.expect("values"), [15.0]);
+    }
+
+    #[test]
+    fn rate_layer_is_not_ready_without_two_fresh_samples() {
+        let s = snapshot();
+        let plain = grid(&s, &q()).expect("plain");
+        for src in [None, Some(rate_source(false))] {
+            let g = grid_with(&s, &metric_q("rate"), src.as_ref()).expect("grid");
+            assert_eq!(g.rate_ready, Some(false));
+            assert_eq!(g.values, None);
+            assert_eq!(g.rate_window_s, None);
+            // the data part is the default one
+            assert_eq!(slice(&g).1, slice(&plain).1);
+        }
+        // the default metric carries no extra fields at all
+        assert_eq!(
+            (plain.metric, plain.values, plain.rate_ready),
+            (None, None, None)
+        );
+        // a rate source is ignored unless the metric asks for it
+        let g = grid_with(&s, &q(), Some(&rate_source(true))).expect("grid");
+        assert_eq!((g.metric, g.values, g.rate_ready), (None, None, None));
+    }
+
+    #[test]
+    fn size_layer_sums_store_bytes_and_unknown_metrics_are_rejected() {
+        let s = snapshot();
+        let g = grid(&s, &metric_q("size")).expect("grid");
+        assert_eq!(g.metric.as_deref(), Some("size"));
+        assert_eq!(g.rate_ready, None);
+        // store bytes per cell: idx-a 20 + 20, idx-b 10 and the unassigned replica (unknown), idx-c
+        // 10 + 10, red-1 unknown
+        assert_eq!(
+            g.values.expect("values"),
+            [20.0, 20.0, 10.0, 0.0, 10.0, 10.0, 0.0, 0.0]
+        );
+        let g = grid(
+            &s,
+            &GridQuery {
+                node_bucket: Some(2),
+                ..metric_q("size")
+            },
+        )
+        .expect("grid");
+        // idx-a: both copies share the first column
+        assert_eq!(g.values.expect("values")[0], 40.0);
+        assert!(grid(&s, &metric_q("bogus")).is_err());
+        assert_eq!(Metric::parse(Some("state")).expect("state"), Metric::State);
+        assert_eq!(Metric::parse(None).expect("default"), Metric::State);
     }
 
     #[test]

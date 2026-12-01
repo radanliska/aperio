@@ -3,10 +3,21 @@
    * Legend of the shard grid (`grid`, the density map) and of the shard matrix (`matrix`). The
    * swatches use the same `--g-*` tokens as the canvas.
    */
-  let { variant = 'grid' }: { variant?: 'grid' | 'matrix' } = $props();
+  import { METRIC_UNIT, metricLegend, type GridMetric } from '../lib/grid';
+
+  let {
+    variant = 'grid',
+    metric = 'state',
+    rateReady = null,
+  }: { variant?: 'grid' | 'matrix'; metric?: GridMetric; rateReady?: boolean | null } = $props();
+
+  // The size and rate layers only draw their colors when the data is there.
+  const layer = $derived(variant === 'grid' && (metric === 'size' || (metric === 'rate' && rateReady === true)) ? metric : null);
+  const steps = $derived(layer ? metricLegend(layer) : []);
 </script>
 
 <div class="legend" class:matrix={variant === 'matrix'} aria-label="Legend" data-testid="grid-legend">
+  {#if !layer}
   <div class="grp">
     <span class="gt">Shard cells</span>
     {#each [['started', 'started', ''], ['relocating', 'relocating', '▶'], ['initializing', 'initializing', '○'], ['unassigned', 'unassigned', '']] as [s, label, glyph] (s)}
@@ -22,7 +33,19 @@
       <span class="item muted">solid = has a primary, light with outline = replicas only; number = shard copies</span>
     {/if}
   </div>
-  {#if variant === 'grid'}
+  {/if}
+  {#if layer}
+    <div class="grp" data-testid="grid-metric-legend">
+      <span class="gt">{layer === 'rate' ? 'Indexing rate' : 'Size'}</span>
+      {#each steps as st (st.step)}
+        <span class="item"><span class="sw heat" style:background="var(--g-heat-{st.step})"></span>{st.label}</span>
+      {/each}
+      <span class="item muted">{METRIC_UNIT[layer]}, per cell or tile, logarithmic steps</span>
+      <span class="item"><span class="sw heat" style:background="var(--g-heat-2)" style:color="var(--g-ink-light)">▶</span>relocating</span>
+      <span class="item"><span class="sw heat" style:background="var(--g-heat-2)" style:color="var(--g-ink-light)">○</span>initializing</span>
+      <span class="item"><span class="sw primary unassigned"></span>unassigned (state style)</span>
+    </div>
+  {:else if variant === 'grid'}
     <div class="grp">
       <span class="gt">Zoomed out</span>
       <span class="item"><span class="ramp" aria-hidden="true"></span>all started, darker = more shards</span>
@@ -113,6 +136,9 @@
   .matrix .sw.replica.unassigned {
     background-color: var(--g-unassigned-light);
     background-image: repeating-linear-gradient(135deg, transparent 0 3px, var(--g-hatch-on-light) 3px 4px);
+  }
+  .sw.heat {
+    border-color: var(--g-line);
   }
   .sw.tile.amber {
     background: var(--g-amber);

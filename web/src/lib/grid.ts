@@ -13,8 +13,10 @@
 import type { GridBucket } from '../api-types/GridBucket';
 import type { GridResponse } from '../api-types/GridResponse';
 import type { GridRow } from '../api-types/GridRow';
+import { formatBytes } from './format';
 import { roleParams } from './nodeRoleFilter';
 import { zoneParams } from './nodeZones';
+import { formatRateUnit } from './rates';
 
 // ---------------------------------------------------------------------------------------
 // Packed cells and tiles
@@ -88,6 +90,14 @@ interface ChunkBase {
   rowIndex: Uint32Array;
   /** Number of entries (cells or tiles). */
   size: number;
+  /** What the answer was requested for; `values` and `steps` exist only for a ready size or rate layer. */
+  metric: GridMetric;
+  /** One number per entry (bytes or docs/s), in the order of the entries. */
+  values: Float64Array | null;
+  /** The color step 0..7 of every entry, computed once when the chunk is decoded. */
+  steps: Uint8Array | null;
+  /** `rate` only: false while the server has no two fresh counter samples (the default colors are drawn). */
+  rateReady: boolean;
 }
 
 export interface SliceChunk extends ChunkBase {
@@ -120,6 +130,8 @@ export function buildRowIndex(flat: ArrayLike<number>, stride: number, rowCount:
 
 /** Decodes a `GridResponse`. `key` is the cache key the caller fetched it under. */
 export function decodeGrid(resp: GridResponse, key: string): Chunk {
+  const metric: GridMetric = resp.metric === 'size' || resp.metric === 'rate' ? resp.metric : 'state';
+  const values = resp.values && metric !== 'state' ? Float64Array.from(resp.values) : null;
   const base = {
     key,
     version: resp.version,
@@ -128,6 +140,10 @@ export function decodeGrid(resp: GridResponse, key: string): Chunk {
     colStart: resp.cols.offset,
     colCount: resp.cols.names.length,
     names: resp.cols.names,
+    metric,
+    values,
+    steps: values ? metricSteps(values, metric) : null,
+    rateReady: metric !== 'rate' || resp.rate_ready === true,
   };
   if (resp.mode === 'slice') {
     const cells = Int32Array.from(resp.cells);
@@ -197,6 +213,69 @@ export function tileAt(chunk: AggChunk, row: number, col: number): TileInfo | nu
     unassignedPrimaries: t[o + 6]!,
     started: Math.max(0, total - relocating - initializing - unassigned),
   };
+}
+
+/** The size or rate number of the entry at displayed (row, col), or null (no layer, not ready, or empty). */
+export function valueAt(chunk: Chunk, row: number, col: number): number | null {
+  if (!chunk.values) return null;
+  const i = findEntry(chunk, row - chunk.rowStart, col - chunk.colStart);
+  return i < 0 ? null : (chunk.values[i] ?? null);
+}
+
+// ---------------------------------------------------------------------------------------
+// Color layers: what the cells and tiles are colored by
+// ---------------------------------------------------------------------------------------
+
+export type GridMetric = 'state' | 'size' | 'rate';
+
+/** Exclusive upper bounds of the color steps 1..7 (step 0 is "none"; the last step is open-ended). */
+export const METRIC_BOUNDS: Record<'size' | 'rate', readonly number[]> = {
+  // docs per second, decades from a trickle to a firehose
+  rate: [0.1, 1, 10, 100, 1000, 10_000],
+  // bytes, decades from 1 MB (decimal, like the rest of the UI figures)
+  size: [1e6, 1e7, 1e8, 1e9, 1e10, 1e11],
+};
+
+/**
+ * The color step 0..7 of a value on a fixed logarithmic scale: 0 for zero or unknown, 1 for a
+ * trickle, up to 7 for the top decade. A fixed scale (not relative to the data) keeps every chunk
+ * of one view on the same legend, so chunks fetched at different moments still agree.
+ */
+export function metricStep(value: number, metric: 'size' | 'rate'): number {
+  if (!(value > 0)) return 0;
+  const bounds = METRIC_BOUNDS[metric];
+  let step = 1;
+  while (step <= bounds.length && value >= bounds[step - 1]!) step++;
+  return step;
+}
+
+export function metricSteps(values: ArrayLike<number>, metric: GridMetric): Uint8Array {
+  const out = new Uint8Array(values.length);
+  if (metric === 'state') return out;
+  for (let i = 0; i < values.length; i++) out[i] = metricStep(values[i]!, metric);
+  return out;
+}
+
+const compact = (n: number): string => (n >= 1000 ? `${n / 1000}k` : String(n));
+const BYTE_LABELS = ['1 MB', '10 MB', '100 MB', '1 GB', '10 GB', '100 GB'] as const;
+
+/** Labels of the eight steps for the legend, from "none" to the open-ended last one. */
+export function metricLegend(metric: 'size' | 'rate'): { step: number; label: string }[] {
+  const bounds = METRIC_BOUNDS[metric];
+  const text = (i: number) => (metric === 'rate' ? compact(bounds[i]!) : BYTE_LABELS[i]!);
+  const out = [{ step: 0, label: '0' }];
+  for (let i = 0; i < bounds.length; i++) out.push({ step: i + 1, label: `<${text(i)}` });
+  out.push({ step: bounds.length + 1, label: `\u2265${text(bounds.length - 1)}` });
+  return out;
+}
+
+/** The unit written after the legend: `docs/s` or `store size`. */
+export const METRIC_UNIT = { rate: 'docs/s', size: 'stored data' } as const;
+
+/** A metric value for text: `12 docs/s`, `<0.1 docs/s`, `4.9 GB`. */
+export function formatMetric(value: number, metric: 'size' | 'rate'): string {
+  if (metric === 'size') return formatBytes(value);
+  return formatRateUnit(value, 'docs');
 }
 
 // ---------------------------------------------------------------------------------------
@@ -353,6 +432,8 @@ export interface GridFilter {
   zone?: string[];
   /** With a role or zone filter: also keep the index rows that have no shard on the shown nodes. */
   showEmptyRows?: boolean;
+  /** What the cells are colored by (`GET grid?metric=`); absent or `state` is the default. */
+  metric?: GridMetric;
 }
 
 export type GridQueryParams = Record<string, string | number | undefined>;
@@ -369,6 +450,7 @@ function filterParams(f: GridFilter): GridQueryParams {
     show_empty_rows: nodeFilterOn(f) && f.showEmptyRows ? 'true' : undefined,
     sort: f.sort,
     dir: f.dir,
+    metric: f.metric && f.metric !== 'state' ? f.metric : undefined,
   };
 }
 
@@ -389,6 +471,7 @@ export function filterKey(f: GridFilter): string {
     (f.role?.length ?? 0) > 1 ? f.roleMode ?? 'or' : 'or',
     f.zone ?? [],
     nodeFilterOn(f) && f.showEmptyRows === true,
+    f.metric ?? 'state',
   ]);
 }
 
