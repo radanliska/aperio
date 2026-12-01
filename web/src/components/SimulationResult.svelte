@@ -2,7 +2,9 @@
   // What a template would give a new index: the settings (one row per key), the mappings, the aliases,
   // and the other templates that overlap. Used by both parts of the simulate panel.
   import type { TemplateRef } from '../api-types/TemplateRef';
+  import { TableSort } from '../lib/tablesort.svelte';
   import { formatBody } from '../lib/templates';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     settings: 'Settings',
@@ -27,6 +29,7 @@
   let { settings, mappings, aliases, overlapping }: Props = $props();
 
   const settingRows = $derived(Object.entries(settings));
+  const ts = new TableSort({ sort: 'key', dir: 'asc' });
   const isEmpty = (v: unknown) => typeof v !== 'object' || v === null || Object.keys(v).length === 0;
   const text = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
 </script>
@@ -38,10 +41,10 @@
   {:else}
     <table class="settings" data-testid="tpl-sim-settings">
       <thead>
-        <tr><th>{TEXT.key}</th><th>{TEXT.value}</th></tr>
+        <tr><SortTh label={TEXT.key} {...ts.col('key')} /><SortTh label={TEXT.value} {...ts.col('value')} /></tr>
       </thead>
       <tbody>
-        {#each settingRows as [key, value] (key)}
+        {#each ts.apply(settingRows, (r, k) => (k === 'key' ? r[0] : text(r[1])), (r) => r[0]) as [key, value] (key)}
           <tr><td class="mono">{key}</td><td class="mono">{text(value)}</td></tr>
         {/each}
       </tbody>
@@ -106,7 +109,7 @@
     width: 100%;
     font-size: 12.5px;
   }
-  .settings th {
+  .settings :global(th) {
     text-align: left;
     color: var(--text-muted);
     font-weight: 500;

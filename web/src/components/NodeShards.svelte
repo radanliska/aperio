@@ -9,10 +9,10 @@
   import { api } from '../lib/api';
   import { followRefresh } from '../lib/autorefresh';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
   import {
     emptyNodeShardsQuery,
-    nextNodeShardsSort,
     nodeShardsParams,
     type NodeShardsListQuery,
   } from '../lib/nodeShards';
@@ -89,7 +89,7 @@
           { key: 'state', label: 'State', sort: 'state', width: '120px' },
           { key: 'docs', label: 'Docs', sort: 'docs', width: '120px', align: 'right' },
           { key: 'size', label: 'Size', sort: 'size', width: '100px', align: 'right' },
-          { key: 'target', label: 'Relocating to', width: 'minmax(140px, 1fr)' },
+          { key: 'target', label: 'Relocating to', sort: 'target', width: 'minmax(140px, 1fr)' },
         ]
       : [
           { key: 'index', label: 'Index', sort: 'index', width: 'minmax(240px, 2fr)' },
@@ -106,9 +106,7 @@
     Object.assign(query, { view, sort: 'index', dir: 'asc' });
   }
 
-  function onsort(field: string) {
-    Object.assign(query, nextNodeShardsSort(query, field));
-  }
+  const onsort = (next: SortState) => Object.assign(query, next);
 
   const matched = $derived(list.matched);
   const countText = $derived(matched === null ? ' ' : TEXT.count(matched, list.total, query.view));

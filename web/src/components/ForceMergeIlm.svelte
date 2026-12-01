@@ -3,7 +3,7 @@
   import type { ForceMergeIlmResponse } from '../api-types/ForceMergeIlmResponse';
   import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
-  import { formatInt } from '../lib/format';
+  import { formatDateTime, formatInt } from '../lib/format';
   import { ilmFindingText, ilmSnippet, ilmSnippetHelp, severityLabel } from '../lib/forcemerge';
   import { clusterHash } from '../lib/route';
   import ErrorView from './ErrorView.svelte';
@@ -11,6 +11,7 @@
 
   const TEXT = {
     refresh: 'Refresh',
+    checkedAt: 'Checked',
     loading: 'Reading the ILM policies…',
     hint: 'Read-only suggestions: nothing is applied. A forcemerge belongs in the warm phase, when the index no longer receives writes, and only when the index lives long enough afterwards to profit from it. A policy without a forcemerge action is reported when at least a few of its warm or cold indices have many segments per shard; that check reads the segments of the largest candidates only (a sample), so it is an indication, not a full count.',
     hintLabel: 'About the ILM suggestions',
@@ -93,6 +94,7 @@
       <input type="checkbox" bind:checked={codec} data-testid="fm-codec" />
       <span>{TEXT.codec}</span>
     </label>
+    {#if data}<span class="when" data-testid="fm-ilm-checked">{TEXT.checkedAt} {formatDateTime(data.taken_at)}</span>{/if}
   </div>
 
   {#if error && !data}
@@ -163,6 +165,11 @@
     gap: 10px;
     padding: 8px 0;
     flex-wrap: wrap;
+  }
+  .when {
+    margin-left: auto;
+    color: var(--text-muted);
+    font-size: 13px;
   }
   .check {
     display: inline-flex;

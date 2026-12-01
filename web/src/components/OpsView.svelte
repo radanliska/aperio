@@ -140,13 +140,13 @@
     {:else if section === 'pressure'}
       <IndexingPressurePanel {ctx} {apiBase} onfindings={(l) => report('pressure', l)} />
     {:else if section === 'rates'}
-      <RatesPanel {ctx} {apiBase} />
+      <RatesPanel {ctx} {apiBase} {sub} />
     {:else if section === 'hotspots'}
-      <HotspotsPanel {ctx} {apiBase} onfindings={(l) => report('hotspots', l)} />
+      <HotspotsPanel {ctx} {apiBase} {sub} onfindings={(l) => report('hotspots', l)} />
     {:else if section === 'threads'}
       <HotThreadsPanel {apiBase} initialNode={sub ?? ''} />
     {:else}
-      <ThreadPoolsPanel {ctx} {apiBase} onfindings={(l) => report('pools', l)} />
+      <ThreadPoolsPanel {ctx} {apiBase} {sub} onfindings={(l) => report('pools', l)} />
     {/if}
   </div>
 </div>
@@ -290,6 +290,8 @@
     border-bottom: 1px solid var(--error);
   }
   :global(.ops .scroll) {
+    /* The scroll box is the containing block of the visually hidden texts in its cells, so they are clipped with the table. */
+    position: relative;
     overflow-x: auto;
     background: var(--surface);
     border-top: 1px solid var(--border);

@@ -26,7 +26,16 @@ parent: string | null,
  */
 opaque_id: string | null, 
 /**
- * Rows are sorted by running time, longest first; `offset + limit` stays within 2,000.
+ * `running` (default), `node`, `action`, `description`, `parent`, `opaque`, or `cancellable`.
+ */
+sort: string | null, 
+/**
+ * `asc` or `desc`; defaults to descending for `running` and ascending for the others. A missing
+ * value is last in both directions and ties are broken by task id.
+ */
+dir: string | null, 
+/**
+ * `offset + limit` stays within 2,000.
  */
 offset: number | null, 
 /**

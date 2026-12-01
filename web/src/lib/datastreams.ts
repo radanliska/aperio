@@ -27,6 +27,8 @@ export const DATA_STREAM_SORT_FIELDS: readonly string[] = [
   'policy',
   'retention',
   'last_write',
+  'indexing',
+  'search',
 ];
 
 export function emptyQuery(): DataStreamListQuery {
@@ -47,6 +49,9 @@ export function dataStreamParams(
     q: query.q.trim() || undefined,
     hidden: query.hidden || undefined,
     last_write: query.lastWrite || undefined,
+    // The indexing and search rate of each stream: one cheap shared counter read on the server, and the
+    // answer says whether it could be read (the columns are hidden when not).
+    rates: true,
   };
 }
 

@@ -34,14 +34,20 @@
   import { findingSentence, queueLevel, rejectionLevel, severityLabel } from '../lib/opsinsight';
   import { formatDocsRate, formatShare, formatDeviation } from '../lib/rates';
   import { clusterHash } from '../lib/route';
+  import { sortRows, type SortState } from '../lib/sorting';
+  import { loadSub, resolveSub, saveSub } from '../lib/subtabs';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
+  import SubTabs from './SubTabs.svelte';
 
   const TEXT = {
     refresh: 'Refresh',
     hint: 'Rates are sampled approximations: the server compares the indexing counters of Elasticsearch between two samples, and it samples only while someone has this page open. The counters count every copy of a document, so a replica doubles the write work of a document: a node that holds many replicas is busy too. Elasticsearch gives the indexing counters of an index as one total, so a hot index does not show which copy is busy; the shard table below does, but only for the sampled candidate indices.',
     hintLabel: 'About hot spots',
     loading: 'Loading…',
+    sections: 'Hot spots sections',
+    subs: { nodes: 'Nodes', shards: 'Shards', skew: 'Skew', placement: 'Placement' },
     nodesHead: 'Hot nodes',
     nodesTable: 'Indexing rate per data node, compared to the average of its tier',
     nodesNote: 'The marker on each bar is the average of the node\'s tier. A node is flagged when it indexes at least twice its tier average and carries at least a quarter of the cluster, in a cluster with at least three data nodes.',
@@ -64,6 +70,7 @@
     noShards: 'No sampled shard has an indexing rate above zero in the current window.',
     shardCols: { index: 'Index', shard: 'Shard', kind: 'Copy', node: 'Node', rate: 'Indexing', docs: 'Documents', size: 'Size', act: 'Skew' },
     checkSkew: 'Check skew',
+    checkSkewExempt: 'A button that opens the Skew section for this index, not data',
     skewHead: 'Skew inside one index',
     skewHint: 'Compares the primary shards of one index: documents and size per shard, and the largest against the average. Replicas hold the same data as their primary. Uneven shards usually come from routing by a key with a few very common values.',
     skewLabel: 'Index name',
@@ -82,7 +89,28 @@
     noFindings: 'Nothing unusual in the current sample.',
   };
 
-  let { ctx, apiBase, onfindings }: { ctx: ClusterContext; apiBase: string; onfindings?: (list: OpsFinding[]) => void } = $props();
+  let { ctx, apiBase, sub, onfindings }: { ctx: ClusterContext; apiBase: string; sub?: string; onfindings?: (list: OpsFinding[]) => void } = $props();
+
+  // ---- sections: the route names one, else the one used last
+  const SUBS = ['nodes', 'shards', 'skew', 'placement'] as const;
+  type HotSub = (typeof SUBS)[number];
+  const SUB_KEY = 'ap.hotspotsSub';
+  let remembered = $state<string | null>(loadSub(SUB_KEY));
+  const section = $derived<HotSub>(resolveSub(SUBS, sub, remembered, 'nodes'));
+  const subLinks = $derived(SUBS.map((id) => ({ id, label: TEXT.subs[id], href: clusterHash(ctx.id, 'ops', 'hotspots', id) })));
+  function pickSub(id: string): void {
+    remembered = id;
+    saveSub(SUB_KEY, id);
+  }
+  $effect(() => {
+    if (sub && (SUBS as readonly string[]).includes(sub)) pickSub(sub);
+  });
+
+  // ---- client-side order of the (small, already limited) tables
+  let nodesSort = $state<SortState>({ sort: 'indexing', dir: 'desc' });
+  let shardsSort = $state<SortState>({ sort: 'rate', dir: 'desc' });
+  let skewSort = $state<SortState>({ sort: 'shard', dir: 'asc' });
+  let placeSort = $state<SortState>({ sort: 'shards', dir: 'desc' });
 
   // ---- hot nodes
   let nodes = $state.raw<HotNodesResponse | null>(null);
@@ -155,7 +183,8 @@
     skewIndex = name.trim();
     skew = null;
     skewError = null;
-    void loadSkew();
+    if (section === 'skew') void loadSkew();
+    else location.hash = clusterHash(ctx.id, 'ops', 'hotspots', 'skew');
   }
 
   // ---- placement
@@ -177,11 +206,12 @@
     }
   }
 
+  /** Hot nodes are always read (they feed the findings strip); the other sections only while they are open. */
   function refreshAll(): void {
     void loadNodes();
-    void loadShards();
-    void loadPlacement();
-    void loadSkew();
+    if (section === 'shards') void loadShards();
+    else if (section === 'placement') void loadPlacement();
+    else if (section === 'skew') void loadSkew();
   }
 
   function changeShards(): void {
@@ -190,7 +220,7 @@
   }
 
   $effect(() => {
-    untrack(() => refreshAll());
+    untrack(() => void loadNodes());
     return () => {
       nodesController?.abort();
       shardsController?.abort();
@@ -198,16 +228,44 @@
       placementController?.abort();
     };
   });
+  // A section loads when it opens and stops when it closes; a closed one asks for nothing.
+  $effect(() => {
+    const open = section;
+    untrack(() => {
+      if (open !== 'shards') shardsController?.abort();
+      if (open !== 'skew') skewController?.abort();
+      if (open !== 'placement') placementController?.abort();
+      if (open === 'shards') void loadShards();
+      else if (open === 'placement') void loadPlacement();
+      else if (open === 'skew') void loadSkew();
+    });
+  });
   $effect(() => followRefresh(ctx.refreshMs, (h) => ctx.onInvalidate(h), () => refreshAll(), 2000));
 
-  const allFindings = $derived<OpsFinding[]>([...(nodes?.findings ?? []), ...(shards?.findings ?? []), ...(skew?.findings ?? []), ...(placement?.findings ?? [])]);
+  const sectionFindings = $derived<OpsFinding[]>(section === 'shards' ? (shards?.findings ?? []) : section === 'skew' ? (skew?.findings ?? []) : section === 'placement' ? (placement?.findings ?? []) : []);
+  const allFindings = $derived<OpsFinding[]>([...(nodes?.findings ?? []), ...sectionFindings]);
   $effect(() => {
     const list = allFindings;
     untrack(() => onfindings?.(list));
   });
 
   const nodeMax = $derived(maxOf(nodes?.nodes.map((n) => n.indexing_per_s) ?? []));
-  const nodeRows = $derived(nodes ? (nodesAll ? nodes.nodes : nodes.nodes.slice(0, NODES_SHOWN)) : []);
+  const sortedNodes = $derived(
+    nodes
+      ? sortRows(nodes.nodes, nodesSort, (n, k) => (k === 'node' ? n.node : k === 'indexing' ? n.indexing_per_s : k === 'share' ? n.share_percent : k === 'vs' ? n.deviation_percent : k === 'queue' ? n.write_queue : k === 'rejected' ? n.write_rejected_per_s : n.pressure_percent), (n) => n.node)
+      : [],
+  );
+  const nodeRows = $derived(nodesAll ? sortedNodes : sortedNodes.slice(0, NODES_SHOWN));
+  const sortedShards = $derived(
+    shards
+      ? sortRows(shards.rows, shardsSort, (r, k) => (k === 'index' ? r.index : k === 'shard' ? r.shard : k === 'kind' ? shardKind(r.primary) : k === 'node' ? r.node : k === 'rate' ? r.indexing_per_s : k === 'docs' ? r.docs : r.size_bytes), (r) => r.index)
+      : [],
+  );
+  const sortedSkew = $derived(
+    skew ? sortRows(skew.shards, skewSort, (r, k) => (k === 'shard' ? r.shard : k === 'node' ? r.node : k === 'docs' ? r.docs : r.size_bytes)) : [],
+  );
+  const sortPlace = <T extends { node: string; shards: number; primaries: number }>(rows: readonly T[]): T[] =>
+    sortRows(rows, placeSort, (r, k) => (k === 'node' ? r.node : k === 'shards' ? r.shards : r.primaries), (r) => r.node);
   const shardMax = $derived(maxOf(shards?.rows.map((r) => r.indexing_per_s) ?? []));
   const skewDocsMax = $derived(maxOf(skew?.shards.map((s) => s.docs) ?? []));
   const skewSizeMax = $derived(maxOf(skew?.shards.map((s) => s.size_bytes) ?? []));
@@ -226,7 +284,11 @@
     {#if nodes && windowNote(nodes.sample_count < 2 ? null : nodes.window_s)}<span class="grow" role="status">{windowNote(nodes.window_s)}</span>{/if}
   </div>
 
+  <SubTabs label={TEXT.sections} tabs={subLinks} current={section} testid="hotspots-sub" onpick={pickSub} />
+
   <!-- ---------------------------------------------------------- hot nodes -->
+  {#if section === 'nodes'}
+  <section data-testid="hotspots-section-nodes" aria-label={TEXT.nodesHead}>
   <h2 class="sec">{TEXT.nodesHead}</h2>
   {#if nodesError && !nodes}
     <ErrorView error={nodesError} onretry={() => void loadNodes()} />
@@ -249,13 +311,13 @@
             <table aria-label="{TEXT.nodesTable}: {tierHeading(tier.tier)}" data-testid="hotnodes-table">
               <thead>
                 <tr>
-                  <th scope="col">{TEXT.cols.node}</th>
-                  <th scope="col">{TEXT.cols.indexing}</th>
-                  <th scope="col" class="num">{TEXT.cols.share}</th>
-                  <th scope="col" class="num">{TEXT.cols.vs}</th>
-                  <th scope="col" class="num">{TEXT.cols.queue}</th>
-                  <th scope="col" class="num">{TEXT.cols.rejected}</th>
-                  <th scope="col" class="num">{TEXT.cols.pressure}</th>
+                  <SortTh label={TEXT.cols.node} key="node" sort={nodesSort.sort} dir={nodesSort.dir} onsort={(n) => (nodesSort = n)} />
+                  <SortTh label={TEXT.cols.indexing} key="indexing" kind="number" sort={nodesSort.sort} dir={nodesSort.dir} onsort={(n) => (nodesSort = n)} />
+                  <SortTh label={TEXT.cols.share} key="share" kind="number" sort={nodesSort.sort} dir={nodesSort.dir} onsort={(n) => (nodesSort = n)} />
+                  <SortTh label={TEXT.cols.vs} key="vs" kind="number" sort={nodesSort.sort} dir={nodesSort.dir} onsort={(n) => (nodesSort = n)} />
+                  <SortTh label={TEXT.cols.queue} key="queue" kind="number" sort={nodesSort.sort} dir={nodesSort.dir} onsort={(n) => (nodesSort = n)} />
+                  <SortTh label={TEXT.cols.rejected} key="rejected" kind="number" sort={nodesSort.sort} dir={nodesSort.dir} onsort={(n) => (nodesSort = n)} />
+                  <SortTh label={TEXT.cols.pressure} key="pressure" kind="number" sort={nodesSort.sort} dir={nodesSort.dir} onsort={(n) => (nodesSort = n)} />
                 </tr>
               </thead>
               <tbody>
@@ -304,7 +366,12 @@
     {/if}
   {/if}
 
+  </section>
+  {/if}
+
   <!-- ---------------------------------------------------------- hot shards -->
+  {#if section === 'shards'}
+  <section data-testid="hotspots-section-shards" aria-label={TEXT.shardsHead}>
   <h2 class="sec">{TEXT.shardsHead}</h2>
   <div class="toolbar">
     <div class="seg" role="group" aria-label={TEXT.primaryChoice}>
@@ -339,18 +406,18 @@
         <table aria-label={TEXT.shardsTable} data-testid="hotshards-table">
           <thead>
             <tr>
-              <th scope="col">{TEXT.shardCols.index}</th>
-              <th scope="col" class="num">{TEXT.shardCols.shard}</th>
-              <th scope="col">{TEXT.shardCols.kind}</th>
-              <th scope="col">{TEXT.shardCols.node}</th>
-              <th scope="col">{TEXT.shardCols.rate}</th>
-              <th scope="col" class="num">{TEXT.shardCols.docs}</th>
-              <th scope="col" class="num">{TEXT.shardCols.size}</th>
-              <th scope="col">{TEXT.shardCols.act}</th>
+              <SortTh label={TEXT.shardCols.index} key="index" sort={shardsSort.sort} dir={shardsSort.dir} onsort={(n) => (shardsSort = n)} />
+              <SortTh label={TEXT.shardCols.shard} key="shard" kind="number" sort={shardsSort.sort} dir={shardsSort.dir} onsort={(n) => (shardsSort = n)} />
+              <SortTh label={TEXT.shardCols.kind} key="kind" sort={shardsSort.sort} dir={shardsSort.dir} onsort={(n) => (shardsSort = n)} />
+              <SortTh label={TEXT.shardCols.node} key="node" sort={shardsSort.sort} dir={shardsSort.dir} onsort={(n) => (shardsSort = n)} />
+              <SortTh label={TEXT.shardCols.rate} key="rate" kind="number" sort={shardsSort.sort} dir={shardsSort.dir} onsort={(n) => (shardsSort = n)} />
+              <SortTh label={TEXT.shardCols.docs} key="docs" kind="number" sort={shardsSort.sort} dir={shardsSort.dir} onsort={(n) => (shardsSort = n)} />
+              <SortTh label={TEXT.shardCols.size} key="size" kind="number" sort={shardsSort.sort} dir={shardsSort.dir} onsort={(n) => (shardsSort = n)} />
+              <SortTh label={TEXT.shardCols.act} exempt={TEXT.checkSkewExempt} />
             </tr>
           </thead>
           <tbody>
-            {#each shards.rows as r (`${r.index}/${r.shard}/${r.primary}/${r.node}`)}
+            {#each sortedShards as r (`${r.index}/${r.shard}/${r.primary}/${r.node}`)}
               <tr data-testid="hotshards-row">
                 <td class="mono"><a href={clusterHash(ctx.id, 'index', r.index)}>{r.index}</a></td>
                 <td class="num">{r.shard}</td>
@@ -371,7 +438,12 @@
     {/if}
   {/if}
 
+  </section>
+  {/if}
+
   <!-- ---------------------------------------------------------- skew -->
+  {#if section === 'skew'}
+  <section data-testid="hotspots-section-skew" aria-label={TEXT.skewHead}>
   <h2 class="sec">{TEXT.skewHead} <Hint text={TEXT.skewHint} label="About skew" /></h2>
   <form class="toolbar" onsubmit={submitSkew}>
     <label>
@@ -400,14 +472,14 @@
       <table aria-label={TEXT.skewTable} data-testid="skew-table">
         <thead>
           <tr>
-            <th scope="col" class="num">{TEXT.skewCols.shard}</th>
-            <th scope="col">{TEXT.skewCols.node}</th>
-            <th scope="col">{TEXT.skewCols.docs}</th>
-            <th scope="col">{TEXT.skewCols.size}</th>
+            <SortTh label={TEXT.skewCols.shard} key="shard" kind="number" sort={skewSort.sort} dir={skewSort.dir} onsort={(n) => (skewSort = n)} />
+            <SortTh label={TEXT.skewCols.node} key="node" sort={skewSort.sort} dir={skewSort.dir} onsort={(n) => (skewSort = n)} />
+            <SortTh label={TEXT.skewCols.docs} key="docs" kind="number" sort={skewSort.sort} dir={skewSort.dir} onsort={(n) => (skewSort = n)} />
+            <SortTh label={TEXT.skewCols.size} key="size" kind="number" sort={skewSort.sort} dir={skewSort.dir} onsort={(n) => (skewSort = n)} />
           </tr>
         </thead>
         <tbody>
-          {#each skew.shards as s (s.shard)}
+          {#each sortedSkew as s (s.shard)}
             <tr data-testid="skew-row">
               <td class="num">{s.shard}</td>
               <td>{#if s.node}<a href={clusterHash(ctx.id, 'node', s.node)}>{s.node}</a>{:else}{EM_DASH}{/if}</td>
@@ -438,7 +510,12 @@
     {/if}
   {/if}
 
+  </section>
+  {/if}
+
   <!-- ---------------------------------------------------------- placement -->
+  {#if section === 'placement'}
+  <section data-testid="hotspots-section-placement" aria-label={TEXT.placeHead}>
   <h2 class="sec">{TEXT.placeHead}</h2>
   {#if placementError && !placement}
     <ErrorView error={placementError} onretry={() => void loadPlacement()} />
@@ -463,13 +540,13 @@
           <table aria-label={TEXT.placeTable(tierHeading(t.tier))} data-testid="placement-table">
             <thead>
               <tr>
-                <th scope="col">{TEXT.placeCols.node}</th>
-                <th scope="col">{TEXT.placeCols.shards}</th>
-                <th scope="col" class="num">{TEXT.placeCols.primaries}</th>
+                <SortTh label={TEXT.placeCols.node} key="node" sort={placeSort.sort} dir={placeSort.dir} onsort={(n) => (placeSort = n)} />
+                <SortTh label={TEXT.placeCols.shards} key="shards" kind="number" sort={placeSort.sort} dir={placeSort.dir} onsort={(n) => (placeSort = n)} />
+                <SortTh label={TEXT.placeCols.primaries} key="primaries" kind="number" sort={placeSort.sort} dir={placeSort.dir} onsort={(n) => (placeSort = n)} />
               </tr>
             </thead>
             <tbody>
-              {#each t.nodes.slice(0, nodesAll ? undefined : NODES_SHOWN) as n (n.node)}
+              {#each sortPlace(t.nodes).slice(0, nodesAll ? undefined : NODES_SHOWN) as n (n.node)}
                 <tr>
                   <td><a href={clusterHash(ctx.id, 'node', n.node)}>{n.node}</a></td>
                   <td class="ratecell">
@@ -485,13 +562,23 @@
             </tbody>
           </table>
         </div>
-        {#if t.nodes.length > NODES_SHOWN && !nodesAll}<p class="note">Showing the {NODES_SHOWN} nodes with the most shards of {formatInt(t.nodes.length)}. Use Show all nodes above to list every node.</p>{/if}
+        {#if t.nodes.length > NODES_SHOWN}
+          <div class="pager">
+            <button type="button" onclick={() => (nodesAll = !nodesAll)} aria-pressed={nodesAll} data-testid="placement-show-all">{nodesAll ? TEXT.showFewer : `Show all ${formatInt(t.nodes.length)} nodes`}</button>
+            {#if !nodesAll}<span class="note">Showing the first {NODES_SHOWN} of {formatInt(t.nodes.length)} nodes in the current order.</span>{/if}
+          </div>
+        {/if}
       {/each}
     {/if}
+  {/if}
+  </section>
   {/if}
 </div>
 
 <style>
+  section {
+    min-width: 0;
+  }
   .panel {
     display: flex;
     flex-direction: column;

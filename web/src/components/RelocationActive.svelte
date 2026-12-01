@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import type { RelocationRow } from '../api-types/RelocationRow';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
   import {
     NODE_STRIP_COLLAPSED,
@@ -13,7 +14,6 @@
     overallEstimateMs,
     remainingMs,
     formatProgress,
-    nextMoveSort,
     nodeBars,
     progressOf,
     reasonLabel,
@@ -71,13 +71,13 @@
     { key: 'stage', label: 'Stage', sort: 'stage', width: '104px' },
     { key: 'from', label: 'From', sort: 'source', width: 'minmax(140px, 0.7fr)' },
     { key: 'to', label: '→ To', sort: 'target', width: 'minmax(150px, 0.7fr)' },
-    { key: 'bytes', label: 'Bytes copied', sort: 'progress', width: 'minmax(250px, 1fr)' },
-    { key: 'files', label: 'Files', sort: 'files', width: '110px' },
+    { key: 'bytes', label: 'Bytes copied', sort: 'progress', kind: 'number', width: 'minmax(250px, 1fr)' },
+    { key: 'files', label: 'Files', sort: 'files', kind: 'number', width: '110px' },
     { key: 'time', label: 'Elapsed', sort: 'time', width: '90px', align: 'right' },
-    { key: 'eta', label: 'Estimated', width: '100px', align: 'right' },
+    { key: 'eta', label: 'Estimated', sort: 'eta', width: '100px', align: 'right' },
   ];
 
-  const onsort = (field: string) => Object.assign(view, nextMoveSort(view, field));
+  const onsort = (next: SortState) => Object.assign(view, next);
   const open = (row: RelocationRow) => (selected = { kind: 'active', row });
 
   // Keep the panel's row current when the table refreshes (same index, shard, and target node).

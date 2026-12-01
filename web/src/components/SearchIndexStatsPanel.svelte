@@ -6,9 +6,11 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { formatBytes, formatInt } from '../lib/format';
   import { formatDuration } from '../lib/opsinsight';
+  import type { SortState } from '../lib/sorting';
+  import { TableSort } from '../lib/tablesort.svelte';
+  import type { SearchNodeRow } from '../api-types/SearchNodeRow';
   import { clusterHash } from '../lib/route';
   import {
-    INDEX_SORTS,
     buildIndexStatsQuery,
     formatAvgMs,
     formatHitRatio,
@@ -19,6 +21,7 @@
   } from '../lib/searchanalysis';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     refresh: 'Refresh',
@@ -44,6 +47,10 @@
   let { ctx, apiBase }: { ctx: ClusterContext; apiBase: string } = $props();
 
   let q = $state<IndexStatsState>(initialIndexStatsState());
+  // The node table lists every node: it sorts in the browser.
+  const nodeSort = new TableSort({ sort: 'node', dir: 'asc' });
+  const nodeValue = (n: SearchNodeRow, k: string): string | number | null =>
+    k === 'node' ? n.node : k === 'avg' ? n.avg_query_ms : k === 'contexts' ? n.open_contexts : k === 'qc' ? n.query_cache_hit_percent : k === 'qcEv' ? n.query_cache_evictions : k === 'rc' ? n.request_cache_hit_percent : k === 'rcEv' ? n.request_cache_evictions : k === 'fd' ? n.fielddata_bytes : n.fielddata_evictions;
   let nameText = $state('');
   let data = $state.raw<SearchIndexStatsResponse | null>(null);
   let error = $state<unknown>(null);
@@ -69,8 +76,8 @@
     }
   }
 
-  function setSort(sort: IndexSortKey): void {
-    q = { ...q, sort };
+  function setSort(next: SortState): void {
+    q = { ...q, sort: next.sort as IndexSortKey, dir: next.dir };
     void load();
   }
 
@@ -95,11 +102,6 @@
 <div class="panel" data-testid="searchstats-panel">
   <div class="toolbar">
     <button type="button" onclick={() => void load()} disabled={loading}>{TEXT.refresh}</button>
-    <div class="seg" role="group" aria-label={TEXT.sortBy}>
-      {#each INDEX_SORTS as s (s.id)}
-        <button type="button" class="segbtn" aria-pressed={q.sort === s.id} data-testid="searchstats-sort-{s.id}" onclick={() => setSort(s.id)}>{s.label}</button>
-      {/each}
-    </div>
     <label>
       {TEXT.filter}
       <input type="search" placeholder={TEXT.filterPlaceholder} bind:value={nameText} oninput={onName} data-testid="searchstats-name" />
@@ -124,14 +126,14 @@
         <table aria-label={TEXT.indicesTable} data-testid="searchstats-table">
           <thead>
             <tr>
-              <th scope="col">{TEXT.cols.index}</th>
-              <th scope="col" class="num" aria-sort={q.sort === 'avg_ms' ? 'descending' : 'none'}>{TEXT.cols.avg}</th>
-              <th scope="col" class="num" aria-sort={q.sort === 'queries' ? 'descending' : 'none'}>{TEXT.cols.queries}</th>
-              <th scope="col" class="num">{TEXT.cols.queryTime}</th>
-              <th scope="col" class="num">{TEXT.cols.fetches}</th>
-              <th scope="col" class="num" aria-sort={q.sort === 'fetch_ms' ? 'descending' : 'none'}>{TEXT.cols.fetchTime}</th>
-              <th scope="col" class="num">{TEXT.cols.scrolls}</th>
-              <th scope="col" class="num" aria-sort={q.sort === 'open_contexts' ? 'descending' : 'none'}>{TEXT.cols.contexts}</th>
+              <SortTh label={TEXT.cols.index} key="index" sort={q.sort} dir={q.dir} onsort={setSort} />
+              <SortTh label={TEXT.cols.avg} key="avg_ms" kind="number" sort={q.sort} dir={q.dir} onsort={setSort} />
+              <SortTh label={TEXT.cols.queries} key="queries" kind="number" sort={q.sort} dir={q.dir} onsort={setSort} />
+              <SortTh label={TEXT.cols.queryTime} key="query_ms" kind="number" sort={q.sort} dir={q.dir} onsort={setSort} />
+              <SortTh label={TEXT.cols.fetches} key="fetches" kind="number" sort={q.sort} dir={q.dir} onsort={setSort} />
+              <SortTh label={TEXT.cols.fetchTime} key="fetch_ms" kind="number" sort={q.sort} dir={q.dir} onsort={setSort} />
+              <SortTh label={TEXT.cols.scrolls} key="scrolls" kind="number" sort={q.sort} dir={q.dir} onsort={setSort} />
+              <SortTh label={TEXT.cols.contexts} key="open_contexts" kind="number" sort={q.sort} dir={q.dir} onsort={setSort} />
             </tr>
           </thead>
           <tbody>
@@ -160,19 +162,19 @@
         <table aria-label={TEXT.nodesTable} data-testid="searchstats-nodes">
           <thead>
             <tr>
-              <th scope="col">{TEXT.nodeCols.node}</th>
-              <th scope="col" class="num">{TEXT.nodeCols.avg}</th>
-              <th scope="col" class="num">{TEXT.nodeCols.contexts}</th>
-              <th scope="col" class="num">{TEXT.nodeCols.qc}</th>
-              <th scope="col" class="num">{TEXT.nodeCols.qcEv}</th>
-              <th scope="col" class="num">{TEXT.nodeCols.rc}</th>
-              <th scope="col" class="num">{TEXT.nodeCols.rcEv}</th>
-              <th scope="col" class="num">{TEXT.nodeCols.fd}</th>
-              <th scope="col" class="num">{TEXT.nodeCols.fdEv}</th>
+              <SortTh label={TEXT.nodeCols.node} {...nodeSort.col('node')} />
+              <SortTh label={TEXT.nodeCols.avg} {...nodeSort.col('avg', 'number')} />
+              <SortTh label={TEXT.nodeCols.contexts} {...nodeSort.col('contexts', 'number')} />
+              <SortTh label={TEXT.nodeCols.qc} {...nodeSort.col('qc', 'number')} />
+              <SortTh label={TEXT.nodeCols.qcEv} {...nodeSort.col('qcEv', 'number')} />
+              <SortTh label={TEXT.nodeCols.rc} {...nodeSort.col('rc', 'number')} />
+              <SortTh label={TEXT.nodeCols.rcEv} {...nodeSort.col('rcEv', 'number')} />
+              <SortTh label={TEXT.nodeCols.fd} {...nodeSort.col('fd', 'number')} />
+              <SortTh label={TEXT.nodeCols.fdEv} {...nodeSort.col('fdEv', 'number')} />
             </tr>
           </thead>
           <tbody>
-            {#each data.nodes as n (n.node)}
+            {#each nodeSort.apply(data.nodes, nodeValue, (n) => n.node) as n (n.node)}
               <tr data-testid="searchstats-node-row">
                 <td class="wrap"><a href={clusterHash(ctx.id, 'node', n.node)}>{n.node}</a></td>
                 <td class="num">{formatAvgMs(n.avg_query_ms)}</td>

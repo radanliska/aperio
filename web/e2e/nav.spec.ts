@@ -26,6 +26,9 @@ test('first level is flat, groups are click menus with ARIA', async ({ page }) =
   await g.click();
   await expect(g).toHaveAttribute('aria-expanded', 'true');
   await expect(menu(page).getByRole('menuitem')).toHaveText([/Aliases/, /Create index/, /Data Streams/, /ILM/, /Indices/, /Snapshots/, /Templates/]);
+  // A mouse click leaves the focus on the button: no entry is focused, so none looks hovered.
+  await expect(g).toBeFocused();
+  await expect(menu(page).getByRole('menuitem').nth(4)).not.toBeFocused();
   // opening another group closes the first
   await group(page, 'monitor').click();
   await expect(menu(page)).toHaveCount(1);

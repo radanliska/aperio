@@ -105,8 +105,8 @@ describe('queries and small helpers', () => {
   });
 
   it('builds the index stats query, trimming the filter', () => {
-    expect(buildIndexStatsQuery(initialIndexStatsState())).toEqual({ sort: 'avg_ms', limit: 25 });
-    expect(buildIndexStatsQuery({ sort: 'queries', q: ' logs ', limit: 500 })).toEqual({ sort: 'queries', limit: MAX_LIMIT, q: 'logs' });
+    expect(buildIndexStatsQuery(initialIndexStatsState())).toEqual({ sort: 'avg_ms', dir: 'desc', limit: 25 });
+    expect(buildIndexStatsQuery({ sort: 'queries', dir: 'asc', q: ' logs ', limit: 500 })).toEqual({ sort: 'queries', dir: 'asc', limit: MAX_LIMIT, q: 'logs' });
   });
 
   it('lists items with a count of the rest', () => {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { ForceMergeResponse } from '../api-types/ForceMergeResponse';
+  import type { ForceMergeRow } from '../api-types/ForceMergeRow';
   import { access } from '../lib/access.svelte';
   import { checkableNames, firstWhenAllDenied, opActionId } from '../lib/accessSelection';
   import { api } from '../lib/api';
@@ -31,10 +32,12 @@
   } from '../lib/forcemerge';
   import { checkIndicesSoon } from '../lib/indexCheck';
   import { SelectionStore } from '../lib/selection.svelte';
+  import { TableSort } from '../lib/tablesort.svelte';
   import AccessReason from './AccessReason.svelte';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
   import OpFlow from './OpFlow.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     refresh: 'Refresh',
@@ -129,6 +132,13 @@
   $effect(() => checkIndicesSoon(checkableNames(sel.value)));
   const count = $derived(sel.size);
   const rows = $derived(data?.rows ?? []);
+  // The advisor reads segments page by page, so its columns sort the rows of the page that is shown. With no
+  // column chosen the order is the advisor's own: the largest candidates first, then write indices, then the skipped.
+  const ts = new TableSort({ sort: '', dir: 'asc' });
+  const VERDICT_RANK: Record<string, number> = { recommended: 0, optional: 1, not_useful: 2, do_not_write_index: 3, skipped: 4 };
+  const rowValue = (r: ForceMergeRow, k: string): string | number | null =>
+    k === 'index' ? r.index : k === 'verdict' ? (VERDICT_RANK[r.verdict] ?? 9) : k === 'segments' ? r.segments_avg : k === 'deleted' ? r.deleted_percent : k === 'reclaim' ? r.reclaim_bytes : k === 'transient' ? r.transient_bytes : reasonTexts(r, data!.thresholds).join(' ');
+  const sortedRows = $derived(ts.apply(rows, rowValue, (r) => r.index));
   const pager = $derived(data ? pageOffsets(data.offset, rows.length, data.matched, PAGE_SIZE) : { prev: null, next: null });
   const recommended = $derived(recommendedNames(rows));
 
@@ -221,18 +231,18 @@
         <table data-testid="fm-table">
           <thead>
             <tr>
-              <th scope="col"><span class="sr">{TEXT.select}</span></th>
-              <th scope="col">Index</th>
-              <th scope="col">Verdict</th>
-              <th scope="col">Segments per shard</th>
-              <th scope="col">Deleted documents</th>
-              <th scope="col">Est. reclaim</th>
-              <th scope="col">Transient disk</th>
-              <th scope="col">Why</th>
+              <SortTh label={TEXT.select} exempt="The selection checkboxes, not data" />
+              <SortTh label="Index" {...ts.col('index')} />
+              <SortTh label="Verdict" {...ts.col('verdict')} />
+              <SortTh label="Segments per shard" {...ts.col('segments', 'number')} />
+              <SortTh label="Deleted documents" {...ts.col('deleted', 'number')} />
+              <SortTh label="Est. reclaim" {...ts.col('reclaim', 'number')} />
+              <SortTh label="Transient disk" {...ts.col('transient', 'number')} />
+              <SortTh label="Why" {...ts.col('why')} />
             </tr>
           </thead>
           <tbody>
-            {#each rows as r (r.index)}
+            {#each sortedRows as r (r.index)}
               <tr data-testid="fm-row" data-verdict={r.verdict}>
                 <td class="pick" data-label={TEXT.select}>
                   <input
@@ -380,7 +390,7 @@
     border-collapse: collapse;
     width: 100%;
   }
-  th,
+  table :global(th),
   td {
     text-align: left;
     vertical-align: top;
@@ -388,7 +398,7 @@
     border-bottom: 1px solid var(--border);
     overflow-wrap: anywhere;
   }
-  thead th {
+  table :global(thead th) {
     font-size: 12px;
     color: var(--text-muted);
     font-weight: 600;
@@ -484,7 +494,7 @@
     table,
     tbody,
     tr,
-    th,
+    table :global(th),
     td {
       display: block;
     }
@@ -492,7 +502,7 @@
       padding: 8px 0;
       border-bottom: 1px solid var(--border);
     }
-    th,
+    table :global(th),
     td {
       border-bottom: none;
       padding: 2px 0;

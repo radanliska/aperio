@@ -8,4 +8,16 @@ export type DataStreamDetail = { name: string, status: string, generation: numbe
 /**
  * Oldest first; the last one is the write index.
  */
-backing: Array<DataStreamBacking>, };
+backing: Array<DataStreamBacking>, 
+/**
+ * True when `rates` was requested and the counters could be read.
+ */
+rates_loaded: boolean, 
+/**
+ * Documents indexed per second over the backing indices with the default name; `null` while unknown.
+ */
+indexing_per_s: number | null, 
+/**
+ * Search queries per second over the same indices.
+ */
+search_per_s: number | null, };

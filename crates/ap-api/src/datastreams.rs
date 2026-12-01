@@ -12,7 +12,8 @@ pub struct DataStreamQuery {
     /// Defaults to 200, capped at 500.
     pub limit: Option<u32>,
     /// `name` (default), `status`, `generation`, `indices`, `size`, `docs`, `template`, `policy`,
-    /// `retention`, or `last_write`; unknown is a 400.
+    /// `retention`, `last_write`, `indexing`, or `search` (the last two need `rates=true`; a stream
+    /// whose rate is unknown sorts last); unknown is a 400.
     pub sort: Option<String>,
     /// `asc` (default) or `desc`.
     pub dir: Option<String>,
@@ -24,6 +25,17 @@ pub struct DataStreamQuery {
     /// Also fetch the time of the last write (needs `_data_stream/_stats`, which can be slow on
     /// big clusters). Default false.
     pub last_write: Option<bool>,
+    /// Also read the indexing and search rate of each stream (one cheap `_cat/indices` call, shared
+    /// with Rates). Default false. A cluster that refuses it just leaves the columns empty.
+    pub rates: Option<bool>,
+}
+
+/// Query string of `GET /api/c/{c}/data-streams/{name}`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamDetailQuery.ts")]
+pub struct DataStreamDetailQuery {
+    /// Also read the indexing and search rate of the stream. Default false.
+    pub rates: Option<bool>,
 }
 
 /// One row of the list.
@@ -58,6 +70,11 @@ pub struct DataStreamRow {
     /// and Elasticsearch knows it.
     #[ts(type = "number | null")]
     pub last_write: Option<i64>,
+    /// Documents indexed per second, summed over the backing indices that have the default name
+    /// (`.ds-<stream>-<date>-<generation>`); `null` while unknown, and when `rates` was not asked.
+    pub indexing_per_s: Option<f64>,
+    /// Search queries per second over the same indices.
+    pub search_per_s: Option<f64>,
 }
 
 /// `GET /api/c/{c}/data-streams`: a window of the sorted, searched list.
@@ -76,6 +93,10 @@ pub struct DataStreamWindow {
     pub offset: u32,
     /// True when `last_write` was requested and the column is filled.
     pub last_write_loaded: bool,
+    /// True when `rates` was requested and the counters could be read; false hides the columns.
+    pub rates_loaded: bool,
+    /// False until two samples of the counters exist (the rates are then all `null`).
+    pub rates_ready: bool,
     pub rows: Vec<DataStreamRow>,
 }
 
@@ -120,6 +141,12 @@ pub struct DataStreamDetail {
     pub docs: Option<u64>,
     /// Oldest first; the last one is the write index.
     pub backing: Vec<DataStreamBacking>,
+    /// True when `rates` was requested and the counters could be read.
+    pub rates_loaded: bool,
+    /// Documents indexed per second over the backing indices with the default name; `null` while unknown.
+    pub indexing_per_s: Option<f64>,
+    /// Search queries per second over the same indices.
+    pub search_per_s: Option<f64>,
 }
 
 /// Query string of `GET /api/c/{c}/data-streams/{name}/candidates`: the indices that can be added

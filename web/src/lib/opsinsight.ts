@@ -345,12 +345,15 @@ export interface TasksState {
   minSeconds: string;
   parent: string;
   opaque: string;
+  /** A server sort key: `running` (default), `node`, `action`, `description`, `parent`, `opaque`, or `cancellable`. */
+  sort: string;
+  dir: SortDir;
   offset: number;
   limit: number;
 }
 
 export function initialTasksState(): TasksState {
-  return { preset: 'all', node: '', action: '', minSeconds: '', parent: '', opaque: '', offset: 0, limit: TASKS_PAGE };
+  return { preset: 'all', node: '', action: '', minSeconds: '', parent: '', opaque: '', sort: 'running', dir: 'desc', offset: 0, limit: TASKS_PAGE };
 }
 
 /** Typed seconds to milliseconds; null for empty or invalid input. */
@@ -363,7 +366,7 @@ export function minSecondsToMs(text: string): number | null {
 
 /** Query of `GET tasks`: empty filters are left out. */
 export function buildTasksQuery(s: TasksState): Query {
-  const q: Query = { offset: s.offset, limit: s.limit };
+  const q: Query = { offset: s.offset, limit: s.limit, sort: s.sort, dir: s.dir };
   if (s.preset && s.preset !== 'all') q['preset'] = s.preset;
   if (s.node.trim()) q['node'] = s.node.trim();
   if (s.action.trim()) q['action'] = s.action.trim();

@@ -31,6 +31,8 @@ enum ShardSort {
     State,
     Docs,
     Size,
+    /// The node a relocating shard moves to; shards that do not relocate are last.
+    Target,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -85,11 +87,12 @@ pub fn node_shards(
         "state" => ShardSort::State,
         "docs" => ShardSort::Docs,
         "size" => ShardSort::Size,
+        "target" => ShardSort::Target,
         other if !by_index_view => {
             return Err(bad(
                 "sort field",
                 other,
-                "index, shard, copy, state, docs, size",
+                "index, shard, copy, state, docs, size, target",
             ));
         }
         _ => ShardSort::Index,
@@ -160,7 +163,27 @@ pub fn node_shards(
         let matched = clamp(rows.len());
         // Missing numbers sort first ascending, like zero.
         let num = |v: &[u64], r: u32| known(v[r as usize]).unwrap_or(0);
+        // The node a shard is moving to, or none when it stays (those come last in both directions).
+        let target_of = |r: u32| -> Option<String> {
+            let r = r as usize;
+            if sh.state(r) == ShardState::Relocating {
+                sh.relocating_target(r)
+                    .and_then(name)
+                    .map(|n| n.to_lowercase())
+            } else {
+                None
+            }
+        };
         rows.sort_unstable_by(|&a, &b| {
+            if shard_sort == ShardSort::Target {
+                return match (target_of(a), target_of(b)) {
+                    (Some(x), Some(y)) => directed(x.cmp(&y)).then_with(|| base(a, b)),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => base(a, b),
+                }
+                .then(a.cmp(&b));
+            }
             let key = match shard_sort {
                 ShardSort::Index => Ordering::Equal,
                 ShardSort::Shard => sh.shard[a as usize].cmp(&sh.shard[b as usize]),
@@ -168,6 +191,7 @@ pub fn node_shards(
                 ShardSort::State => (sh.kind[a as usize] & 7).cmp(&(sh.kind[b as usize] & 7)),
                 ShardSort::Docs => num(&sh.docs, a).cmp(&num(&sh.docs, b)),
                 ShardSort::Size => num(&sh.store, a).cmp(&num(&sh.store, b)),
+                ShardSort::Target => Ordering::Equal,
             };
             let key = if shard_sort == ShardSort::Index {
                 directed(base(a, b))
@@ -366,6 +390,17 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(keys(&shards(&copy))[0], "idx-a/1p");
+        // The target of a relocation: only idx-a/0r moves (to n3), the others are last in both directions.
+        for dir in ["asc", "desc"] {
+            let target = NodeShardsQuery {
+                sort: Some("target".to_owned()),
+                dir: Some(dir.to_owned()),
+                ..Default::default()
+            };
+            let w = shards(&target);
+            assert_eq!(keys(&w)[0], "idx-a/0r", "{dir}");
+            assert_eq!(w.rows[0].relocating_to.as_deref(), Some("n3"));
+        }
         let page = NodeShardsQuery {
             offset: Some(1),
             limit: Some(2),

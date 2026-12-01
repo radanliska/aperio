@@ -5,10 +5,10 @@
   import type { DataStreamWindow } from '../api-types/DataStreamWindow';
   import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import {
     dataStreamParams,
     lastWriteCell,
-    nextDataStreamSort,
     recallQuery,
     rememberQuery,
     retentionInfo,
@@ -16,6 +16,7 @@
     type DataStreamListQuery,
   } from '../lib/datastreams';
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
+  import { formatBareRate, WAIT_NOTE } from '../lib/rates';
   import { clusterHash } from '../lib/route';
   import { router } from '../lib/router.svelte';
   import { WindowedList } from '../lib/windowed.svelte';
@@ -50,11 +51,16 @@
       indices: 'Backing indices',
       size: 'Size',
       docs: 'Docs',
+      indexing: 'Indexing/s',
+      search: 'Search/s',
       template: 'Template',
       retention: 'Retention',
       last_write: 'Last write',
       actions: 'Actions',
     },
+    ratesHint:
+      'Documents indexed and search queries per second, summed over the backing indices of the stream, from the same sampled counters as Rates (approximate; they appear after the second refresh, and indexing counts every copy of a document). A backing index that was renamed or restored under another name is not attributed to its stream, so such a stream may show less than it does, or a dash.',
+    ratesHintLabel: 'About the rate columns',
     assign: 'Assign indices',
     assignTitle: (name: string) => `Add existing indices to ${name}`,
     none: EM_DASH,
@@ -85,6 +91,7 @@
   });
   let takenAt = $state<number | null>(null);
   let lastWriteLoaded = $state(false);
+  let ratesLoaded = $state(false);
   let now = $state(Date.now());
 
   const list = new WindowedList<DataStreamRow, DataStreamListQuery>({
@@ -94,6 +101,7 @@
       if (!signal.aborted) {
         takenAt = w.taken_at;
         lastWriteLoaded = w.last_write_loaded;
+        ratesLoaded = w.rates_loaded;
         now = Date.now();
       }
       return w;
@@ -138,19 +146,23 @@
       { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '124px', align: 'right' },
       { key: 'size', label: TEXT.columns.size, sort: 'size', width: '96px', align: 'right' },
       { key: 'docs', label: TEXT.columns.docs, sort: 'docs', width: '104px', align: 'right' },
+      ...(ratesLoaded
+        ? [
+            { key: 'indexing', label: TEXT.columns.indexing, sort: 'indexing', width: '104px', align: 'right' as const },
+            { key: 'search', label: TEXT.columns.search, sort: 'search', width: '96px', align: 'right' as const },
+          ]
+        : []),
       { key: 'template', label: TEXT.columns.template, sort: 'template', width: 'minmax(150px, 1.2fr)' },
       { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(150px, 1.2fr)' },
     ];
     if (query.lastWrite) cols.push({ key: 'last_write', label: TEXT.columns.last_write, sort: 'last_write', width: '120px' });
-    cols.push({ key: 'actions', label: TEXT.columns.actions, width: '140px' });
+    cols.push({ key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '140px' });
     return cols;
   });
-  const minWidth = $derived(query.lastWrite ? 1380 : 1240);
+  const minWidth = $derived((query.lastWrite ? 1380 : 1240) + (ratesLoaded ? 200 : 0));
   let assigning = $state.raw<DataStreamRow | null>(null);
 
-  function onsort(field: string) {
-    Object.assign(query, nextDataStreamSort(query, field));
-  }
+  const onsort = (next: SortState) => Object.assign(query, next);
 
   const matched = $derived(list.matched);
   const countText = $derived(matched === null ? ' ' : TEXT.count(matched, list.total));
@@ -179,6 +191,7 @@
     <span>{TEXT.lastWrite}</span>
   </label>
   <Hint text={TEXT.lastWriteHint} label={TEXT.lastWriteHintLabel} />
+  {#if ratesLoaded}<Hint text={TEXT.ratesHint} label={TEXT.ratesHintLabel} />{/if}
   <button type="button" onclick={() => { list.refresh(); void ctx.refreshNow(); }}>{TEXT.refresh}</button>
   <Hint text={TEXT.intro} label={TEXT.introLabel} />
   <span class="count" role="status" aria-live="polite" data-testid="ds-count">{countText}</span>
@@ -200,6 +213,10 @@
       <span class:muted={row.size_bytes === null} title={row.size_bytes === null ? undefined : TEXT.exactBytes(row.size_bytes)}>{formatBytes(row.size_bytes)}</span>
     {:else if col.key === 'docs'}
       <span class:muted={row.docs === null}>{row.docs === null ? TEXT.none : formatInt(row.docs)}</span>
+    {:else if col.key === 'indexing'}
+      <span class:muted={row.indexing_per_s === null} title={row.indexing_per_s === null ? WAIT_NOTE : undefined} data-testid="ds-indexing">{formatBareRate(row.indexing_per_s)}</span>
+    {:else if col.key === 'search'}
+      <span class:muted={row.search_per_s === null} title={row.search_per_s === null ? WAIT_NOTE : undefined} data-testid="ds-search-rate">{formatBareRate(row.search_per_s)}</span>
     {:else if col.key === 'template'}
       <span class="mono" class:muted={!row.template} title={row.template ?? undefined}>{row.template ?? TEXT.none}</span>
     {:else if col.key === 'retention'}

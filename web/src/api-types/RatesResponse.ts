@@ -24,6 +24,10 @@ window_s: number, totals: RatesTotals,
  */
 history: Array<RatesPoint>, 
 /**
- * Busiest indexing node first.
+ * The nodes that match the filter, ordered as asked (busiest indexing node first by default).
  */
-nodes: Array<NodeRateRow>, };
+nodes: Array<NodeRateRow>, 
+/**
+ * Nodes in the latest sample, before the node filter.
+ */
+nodes_total: number, };

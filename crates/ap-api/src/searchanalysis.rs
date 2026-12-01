@@ -95,8 +95,12 @@ pub struct SearchShapesResponse {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "SearchIndexStatsQuery.ts")]
 pub struct SearchIndexStatsQuery {
-    /// `avg_ms` (default), `queries`, `fetch_ms`, or `open_contexts`.
+    /// `avg_ms` (default), `index`, `queries`, `query_ms`, `fetches`, `fetch_ms`, `scrolls`, or
+    /// `open_contexts`.
     pub sort: Option<String>,
+    /// `asc` or `desc`; defaults to ascending for `index` and descending for the numbers. An
+    /// index without a value (no queries yet) is last in both directions, ties go by name.
+    pub dir: Option<String>,
     /// Defaults to 25, at most 100.
     pub limit: Option<u32>,
     /// Case-insensitive part of the index name.

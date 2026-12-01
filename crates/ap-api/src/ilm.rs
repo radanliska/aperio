@@ -160,7 +160,7 @@ pub struct IlmIndexQuery {
     /// Defaults to 200, capped at 500.
     pub limit: Option<u32>,
     /// `index` (default), `policy`, `phase`, `action`, `step`, `age`, `failed`, `docs`,
-    /// `pri_size`, or `size`; unknown is a 400.
+    /// `pri_size`, `size`, or `reason`; unknown is a 400.
     pub sort: Option<String>,
     /// `asc` (default) or `desc`.
     pub dir: Option<String>,

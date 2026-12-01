@@ -31,12 +31,14 @@
 
   const items = (id: string) => Array.from(menus[id]?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
 
-  async function open(id: string, focus: 'first' | 'last' = 'first') {
+  /** `moveFocus` is false for a mouse click: the focus stays on the button, so no entry looks hovered. */
+  async function open(id: string, focus: 'first' | 'last' = 'first', moveFocus = true) {
     openGroup = id;
     alignEnd = false;
     await tick();
     const m = menus[id];
     if (m && m.getBoundingClientRect().right > window.innerWidth - 4) alignEnd = true;
+    if (!moveFocus) return;
     const list = items(id);
     const group = nav.find((n) => n.kind === 'group' && n.id === id);
     const first = group && group.kind === 'group' ? defaultIndex(group.tabs) : 0;
@@ -56,6 +58,9 @@
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       void open(id, 'last');
+    } else if (e.key === 'Escape' && openGroup === id) {
+      e.preventDefault();
+      close(false);
     }
   }
 
@@ -121,7 +126,7 @@
           aria-label={activeGrp === item.id && current ? TEXT.groupCurrent(item.label, current.label) : undefined}
           data-testid="nav-group-{item.id}"
           bind:this={buttons[item.id]}
-          onclick={() => (openGroup === item.id ? close(false) : void open(item.id))}
+          onclick={(e) => (openGroup === item.id ? close(false) : void open(item.id, 'first', e.detail === 0))}
           onkeydown={(e) => onButtonKey(e, item.id)}
         >
           {item.label}{#if activeGrp === item.id && current}<span class="cur" data-testid="nav-current">{current.label}</span>{/if}<span
@@ -257,8 +262,10 @@
     text-decoration: none;
     white-space: nowrap;
   }
+  /* Only the pointer or a keyboard-visible focus highlights an entry (a focus that the code moves after
+     a mouse click must not look like a hover). */
   .menu a:hover,
-  .menu a:focus {
+  .menu a:focus-visible {
     background: var(--row-hover);
   }
   .menu a.active {

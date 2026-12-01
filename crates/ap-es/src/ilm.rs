@@ -1278,6 +1278,7 @@ enum IndexColumn {
     Docs,
     PriSize,
     Size,
+    Reason,
 }
 
 impl IndexColumn {
@@ -1293,6 +1294,7 @@ impl IndexColumn {
             "docs" => Self::Docs,
             "pri_size" => Self::PriSize,
             "size" => Self::Size,
+            "reason" => Self::Reason,
             other => return Err(bad(format!("unknown sort column {other:?}"))),
         })
     }
@@ -1389,6 +1391,7 @@ impl ExplainTable {
                 IndexColumn::Policy => r.policy.as_deref(),
                 IndexColumn::Action => r.action.as_deref(),
                 IndexColumn::Step => r.step.as_deref(),
+                IndexColumn::Reason => r.reason.as_deref(),
                 _ => None,
             }
         }
@@ -1396,14 +1399,15 @@ impl ExplainTable {
             let (ra, rb) = (&self.rows[a as usize], &self.rows[b as usize]);
             let ordered: Ordering = match column {
                 IndexColumn::Index => cmp_ci(&ra.index, &rb.index),
-                IndexColumn::Policy | IndexColumn::Action | IndexColumn::Step => {
-                    match (text(ra, column), text(rb, column)) {
-                        (Some(x), Some(y)) => cmp_ci(x, y),
-                        (None, None) => Ordering::Equal,
-                        (None, Some(_)) => return Ordering::Greater,
-                        (Some(_), None) => return Ordering::Less,
-                    }
-                }
+                IndexColumn::Policy
+                | IndexColumn::Action
+                | IndexColumn::Step
+                | IndexColumn::Reason => match (text(ra, column), text(rb, column)) {
+                    (Some(x), Some(y)) => cmp_ci(x, y),
+                    (None, None) => Ordering::Equal,
+                    (None, Some(_)) => return Ordering::Greater,
+                    (Some(_), None) => return Ordering::Less,
+                },
                 IndexColumn::Phase => match (ra.phase.as_deref(), rb.phase.as_deref()) {
                     (Some(x), Some(y)) => phase_rank(x).cmp(&phase_rank(y)),
                     (None, None) => Ordering::Equal,

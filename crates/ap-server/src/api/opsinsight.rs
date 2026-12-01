@@ -9,8 +9,8 @@ use ap_api::{
     CancelTaskResponse, DataStreamRatesResponse, HotNodesResponse, HotShardsQuery,
     HotShardsResponse, HotThreadsQuery, HotThreadsResponse, IndexRateResponse, IndexRatesQuery,
     IndexRatesResponse, IndexingPressureResponse, PendingTasksQuery, PendingTasksResponse,
-    PlacementResponse, RatesResponse, SkewQuery, SkewResponse, TasksQuery, TasksResponse,
-    ThreadPoolsQuery, ThreadPoolsResponse,
+    PlacementResponse, RatesQuery, RatesResponse, SkewQuery, SkewResponse, TasksQuery,
+    TasksResponse, ThreadPoolsQuery, ThreadPoolsResponse,
 };
 use ap_es::aliases::fetch_table as fetch_aliases;
 use ap_es::datastreams::fetch_table as fetch_data_streams;
@@ -21,7 +21,7 @@ use ap_es::opsinsight::{
     TasksParsed, ThreadPoolsParsed, cancel_task, fetch_hot_threads, parse_pending_limit,
     validate_task_id,
 };
-use ap_es::rates::IndexRatesParsed;
+use ap_es::rates::{IndexRatesParsed, RatesParsed};
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderValue, header};
@@ -142,15 +142,18 @@ pub async fn hot_threads(
     Ok(private_json(body))
 }
 
-/// `GET /c/{c}/rates`: cluster totals with a short history and one row per node.
+/// `GET /c/{c}/rates?sort=&dir=&q=`: cluster totals with a short history and one row per node
+/// (filtered by name and ordered as asked).
 pub async fn rates(
     State(state): State<Arc<AppState>>,
     creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<RatesQuery>,
 ) -> Result<Response, ApiErr> {
+    let parsed = RatesParsed::parse(&query)?;
     let (client, auth) = es_context(&creds)?;
     let body: RatesResponse = state
         .ops_insight
-        .rates(&client, &auth, &creds.cluster, &creds.cache_key)
+        .rates_ordered(&client, &auth, &creds.cluster, &creds.cache_key, parsed)
         .await?;
     Ok(private_json(body))
 }
@@ -176,7 +179,7 @@ pub async fn data_stream_rates(
     creds: ClusterCreds,
     ApiQuery(query): ApiQuery<IndexRatesQuery>,
 ) -> Result<Response, ApiErr> {
-    let parsed = IndexRatesParsed::parse(&query)?;
+    let parsed = IndexRatesParsed::parse_data_streams(&query)?;
     let (client, auth) = es_context(&creds)?;
     let body: DataStreamRatesResponse = state
         .ops_insight

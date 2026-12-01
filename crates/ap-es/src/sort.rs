@@ -99,10 +99,16 @@ pub enum NodeSort {
     /// itself (see `NodeTable::sorted_by_watermark`).
     Watermark,
     Version,
+    Roles,
+    Zone,
+    /// Indexing and search rate per second: they come from the sampled counters of Rates, so the
+    /// node window sorts them itself (see `NodeTable::sorted_by_rate`).
+    Indexing,
+    Search,
 }
 
 impl NodeSort {
-    pub const ALL: [NodeSort; 11] = [
+    pub const ALL: [NodeSort; 15] = [
         Self::Name,
         Self::Ip,
         Self::Master,
@@ -114,6 +120,10 @@ impl NodeSort {
         Self::Shards,
         Self::Watermark,
         Self::Version,
+        Self::Roles,
+        Self::Zone,
+        Self::Indexing,
+        Self::Search,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -129,6 +139,10 @@ impl NodeSort {
             Self::Shards => "shards",
             Self::Watermark => "watermark",
             Self::Version => "version",
+            Self::Roles => "roles",
+            Self::Zone => "zone",
+            Self::Indexing => "indexing",
+            Self::Search => "search",
         }
     }
 
@@ -140,7 +154,7 @@ impl NodeSort {
                 .find(|f| f.as_str().eq_ignore_ascii_case(v))
                 .ok_or_else(|| {
                     QueryError::BadRequest(format!(
-                        "unknown sort field {v:?} (use name, ip, master, heap, ram, cpu, load, disk, shards, watermark, version)"
+                        "unknown sort field {v:?} (use name, ip, master, heap, ram, cpu, load, disk, shards, watermark, version, roles, zone, indexing, search)"
                     ))
                 }),
         }

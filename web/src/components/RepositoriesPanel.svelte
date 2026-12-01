@@ -7,12 +7,14 @@
   import { api } from '../lib/api';
   import { formatBytes, formatInt } from '../lib/format';
   import { repoDeleteRequest } from '../lib/snapshots';
+  import { TableSort } from '../lib/tablesort.svelte';
   import AccessReason from './AccessReason.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ErrorView from './ErrorView.svelte';
   import EsRequestView from './EsRequestView.svelte';
   import Hint from './Hint.svelte';
   import RepositoryDialog from './RepositoryDialog.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     introLabel: 'About repositories and snapshots',
@@ -76,6 +78,8 @@
   const dialogGate = $derived(access.gate('repositories.write', undefined, 'dialog'));
 
   let dialog = $state.raw<Dialog | null>(null);
+  const ts = new TableSort({ sort: 'name', dir: 'asc' });
+  const rowValue = (r: RepositoryRow, k: string): string => (k === 'name' ? r.name : k === 'type' ? r.type : r.summary);
   let notice = $state('');
   let problem = $state('');
   let busy = $state(false);
@@ -175,14 +179,14 @@
         <table aria-label={TEXT.table} data-testid="repo-table">
           <thead>
             <tr>
-              <th scope="col">{TEXT.columns.name}</th>
-              <th scope="col">{TEXT.columns.type}</th>
-              <th scope="col">{TEXT.columns.location}</th>
-              <th scope="col">{TEXT.columns.actions}</th>
+              <SortTh label={TEXT.columns.name} {...ts.col('name')} />
+              <SortTh label={TEXT.columns.type} {...ts.col('type')} />
+              <SortTh label={TEXT.columns.location} {...ts.col('location')} />
+              <SortTh label={TEXT.columns.actions} exempt="Buttons that act on one repository, not data" />
             </tr>
           </thead>
           <tbody>
-            {#each repos as r (r.name)}
+            {#each ts.apply(repos, rowValue, (r) => r.name) as r (r.name)}
               <tr data-testid="repo-row" data-name={r.name}>
                 <td class="mono strong"><button type="button" class="namelink" title={TEXT.snapshotsTitle(r.name)} onclick={() => onopen(r.name)} data-testid="repo-name">{r.name}</button></td>
                 <td><span class="type">{r.type}</span></td>
@@ -299,14 +303,14 @@
     border-collapse: collapse;
     min-width: 640px;
   }
-  th,
+  table :global(th),
   td {
     text-align: left;
     padding: 6px 16px;
     border-bottom: 1px solid var(--row-border);
     vertical-align: middle;
   }
-  th {
+  table :global(th) {
     font-weight: 600;
     color: var(--text-muted);
     font-size: 13px;
@@ -329,7 +333,7 @@
     table {
       min-width: 0;
     }
-    th,
+    table :global(th),
     td {
       padding: 6px 8px;
     }

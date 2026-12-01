@@ -1,13 +1,16 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import type { PendingTaskRow } from '../api-types/PendingTaskRow';
   import type { PendingTasksResponse } from '../api-types/PendingTasksResponse';
   import { api } from '../lib/api';
   import { followRefresh } from '../lib/autorefresh';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { formatInt } from '../lib/format';
   import { formatDuration, priorityLevel } from '../lib/opsinsight';
+  import { TableSort } from '../lib/tablesort.svelte';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     refresh: 'Refresh',
@@ -32,6 +35,11 @@
   let error = $state<unknown>(null);
   let loading = $state(false);
   let controller: AbortController | null = null;
+  const ts = new TableSort({ sort: 'wait', dir: 'desc' });
+  /** Most urgent first when ascending. */
+  const PRIORITY = ['IMMEDIATE', 'URGENT', 'HIGH', 'NORMAL', 'LOW', 'LANGUID'];
+  const rowValue = (r: PendingTaskRow, k: string): string | number | null =>
+    k === 'priority' ? (PRIORITY.indexOf(r.priority.toUpperCase()) + 1 || PRIORITY.length + 1) : k === 'source' ? r.source : k === 'wait' ? r.time_in_queue_ms : r.executing ? 1 : 0;
 
   async function load(): Promise<void> {
     controller?.abort();
@@ -86,14 +94,14 @@
         <table aria-label={TEXT.table} data-testid="queue-table">
           <thead>
             <tr>
-              <th scope="col">{TEXT.cols.priority}</th>
-              <th scope="col">{TEXT.cols.source}</th>
-              <th scope="col" class="num">{TEXT.cols.wait}</th>
-              <th scope="col">{TEXT.cols.executing}</th>
+              <SortTh label={TEXT.cols.priority} {...ts.col('priority')} />
+              <SortTh label={TEXT.cols.source} {...ts.col('source')} />
+              <SortTh label={TEXT.cols.wait} {...ts.col('wait', 'number')} />
+              <SortTh label={TEXT.cols.executing} {...ts.col('executing')} />
             </tr>
           </thead>
           <tbody>
-            {#each data.rows as r (r.insert_order)}
+            {#each ts.apply(data.rows, rowValue, (r) => r.source) as r (r.insert_order)}
               <tr>
                 <td class={priorityLevel(r.priority) === 'warn' ? 'warn-v' : ''}>{r.priority}</td>
                 <td class="mono" title={r.source}>{r.source}</td>

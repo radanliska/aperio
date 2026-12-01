@@ -2,7 +2,9 @@
   import type { AnalysisToken } from '../api-types/AnalysisToken';
   import type { AnalyzeResponse } from '../api-types/AnalyzeResponse';
   import { finalTokens, sourceSegments, stageDiff } from '../lib/analysis';
+  import { TableSort } from '../lib/tablesort.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     count: (p: { count: number; one: boolean }) => (p.one ? '1 token' : `${p.count.toLocaleString('en-US')} tokens`),
@@ -60,6 +62,10 @@
   let hover = $state<AnalysisToken | null>(null);
 
   const detail = $derived(response.detail ?? null);
+  // The tokens come in text order; a click on a header re-sorts them (no column: the order of the text).
+  const ts = new TableSort({ sort: '', dir: 'asc' });
+  const tokenValue = (t: AnalysisToken, k: string): string | number | null =>
+    k === 'token' ? t.token : k === 'type' ? t.type : k === 'position' ? t.position : k === 'offsets' ? t.start_offset : (t.position_length ?? null);
   const tokens = $derived<AnalysisToken[]>(response.tokens ?? (detail ? finalTokens(detail) : []));
   const current = $derived<View>(view === 'stages' && !detail ? 'table' : view);
   const segments = $derived(sourceSegments(source, tokens, hover));
@@ -143,15 +149,15 @@
         <table data-testid="analysis-table">
           <thead>
             <tr>
-              <th scope="col">{TEXT.token}</th>
-              <th scope="col">{TEXT.type}<Hint text={TEXT.typeHint} label="About the token type" /></th>
-              <th scope="col" class="num">{TEXT.position}<Hint text={TEXT.positionHint} label="About the position" /></th>
-              <th scope="col" class="num">{TEXT.offsets}<Hint text={TEXT.offsetsHint} label="About the offsets" /></th>
-              <th scope="col" class="num">{TEXT.length}<Hint text={TEXT.lengthHint} label="About the position length" align="end" /></th>
+              <SortTh label={TEXT.token} {...ts.col('token')} />
+              <SortTh label={TEXT.type} {...ts.col('type')}><Hint text={TEXT.typeHint} label="About the token type" /></SortTh>
+              <SortTh label={TEXT.position} {...ts.col('position', 'number')}><Hint text={TEXT.positionHint} label="About the position" /></SortTh>
+              <SortTh label={TEXT.offsets} {...ts.col('offsets', 'number')}><Hint text={TEXT.offsetsHint} label="About the offsets" /></SortTh>
+              <SortTh label={TEXT.length} {...ts.col('length', 'number')}><Hint text={TEXT.lengthHint} label="About the position length" align="end" /></SortTh>
             </tr>
           </thead>
           <tbody>
-            {#each tokens.slice(0, shown) as t, i (i)}
+            {#each ts.apply(tokens, tokenValue).slice(0, shown) as t, i (i)}
               <tr
                 tabindex="0"
                 data-testid="analysis-row"
@@ -339,14 +345,14 @@
     border-collapse: collapse;
     width: 100%;
   }
-  th,
+  table :global(th),
   td {
     padding: 3px 10px;
     text-align: left;
     border-bottom: 1px solid var(--row-border);
     white-space: nowrap;
   }
-  th {
+  table :global(th) {
     position: sticky;
     top: 0;
     background: var(--surface-2);

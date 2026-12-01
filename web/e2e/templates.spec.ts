@@ -59,7 +59,6 @@ test('search and sort run on the server', async ({ page }) => {
   await page.getByTestId('tpl-search').fill('');
   const priority = page.getByRole('columnheader', { name: /^Priority$/ });
   await priority.getByRole('button').click();
-  await priority.getByRole('button').click();
   await expect(priority).toHaveAttribute('aria-sort', 'descending');
   await expect(rows(page).first()).toContainText('mock-logs');
 });

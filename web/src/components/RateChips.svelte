@@ -11,13 +11,22 @@
   import { formatDocsRate, formatQueryRate, indexRatePath, WAIT_NOTE } from '../lib/rates';
   import Hint from './Hint.svelte';
 
-  let { ctx, kind, name = '' }: { ctx: ClusterContext; kind: 'cluster' | 'node' | 'index'; name?: string } = $props();
+  // `datastream` does not load anything: the data stream detail already carries the rates of its stream
+  // (from the same counters as Rates) and passes them in `fixed`; nothing is shown without them.
+  let {
+    ctx,
+    kind,
+    name = '',
+    fixed,
+  }: { ctx: ClusterContext; kind: 'cluster' | 'node' | 'index' | 'datastream'; name?: string; fixed?: { indexing: number | null; search: number | null } | null } = $props();
 
   const TEXT = {
     indexing: 'Indexing',
     search: 'Search',
     hint: 'Sampled while someone watches, so approximate. Rates appear after the second refresh. Indexing counts every copy of a document (primary and replica); the split is not available.',
     hintLabel: 'About rates',
+    streamHint:
+      'Summed over the backing indices of the stream, from the same sampled counters as Rates, so approximate; they appear after the second refresh. Indexing counts every copy of a document. A backing index that was renamed or restored under another name is not attributed to the stream.',
   };
 
   const apiBase = untrack(() => ctx.apiBase);
@@ -57,21 +66,23 @@
   }
 
   $effect(() => {
-    if (kind !== 'cluster' && name === '') return;
+    if (kind === 'datastream' || (kind !== 'cluster' && name === '')) return;
     untrack(() => void load());
     return () => controller?.abort();
   });
   $effect(() => {
-    if (kind !== 'cluster' && name === '') return;
+    if (kind === 'datastream' || (kind !== 'cluster' && name === '')) return;
     return followRefresh(ctx.refreshMs, (h) => ctx.onInvalidate(h), () => void load(), 2000);
   });
 </script>
 
-{#if shown}
+{#if kind === 'datastream' ? fixed : shown}
+  {@const ix = kind === 'datastream' ? (fixed?.indexing ?? null) : indexing}
+  {@const sr = kind === 'datastream' ? (fixed?.search ?? null) : search}
   <span class="chips" data-testid="rate-chips-{kind}">
-    <span class="chip" title={indexing === null ? WAIT_NOTE : undefined}><span class="lbl">{TEXT.indexing}</span> <strong>{formatDocsRate(indexing)}</strong></span>
-    <span class="chip" title={search === null ? WAIT_NOTE : undefined}><span class="lbl">{TEXT.search}</span> <strong>{formatQueryRate(search)}</strong></span>
-    <Hint text={TEXT.hint} label={TEXT.hintLabel} />
+    <span class="chip" title={ix === null ? WAIT_NOTE : undefined}><span class="lbl">{TEXT.indexing}</span> <strong>{formatDocsRate(ix)}</strong></span>
+    <span class="chip" title={sr === null ? WAIT_NOTE : undefined}><span class="lbl">{TEXT.search}</span> <strong>{formatQueryRate(sr)}</strong></span>
+    <Hint text={kind === 'datastream' ? TEXT.streamHint : TEXT.hint} label={TEXT.hintLabel} />
   </span>
 {/if}
 

@@ -5,10 +5,21 @@
  */
 import type { IndexRatesQuery } from '../api-types/IndexRatesQuery';
 import type { RatesPoint } from '../api-types/RatesPoint';
+import type { RatesQuery } from '../api-types/RatesQuery';
 import { EM_DASH } from './format';
+import { defaultDirFor, type SortDir, type SortKind } from './sorting';
+import { resolveSub } from './subtabs';
 
-export type RateSortKey = 'indexing' | 'search';
+/** Sort keys of the busiest list (`backing` exists for data streams only). */
+export type RateSortKey = 'name' | 'indexing' | 'search' | 'docs' | 'size' | 'backing';
+export type NodeRateSortKey = 'name' | 'indexing' | 'search' | 'share' | 'deviation';
 export type RateScope = 'indices' | 'datastreams';
+/** The two sections of the Rates screen: `#/c/<id>/ops/rates/nodes` and `.../indices`. */
+export type RatesSub = 'nodes' | 'indices';
+export const RATES_SUBS: readonly RatesSub[] = ['nodes', 'indices'];
+
+/** The kind of a sort key: text starts ascending, numbers descending. */
+export const rateSortKind = (key: string): SortKind => (key === 'name' ? 'text' : 'number');
 
 export const BUSIEST_LIMIT = 100;
 
@@ -106,11 +117,31 @@ export function windowText(windowSeconds: number | null | undefined): string {
 export interface BusiestState {
   scope: RateScope;
   sort: RateSortKey;
+  dir: SortDir;
   q: string;
 }
 
 export function initialBusiestState(): BusiestState {
-  return { scope: 'indices', sort: 'indexing', q: '' };
+  return { scope: 'indices', sort: 'indexing', dir: defaultDirFor('number'), q: '' };
+}
+
+/** The node rows: order and name filter (server side). */
+export interface NodeRatesState {
+  sort: NodeRateSortKey;
+  dir: SortDir;
+  q: string;
+}
+
+export function initialNodeRatesState(): NodeRatesState {
+  return { sort: 'indexing', dir: defaultDirFor('number'), q: '' };
+}
+
+/** Query of `GET rates`: an empty node filter is left out. */
+export function buildNodesQuery(s: NodeRatesState): Record<string, string> {
+  const q: RatesQuery = { sort: s.sort, dir: s.dir, q: s.q.trim() || null };
+  const out: Record<string, string> = { sort: q.sort ?? 'indexing', dir: q.dir ?? 'desc' };
+  if (q.q) out['q'] = q.q;
+  return out;
 }
 
 /** Route (below the cluster API base) of a scope. */
@@ -120,8 +151,8 @@ export function busiestPath(scope: RateScope): string {
 
 /** Query of `GET rates/indices` and `rates/datastreams`: an empty name filter is left out. */
 export function buildBusiestQuery(s: BusiestState): Record<string, string | number> {
-  const q: IndexRatesQuery = { sort: s.sort, limit: BUSIEST_LIMIT, q: s.q.trim() || null };
-  const out: Record<string, string | number> = { sort: q.sort ?? 'indexing', limit: q.limit ?? BUSIEST_LIMIT };
+  const q: IndexRatesQuery = { sort: s.sort, dir: s.dir, limit: BUSIEST_LIMIT, q: s.q.trim() || null };
+  const out: Record<string, string | number> = { sort: q.sort ?? 'indexing', dir: q.dir ?? 'desc', limit: q.limit ?? BUSIEST_LIMIT };
   if (q.q) out['q'] = q.q;
   return out;
 }
@@ -186,4 +217,13 @@ export function rateSparkText(label: string, series: ReadonlyArray<{ t: number; 
   if (known.length < 2) return `${label} history: not enough samples yet`;
   const last = series[series.length - 1]!.v;
   return `${label} history: now ${formatRateUnit(last, unit)}, highest ${formatRateUnit(maxRate(series.map((p) => p.v)), unit)}`;
+}
+
+// ---------------------------------------------------------------- sub-tabs
+
+export const RATES_SUB_KEY = 'ap.ratesSub';
+
+/** The section to show: the one in the route, else the remembered one, else Nodes. */
+export function resolveRatesSub(explicit: string | undefined, remembered: string | null): RatesSub {
+  return resolveSub(RATES_SUBS, explicit, remembered, 'nodes');
 }

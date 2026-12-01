@@ -11,6 +11,17 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - **Faster first load on a slow cluster:** the optional node attributes and processor counts no longer hold the first snapshot back for more than 2 seconds once the required data is in.
 - **Diagnostics:** the debug bundle's summary has a `snapshot_build` section with the download and parse time, rows, and bytes of every source of the snapshot build and names the source that dominates; see `docs/PERFORMANCE.md` 2.5.
 - **Mock Elasticsearch:** `APERIO_MOCK_READ_DELAY_MS` delays chosen `GET` paths to imitate a slow cluster.
+### Added
+- **Rates:** the node table and the busiest indices and data streams table sort by every column (click or keyboard, with `aria-sort`), the order is applied on the server, and the node table has a name filter (substring or `*` glob) like the Nodes screen. The screen is split into **Nodes** and **Indices** sections with their own addresses; the cluster totals stay above both, the last section used is remembered, and the hidden Indices section makes no request.
+- **ILM and Force merge advisor:** the ILM policies and indices lists and the ILM suggestions of the Force merge advisor show when the data was checked.
+- **Performance, Thread pools** is split into **Pools** (the summary cards) and **Nodes** (the table of every node and pool) with their own addresses (`#/c/<id>/ops/pools/<section>`); the table used to start below the fold, and the last section used is remembered.
+- **Hot spots** is split into **Nodes**, **Shards**, **Skew**, and **Placement** sections with their own addresses (`#/c/<id>/ops/hotspots/<section>`); the last one used is remembered, and a section that is not open makes no request.
+- **Data streams:** the list has *Indexing/s* and *Search/s* columns (sortable) and the detail header shows the same two figures as chips, from the sampled counters of Rates (summed over the backing indices of the stream; a backing index that was renamed or restored under another name is not counted for its stream). They are hidden when the counters cannot be read.
+- **Every table is sortable by each of its columns**, with one shared header (click or keyboard, an arrow, `aria-sort`; numbers start with the largest value, text with A). The windowed and limited tables are ordered on the server, among them the new keys for Nodes (*Zone*, *Roles*, *Indexing/s*, *Search/s*), node shards (*Relocating to*), ILM indices (*Reason*), relocating moves (*Estimated*), running tasks, and the index statistics of search analysis; the small tables (thread pools, master queue, indexing pressure, repositories, restores, capacity, Hot spots, health check offenders, search analysis, the profile tree, the force merge advisor page, and the details of a node, an index, or a data stream) are ordered in the browser. Only the columns of buttons and checkboxes stay unsortable, and say why.
+
+### Fixed
+- The thread pools header reads "1 sample" instead of "1 samples".
+- Opening a top menu with the mouse no longer highlights its first entry as if it were hovered; the keyboard still moves the focus into the menu.
 
 ## 0.5.0 (2026-12-01)
 

@@ -132,13 +132,11 @@ test.describe('server without a slow-log source', () => {
     await expect(page.getByTestId('searchstats-table').getByRole('columnheader')).toHaveText([
       'Index', 'Avg query', 'Queries', 'Query time', 'Fetches', 'Fetch time', 'Scrolls', 'Open contexts',
     ]);
-    await expect(page.getByTestId('searchstats-sort-avg_ms')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('searchstats-table').getByRole('columnheader', { name: 'Avg query' })).toHaveAttribute('aria-sort', 'descending');
 
     // Sort toggle: by queries the order is descending in the Queries column.
     const first = await rows.first().locator('td').first().innerText();
-    await page.getByTestId('searchstats-sort-queries').click();
-    await expect(page.getByTestId('searchstats-sort-queries')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('searchstats-table').getByRole('columnheader', { name: 'Queries' }).getByRole('button').click();
     await expect(page.getByTestId('searchstats-table').getByRole('columnheader', { name: 'Queries' })).toHaveAttribute('aria-sort', 'descending');
     await expect(page.getByTestId('searchstats-table').getByRole('columnheader', { name: 'Avg query' })).toHaveAttribute('aria-sort', 'none');
     await expect.poll(async () => {

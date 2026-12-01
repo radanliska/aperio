@@ -68,16 +68,34 @@ pub struct RatesResponse {
     pub totals: RatesTotals,
     /// At most 60 points, oldest first, for sparklines.
     pub history: Vec<RatesPoint>,
-    /// Busiest indexing node first.
+    /// The nodes that match the filter, ordered as asked (busiest indexing node first by default).
     pub nodes: Vec<NodeRateRow>,
+    /// Nodes in the latest sample, before the node filter.
+    pub nodes_total: u32,
+}
+
+/// Query string of `GET /api/c/{c}/rates`: how the node rows are filtered and ordered. The
+/// cluster totals and the history are never affected.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "RatesQuery.ts")]
+pub struct RatesQuery {
+    /// `name`, `indexing` (default), `search`, `share`, or `deviation`.
+    pub sort: Option<String>,
+    /// `asc` or `desc`; defaults to ascending for `name` and descending for the numbers.
+    pub dir: Option<String>,
+    /// Node name filter: a case-insensitive substring, or a glob over the whole name when it
+    /// contains `*`.
+    pub q: Option<String>,
 }
 
 /// Query string of `GET /api/c/{c}/rates/indices` and `/rates/datastreams`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "IndexRatesQuery.ts")]
 pub struct IndexRatesQuery {
-    /// `indexing` (default) or `search`.
+    /// `indexing` (default), `search`, `name`, `docs`, or `size`; `backing` too for data streams.
     pub sort: Option<String>,
+    /// `asc` or `desc`; defaults to ascending for `name` and descending for the numbers.
+    pub dir: Option<String>,
     /// Defaults to 25, at most 100.
     pub limit: Option<u32>,
     /// Case-insensitive substring of the name. Without it only names with a rate above zero are

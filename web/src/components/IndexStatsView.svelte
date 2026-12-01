@@ -2,7 +2,9 @@
   import type { IndexStats } from '../api-types/IndexStats';
   import type { StatsGroup } from '../api-types/StatsGroup';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
+  import { TableSort } from '../lib/tablesort.svelte';
   import { formatDuration } from '../lib/units';
+  import SortTh from './SortTh.svelte';
 
   let { stats }: { stats: IndexStats } = $props();
 
@@ -88,6 +90,8 @@
   }
 
   // Rows where ES reported nothing for either group (for example ES 9 has no segment memory) are left out.
+  // The metrics come in a meaningful order; a click on a header sorts every group by that column.
+  const ts = new TableSort({ sort: '', dir: 'asc' });
   const visible = $derived(
     groups
       .map((g) => ({
@@ -122,10 +126,14 @@
         <h3>{g.title}</h3>
         <table>
           <thead>
-            <tr><th scope="col">Metric</th><th scope="col" class="num">Primaries</th><th scope="col" class="num">Total</th></tr>
+            <tr>
+              <SortTh label="Metric" {...ts.col('metric')} />
+              <SortTh label="Primaries" {...ts.col('primaries', 'number')} />
+              <SortTh label="Total" {...ts.col('total', 'number')} />
+            </tr>
           </thead>
           <tbody>
-            {#each g.metrics as m (m.label)}
+            {#each ts.apply(g.metrics, (m, k) => (k === 'metric' ? m.label : m.get(k === 'primaries' ? stats.primaries : stats.total) ?? null)) as m (m.label)}
               <tr>
                 <th scope="row">{m.label}</th>
                 <td class="num">{show(m.get(stats.primaries), m.fmt)}</td>
@@ -198,14 +206,14 @@
     width: 100%;
     border-collapse: collapse;
   }
-  th,
+  table :global(th),
   td {
     padding: 4px 12px;
     text-align: left;
     font-weight: normal;
     border-bottom: 1px solid var(--row-border);
   }
-  thead th {
+  table :global(thead th) {
     font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.03em;

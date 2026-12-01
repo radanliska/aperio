@@ -204,6 +204,25 @@ enum ActiveSort {
     Bytes,
     Files,
     Time,
+    /// Estimated time left, as the screen shows it (`remaining_ms`).
+    Eta,
+}
+
+/// Recoveries younger than this have no estimate (the same limit as the screen).
+const MIN_ESTIMATE_AGE_MS: u64 = 5_000;
+
+/// Estimated time left of a recovery from the share copied so far; `None` when it is too young,
+/// has copied nothing, or the figures are unknown, zero when it has copied everything.
+fn remaining_ms(done: Option<u64>, total: Option<u64>, elapsed: Option<u64>) -> Option<f64> {
+    let (done, total, elapsed) = (done?, total?, elapsed?);
+    if total == 0 || done == 0 || elapsed < MIN_ESTIMATE_AGE_MS {
+        return None;
+    }
+    let p = (done as f64 / total as f64).min(1.0);
+    if p >= 1.0 {
+        return Some(0.0);
+    }
+    Some(elapsed as f64 * (1.0 - p) / p)
 }
 
 /// A validated active-moves request.
@@ -227,9 +246,10 @@ impl ActiveQuery {
             Some("bytes") => ActiveSort::Bytes,
             Some("files") => ActiveSort::Files,
             Some("time") => ActiveSort::Time,
+            Some("eta") => ActiveSort::Eta,
             Some(other) => {
                 return Err(QueryError::BadRequest(format!(
-                    "unknown sort field {other:?}: use index, shard, reason, type, stage, source, target, progress, bytes, files, or time"
+                    "unknown sort field {other:?}: use index, shard, reason, type, stage, source, target, progress, bytes, files, time, or eta"
                 )));
             }
         };
@@ -655,6 +675,11 @@ pub fn active_window(
             ActiveSort::Bytes => cmp_opt(ma.bytes_to_copy, mb.bytes_to_copy, desc),
             ActiveSort::Files => cmp_opt(ma.files_percent, mb.files_percent, desc),
             ActiveSort::Time => cmp_opt(ma.time_ms, mb.time_ms, desc),
+            ActiveSort::Eta => cmp_opt(
+                remaining_ms(ma.bytes_recovered, ma.bytes_to_copy, ma.time_ms),
+                remaining_ms(mb.bytes_recovered, mb.bytes_to_copy, mb.time_ms),
+                desc,
+            ),
         };
         // Stable and deterministic: index, shard, then the position in the ES answer.
         primary
@@ -1963,6 +1988,42 @@ mod tests {
         );
         assert_eq!((p.rows.len(), p.rows[0].index.as_str()), (1, "b"));
         assert_eq!(p.offset, 1);
+    }
+
+    #[test]
+    fn the_estimate_matches_the_screen_and_sorts_with_unknowns_last() {
+        // Half done after 10 s: 10 s left; a quarter after 6 s: 18 s left; too young: no estimate.
+        assert_eq!(
+            remaining_ms(Some(50), Some(100), Some(10_000)),
+            Some(10_000.0)
+        );
+        assert_eq!(
+            remaining_ms(Some(25), Some(100), Some(6_000)),
+            Some(18_000.0)
+        );
+        assert_eq!(remaining_ms(Some(25), Some(100), Some(4_999)), None);
+        assert_eq!(remaining_ms(Some(0), Some(100), Some(10_000)), None);
+        assert_eq!(remaining_ms(Some(100), Some(100), Some(10_000)), Some(0.0));
+        assert_eq!(remaining_ms(None, Some(100), Some(10_000)), None);
+        let body = r#"[
+          {"index":"slow","shard":"0","type":"peer","bytes_recovered":"25","bytes":"100","time":"6000"},
+          {"index":"young","shard":"0","type":"peer","bytes_recovered":"25","bytes":"100","time":"1000"},
+          {"index":"fast","shard":"0","type":"peer","bytes_recovered":"50","bytes":"100","time":"10000"}]"#;
+        let raw = parse_active(body.as_bytes(), 0).expect("parse");
+        for (dir, order) in [
+            ("asc", ["fast", "slow", "young"]),
+            ("desc", ["slow", "fast", "young"]),
+        ] {
+            let q = ActiveQuery::parse(&RelocationQuery {
+                sort: Some("eta".to_owned()),
+                dir: Some(dir.to_owned()),
+                ..Default::default()
+            })
+            .expect("query");
+            let w = active_window(&raw, &RelocSet::new(), &q);
+            let got: Vec<&str> = w.rows.iter().map(|r| r.index.as_str()).collect();
+            assert_eq!(got, order, "{dir}");
+        }
     }
 
     #[test]
