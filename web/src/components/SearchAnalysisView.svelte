@@ -5,25 +5,28 @@
   import SearchIndexStatsPanel from './SearchIndexStatsPanel.svelte';
   import SearchInspectorPanel from './SearchInspectorPanel.svelte';
   import SearchShapesPanel from './SearchShapesPanel.svelte';
+  import SearchSlowlogPanel from './SearchSlowlogPanel.svelte';
 
   const TEXT = {
     nav: 'Search analysis sections',
     shapes: 'Live shapes',
     indices: 'Index search stats',
     inspector: 'Inspector',
+    slowlog: 'Slow log',
   };
 
-  type Sub = 'shapes' | 'indices' | 'inspector';
+  type Sub = 'shapes' | 'indices' | 'inspector' | 'slowlog';
 
   let { ctx, arg }: { ctx: ClusterContext; arg?: string; sub?: string } = $props();
 
-  const section = $derived<Sub>(arg === 'indices' ? 'indices' : arg === 'inspector' ? 'inspector' : 'shapes');
+  const section = $derived<Sub>(arg === 'indices' ? 'indices' : arg === 'inspector' ? 'inspector' : arg === 'slowlog' ? 'slowlog' : 'shapes');
   const apiBase = untrack(() => ctx.apiBase);
 
   const links: ReadonlyArray<{ id: Sub; arg?: string; label: string }> = [
     { id: 'shapes', label: TEXT.shapes },
     { id: 'indices', arg: 'indices', label: TEXT.indices },
     { id: 'inspector', arg: 'inspector', label: TEXT.inspector },
+    { id: 'slowlog', arg: 'slowlog', label: TEXT.slowlog },
   ];
 </script>
 
@@ -43,6 +46,8 @@
       <SearchIndexStatsPanel {ctx} {apiBase} />
     {:else if section === 'inspector'}
       <SearchInspectorPanel {apiBase} />
+    {:else if section === 'slowlog'}
+      <SearchSlowlogPanel {ctx} {apiBase} />
     {:else}
       <SearchShapesPanel {ctx} {apiBase} />
     {/if}

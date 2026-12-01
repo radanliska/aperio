@@ -4,6 +4,18 @@ import type { QueryFinding } from '../api-types/QueryFinding';
 import { EM_DASH } from './format';
 import {
   MAX_LIMIT,
+  SLOWLOG_HOURS,
+  SLOWLOG_TOML,
+  THRESHOLD_KEYS,
+  avgTookMs,
+  buildSlowlogQuery,
+  checkThresholdIndex,
+  formatHours,
+  slowlogNotes,
+  slowlogReasonSentence,
+  thresholdOn,
+  thresholdRows,
+  thresholdText,
   MAX_QUERY_BYTES,
   allBranchKeys,
   breakdownText,
@@ -186,5 +198,71 @@ describe('profile trees', () => {
     const n: ProfileNode = { ...node('T'), breakdown: [{ name: 'score', ns: 2_500_000 }, { name: 'next_doc', ns: 800 }] };
     expect(breakdownText(n)).toBe('score 2.50 ms, next_doc 800 ns');
     expect(breakdownText(node('T'))).toBe('');
+  });
+});
+
+describe('slow log', () => {
+  it('builds a bounded query', () => {
+    expect(buildSlowlogQuery(24, 'total_ms', 50)).toEqual({ hours: 24, sort: 'total_ms', limit: 50 });
+    expect(buildSlowlogQuery(0, 'count', 500)).toEqual({ hours: 1, sort: 'count', limit: MAX_LIMIT });
+    expect(buildSlowlogQuery(5000, 'max_ms', 0).hours).toBe(720);
+    expect(buildSlowlogQuery(Number.NaN, 'count', 5).hours).toBe(24);
+    expect(SLOWLOG_HOURS.map((h) => h.hours)).toEqual([1, 6, 24, 72, 168]);
+  });
+
+  it('explains each reason, and shows the TOML when not configured', () => {
+    expect(slowlogReasonSentence('not_configured')).toContain('not configured');
+    expect(slowlogReasonSentence('forbidden', 'filebeat-*')).toContain('filebeat-*');
+    expect(slowlogReasonSentence('not_found', 'x')).toContain('does not exist');
+    expect(slowlogReasonSentence('weird')).toContain('weird');
+    expect(SLOWLOG_TOML).toContain('[search_analysis]');
+    expect(SLOWLOG_TOML).toContain('slowlog_index =');
+    expect(SLOWLOG_TOML).toContain('"elasticsearch.slowlog.source"');
+  });
+
+  it('notes the cap and the unusable documents', () => {
+    expect(slowlogNotes({ capped: false, cap: 1000, documents: 5, unparsed: 0, hours: 24 })).toEqual([]);
+    const notes = slowlogNotes({ capped: true, cap: 1000, documents: 1000, unparsed: 3, hours: 168 });
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toContain('1,000');
+    expect(notes[0]).toContain('7 days');
+    expect(notes[1]).toContain('3 of 1,000');
+    expect(formatHours(1)).toBe('1 hour');
+    expect(formatHours(6)).toBe('6 hours');
+  });
+
+  it('averages the took', () => {
+    expect(avgTookMs({ count: 4, total_ms: 10_000 })).toBe(2500);
+    expect(avgTookMs({ count: 0, total_ms: 0 })).toBeNull();
+  });
+});
+
+describe('slow-log thresholds', () => {
+  it('accepts exact index names only', () => {
+    expect(checkThresholdIndex('logs-2026.10.29')).toBeNull();
+    expect(checkThresholdIndex('.ds-logs-1')).toBeNull();
+    for (const bad of ['', '  ', 'logs-*', 'a,b', 'a b', '_all', '-x', '+x', '..', 'a/b']) {
+      expect(checkThresholdIndex(bad), bad).not.toBeNull();
+    }
+  });
+
+  it('lists the eight keys in order, off when the answer lacks them', () => {
+    const rows = thresholdRows({
+      settings: [
+        { key: 'index.search.slowlog.threshold.query.warn', value: '10s', explicit: true },
+        { key: 'index.search.slowlog.threshold.query.info', value: '-1', explicit: false },
+        { key: 'index.search.slowlog.level', value: 'TRACE', explicit: false },
+      ],
+    });
+    expect(rows.map((r) => r.key)).toEqual(THRESHOLD_KEYS.map((k) => k.key));
+    expect(rows[0]).toMatchObject({ value: '10s', explicit: true, example: '10s' });
+    expect(rows[1]?.value).toBeNull();
+    expect(rows[3]?.example).toBe('500ms');
+    expect(thresholdText(rows[0]!)).toBe('10s');
+    expect(thresholdText(rows[1]!)).toBe('off (-1)');
+    expect(thresholdOn('-1')).toBe(false);
+    expect(thresholdOn(null)).toBe(false);
+    expect(thresholdOn('500ms')).toBe(true);
+    expect(thresholdRows({ settings: [] }).every((r) => !thresholdOn(r.value))).toBe(true);
   });
 });

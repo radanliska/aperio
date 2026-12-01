@@ -286,3 +286,71 @@ pub struct ProfileResponse {
     pub profiled_shards: u32,
     pub findings: Vec<QueryFinding>,
 }
+
+/// Query string of `GET /api/c/{c}/searchanalysis/slowlog`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "SlowlogQuery.ts")]
+pub struct SlowlogQuery {
+    /// Window in hours, 1 to 720; defaults to 24.
+    pub hours: Option<u32>,
+    /// `count` (default), `total_ms`, or `max_ms`.
+    pub sort: Option<String>,
+    /// Defaults to 25, at most 100.
+    pub limit: Option<u32>,
+}
+
+/// `GET /api/c/{c}/searchanalysis/slowlog`: the slow-log documents of a window, grouped by the
+/// masked query shape. `SearchShape.count` is the number of slow-log documents, `total_ms` and
+/// `max_ms` hold the logged took; `clients` is always empty.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "SlowlogResponse.ts")]
+pub struct SlowlogResponse {
+    /// False when the source is not configured or cannot be read (see `reason`); the rest is empty.
+    pub available: bool,
+    /// `not_configured`, `forbidden` (403), or `not_found` (404) when `available` is false.
+    pub reason: Option<String>,
+    /// The configured index pattern, when there is one.
+    pub index_pattern: Option<String>,
+    pub hours: u32,
+    #[ts(type = "number")]
+    pub taken_at: i64,
+    /// Slow-log documents read.
+    pub documents: u32,
+    /// The window held more documents than were read: only the most recent `cap` were used.
+    pub capped: bool,
+    pub cap: u32,
+    /// Documents whose request source or took could not be used (missing, not JSON, too big).
+    pub unparsed: u32,
+    /// Shapes found (before `limit`).
+    pub total_shapes: u32,
+    pub shapes: Vec<SearchShape>,
+}
+
+/// `GET /api/c/{c}/searchanalysis/slowlog-thresholds?index=`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "SlowlogThresholdsQuery.ts")]
+pub struct SlowlogThresholdsQuery {
+    /// An exact index name.
+    pub index: Option<String>,
+}
+
+/// One search slow-log setting of an index.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "SlowlogThreshold.ts")]
+pub struct SlowlogThreshold {
+    /// The full key, for example `index.search.slowlog.threshold.query.warn`.
+    pub key: String,
+    /// The value, `-1` or `null` for off.
+    pub value: Option<String>,
+    /// True when the index sets it, false when it is the Elasticsearch default.
+    pub explicit: bool,
+}
+
+/// `GET /api/c/{c}/searchanalysis/slowlog-thresholds`.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "SlowlogThresholdsResponse.ts")]
+pub struct SlowlogThresholdsResponse {
+    pub index: String,
+    /// The `index.search.slowlog.*` settings, sorted by key (explicit and default ones).
+    pub settings: Vec<SlowlogThreshold>,
+}
