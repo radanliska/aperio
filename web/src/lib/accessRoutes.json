@@ -631,6 +631,13 @@
   },
   {
    "method": "GET",
+   "path": "/c/{c}/healthcheck/dated-streams",
+   "access": [
+    "healthcheck.dated"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/c/{c}/forcemerge/advice",
    "access": [
     "forcemerge.read"

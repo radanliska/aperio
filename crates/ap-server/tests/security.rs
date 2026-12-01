@@ -310,6 +310,7 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/capacity/switch", &["POST"]),
     ("/c/{c}/template-simulate", &["POST"]),
     ("/c/{c}/healthcheck", &["GET"]),
+    ("/c/{c}/healthcheck/dated-streams", &["GET"]),
     ("/c/{c}/forcemerge/advice", &["GET"]),
     ("/c/{c}/forcemerge/ilm", &["GET"]),
     ("/c/{c}/threadpools", &["GET"]),

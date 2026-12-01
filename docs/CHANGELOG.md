@@ -6,6 +6,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 
 ### Changed
 - **Memory:** the cache of `_cat` tables behind the Indices, Shards, and Nodes screens is now capped by size (`cache.cat_max_bytes`, 256 MiB by default) and by tables per account (`cache.cat_max_entries_per_user`, 16 by default), least recently used first, so one user trying many column sets can no longer grow the server without bound.
+- **Dated data streams check:** every group is now reachable, not only the worst ten: the check lists all groups in pages (25 at a time, sorted by any column on the server), the groups that are still growing (a new stream in the last 7 days) first. Only still-growing groups set the severity; groups that stopped growing are counted as "N old streams to clean up". Filters *Only still growing* and *Hide resolved* (no new stream for 30 days), *Copy names* (one `base*` pattern per line), a link per group to Data Streams filtered to it, and *Ignore* per browser; `[health_check] dated_ds_ignore` ignores groups by name prefix on the server. The Data Streams route accepts `?q=` to prefill its filter.
 
 ## 0.5.0 (2026-12-01)
 

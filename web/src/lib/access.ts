@@ -48,6 +48,7 @@ export type ActionId =
   | 'rates.read'
   | 'hotspots.read'
   | 'healthcheck.read'
+  | 'healthcheck.dated'
   | 'forcemerge.read'
   | 'relocations.read'
   | 'ilm.explain.read'
@@ -172,6 +173,12 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
     what: 'run the health check',
     need: 'the cluster privileges "monitor", "monitor_snapshot", "read_ilm", "read_slm" and "manage" (the deprecation report only), and the index privileges "monitor" and "view_index_metadata"; a check that is refused names its own calls',
     ror: 'cluster:monitor/*, cluster:admin/repository/get, cluster:admin/ilm/get, cluster:admin/ilm/operation_mode/get, cluster:admin/slm/get, cluster:admin/slm/status, cluster:admin/xpack/deprecation/info, indices:monitor/*, indices:admin/ilm/explain, indices:admin/mappings/get and indices:admin/data_stream/get',
+    indexScoped: false,
+  },
+  'healthcheck.dated': {
+    what: 'list the groups of dated data streams',
+    need: 'the cluster privilege "monitor", the index privileges "monitor" and "view_index_metadata", and, for data streams under ILM, the cluster privilege "read_ilm"',
+    ror: 'cluster:monitor/state, indices:monitor/settings/get, indices:monitor/stats, indices:admin/data_stream/get and cluster:admin/ilm/get',
     indexScoped: false,
   },
   'forcemerge.read': {
@@ -443,7 +450,7 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
       case 'allocation':
         return read('cluster.read');
       case 'healthcheck':
-        return read('healthcheck.read');
+        return read(b === 'dated-streams' ? 'healthcheck.dated' : 'healthcheck.read');
       case 'forcemerge':
         return read(b === 'ilm' ? 'ilm.read' : 'forcemerge.read');
       case 'threadpools':
