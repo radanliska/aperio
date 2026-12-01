@@ -3,7 +3,7 @@
   // source of the cluster data was refused, figures were worked out from less, or an action was
   // refused). Opens a panel that lists what does not work and why, in Elasticsearch's own words.
   import type { ClusterContext } from '../lib/cluster.svelte';
-  import { ACTIONS } from '../lib/access';
+  import { ACTIONS, needLines, needSentence } from '../lib/access';
   import { access } from '../lib/access.svelte';
   import { SOURCES, TEXT as LIMIT_TEXT, isDerived, isLimited, isSourceId, sourceLine } from '../lib/restricted';
 
@@ -17,7 +17,7 @@
     sourcesHeading: 'Data your account may not read',
     derivedHeading: 'Worked out from what you can see',
     actionsHeading: 'Actions your account may not use',
-    needs: 'Needs: {need}.',
+    needs: 'Needs: {sentence}',
     reasonLabel: 'Elasticsearch said:',
     actionOnIndex: '{what} (index {index})',
     close: 'Close',
@@ -89,7 +89,7 @@
                 <strong>{sourceLine(u)}</strong>
                 {#if isSourceId(u.source)}
                   <span class="effect">{SOURCES[u.source].effect}</span>
-                  <span class="need">{TEXT.needs.replace('{need}', SOURCES[u.source].need)}</span>
+                  <span class="need">{TEXT.needs.replace('{sentence}', needSentence(SOURCES[u.source].need, SOURCES[u.source].ror))}</span>
                 {/if}
                 <span class="said"><em>{TEXT.reasonLabel}</em> <q>{u.message}</q></span>
               </li>
@@ -113,7 +113,9 @@
               <li data-action={a.action}>
                 <strong>{actionText(a)}</strong>
                 <span class="said">{a.reason}</span>
-                <span class="need">{TEXT.needs.replace('{need}', ACTIONS[a.action].need)}</span>
+                {#if a.source === 'refusal'}
+                  <span class="need">{#each needLines(a.action) as line (line)}<span class="line">{line}</span>{/each}</span>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -126,6 +128,9 @@
               <li data-action={a.action}>
                 <strong>{a.path ? `/${a.path}` : actionText(a)}</strong>
                 <span class="said">{a.reason}</span>
+                {#if a.source === 'refusal'}
+                  <span class="need">{#each needLines(a.action) as line (line)}<span class="line">{line}</span>{/each}</span>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -208,9 +213,15 @@
     gap: 2px;
     overflow-wrap: anywhere;
   }
+  .need .line {
+    display: block;
+  }
   .effect,
   .need {
     color: var(--text-muted);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
   .said q {
     font-family: var(--mono);

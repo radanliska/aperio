@@ -12,6 +12,11 @@ import {
   chunkParams,
   decodeGrid,
   displayedCol,
+  formatMetric,
+  metricLegend,
+  metricStep,
+  metricSteps,
+  valueAt,
   filterKey,
   levelFor,
   nodeFilterOn,
@@ -428,5 +433,81 @@ describe('the zone filter of the density map', () => {
   it('changes the filter key', () => {
     expect(filterKey({ ...base, zone: ['dc1'] })).not.toBe(filterKey(base));
     expect(filterKey({ ...base, zone: [] })).toBe(filterKey(base));
+  });
+});
+
+describe('color layers (size and rate)', () => {
+  it('maps a value to a step on a fixed logarithmic scale', () => {
+    const steps = [0, 0.05, 0.5, 5, 50, 500, 5000, 50_000].map((v) => metricStep(v, 'rate'));
+    expect(steps).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(metricStep(-3, 'rate')).toBe(0);
+    expect(metricStep(Number.NaN, 'rate')).toBe(0);
+    // bounds are exclusive upper limits: exactly 1 docs/s is in the step above "<1"
+    expect(metricStep(1, 'rate')).toBe(3);
+    expect(metricStep(1e12, 'rate')).toBe(7);
+    expect(metricStep(2e6, 'size')).toBe(2);
+    expect(metricStep(2e11, 'size')).toBe(7);
+  });
+
+  it('is monotone', () => {
+    let last = 0;
+    for (let e = -3; e <= 7; e += 0.25) {
+      const step = metricStep(10 ** e, 'rate');
+      expect(step).toBeGreaterThanOrEqual(last);
+      last = step;
+    }
+  });
+
+  it('describes every step in the legend with its bounds', () => {
+    const rate = metricLegend('rate');
+    expect(rate).toHaveLength(8);
+    expect(rate.map((l) => l.label)).toEqual(['0', '<0.1', '<1', '<10', '<100', '<1k', '<10k', '\u226510k']);
+    expect(metricLegend('size').map((l) => l.label)).toEqual(['0', '<1 MB', '<10 MB', '<100 MB', '<1 GB', '<10 GB', '<100 GB', '\u2265100 GB']);
+    expect(metricSteps([0, 3, 20_000], 'rate')).toEqual(new Uint8Array([0, 3, 7]));
+    expect(metricSteps([5], 'state')).toEqual(new Uint8Array([0]));
+  });
+
+  it('formats a value for the tooltip', () => {
+    expect(formatMetric(12.4, 'rate')).toBe('12 docs/s');
+    expect(formatMetric(0, 'rate')).toBe('0 docs/s');
+    expect(formatMetric(4.9e9, 'size')).toMatch(/GB/);
+  });
+
+  it('decodes values and steps of a ready layer, and nothing for the default colors', () => {
+    const plain = decodeGrid(sliceResponse(), 'k') as SliceChunk;
+    expect(plain.metric).toBe('state');
+    expect(plain.values).toBeNull();
+    expect(plain.steps).toBeNull();
+    const layered = decodeGrid(
+      { ...sliceResponse(), metric: 'rate', rate_ready: true, values: [0.5, 0, 250] } as GridResponse,
+      'k',
+    ) as SliceChunk;
+    expect(layered.metric).toBe('rate');
+    expect(layered.rateReady).toBe(true);
+    expect(Array.from(layered.steps ?? [])).toEqual([2, 0, 5]);
+    // values follow the cells; the cell at row 2, col 1 (relative) is the third entry
+    expect(valueAt(layered, 4 + 2, 2 + 1)).toBe(250);
+    expect(valueAt(layered, 4 + 1, 2)).toBeNull();
+    expect(valueAt(plain, 4, 2)).toBeNull();
+  });
+
+  it('keeps the default colors while the rates are not ready', () => {
+    const waiting = decodeGrid({ ...sliceResponse(), metric: 'rate', rate_ready: false } as GridResponse, 'k');
+    expect(waiting.metric).toBe('rate');
+    expect(waiting.rateReady).toBe(false);
+    expect(waiting.values).toBeNull();
+    expect(waiting.steps).toBeNull();
+    const agg = decodeGrid({ ...aggResponse(), metric: 'size', values: [1e9, 0, 5e6] } as GridResponse, 'a') as AggChunk;
+    expect(Array.from(agg.steps ?? [])).toEqual([5, 0, 2]);
+  });
+
+  it('sends the metric only for size and rate and keys the chunks by it', () => {
+    expect(chunkParams(levelFor(1, { matched: 10, cols: 4, viewW: 800, viewH: 400 }), filter, { rowChunk: 0, colChunk: 0 })['metric']).toBeUndefined();
+    const rate: GridFilter = { ...filter, metric: 'rate' };
+    expect(probeParams(rate)['metric']).toBe('rate');
+    expect(probeParams({ ...filter, metric: 'state' })['metric']).toBeUndefined();
+    expect(filterKey(rate)).not.toBe(filterKey(filter));
+    expect(filterKey({ ...filter, metric: 'state' })).toBe(filterKey(filter));
+    expect(filterKey({ ...filter, metric: 'size' })).not.toBe(filterKey(rate));
   });
 });

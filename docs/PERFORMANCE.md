@@ -74,6 +74,28 @@ The three runs at 100 users, by endpoint (p50 / p95 / p99, milliseconds):
 
 **Event streams.** 100 users held 100 streams for the whole run in every mode with one identity per user (239 openings in `mix`, where users move between clusters), with no drop, no stall, no reconnect, and no `reset`; the messages are one `invalidate` per refresh, `change` messages when something changed, and a keepalive every 15 s. With `--shared-account` all 100 users are one account, and the limit of 16 streams per user and cluster (5.5) applies as designed: 17 streams were open, and the other 83 clients were refused with 429 and retried every second (10,811 refusals in 2 minutes; the driver now waits for the `Retry-After` of the answer).
 
+### 2.2 Density map color layers (indexing rate and size)
+
+`GET grid?metric=rate` and `metric=size` (ARCHITECTURE 5.12) on the synthetic 50,000-index, 200-node mock, release builds of `ap-server` and `ap-mockes` with no application login, snapshot refresh interval 10 minutes (so the snapshot is not rebuilt during a run). The machine is a laptop (macOS arm64, 10 cores, 16 GB) and the mock is synthetic with generated counters, so absolute numbers say little about a real cluster; the ratios are what matter. One sequential client over loopback, 100 requests per row (30 where marked), no `If-None-Match`, latency until the whole body arrived. The rate rows were measured with two fresh counter samples about 3 s apart.
+
+| request (200 columns) | p50 | p95 | body |
+|---|---:|---:|---:|
+| slice, 50 rows, state | 0.42 ms | 0.73 ms | 10 KB |
+| slice, 50 rows, rate | 0.48 ms | 0.75 ms | 11 KB |
+| slice, 50 rows, size | 0.48 ms | 0.75 ms | 14 KB |
+| aggregate K=100, 19 rows (what the client asks for), state | 0.40 ms | 0.46 ms | 60 KB |
+| aggregate K=100, 19 rows, rate | 1.69 ms | 2.32 ms | 77 KB |
+| aggregate K=100, 19 rows, size | 0.82 ms | 1.10 ms | 107 KB |
+| aggregate K=100, 500 rows (the server cap, 30 requests), state | 7.2 ms | 8.5 ms | 1.6 MB |
+| aggregate K=100, 500 rows, rate | 38 ms | 46 ms | 2.0 MB |
+| `rates/indices?limit=1` (the feed the client sends before each rate refresh) | 11 ms | 13 ms | 0.4 KB |
+
+**Server memory** (RSS, one process): 123 MB with the state layer after the first snapshot and the requests above; 125 MB after the rate and size requests, with a peak of 135 MB while they ran (the second counter sample of 50,000 indices is kept by Rates in any case). The layer adds no per-request state: the sums are computed per answer from the counter pair that Rates keeps, and the grid handler makes no Elasticsearch call.
+
+**What the extra cost is.** A rate answer looks up the two counters of every index of the answered window (a binary search in each sample), so a chunk the size the client asks for costs about 1 ms more and the 500-bucket cap (never requested by the client) about 30 ms more, all on the blocking pool. A size answer is a plain sum over the shards already walked. The extra bytes are the `values` array (two decimals for rates, whole bytes for sizes).
+
+**Drawing was not measured in a browser.** The draw code path is the same: the color step of every cell and tile is computed once when a chunk is decoded (`Uint8Array`), and the frame looks up the fill by step instead of by state, so the per-cell cost is one array read, but the p95 frame time with the layer on was not measured.
+
 ## 3. Problems found, and fixed
 
 1. **Only 16 users of an open cluster got live updates** (fixed in this branch). The limit of 16 event streams belongs to the event hub, and a hub belongs to a cache key; a cluster in mode `none` has one key for every visitor, so the 17th browser tab of the whole server was answered `429`. The first 100-user run in mode `none` opened 22 streams and got 5,754 refusals as the clients retried. `MAX_ANONYMOUS_STREAMS` (512) now applies to the shared anonymous key; named users keep 16. People who sign in with one shared account, to a `basic` cluster or to the application, still share 16 (ARCHITECTURE 5.5); the same holds for one `login` account used by many people (the `--shared-account` run, above). Regression test: `visitors_of_an_open_cluster_do_not_share_the_sixteen_streams_of_one_user` (`crates/ap-server/tests/events.rs`).

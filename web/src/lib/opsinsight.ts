@@ -151,6 +151,52 @@ function formatShare(p: number | null | undefined): string {
   return p === null || p === undefined ? 'most' : `${Math.round(p)}%`;
 }
 
+// ---------------------------------------------------------------- findings sources
+
+export interface FindingSource {
+  id: string;
+  label: string;
+  /** Route below the cluster API base. */
+  path: string;
+  /** The smallest window that still returns every finding. */
+  query?: Record<string, string | number>;
+  /** Heavy calls load only after the user asked for them. */
+  heavy: boolean;
+}
+
+export const FINDING_SOURCES: readonly FindingSource[] = [
+  { id: 'pools', label: 'Thread pools', path: 'threadpools', query: { limit: 1 }, heavy: false },
+  { id: 'tasks', label: 'Running tasks', path: 'tasks', query: { limit: 1 }, heavy: true },
+  { id: 'pressure', label: 'Indexing pressure', path: 'indexing-pressure', heavy: false },
+  { id: 'hotspots', label: 'Hot spots', path: 'hotspots/nodes', heavy: false },
+];
+
+/** Tasks findings need the heavy `_tasks` call: only after the tab was opened or automatic refresh is on. */
+export function loadTasksFindings(tasksOpened: boolean, auto: boolean): boolean {
+  return tasksOpened || auto;
+}
+
+/** Sources the strip loader fetches now: not the active panel's (it loads its own), not heavy ones unless allowed, not ones refreshed within `minGapMs`. */
+export function sourcesToLoad(
+  opts: { active: string; tasksOpened: boolean; auto: boolean; last: Readonly<Record<string, number>>; now: number; minGapMs: number },
+): FindingSource[] {
+  return FINDING_SOURCES.filter((s) => {
+    if (s.id === opts.active) return false;
+    if (s.heavy && !loadTasksFindings(opts.tasksOpened, opts.auto)) return false;
+    return opts.now - (opts.last[s.id] ?? -Infinity) >= opts.minGapMs;
+  });
+}
+
+/** All sources in one sorted list; a source without data (not loaded or failed) contributes nothing. */
+export function mergeSources(bySource: Readonly<Record<string, readonly OpsFinding[] | undefined>>): OpsFinding[] {
+  return mergeFindings(...Object.values(bySource));
+}
+
+/** Note for sources that could not be read, or an empty string. */
+export function unavailableText(failed: readonly string[]): string {
+  return failed.length === 0 ? '' : `${formatInt(failed.length)} ${failed.length === 1 ? 'source' : 'sources'} unavailable`;
+}
+
 export const NO_FINDINGS = 'No problems found in the current sample.';
 
 // ---------------------------------------------------------------- thread pools: query and sort
@@ -182,6 +228,31 @@ export interface PoolsState {
 }
 
 export const POOLS_PAGE = 100;
+
+/** Rows-per-page choices; the server caps a page at 500 rows. */
+export const PAGE_SIZES: readonly number[] = [50, 100, 250, 500];
+
+/** A page size from the select: anything not offered falls back to 100. */
+export function normalizePageSize(n: number): number {
+  return PAGE_SIZES.includes(n) ? n : 100;
+}
+
+/** Offset after a page-size change: the page that holds the first row now shown. */
+export function offsetForPageSize(offset: number, limit: number): number {
+  return Math.floor(Math.max(0, offset) / limit) * limit;
+}
+
+/** Offset that keeps the current page across a refresh, stepping back when the table shrank below it. */
+export function offsetAfterRefresh(offset: number, total: number, limit: number): number {
+  if (offset <= 0 || offset < total) return Math.max(0, offset);
+  return total <= 0 ? 0 : Math.floor((total - 1) / limit) * limit;
+}
+
+/** Page number text: `Page 2 of 13`. */
+export function pageLabel(offset: number, total: number, limit: number): string {
+  const pages = Math.max(1, Math.ceil(total / limit));
+  return `Page ${formatInt(Math.floor(offset / limit) + 1)} of ${formatInt(pages)}`;
+}
 
 export function initialPoolsState(): PoolsState {
   return { pool: '', node: '', sort: 'queue', dir: 'desc', offset: 0, limit: POOLS_PAGE };

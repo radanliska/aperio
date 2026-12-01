@@ -32,6 +32,8 @@ pub async fn health_check(
             snapshot,
             ops: &state.ops_insight,
             relocation: &state.relocation_cache,
+            ilm: &state.ilm_cache,
+            streams: &state.data_stream_cache,
             config: &state.config.health_check,
         })
         .await?;

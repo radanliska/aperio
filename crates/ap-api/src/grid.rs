@@ -51,6 +51,11 @@ pub struct GridQuery {
     /// the shown nodes and none unassigned; `true` keeps every row. `matched` counts the rows
     /// that are kept.
     pub show_empty_rows: Option<bool>,
+    /// What the cells and tiles are colored by: `state` (default, no extra data), `size` (store
+    /// bytes of the shard copies in the cell or tile, from the snapshot) or `rate` (indexing
+    /// docs/s, from the latest two samples of the Rates counters). A `size` or `rate` answer
+    /// carries one number per cell or tile in `values`.
+    pub metric: Option<String>,
 }
 
 /// The answered column window.
@@ -140,6 +145,30 @@ pub struct GridResponse {
     pub cols: GridCols,
     #[serde(flatten)]
     pub data: GridData,
+    /// Echo of `metric` when it is `size` or `rate`; absent for `state`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub metric: Option<String>,
+    /// One number per cell (slice) or tile (aggregate), in the order of `cells` / `tiles`: bytes
+    /// for `size`, docs per second for `rate`. Absent for `state` and while `rate_ready` is false.
+    /// A `rate` is the indexing rate of the indices of the cell, summed; the index total is spread
+    /// evenly over the assigned shard copies of the index (the counters come from
+    /// index totals, so there is no primary/replica split).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub values: Option<Vec<f64>>,
+    /// `rate` only: false until two fresh samples of the counters exist (no `values` then).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rate_ready: Option<bool>,
+    /// `rate` only: seconds the rates are averaged over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rate_window_s: Option<f64>,
+    /// `rate` only: epoch ms of the newest counter sample.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub rate_taken_at: Option<i64>,
 }
 
 // ---- shards of one index ----

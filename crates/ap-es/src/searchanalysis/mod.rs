@@ -10,6 +10,7 @@
 pub mod antipattern;
 pub mod profile;
 pub mod shapes;
+pub mod slowlog;
 pub mod stats;
 
 use std::sync::Arc;

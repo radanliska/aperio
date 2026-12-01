@@ -14,6 +14,11 @@
     formatRate,
     initialPoolsState,
     nextSort,
+    PAGE_SIZES,
+    normalizePageSize,
+    offsetAfterRefresh,
+    offsetForPageSize,
+    pageLabel,
     pageRange,
     queueLevel,
     rejectionLevel,
@@ -46,8 +51,10 @@
     queued: 'queue not empty',
     rejecting: 'rejecting now',
     hadRejections: 'has rejected requests',
-    prev: 'Previous',
-    next: 'Next',
+    prev: 'Previous page',
+    perPage: 'Rows per page',
+    pagerLabel: 'Pages',
+    next: 'Next page',
     hotThreads: 'Hot threads',
     queueWord: 'queue',
     activeWord: 'active',
@@ -97,6 +104,11 @@
       data = r;
       error = null;
       onfindings(r.findings);
+      const off = offsetAfterRefresh(q.offset, r.total, q.limit);
+      if (off !== q.offset) {
+        q = { ...q, offset: off };
+        void load();
+      }
     } catch (e) {
       if (gen !== generation || mine.signal.aborted) return;
       error = e;
@@ -113,6 +125,12 @@
   function sortBy(key: PoolSortKey): void {
     const s = nextSort(q, key);
     change({ sort: s.sort as PoolSortKey, dir: s.dir });
+  }
+
+  function setPageSize(value: string): void {
+    const limit = normalizePageSize(Number(value));
+    q = { ...q, limit, offset: offsetForPageSize(q.offset, limit) };
+    void load();
   }
 
   function page(delta: number): void {
@@ -246,10 +264,16 @@
           </tbody>
         </table>
       </div>
-      <div class="pager">
+      <div class="pager" role="group" aria-label={TEXT.pagerLabel}>
         <button type="button" onclick={() => page(-1)} disabled={q.offset === 0 || loading}>{TEXT.prev}</button>
-        <span role="status">{pageRange(data.offset, data.rows.length, data.total)}</span>
+        <span role="status" data-testid="pager-range">{pageRange(data.offset, data.rows.length, data.total)}</span>
+        <span class="muted">{pageLabel(data.offset, data.total, q.limit)}</span>
         <button type="button" onclick={() => page(1)} disabled={data.offset + data.rows.length >= data.total || loading}>{TEXT.next}</button>
+        <label class="perpage">{TEXT.perPage}
+          <select value={q.limit} onchange={(e) => setPageSize(e.currentTarget.value)} data-testid="page-size">
+            {#each PAGE_SIZES as n (n)}<option value={n}>{n}</option>{/each}
+          </select>
+        </label>
       </div>
     {/if}
   {/if}

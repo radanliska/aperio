@@ -13,6 +13,10 @@
  *   `ClusterContext` refresh loop expects (`version`, `error`, `refresh()`).
  * - Browsers revalidate `ETag` responses on their own (`private, no-cache`), so refetching an
  *   unchanged chunk costs a 304.
+ * - The rate layer (`metric: 'rate'`) changes with time, not with the snapshot version: every
+ *   refresh first feeds the shared counter sample (`rates/indices?limit=1`, the same call and
+ *   single-flight cache as the Rates screen), then re-probes, and held chunks of an older
+ *   refresh count as stale (`rateGen`) so the visible ones are refetched in place.
  */
 
 import type { GridResponse } from '../api-types/GridResponse';
@@ -39,6 +43,8 @@ interface Held {
   levelKey: string;
   queryKey: string;
   used: number;
+  /** Refresh counter of the rate layer when the chunk was requested (0 for the other layers). */
+  rateGen: number;
 }
 
 const MAX_PARALLEL = 6;
@@ -56,6 +62,10 @@ export class GridStore {
   error = $state<unknown>(null);
   /** Requests in flight (probe included). */
   pending = $state(0);
+  /** Rate layer only: whether the server had two fresh counter samples at the last probe; null otherwise. */
+  rateReady = $state<boolean | null>(null);
+  /** Rate layer only: seconds the rates are averaged over. */
+  rateWindowS = $state<number | null>(null);
 
   private readonly apiBase: string;
   private readonly onChange: () => void;
@@ -71,6 +81,7 @@ export class GridStore {
   private syncTimer: ReturnType<typeof setTimeout> | undefined;
   private probeController: AbortController | undefined;
   private generation = 0;
+  private rateGen = 0;
   private destroyed = false;
 
   constructor(apiBase: string, filter: GridFilter, onChange: () => void) {
@@ -110,6 +121,8 @@ export class GridStore {
     this.failed.clear();
     this.error = null;
     this.matched = null;
+    this.rateReady = null;
+    this.rateWindowS = null;
     this.onChange();
     void this.probe();
   }
@@ -178,8 +191,13 @@ export class GridStore {
     if (!v) return false;
     return neededChunks(v.level, v.range).every((ref) => {
       const h = this.held.get(chunkKey(v.level, this.qKey, ref));
-      return h !== undefined && h.chunk.version === this.version;
+      return h !== undefined && this.isFresh(h);
     });
+  }
+
+  /** A held chunk is current when it is of the latest snapshot and, for the rate layer, of the latest refresh. */
+  private isFresh(h: Held): boolean {
+    return h.chunk.version === this.version && h.rateGen === this.rateGen;
   }
 
   // ---------------------------------------------------------------------------------------
@@ -199,9 +217,11 @@ export class GridStore {
     const gen = this.generation;
     this.pending++;
     try {
+      if (this.filter.metric === 'rate') await this.feedRates(controller.signal);
       const resp = await api.get<GridResponse>(`${this.apiBase}/grid`, probeParams(this.filter), controller.signal);
       if (gen !== this.generation || controller.signal.aborted) return;
       this.error = null;
+      if (this.filter.metric === 'rate') this.rateGen++;
       this.accept(resp, undefined);
       this.scheduleSync(true);
     } catch (e) {
@@ -215,6 +235,19 @@ export class GridStore {
     }
   }
 
+  /**
+   * Offers a fresh counter sample to the server before a rate probe: the grid itself never calls
+   * Elasticsearch. A failure (no right to read the counters) is not an error here; the grid then
+   * answers "not ready" and the default colors stay.
+   */
+  private async feedRates(signal: AbortSignal): Promise<void> {
+    try {
+      await api.get(`${this.apiBase}/rates/indices`, { limit: 1 }, signal);
+    } catch {
+      /* the grid answers rate_ready: false */
+    }
+  }
+
   /** Records matched/columns/version of an answer; `held` is the chunk when it carries data. */
   private accept(resp: GridResponse, chunk: Chunk | undefined): void {
     if (this.version !== null && resp.version !== this.version) {
@@ -225,6 +258,10 @@ export class GridStore {
     this.total = resp.total;
     this.matched = resp.matched;
     this.nodeCols = resp.cols.total;
+    if (resp.metric === 'rate') {
+      this.rateReady = resp.rate_ready === true;
+      this.rateWindowS = resp.rate_window_s ?? null;
+    }
     if (chunk) {
       let names = this.nameMap.get(chunk.nodeBucket);
       if (!names) {
@@ -284,7 +321,7 @@ export class GridStore {
       if (this.inflight.size >= MAX_PARALLEL) break;
       if (this.inflight.has(key) || this.failed.has(key)) continue;
       const h = this.held.get(key);
-      if (h && h.chunk.version === this.version) {
+      if (h && this.isFresh(h)) {
         h.used = ++this.clock;
         continue;
       }
@@ -299,6 +336,7 @@ export class GridStore {
     this.inflight.set(key, controller);
     const gen = this.generation;
     const qKey = this.qKey;
+    const rateGen = this.rateGen;
     try {
       const resp = await api.get<GridResponse>(
         `${this.apiBase}/grid`,
@@ -308,7 +346,7 @@ export class GridStore {
       if (gen !== this.generation || controller.signal.aborted) return;
       const chunk = decodeGrid(resp, key);
       this.accept(resp, chunk);
-      this.held.set(key, { chunk, levelKey: level.key, queryKey: qKey, used: ++this.clock });
+      this.held.set(key, { chunk, levelKey: level.key, queryKey: qKey, used: ++this.clock, rateGen });
       this.onChange();
     } catch (e) {
       if (controller.signal.aborted || gen !== this.generation) return;
@@ -331,7 +369,7 @@ export class GridStore {
     let complete = wanted.size > 0;
     for (const key of wanted.keys()) {
       const h = this.held.get(key);
-      if (!h || h.chunk.version !== this.version) complete = false;
+      if (!h || !this.isFresh(h)) complete = false;
     }
     if (complete) {
       for (const [key, h] of [...this.held]) {

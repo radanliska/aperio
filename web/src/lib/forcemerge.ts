@@ -253,6 +253,11 @@ export function warmPhaseSnippet(minAge: string, bestCompression: boolean): stri
 
 /** The sentence of an ILM finding. */
 export function ilmFindingText(f: ForceMergeIlmFinding, minRemainingDays: number): string {
+  if (f.code === 'segments_pile_up') {
+    const n = f.indices_counted ?? 0;
+    const sample = f.sampled ? ' This is based on the sampled candidates (the largest ones), not on every index of the policy.' : '';
+    return `Policy ${f.policy} has no forcemerge action, but ${n} ${n === 1 ? 'index' : 'indices'} in the ${f.phase} phase pile up segments (${f.segments_avg ?? 0} segments per shard on average). Add a forcemerge action to the warm phase.${sample}`;
+  }
   if (f.code === 'forcemerge_in_hot') {
     return `Policy ${f.policy} merges in the hot phase, while the index is still written to. A merge there builds one huge segment that is never merged again. Move it to the warm phase.`;
   }
@@ -264,12 +269,17 @@ export function ilmFindingText(f: ForceMergeIlmFinding, minRemainingDays: number
  * finding, and the request that shows the policy to edit for the wasted merge.
  */
 export function ilmSnippet(f: ForceMergeIlmFinding, minAgeDays: number, bestCompression: boolean): string {
-  if (f.code === 'forcemerge_in_hot') return warmPhaseSnippet(warmMinAge(f, minAgeDays), bestCompression);
+  if (f.code === 'forcemerge_in_hot' || f.code === 'segments_pile_up') return warmPhaseSnippet(warmMinAge(f, minAgeDays), bestCompression);
   return `GET _ilm/policy/${f.policy}`;
 }
 
 /** How to apply the snippet of a finding. */
 export function ilmSnippetHelp(f: ForceMergeIlmFinding): string {
+  if (f.code === 'segments_pile_up') {
+    return f.has_warm_phase
+      ? 'Add the forcemerge action to the existing warm phase of the policy (PUT _ilm/policy/<name> with all its phases). Never merge in the hot phase.'
+      : 'Add this warm phase to the policy (PUT _ilm/policy/<name> with all its phases). Never merge in the hot phase.';
+  }
   if (f.code === 'forcemerge_in_hot') {
     return f.has_warm_phase
       ? 'Add the forcemerge action to the existing warm phase and remove the forcemerge action from the hot phase.'

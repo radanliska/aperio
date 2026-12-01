@@ -5,6 +5,11 @@
  */
 export type HealthCheckDetail = { columns: Array<string>, rows: Array<Array<string>>, 
 /**
+ * An optional explanation per row (same order), shown as a tooltip; empty when no row has
+ * one.
+ */
+tips?: Array<string>, 
+/**
  * How many offenders there are in all (the rows are only the worst ones).
  */
 total: number, };

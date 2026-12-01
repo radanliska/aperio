@@ -24,11 +24,11 @@ pub const MAX_SHAPES: usize = 500;
 /// Longest masked shape text kept, in characters.
 const MAX_SHAPE_CHARS: usize = 4_000;
 /// Distinct indices, nodes, and clients remembered per shape.
-const MAX_INDICES: usize = 20;
-const MAX_NODES: usize = 10;
+pub(super) const MAX_INDICES: usize = 20;
+pub(super) const MAX_NODES: usize = 10;
 const MAX_CLIENTS: usize = 10;
-const SHOW_INDICES: usize = 5;
-const SHOW_NODES: usize = 5;
+pub(super) const SHOW_INDICES: usize = 5;
+pub(super) const SHOW_NODES: usize = 5;
 const SHOW_CLIENTS: usize = 3;
 /// Longest string kept as a name (field name, path).
 const MAX_NAME_CHARS: usize = 80;
@@ -311,20 +311,26 @@ pub fn is_coordinating_search(action: &str) -> bool {
 }
 
 /// A normalized search ready to be counted.
-struct Seen {
-    id: String,
-    example: String,
-    truncated: bool,
-    findings: Vec<QueryFinding>,
+pub(super) struct Seen {
+    pub(super) id: String,
+    pub(super) example: String,
+    pub(super) truncated: bool,
+    pub(super) findings: Vec<QueryFinding>,
 }
 
 fn shape_of(parsed: &ParsedDescription) -> Option<Seen> {
-    let src = parsed.source.as_deref()?;
+    shape_of_source(parsed.source.as_deref()?, parsed.cut, &parsed.indices)
+}
+
+/// Normalizes a request body given as text: the shape id, the masked example, and the findings of
+/// the static check. `cut` says the text may have been cut short; text that does not parse is
+/// repaired when possible (and then marked truncated). None when it is not a JSON object.
+pub(super) fn shape_of_source(src: &str, cut: bool, indices: &[String]) -> Option<Seen> {
     let (body, truncated) = if src.trim().is_empty() {
         (Value::Object(Map::new()), false)
     } else {
         match serde_json::from_str::<Value>(src) {
-            Ok(v) => (v, parsed.cut),
+            Ok(v) => (v, cut),
             Err(_) => (repair_truncated(src)?, true),
         }
     };
@@ -334,7 +340,7 @@ fn shape_of(parsed: &ParsedDescription) -> Option<Seen> {
     let shape = normalize(&body);
     let text = canonical(&shape);
     let id = shape_id(&text);
-    let findings = analyze(&body, &parsed.indices);
+    let findings = analyze(&body, indices);
     Some(Seen {
         id,
         example: truncate_chars(&text, MAX_SHAPE_CHARS),
@@ -346,10 +352,10 @@ fn shape_of(parsed: &ParsedDescription) -> Option<Seen> {
 // ---------------------------------------------------------------- store
 
 #[derive(Default)]
-struct Counted(HashMap<String, u32>);
+pub(super) struct Counted(pub(super) HashMap<String, u32>);
 
 impl Counted {
-    fn bump(&mut self, key: &str, cap: usize) {
+    pub(super) fn bump(&mut self, key: &str, cap: usize) {
         if let Some(n) = self.0.get_mut(key) {
             *n += 1;
         } else if self.0.len() < cap {
@@ -357,7 +363,7 @@ impl Counted {
         }
     }
 
-    fn top(&self, n: usize) -> Vec<String> {
+    pub(super) fn top(&self, n: usize) -> Vec<String> {
         let mut v: Vec<(&String, &u32)> = self.0.iter().collect();
         v.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
         v.into_iter().take(n).map(|(k, _)| k.clone()).collect()

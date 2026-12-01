@@ -7,7 +7,10 @@ import type { FindingSeverity } from '../api-types/FindingSeverity';
 import type { ProfileNode } from '../api-types/ProfileNode';
 import type { ProfileRequest } from '../api-types/ProfileRequest';
 import type { QueryFinding } from '../api-types/QueryFinding';
+import type { SearchShape } from '../api-types/SearchShape';
 import type { SearchShapesResponse } from '../api-types/SearchShapesResponse';
+import type { SlowlogResponse } from '../api-types/SlowlogResponse';
+import type { SlowlogThresholdsResponse } from '../api-types/SlowlogThresholdsResponse';
 import { EM_DASH, formatInt } from './format';
 import { lintJson } from './jsonlint';
 import { formatDuration } from './opsinsight';
@@ -312,4 +315,122 @@ export function allBranchKeys(roots: readonly ProfileNode[], prefix = ''): strin
 /** `Name 0.31 ms, other 0.1 ms` for the largest breakdown items of a node. */
 export function breakdownText(node: ProfileNode): string {
   return node.breakdown.map((b) => `${b.name} ${formatNs(b.ns)}`).join(', ');
+}
+
+// ---------------------------------------------------------------- slow log
+
+/** Windows of the slow-log selector, in hours. */
+export const SLOWLOG_HOURS: ReadonlyArray<{ hours: number; label: string }> = [
+  { hours: 1, label: '1 h' },
+  { hours: 6, label: '6 h' },
+  { hours: 24, label: '24 h' },
+  { hours: 72, label: '3 d' },
+  { hours: 168, label: '7 d' },
+];
+export const DEFAULT_SLOWLOG_HOURS = 24;
+
+export function buildSlowlogQuery(hours: number, sort: ShapeSortKey, limit: number): Query {
+  const h = Number.isFinite(hours) ? Math.max(1, Math.min(720, Math.floor(hours))) : DEFAULT_SLOWLOG_HOURS;
+  return { hours: h, sort, limit: Math.max(1, Math.min(MAX_LIMIT, Math.floor(limit))) };
+}
+
+/** The TOML that switches the slow-log source on, with the Filebeat field names spelled out. */
+export const SLOWLOG_TOML = `[search_analysis]
+slowlog_index = "filebeat-*"          # index pattern that holds the slow-log documents
+slowlog_time_field = "@timestamp"
+slowlog_source_field = "elasticsearch.slowlog.source"
+slowlog_took_field = "elasticsearch.slowlog.took"
+slowlog_took_unit = "ms"              # unit of a plain number in the took field: ns, us, ms, s
+slowlog_index_field = "elasticsearch.index.name"
+slowlog_node_field = "elasticsearch.node.name"`;
+
+/** One sentence for a reason code of an unavailable slow log. */
+export function slowlogReasonSentence(reason: string | null | undefined, pattern?: string | null): string {
+  const p = pattern ? ` (${pattern})` : '';
+  switch (reason) {
+    case 'not_configured':
+      return 'The slow-log source is not configured. Elasticsearch writes the search slow log to files, so Aperio can only read it from an index that Filebeat (the elasticsearch module) or Elastic Agent fills. Add this to the configuration file and restart Aperio:';
+    case 'forbidden':
+      return `Your Elasticsearch account may not read the slow-log index${p}. It needs the read privilege on it.`;
+    case 'not_found':
+      return `The slow-log index${p} does not exist on this cluster. Check slowlog_index in the configuration and that the shipper writes there.`;
+    default:
+      return `The slow log cannot be read${reason ? ` (${reason})` : ''}.`;
+  }
+}
+
+/** The cap and unusable-document notes of a slow-log answer, as sentences. */
+export function slowlogNotes(r: Pick<SlowlogResponse, 'capped' | 'cap' | 'documents' | 'unparsed' | 'hours'>): string[] {
+  const out: string[] = [];
+  if (r.capped) {
+    out.push(`The window held more than ${formatInt(r.cap)} slow-log documents: only the ${formatInt(r.cap)} most recent are used, so the counts cover a shorter time than the last ${formatHours(r.hours)}.`);
+  }
+  if (r.unparsed > 0) {
+    out.push(`${formatInt(r.unparsed)} of ${formatInt(r.documents)} documents could not be used (no request source, no took, or the source is not JSON).`);
+  }
+  return out;
+}
+
+export function formatHours(hours: number): string {
+  if (hours < 48) return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+  return `${Math.round(hours / 24)} days`;
+}
+
+/** Average logged took of a slow-log shape in ms. */
+export function avgTookMs(s: Pick<SearchShape, 'count' | 'total_ms'>): number | null {
+  return s.count > 0 ? s.total_ms / s.count : null;
+}
+
+// ---------------------------------------------------------------- slow-log thresholds
+
+export const THRESHOLD_PREFIX = 'index.search.slowlog.';
+/** The keys the helper lists, with the example value to try. */
+export const THRESHOLD_KEYS: ReadonlyArray<{ key: string; example: string }> = [
+  { key: 'index.search.slowlog.threshold.query.warn', example: '10s' },
+  { key: 'index.search.slowlog.threshold.query.info', example: '5s' },
+  { key: 'index.search.slowlog.threshold.query.debug', example: '2s' },
+  { key: 'index.search.slowlog.threshold.query.trace', example: '500ms' },
+  { key: 'index.search.slowlog.threshold.fetch.warn', example: '10s' },
+  { key: 'index.search.slowlog.threshold.fetch.info', example: '5s' },
+  { key: 'index.search.slowlog.threshold.fetch.debug', example: '2s' },
+  { key: 'index.search.slowlog.threshold.fetch.trace', example: '500ms' },
+];
+
+/** An exact index name: no wildcard, no list. Returns an error sentence, or null when it is fine. */
+export function checkThresholdIndex(name: string): string | null {
+  const n = name.trim();
+  if (n === '') return 'Enter the name of one index.';
+  if (/[*,\s]/.test(n)) return 'Enter one exact index name, without wildcards or commas.';
+  if (n.length > 255 || n === '.' || n === '..' || /^[_+-]/.test(n) || !/^[A-Za-z0-9._-]+$/.test(n)) {
+    return 'Index names may only contain letters, digits, . _ - and cannot start with _ - or +.';
+  }
+  return null;
+}
+
+export interface ThresholdRow {
+  key: string;
+  /** The value Elasticsearch uses, or null when the slow log is off for it. */
+  value: string | null;
+  /** The index sets it; false means the Elasticsearch default (off). */
+  explicit: boolean;
+  example: string;
+}
+
+/** A threshold of -1 (or none) means the slow log is off for that level. */
+export function thresholdOn(value: string | null | undefined): boolean {
+  return value !== null && value !== undefined && value.trim() !== '' && value.trim() !== '-1';
+}
+
+/** The eight threshold keys in a fixed order, from the answer (a key the answer lacks is off by default). */
+export function thresholdRows(r: Pick<SlowlogThresholdsResponse, 'settings'>): ThresholdRow[] {
+  const byKey = new Map(r.settings.map((s) => [s.key, s]));
+  return THRESHOLD_KEYS.map(({ key, example }) => {
+    const s = byKey.get(key);
+    return { key, value: s && thresholdOn(s.value) ? (s.value ?? null) : null, explicit: s?.explicit ?? false, example };
+  });
+}
+
+/** Display text of a threshold value. */
+export function thresholdText(row: Pick<ThresholdRow, 'value'>): string {
+  return thresholdOn(row.value) ? (row.value as string) : 'off (-1)';
 }

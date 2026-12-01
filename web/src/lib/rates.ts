@@ -35,6 +35,15 @@ export function formatRateUnit(perS: number | null | undefined, unit: string): s
   return `${compactCount(perS)} ${unit}/s`;
 }
 
+/** A rate per second without a unit (for a column that says `/s` in its header): `0`, `<0.1`, `3.4`, `1.2k`; a dash while unknown. */
+export function formatBareRate(perS: number | null | undefined): string {
+  if (perS === null || perS === undefined || !Number.isFinite(perS) || perS < 0) return EM_DASH;
+  if (perS === 0) return '0';
+  if (perS < 0.1) return '<0.1';
+  if (perS < 10) return perS.toFixed(1);
+  return compactCount(perS);
+}
+
 export const formatDocsRate = (perS: number | null | undefined) => formatRateUnit(perS, 'docs');
 export const formatQueryRate = (perS: number | null | undefined) => formatRateUnit(perS, 'queries');
 export const formatGetRate = (perS: number | null | undefined) => formatRateUnit(perS, 'gets');

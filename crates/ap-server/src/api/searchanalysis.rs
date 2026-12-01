@@ -1,16 +1,19 @@
 //! The "Search analysis" screen: `GET /c/{c}/searchanalysis/shapes` and `/indices`, and
 //! `POST /c/{c}/searchanalysis/profile` (the query inspector: a read-only profiled search, a POST
-//! so that CSRF protection applies). Query bodies are never logged.
+//! so that CSRF protection applies), `GET .../slowlog` (the optional slow-log source) and
+//! `GET .../slowlog-thresholds`. Query bodies are never logged.
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use ap_api::{
     ProfileRequest, ProfileResponse, SearchIndexStatsQuery, SearchIndexStatsResponse,
-    SearchShapesQuery, SearchShapesResponse,
+    SearchShapesQuery, SearchShapesResponse, SlowlogQuery, SlowlogResponse, SlowlogThresholdsQuery,
+    SlowlogThresholdsResponse,
 };
 use ap_es::searchanalysis::profile::{self, MAX_BODY_BYTES};
 use ap_es::searchanalysis::shapes::{ShapeSort, parse_limit};
+use ap_es::searchanalysis::slowlog;
 use ap_es::searchanalysis::stats::IndexStatsParsed;
 use axum::Json;
 use axum::extract::State;
@@ -100,4 +103,39 @@ pub async fn profile(
         "search profile"
     );
     Ok(private_json(result?))
+}
+
+/// `GET /c/{c}/searchanalysis/slowlog?hours=&sort=&limit=`: the slow-log documents of the
+/// configured index pattern, grouped by masked shape. Reads, never logs, the query text.
+pub async fn slowlog(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<SlowlogQuery>,
+) -> Result<Response, ApiErr> {
+    let hours = slowlog::parse_hours(query.hours)?;
+    let sort = ShapeSort::parse(query.sort.as_deref())?;
+    let limit = parse_limit(query.limit)?;
+    let (client, auth) = es_context(&creds)?;
+    let body: SlowlogResponse = slowlog::read_slowlog(
+        &client,
+        &auth,
+        &state.config.search_analysis,
+        hours,
+        sort,
+        limit,
+    )
+    .await?;
+    Ok(private_json(body))
+}
+
+/// `GET /c/{c}/searchanalysis/slowlog-thresholds?index=`: the search slow-log settings of one
+/// exact index.
+pub async fn slowlog_thresholds(
+    creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<SlowlogThresholdsQuery>,
+) -> Result<Response, ApiErr> {
+    let index = slowlog::validate_index(query.index.as_deref())?;
+    let (client, auth) = es_context(&creds)?;
+    let body: SlowlogThresholdsResponse = slowlog::read_thresholds(&client, &auth, &index).await?;
+    Ok(private_json(body))
 }

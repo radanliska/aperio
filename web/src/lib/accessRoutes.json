@@ -1,0 +1,780 @@
+{
+ "_comment": "Every route of crates/ap-server/src/api/mod.rs with the catalog action(s) (web/src/lib/access.ts) it needs, or the reason it needs no extra privilege. Kept in step with the router by crates/ap-server/tests/access_coverage.rs and with the catalog and classifyRequest by web/src/lib/accessRoutes.test.ts.",
+ "routes": [
+  {
+   "method": "GET",
+   "path": "/healthz",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "GET",
+   "path": "/ui",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "POST",
+   "path": "/auth/login",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "POST",
+   "path": "/auth/logout",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "GET",
+   "path": "/auth/me",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "GET",
+   "path": "/clusters",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "POST",
+   "path": "/connect",
+   "access": [],
+   "none": "checks a typed URL with GET / and _security/_authenticate, which every account may call"
+  },
+  {
+   "method": "GET",
+   "path": "/debug",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "PUT",
+   "path": "/debug",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "GET",
+   "path": "/debug/bundle",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "POST",
+   "path": "/debug/client",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/summary",
+   "access": [
+    "overview.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/capabilities",
+   "access": [],
+   "none": "_security/user/_has_privileges answers for the caller's own account without any privilege"
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/capabilities/indices",
+   "access": [],
+   "none": "_security/user/_has_privileges answers for the caller's own account without any privilege"
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/indices",
+   "access": [
+    "overview.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/nodes",
+   "access": [
+    "overview.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/grid",
+   "access": [
+    "overview.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/overview",
+   "access": [
+    "overview.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/shards",
+   "access": [
+    "overview.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/events",
+   "access": [
+    "overview.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/nodes/{name}/shards",
+   "access": [
+    "overview.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/shards/relocate",
+   "access": [
+    "shards.relocate"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/allocation",
+   "access": [
+    "cluster.read"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/c/{c}/allocation",
+   "access": [
+    "allocation.write"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/indices/ops",
+   "access": [
+    "index.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/indices/ops",
+   "access": [
+    "index.open",
+    "index.close",
+    "index.delete",
+    "index.maintenance"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/c/{c}/indices/ops",
+   "access": [
+    "index.create"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/nodes/{name}",
+   "access": [
+    "cluster.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/indices/{name}",
+   "access": [
+    "index.read"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/c/{c}/indices/{name}",
+   "access": [
+    "index.create"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/indices/{name}/definition",
+   "access": [
+    "index.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/index-template-preview",
+   "access": [
+    "templates.simulate"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/c/{c}/indices/{name}/settings",
+   "access": [
+    "index.settings"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/relocations",
+   "access": [
+    "relocations.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/relocations/planned",
+   "access": [
+    "relocations.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/relocations/settings",
+   "access": [
+    "cluster.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/relocations/explain",
+   "access": [
+    "cluster.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/cat",
+   "access": [
+    "cluster.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/cat/{api}",
+   "access": [
+    "cluster.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/settings",
+   "access": [
+    "cluster.read"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/c/{c}/settings",
+   "access": [
+    "settings.write"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/settings/catalog",
+   "access": [],
+   "none": "a static catalog embedded in the application"
+  },
+  {
+   "method": "DELETE",
+   "path": "/c/{c}/session",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/session",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/session",
+   "access": [],
+   "none": "sign-in checks the credentials with _security/_authenticate, which every account may call"
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/session/inherit",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/console",
+   "access": [],
+   "none": "forwards the user's own request: Elasticsearch decides and its refusal is shown as it is"
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/analyze",
+   "access": [
+    "analyze.run"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/analysis/{index}",
+   "access": [
+    "index.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/aliases",
+   "access": [
+    "aliases.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/aliases",
+   "access": [
+    "aliases.write"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/indices/{name}/aliases",
+   "access": [
+    "aliases.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/repositories",
+   "access": [
+    "snapshots.read"
+   ]
+  },
+  {
+   "method": "DELETE",
+   "path": "/c/{c}/repositories/{repo}",
+   "access": [
+    "repositories.write"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/c/{c}/repositories/{repo}",
+   "access": [
+    "repositories.write"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/repositories/{repo}/verify",
+   "access": [
+    "repositories.write"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/repositories/{repo}/cleanup",
+   "access": [
+    "repositories.write"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/repositories/{repo}/snapshots",
+   "access": [
+    "snapshots.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/repositories/{repo}/snapshots/_delete",
+   "access": [
+    "snapshots.delete"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/repositories/{repo}/snapshots/{snap}",
+   "access": [
+    "snapshots.read"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/c/{c}/repositories/{repo}/snapshots/{snap}",
+   "access": [
+    "snapshots.create"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/repositories/{repo}/snapshots/{snap}/restore",
+   "access": [
+    "snapshots.restore"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/repositories/{repo}/snapshots/{snap}/restore-preview",
+   "access": [
+    "snapshots.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/snapshot-status",
+   "access": [
+    "snapshots.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/restores",
+   "access": [
+    "relocations.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/ilm/status",
+   "access": [
+    "ilm.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/ilm/start",
+   "access": [
+    "ilm.operate"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/ilm/stop",
+   "access": [
+    "ilm.operate"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/ilm/policies",
+   "access": [
+    "ilm.read"
+   ]
+  },
+  {
+   "method": "DELETE",
+   "path": "/c/{c}/ilm/policies/{name}",
+   "access": [
+    "ilm.policy.write"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/ilm/policies/{name}",
+   "access": [
+    "ilm.read"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/c/{c}/ilm/policies/{name}",
+   "access": [
+    "ilm.policy.write"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/ilm/indices",
+   "access": [
+    "ilm.explain.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/indices/{name}/ilm",
+   "access": [
+    "ilm.explain.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/ilm/indices/{name}/retry",
+   "access": [
+    "ilm.index"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/ilm/indices/{name}/move",
+   "access": [
+    "ilm.index"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/ilm/indices/{name}/remove",
+   "access": [
+    "ilm.index"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/ilm/indices/{name}/assign",
+   "access": [
+    "ilm.index"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/templates/{kind}",
+   "access": [
+    "templates.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/templates/{kind}/{name}",
+   "access": [
+    "templates.read"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/c/{c}/templates/{kind}/{name}",
+   "access": [
+    "templates.write"
+   ]
+  },
+  {
+   "method": "DELETE",
+   "path": "/c/{c}/templates/{kind}/{name}",
+   "access": [
+    "templates.write"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/templates/{kind}/{name}/simulate",
+   "access": [
+    "templates.simulate"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/data-streams",
+   "access": [
+    "datastreams.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/data-streams/{name}",
+   "access": [
+    "datastreams.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/data-streams/{name}/candidates",
+   "access": [
+    "datastreams.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/data-streams/{name}/assign",
+   "access": [
+    "datastreams.assign"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/capacity/move",
+   "access": [
+    "capacity.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/capacity/ilm",
+   "access": [
+    "capacity.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/capacity/switch",
+   "access": [
+    "capacity.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/template-simulate",
+   "access": [
+    "templates.simulate"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/healthcheck",
+   "access": [
+    "healthcheck.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/forcemerge/advice",
+   "access": [
+    "forcemerge.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/forcemerge/ilm",
+   "access": [
+    "ilm.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/threadpools",
+   "access": [
+    "nodestats.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/tasks",
+   "access": [
+    "tasks.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/tasks/{task_id}/cancel",
+   "access": [
+    "tasks.cancel"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/pending-tasks",
+   "access": [
+    "pending.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/indexing-pressure",
+   "access": [
+    "nodestats.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/hot-threads",
+   "access": [
+    "hotthreads.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/rates",
+   "access": [
+    "rates.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/rates/indices",
+   "access": [
+    "rates.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/rates/datastreams",
+   "access": [
+    "rates.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/rates/index/{name}",
+   "access": [
+    "rates.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/hotspots/nodes",
+   "access": [
+    "hotspots.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/hotspots/shards",
+   "access": [
+    "hotspots.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/hotspots/skew",
+   "access": [
+    "hotspots.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/hotspots/placement",
+   "access": [
+    "hotspots.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/searchanalysis/shapes",
+   "access": [
+    "searchstats.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/searchanalysis/indices",
+   "access": [
+    "searchstats.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/searchanalysis/slowlog",
+   "access": [
+    "slowlog.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/searchanalysis/slowlog-thresholds",
+   "access": [
+    "searchstats.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/searchanalysis/profile",
+   "access": [
+    "search.profile"
+   ]
+  }
+ ]
+}

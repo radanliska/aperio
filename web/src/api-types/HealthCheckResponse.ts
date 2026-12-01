@@ -9,4 +9,9 @@ export type HealthCheckResponse = {
 /**
  * When the run finished (epoch milliseconds); a cached run keeps its time for 15 seconds.
  */
-taken_at: number, counts: HealthCheckCounts, checks: Array<HealthCheckItem>, };
+taken_at: number, counts: HealthCheckCounts, checks: Array<HealthCheckItem>, 
+/**
+ * Ids of the checks that the configuration switched off (`[health_check] disabled`); they
+ * were not run and are in neither `checks` nor `counts`.
+ */
+disabled: Array<string>, };

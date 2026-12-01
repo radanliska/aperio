@@ -12,7 +12,7 @@
   const TEXT = {
     refresh: 'Refresh',
     loading: 'Reading the ILM policies…',
-    hint: 'Read-only suggestions: nothing is applied. A forcemerge belongs in the warm phase, when the index no longer receives writes, and only when the index lives long enough afterwards to profit from it. Policies without a forcemerge action are not judged here: use the Indices section to see whether their indices pile up segments.',
+    hint: 'Read-only suggestions: nothing is applied. A forcemerge belongs in the warm phase, when the index no longer receives writes, and only when the index lives long enough afterwards to profit from it. A policy without a forcemerge action is reported when at least a few of its warm or cold indices have many segments per shard; that check reads the segments of the largest candidates only (a sample), so it is an indication, not a full count.',
     hintLabel: 'About the ILM suggestions',
     findings: 'Findings',
     none: 'No problem found in the forcemerge actions of the policies.',

@@ -22,6 +22,7 @@ const SECTIONS: &[(&str, &str)] = &[
     ("ui", "[ui]"),
     ("health_check", "[health_check]"),
     ("force_merge", "[force_merge]"),
+    ("search_analysis", "[search_analysis]"),
     ("auth", "[auth]"),
     ("auth.ldap", "[auth.ldap]"),
     ("clusters[]", "[[clusters]]"),
@@ -129,4 +130,19 @@ fn the_top_level_sections_are_all_covered() {
         fields, covered,
         "a new top-level section needs a row in SECTIONS and a table in the docs"
     );
+}
+
+#[test]
+fn every_health_check_id_is_documented() {
+    let start = DOC.find("### 4.12 `[health_check]`").expect("section 4.12");
+    let end = DOC[start..]
+        .find("### 4.13")
+        .map_or(DOC.len(), |n| start + n);
+    let section = &DOC[start..end];
+    for id in ap_config::HEALTH_CHECK_IDS {
+        assert!(
+            section.contains(&format!("`{id}`")),
+            "check id {id} is not listed in section 4.12 of docs/CONFIGURATION.md"
+        );
+    }
 }

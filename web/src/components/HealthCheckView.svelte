@@ -6,19 +6,31 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { formatDateTime } from '../lib/format';
   import {
+    countStatuses,
+    disabledText,
     FILTERS,
     filterChecks,
     filterCount,
     filterLabel,
+    hiddenCount,
+    hiddenLine,
+    hideToggleLabel,
+    hintLines,
+    HINT_INTRO,
     linkHref,
     linkLabel,
+    loadHidden,
+    needsLines,
     MIN_REFRESH_MS,
     NOT_RUN_HINT,
     overallStatus,
     refreshIntervalMs,
+    saveHidden,
     sortChecks,
     statusLabel,
     summaryText,
+    toggleHidden,
+    visibleChecks,
     whyText,
     type StatusFilter,
   } from '../lib/healthcheck';
@@ -35,7 +47,9 @@
     why: 'Why it matters',
     offenders: 'Worst offenders',
     more: 'Showing the worst {shown} of {total}.',
-    hint: 'A read-only check of common cluster problems, run with your own account. A check that cannot run is shown as not checked, never as OK. Results are cached for 15 seconds.',
+    hint: HINT_INTRO,
+    aboutChecks: 'What every check looks at',
+    show: 'show',
     hintLabel: 'About the health check',
     notRun: NOT_RUN_HINT,
     checkedAt: 'Checked',
@@ -51,6 +65,8 @@
   let loading = $state(false);
   let filter = $state<StatusFilter>('all');
   let open = $state<Record<string, boolean>>({});
+  // Checks this browser hides (kept in localStorage; a blocked storage only loses the choice on reload).
+  let hidden = $state<string[]>(loadHidden());
   let first = true;
   let controller: AbortController | null = null;
 
@@ -77,7 +93,11 @@
     }
   }
 
-  const rows = $derived(data ? filterChecks(sortChecks(data.checks), filter) : []);
+  const shown = $derived(data ? visibleChecks(data.checks, hidden) : []);
+  const counts = $derived(countStatuses(shown));
+  const nHidden = $derived(data ? hiddenCount(data.checks, hidden) : 0);
+  const rows = $derived(filterChecks(sortChecks(shown), filter));
+  const disabled = $derived(disabledText(data?.disabled ?? []));
 
   $effect(() => {
     untrack(() => void load());
@@ -89,6 +109,16 @@
   function toggle(id: string): void {
     open = { ...open, [id]: !open[id] };
   }
+
+  function hideCheck(id: string): void {
+    hidden = toggleHidden(hidden, id);
+    saveHidden(hidden);
+  }
+
+  function showAll(): void {
+    hidden = [];
+    saveHidden(hidden);
+  }
 </script>
 
 <div class="view health" data-testid="health-view">
@@ -98,6 +128,16 @@
     {#if data}<span class="when">{TEXT.checkedAt} {formatDateTime(data.taken_at)}</span>{/if}
   </div>
 
+  <details class="about" data-testid="health-about">
+    <summary>{TEXT.aboutChecks}</summary>
+    <dl>
+      {#each hintLines() as l (l.id)}
+        <dt>{l.title}</dt>
+        <dd>{l.why}</dd>
+      {/each}
+    </dl>
+  </details>
+
   {#if error && !data}
     <ErrorView {error} onretry={() => void load()} />
   {:else if !data}
@@ -105,14 +145,24 @@
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
 
-    <section class="bar {overallStatus(data.counts)}" aria-label={TEXT.summary} data-testid="health-summary">
-      <strong>{summaryText(data.counts)}</strong>
+    <section class="bar {overallStatus(counts)}" aria-label={TEXT.summary} data-testid="health-summary">
+      <strong>{summaryText(counts)}</strong>
     </section>
+
+    {#if disabled}
+      <p class="disabled" data-testid="health-disabled">{disabled}</p>
+    {/if}
+    {#if nHidden > 0}
+      <p class="hiddenline" data-testid="health-hidden-line">
+        {hiddenLine(nHidden)}
+        <button type="button" class="link" onclick={showAll} data-testid="health-show-hidden">{TEXT.show}</button>
+      </p>
+    {/if}
 
     <div class="filters" role="group" aria-label={TEXT.filters}>
       {#each FILTERS as f (f)}
         <button type="button" class="chip {f}" aria-pressed={filter === f} onclick={() => (filter = f)} data-testid="health-filter-{f}">
-          {filterLabel(f)} <span class="n">{filterCount(data.counts, f)}</span>
+          {filterLabel(f)} <span class="n">{filterCount(counts, f)}</span>
         </button>
       {/each}
     </div>
@@ -124,18 +174,32 @@
         {#each rows as c (c.id)}
           {@const expanded = !!open[c.id]}
           <li class="check {c.status}" data-testid="health-check-{c.id}">
-            <button type="button" class="head" aria-expanded={expanded} aria-controls="hc-{c.id}" onclick={() => toggle(c.id)}>
-              <span class="badge {c.status}">{statusLabel(c.status)}</span>
-              <span class="title">{c.title}</span>
-              <span class="sum">{c.summary}</span>
-              <span class="chev" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-              <span class="sr">{TEXT.expand} {c.title}</span>
-            </button>
+            <div class="row">
+              <button type="button" class="head" aria-expanded={expanded} aria-controls="hc-{c.id}" onclick={() => toggle(c.id)}>
+                <span class="badge {c.status}">{statusLabel(c.status)}</span>
+                <span class="title">{c.title}</span>
+                <span class="sum">{c.summary}</span>
+                <span class="chev" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+                <span class="sr">{TEXT.expand} {c.title}</span>
+              </button>
+              <button
+                type="button"
+                class="hide"
+                aria-pressed={hidden.includes(c.id)}
+                title={hideToggleLabel(hidden.includes(c.id))}
+                onclick={() => hideCheck(c.id)}
+                data-testid="health-hide-{c.id}">{hideToggleLabel(hidden.includes(c.id))}</button
+              >
+            </div>
             {#if expanded}
               <div class="body" id="hc-{c.id}">
                 {#if whyText(c.id)}<p class="why"><strong>{TEXT.why}:</strong> {whyText(c.id)}</p>{/if}
                 {#if c.status === 'not_checked'}<p class="note">{TEXT.notRun}</p>{/if}
-                {#if c.note}<p class="note">{c.note}</p>{/if}
+                {#if c.needs && c.needs.length > 0}
+                  <p class="note needs" data-testid="health-needs-{c.id}">
+                    {#each needsLines(c.needs) as line (line)}<span class="line">{line}</span>{/each}
+                  </p>
+                {:else if c.note}<p class="note">{c.note}</p>{/if}
                 {#if c.detail}
                   <div class="scroll">
                     <table aria-label="{TEXT.offenders}: {c.title}">
@@ -144,7 +208,7 @@
                       </thead>
                       <tbody>
                         {#each c.detail.rows as r, i (i)}
-                          <tr>{#each r as cell, j (j)}<td>{cell}</td>{/each}</tr>
+                          <tr title={c.detail.tips?.[i] || undefined}>{#each r as cell, j (j)}<td>{cell}</td>{/each}</tr>
                         {/each}
                       </tbody>
                     </table>
@@ -152,7 +216,7 @@
                   {#if c.detail.total > c.detail.rows.length}
                     <p class="note">{TEXT.more.replace('{shown}', String(c.detail.rows.length)).replace('{total}', String(c.detail.total))}</p>
                   {/if}
-                {:else if !c.note && c.status !== 'not_checked' && !whyText(c.id)}
+                {:else if !c.note && !c.needs && c.status !== 'not_checked' && !whyText(c.id)}
                   <p class="note">{TEXT.noDetail}</p>
                 {/if}
                 {#if c.link}<p class="go"><a href={linkHref(ctx.id, c.link)}>{linkLabel(c.link)}</a></p>{/if}
@@ -252,6 +316,67 @@
   .check.ok {
     border-left-color: var(--ok);
   }
+  .row {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .row .head {
+    flex: 1;
+    min-width: 0;
+  }
+  .hide {
+    margin: 8px 8px 0 0;
+    padding: 1px 8px;
+    font-size: 12px;
+    white-space: nowrap;
+    color: var(--text-muted);
+  }
+  .hide[aria-pressed='true'] {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .about {
+    margin: 0 16px 8px;
+    font-size: 13px;
+  }
+  .about summary {
+    cursor: pointer;
+    color: var(--text-muted);
+  }
+  .about dl {
+    margin: 6px 0 0;
+  }
+  .about dt {
+    font-weight: 600;
+    margin-top: 6px;
+  }
+  .about dd {
+    margin: 0;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+  .disabled,
+  .hiddenline {
+    margin: 0 16px 8px;
+    color: var(--text-muted);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .disabled {
+    opacity: 0.75;
+    font-style: italic;
+  }
+  .link {
+    all: unset;
+    color: var(--accent);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
   .head {
     all: unset;
     box-sizing: border-box;
@@ -319,6 +444,9 @@
     border-top: 1px solid var(--border);
   }
   .why,
+  .needs .line {
+    display: block;
+  }
   .note,
   .go {
     margin: 6px 0;
@@ -351,6 +479,9 @@
   @media (max-width: 700px) {
     .toolbar,
     .filters,
+    .about,
+    .disabled,
+    .hiddenline,
     .checks {
       padding-left: 8px;
       padding-right: 8px;

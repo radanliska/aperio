@@ -519,6 +519,21 @@ impl<T> PairStore<T> {
         }
     }
 
+    /// The stored pair of a series without offering a sample and without refreshing its idle
+    /// timer (a read that must never keep a series alive on its own). None when the series is
+    /// unknown or was dropped as idle.
+    pub fn peek(&self, cluster: &str, user_key: &str, series: &str) -> Option<Pair<T>> {
+        let now = self.now_ms();
+        let idle = IDLE_DROP.as_millis() as u64;
+        let key = (cluster.to_owned(), user_key.to_owned(), series.to_owned());
+        let map = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = map.get(&key)?;
+        (now.saturating_sub(slot.last_used_ms) < idle).then(|| Pair {
+            base: slot.base.clone(),
+            cur: Arc::clone(&slot.cur),
+        })
+    }
+
     /// Drops idle series; returns how many were dropped.
     pub fn sweep(&self) -> usize {
         let now = self.now_ms();
@@ -705,6 +720,23 @@ mod tests {
         let pair = p.advance("c", "u", "s", stamped(35_000, 5));
         let base = pair.base.unwrap();
         assert_eq!((base.at_ms, base.value, pair.cur.value), (30_000, 4, 5));
+    }
+
+    #[test]
+    fn pair_store_peek_reads_without_storing_or_refreshing() {
+        let p = PairStore::new(4);
+        assert!(p.peek("c", "u", "s").is_none());
+        assert!(p.is_empty(), "a peek never creates a series");
+        p.advance("c", "u", "s", stamped(0, 1));
+        p.advance("c", "u", "s", stamped(5_000, 2));
+        let pair = p.peek("c", "u", "s").expect("stored");
+        assert_eq!((pair.base.unwrap().value, pair.cur.value), (1, 2));
+        assert!(p.peek("c", "other", "s").is_none());
+        // a peek does not keep an idle series alive
+        p.skew_ms.store(IDLE_MS - 1_000, Ordering::Relaxed);
+        assert!(p.peek("c", "u", "s").is_some());
+        p.skew_ms.store(IDLE_MS, Ordering::Relaxed);
+        assert!(p.peek("c", "u", "s").is_none());
     }
 
     #[test]

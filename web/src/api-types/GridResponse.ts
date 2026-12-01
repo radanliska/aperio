@@ -23,4 +23,28 @@ bucket: number,
 /**
  * Echo of the effective `offset`.
  */
-offset: number, cols: GridCols, } & ({ "mode": "slice", rows: Array<GridRow>, cells: Array<number>, } | { "mode": "aggregate", buckets: Array<GridBucket>, tiles: Array<number>, });
+offset: number, cols: GridCols, 
+/**
+ * Echo of `metric` when it is `size` or `rate`; absent for `state`.
+ */
+metric?: string, 
+/**
+ * One number per cell (slice) or tile (aggregate), in the order of `cells` / `tiles`: bytes
+ * for `size`, docs per second for `rate`. Absent for `state` and while `rate_ready` is false.
+ * A `rate` is the indexing rate of the indices of the cell, summed; the index total is spread
+ * evenly over the assigned shard copies of the index (the counters come from
+ * index totals, so there is no primary/replica split).
+ */
+values?: Array<number>, 
+/**
+ * `rate` only: false until two fresh samples of the counters exist (no `values` then).
+ */
+rate_ready?: boolean, 
+/**
+ * `rate` only: seconds the rates are averaged over.
+ */
+rate_window_s?: number, 
+/**
+ * `rate` only: epoch ms of the newest counter sample.
+ */
+rate_taken_at?: number, } & ({ "mode": "slice", rows: Array<GridRow>, cells: Array<number>, } | { "mode": "aggregate", buckets: Array<GridBucket>, tiles: Array<number>, });

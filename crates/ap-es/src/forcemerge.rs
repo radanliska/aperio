@@ -77,12 +77,14 @@ const MERGE_STATS_PATH: &str =
 /// The finished answers, one per (cluster, user, query).
 pub struct ForceMergeCache {
     advice: TtlCache<ForceMergeResponse>,
+    pile_ups: TtlCache<Vec<PileUpGroup>>,
 }
 
 impl Default for ForceMergeCache {
     fn default() -> Self {
         Self {
             advice: TtlCache::new(TTL),
+            pile_ups: TtlCache::new(TTL),
         }
     }
 }
@@ -109,7 +111,17 @@ pub struct Inputs<'a> {
 
 impl ForceMergeCache {
     pub fn sweep(&self) -> usize {
-        self.advice.sweep()
+        self.advice.sweep() + self.pile_ups.sweep()
+    }
+
+    /// The policies without a forcemerge action whose warm or cold indices pile up segments,
+    /// from a run no older than [`TTL`] (see [`decide_pile_up`]).
+    pub async fn pile_ups(&self, inputs: Inputs<'_>) -> Result<Arc<Vec<PileUpGroup>>, EsError> {
+        self.pile_ups
+            .get(inputs.cluster, inputs.user_key, || {
+                collect_pile_ups(&inputs)
+            })
+            .await
     }
 
     /// The advice for `query`, from a run no older than [`TTL`].
@@ -1086,6 +1098,252 @@ fn finish(
     }
 }
 
+// ---------------------------------------------------------------- piling segments
+
+/// The most indices whose segments one pile-up run reads, over all policies.
+pub const PILE_UP_MAX_INDICES: usize = 1_000;
+const CODE_PILE_UP: &str = "segments_pile_up";
+
+/// One sampled warm or cold index of a policy, with the average segments per primary shard.
+#[derive(Debug, Clone, Copy)]
+pub struct PileIndex<'a> {
+    pub policy: &'a str,
+    pub phase: &'a str,
+    pub segments_avg: f64,
+}
+
+/// A policy without a forcemerge action whose indices pile up segments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PileUpGroup {
+    pub policy: String,
+    /// The phase (`warm` or `cold`) with the most counted indices.
+    pub phase: String,
+    /// Sampled indices at or above `min_segments_per_shard`.
+    pub indices: u32,
+    pub segments_avg: f64,
+    /// More indices qualified for the sample than were examined.
+    pub sampled: bool,
+}
+
+/// Which policies pile up segments: for every policy that is not in `with_merge`, the indices
+/// in the warm or cold phase (never hot) whose segments per shard are at or above
+/// `min_segments_per_shard`; a policy with at least `ilm_pile_up_min_indices` of them is
+/// reported. Sorted by policy name. Pure.
+pub fn decide_pile_up(
+    items: &[PileIndex<'_>],
+    with_merge: &HashSet<&str>,
+    cfg: &ForceMergeConfig,
+) -> Vec<PileUpGroup> {
+    // policy -> (warm count, cold count, sum of averages)
+    let mut per: std::collections::BTreeMap<&str, (u32, u32, f64)> = Default::default();
+    for it in items {
+        if with_merge.contains(it.policy)
+            || !(it.phase == "warm" || it.phase == "cold")
+            || it.segments_avg < f64::from(cfg.min_segments_per_shard)
+        {
+            continue;
+        }
+        let e = per.entry(it.policy).or_default();
+        if it.phase == "warm" {
+            e.0 += 1;
+        } else {
+            e.1 += 1;
+        }
+        e.2 += it.segments_avg;
+    }
+    per.into_iter()
+        .filter_map(|(policy, (warm, cold, sum))| {
+            let n = warm + cold;
+            (n >= cfg.ilm_pile_up_min_indices).then(|| PileUpGroup {
+                policy: policy.to_owned(),
+                phase: if warm >= cold { "warm" } else { "cold" }.to_owned(),
+                indices: n,
+                segments_avg: round1(sum / f64::from(n)),
+                sampled: false,
+            })
+        })
+        .collect()
+}
+
+/// Policy names that have a forcemerge action in any phase.
+fn policies_with_merge(table: &PolicyTable) -> HashSet<&str> {
+    table
+        .rows()
+        .iter()
+        .filter(|r| {
+            r.phases
+                .iter()
+                .any(|p| p.actions.iter().any(|a| a == "forcemerge"))
+        })
+        .map(|r| r.name.as_str())
+        .collect()
+}
+
+/// The indices whose segments are read for the pile-up check.
+struct PilePlan {
+    names: Vec<String>,
+    /// Index name to (policy, phase).
+    owner: HashMap<String, (String, String)>,
+    /// Policies with more qualifying candidates than were sampled.
+    sampled: HashSet<String>,
+}
+
+/// Picks, per policy without a forcemerge action, up to `max_candidates` pre-filtered
+/// candidates (largest first) that sit in the warm or cold phase. Pure.
+fn plan_pile_up(ctx: &Ctx<'_>, with_merge: &HashSet<&str>) -> PilePlan {
+    let max = ctx.cfg.max_candidates as usize;
+    let idx = &ctx.snap.indices;
+    let mut taken: HashMap<&str, usize> = HashMap::new();
+    let mut plan = PilePlan {
+        names: Vec::new(),
+        owner: HashMap::new(),
+        sampled: HashSet::new(),
+    };
+    for p in prefilter(ctx).iter().filter(|p| p.kind == Kind::Candidate) {
+        let f = ctx.facts(p.i as usize);
+        let (Some(policy), Some(phase)) = (f.policy, f.phase) else {
+            continue;
+        };
+        if !(phase == "warm" || phase == "cold") || with_merge.contains(policy) {
+            continue;
+        }
+        let name = idx.name(p.i as usize);
+        let n = taken.entry(policy).or_default();
+        if *n >= max
+            || plan.names.len() >= PILE_UP_MAX_INDICES
+            || validate_index_name(name).is_err()
+        {
+            plan.sampled.insert(policy.to_owned());
+            continue;
+        }
+        *n += 1;
+        plan.names.push(name.to_owned());
+        plan.owner
+            .insert(name.to_owned(), (policy.to_owned(), phase.to_owned()));
+    }
+    plan
+}
+
+async fn collect_pile_ups(inputs: &Inputs<'_>) -> Result<Vec<PileUpGroup>, EsError> {
+    let (client, auth, cluster, user) =
+        (inputs.client, inputs.auth, inputs.cluster, inputs.user_key);
+    let src = &inputs.sources;
+    let explain_fetch = ExplainFetch {
+        pattern: "*".to_owned(),
+        only_managed: true,
+        only_errors: false,
+    };
+    let explain_key = format!("{user}\u{1}{}", explain_fetch.key());
+    let (streams, aliases, policies, explain, activity) = tokio::join!(
+        src.streams
+            .get(cluster, user, || crate::datastreams::fetch_table(
+                client, auth
+            )),
+        src.aliases
+            .get(cluster, user, || crate::aliases::fetch_table(client, auth)),
+        src.ilm
+            .policies
+            .get(cluster, user, || crate::ilm::fetch_policies(client, auth)),
+        src.ilm.explain.get(cluster, &explain_key, || fetch_explain(
+            client,
+            auth,
+            &explain_fetch
+        )),
+        src.ops.index_activity(client, auth, cluster, user),
+    );
+    // Without the policies or the phases of the indices nothing can be said.
+    let (Ok(policies), Ok(explain)) = (policies, explain) else {
+        return Ok(Vec::new());
+    };
+    let joined = Arc::new(Joined {
+        snapshot: Arc::clone(&inputs.snapshot),
+        streams: streams.ok(),
+        alias_names: Arc::new(aliases.ok().map(|a| a.write_indices()).unwrap_or_default()),
+        policies: Some(policies),
+        explain: Some(explain),
+        activity: activity.ok().map(Arc::new),
+    });
+    let config = Arc::new(inputs.config.clone());
+    let plan = {
+        let (joined, config) = (Arc::clone(&joined), Arc::clone(&config));
+        run_build(move || {
+            let with_merge = joined
+                .policies
+                .as_deref()
+                .map(policies_with_merge)
+                .unwrap_or_default();
+            plan_pile_up(&joined.ctx(&config), &with_merge)
+        })
+        .await?
+    };
+    let segments = fetch_segments(client, auth, &plan.names).await?;
+    run_build(move || {
+        let mut by_index: HashMap<&str, Vec<&SegmentRaw>> = HashMap::new();
+        for s in &segments {
+            by_index.entry(s.index.as_str()).or_default().push(s);
+        }
+        let items: Vec<PileIndex<'_>> = by_index
+            .iter()
+            .filter_map(|(name, rows)| {
+                let (policy, phase) = plan.owner.get(*name)?;
+                Some(PileIndex {
+                    policy,
+                    phase,
+                    segments_avg: segment_stats(rows)?.segments_avg,
+                })
+            })
+            .collect();
+        let with_merge = joined
+            .policies
+            .as_deref()
+            .map(policies_with_merge)
+            .unwrap_or_default();
+        let mut groups = decide_pile_up(&items, &with_merge, &config);
+        for g in &mut groups {
+            g.sampled = plan.sampled.contains(&g.policy);
+        }
+        groups
+    })
+    .await
+}
+
+/// Appends a `segments_pile_up` finding per group to `resp`. Pure.
+pub fn add_pile_up_findings(
+    resp: &mut ForceMergeIlmResponse,
+    table: &PolicyTable,
+    groups: &[PileUpGroup],
+) {
+    for g in groups {
+        let Some(row) = table.rows().iter().find(|r| r.name == g.policy) else {
+            continue;
+        };
+        let phase = row.phases.iter().find(|p| p.name == g.phase);
+        let warm = row.phases.iter().find(|p| p.name == "warm");
+        let start = phase
+            .and_then(|p| age_to_ms(&p.min_age))
+            .unwrap_or(0)
+            .max(0);
+        resp.findings.push(ForceMergeIlmFinding {
+            policy: row.name.clone(),
+            code: CODE_PILE_UP.to_owned(),
+            severity: "info".to_owned(),
+            phase: g.phase.clone(),
+            phase_min_age: phase.map(|p| p.min_age.clone()).unwrap_or_default(),
+            warm_min_age: warm.map(|p| p.min_age.clone()),
+            has_warm_phase: warm.is_some(),
+            days_to_delete: row
+                .retention
+                .delete_after_ms
+                .map(|d| round1(((d - start) as f64 / DAY_MS).max(0.0))),
+            in_use_indices: row.in_use_indices,
+            in_use_data_streams: row.in_use_data_streams,
+            indices_counted: Some(g.indices),
+            segments_avg: Some(g.segments_avg),
+            sampled: Some(g.sampled),
+        });
+    }
+}
+
 // ---------------------------------------------------------------- the ILM view
 
 /// Findings about the forcemerge actions of the ILM policies: a forcemerge in the hot phase
@@ -1138,6 +1396,9 @@ pub fn build_ilm(
                     days_to_delete: days_to_delete.map(round1),
                     in_use_indices: row.in_use_indices,
                     in_use_data_streams: row.in_use_data_streams,
+                    indices_counted: None,
+                    segments_avg: None,
+                    sampled: None,
                 });
             };
             if phase.name == "hot" {
@@ -1160,5 +1421,94 @@ pub fn build_ilm(
         findings,
         min_remaining_lifetime_days: cfg.min_remaining_lifetime_days,
         min_age_days: cfg.min_age_days,
+    }
+}
+
+#[cfg(test)]
+mod pile_up_tests {
+    use super::*;
+
+    fn it<'a>(policy: &'a str, phase: &'a str, segments_avg: f64) -> PileIndex<'a> {
+        PileIndex {
+            policy,
+            phase,
+            segments_avg,
+        }
+    }
+
+    fn cfg() -> ForceMergeConfig {
+        ForceMergeConfig::default()
+    }
+
+    #[test]
+    fn reports_a_policy_from_the_minimum_number_of_indices() {
+        let two = [it("p", "warm", 8.0), it("p", "warm", 6.0)];
+        assert!(decide_pile_up(&two, &HashSet::new(), &cfg()).is_empty());
+        let three = [
+            it("p", "warm", 8.0),
+            it("p", "warm", 6.0),
+            it("p", "cold", 7.0),
+        ];
+        let g = decide_pile_up(&three, &HashSet::new(), &cfg());
+        assert_eq!(g.len(), 1);
+        assert_eq!((g[0].indices, g[0].phase.as_str()), (3, "warm"));
+        assert_eq!(g[0].segments_avg, 7.0);
+        let mut low = cfg();
+        low.ilm_pile_up_min_indices = 2;
+        assert_eq!(decide_pile_up(&two, &HashSet::new(), &low).len(), 1);
+    }
+
+    #[test]
+    fn counts_only_indices_at_or_above_the_segment_threshold() {
+        let items = [
+            it("p", "warm", 5.0),
+            it("p", "warm", 4.9),
+            it("p", "warm", 5.0),
+            it("p", "warm", 9.0),
+        ];
+        let g = decide_pile_up(&items, &HashSet::new(), &cfg());
+        assert_eq!(g[0].indices, 3);
+        assert_eq!(g[0].segments_avg, 6.3);
+    }
+
+    #[test]
+    fn skips_policies_with_a_forcemerge_action_and_the_hot_phase() {
+        let items = [
+            it("merged", "warm", 9.0),
+            it("merged", "warm", 9.0),
+            it("merged", "warm", 9.0),
+            it("hot_only", "hot", 9.0),
+            it("hot_only", "hot", 9.0),
+            it("hot_only", "hot", 9.0),
+            it("frozen", "frozen", 9.0),
+            it("frozen", "frozen", 9.0),
+            it("frozen", "frozen", 9.0),
+            it("plain", "cold", 9.0),
+            it("plain", "cold", 9.0),
+            it("plain", "cold", 9.0),
+        ];
+        let with_merge: HashSet<&str> = ["merged"].into_iter().collect();
+        let g = decide_pile_up(&items, &with_merge, &cfg());
+        assert_eq!(g.len(), 1);
+        assert_eq!(
+            (g[0].policy.as_str(), g[0].phase.as_str()),
+            ("plain", "cold")
+        );
+    }
+
+    #[test]
+    fn names_the_phase_with_the_most_indices() {
+        let items = [
+            it("p", "cold", 9.0),
+            it("p", "cold", 9.0),
+            it("p", "warm", 9.0),
+            it("q", "warm", 9.0),
+            it("q", "cold", 9.0),
+            it("q", "cold", 9.0),
+            it("q", "warm", 9.0),
+        ];
+        let g = decide_pile_up(&items, &HashSet::new(), &cfg());
+        assert_eq!(g[0].phase, "cold");
+        assert_eq!(g[1].phase, "warm");
     }
 }

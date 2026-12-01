@@ -73,6 +73,18 @@ timeout = "60s"                 # total time of one request
 # license_warning_days = 30
 # license_critical_days = 7
 # slm_max_snapshot_age_hours = 48
+# ilm_unmanaged_warning = 100        # indices without an ILM policy: informational up to this count, a warning above
+# total_fields_max_indices = 50      # the field limit check reads only the largest N indices (by document count)
+# total_fields_warning_percent = 80  # share of index.mapping.total_fields.limit
+# total_fields_critical_percent = 95
+# dated_ds_warning = 5               # data streams whose names differ only by a date (logs-app-2026.12.01): warning from this many in one group
+# dated_ds_critical = 20             # critical from this many (both at least 2, critical not below warning)
+# Checks that are not run at all (no call to Elasticsearch). Valid ids: cluster_status, unassigned_shards,
+# disk_watermarks, shards_per_node, shards_per_heap, tiny_shards, huge_shards, zero_replicas, heap, cpu,
+# master_nodes, versions, pending_tasks, thread_pool_rejections, indexing_pressure, file_descriptors,
+# circuit_breakers, read_only_blocks, allocation_settings, ilm, ilm_unmanaged, slm, license,
+# total_fields_limit, upgrade_deprecations, datastream_dated_names. An unknown id stops the start.
+# disabled = ["tiny_shards"]
 
 # Thresholds of the Force merge advisor; all optional, the values shown are the defaults.
 # See docs/CONFIGURATION.md.
@@ -82,7 +94,20 @@ timeout = "60s"                 # total time of one request
 # min_age_days = 2                   # younger indices (since rollover or creation) are skipped; 0 = off
 # min_remaining_lifetime_days = 7    # indices that ILM deletes sooner are skipped; 0 = off
 # min_shard_gb = 1                   # primary shards smaller than this are skipped; 0 = off
-# max_candidates = 100               # indices whose segments are read per request
+# max_candidates = 100               # indices whose segments are read per request (and per policy in the ILM view)
+# ilm_pile_up_min_indices = 3        # ILM view: a policy without forcemerge is reported from this many warm/cold indices over the segment threshold
+
+# Optional slow-log source of the Search analysis screen: an index (pattern) that holds search
+# slow-log documents shipped by Filebeat (elasticsearch module) or Elastic Agent. Unset = off.
+# The field names shown are the Filebeat defaults. See docs/CONFIGURATION.md.
+# [search_analysis]
+# slowlog_index = "filebeat-*"
+# slowlog_time_field = "@timestamp"
+# slowlog_source_field = "elasticsearch.slowlog.source"
+# slowlog_took_field = "elasticsearch.slowlog.took"
+# slowlog_took_unit = "ms"           # unit of a plain number in the took field: ns, us, ms, s
+# slowlog_index_field = "elasticsearch.index.name"
+# slowlog_node_field = "elasticsearch.node.name"
 
 # Extended debug mode for troubleshooting: structured diagnostics (never credentials, cookies,
 # headers, or document data), off by default. Switch it on here, with --debug [debug|trace] /

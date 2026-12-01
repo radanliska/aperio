@@ -14,6 +14,8 @@
   import { onMount, untrack } from 'svelte';
   import type { ShardRow } from '../api-types/ShardRow';
   import { ApiError } from '../lib/api';
+  import { followRefresh } from '../lib/autorefresh';
+  import { WAIT_NOTE } from '../lib/rates';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
   import {
@@ -22,6 +24,9 @@
     anchoredScroll,
     cellAt,
     displayedCol,
+    filterKey,
+    formatMetric,
+    valueAt,
     displayedRow,
     levelFor,
     tForCellH,
@@ -32,8 +37,10 @@
     visibleRange,
     zoomFromWheel,
     type CellInfo,
+    type Chunk,
     type Dims,
     type GridFilter,
+    type GridMetric,
     type Level,
     type TileInfo,
   } from '../lib/grid';
@@ -66,6 +73,15 @@
   // map is shown (`NodeRoleFilter` clears it when the view goes away).
   const roles = $state(emptyRoleSelection());
   let showEmptyRows = $state(false);
+  // What the cells are colored by. Starts as the shard state every time the density map is shown.
+  let metric = $state<GridMetric>('state');
+  const METRICS: ReadonlyArray<{ id: GridMetric; label: string }> = [
+    { id: 'state', label: 'State' },
+    { id: 'size', label: 'Size' },
+    { id: 'rate', label: 'Indexing rate' },
+  ];
+  const METRIC_HINT =
+    'State (default): shard state, and the number of shards when zoomed out. Size: the stored data of the shard copies in a cell or tile. Indexing rate: documents indexed per second, summed over the indices of a cell or tile, from the same sampled counters as the Rates screen (approximate). The counters belong to whole indices, so an index rate is spread evenly over its assigned shard copies; there is no primary or replica split. Unassigned shards keep their state style. Colors use a fixed logarithmic scale (see the legend); hover a cell or tile for its exact number.';
   // The zone selection is this view's own too (`ZoneFilter` clears it when the view goes away). The
   // zone values come from the nodes list, once.
   const zoneSel = $state<{ zone: string[] }>({ zone: [] });
@@ -90,6 +106,7 @@
     roleMode: roles.roleMode,
     zone: [...zoneSel.zone],
     showEmptyRows,
+    metric,
   });
   const ROLES_HINT =
     'Show only the nodes that have these roles as columns; the column for unassigned shards always stays. With several roles, OR keeps nodes that have any of them and AND only nodes that have all of them. Counts and colors only cover the shown columns.';
@@ -152,6 +169,17 @@
     return Math.max(1e-4, c.shards / Math.max(1, c.indices - c.closed_indices) / Math.max(1, c.nodes));
   });
   const loading = $derived(store.matched === null || store.pending > 0);
+  /** The line under the summary while a size or rate layer is chosen. */
+  const metricNote = $derived.by(() => {
+    if (metric === 'rate') {
+      if (store.rateReady === null) return '';
+      if (!store.rateReady) return `Indexing rate: ${WAIT_NOTE} The default colors are shown until then.`;
+      const w = store.rateWindowS;
+      return `Indexing rate (docs/s), averaged over ${w === null ? 'the last samples' : `about ${Math.round(w)} s`}; an approximation from sampled counters.`;
+    }
+    if (metric === 'size') return 'Stored data of the shard copies in each cell or tile.';
+    return '';
+  });
 
   // ---- drawing --------------------------------------------------------------------------
   let raf = 0;
@@ -607,6 +635,15 @@
     return `${STATE_NAMES[c.state]}${c.primary ? ', includes a primary' : ', replicas only'}`;
   }
 
+  /** The size or rate number of a hovered cell or tile, as text; null for the default layer. */
+  function metricLine(chunk: Chunk | undefined, r: number, d: number): string | null {
+    if (!chunk || chunk.metric === 'state') return null;
+    if (chunk.metric === 'rate' && !chunk.rateReady) return `Indexing rate: ${WAIT_NOTE.toLowerCase()}`;
+    const v = valueAt(chunk, r, d);
+    if (v === null) return null;
+    return chunk.metric === 'rate' ? `Indexing rate: ${formatMetric(v, 'rate')}` : `Stored data: ${formatMetric(v, 'size')}`;
+  }
+
   function describe(r: number, d: number, zone: 'cell' | 'row' | 'col'): Described | null {
     void rev;
     const L = level;
@@ -628,6 +665,8 @@
         lines.push(
           cell ? `${formatInt(cell.count)} shard ${cell.count === 1 ? 'copy' : 'copies'}: ${stateText(cell)}` : 'No shards of this index here',
         );
+        const extra = cell ? metricLine(chunk, r, d) : null;
+        if (extra) lines.push(extra);
       } else {
         lines.push(info.closed ? 'Closed index' : `Health: ${info.health ?? EM_DASH}`);
       }
@@ -655,6 +694,8 @@
           );
         }
         lines.push(`Health: ${tileHealth(tile)}`);
+        const extra = metricLine(chunk, r, d);
+        if (extra) lines.push(extra);
       } else {
         lines.push('No shards here');
       }
@@ -818,6 +859,8 @@
         rows: level.rows,
         cols: level.cols,
         matched: store.matched,
+        metric,
+        rateReady: store.rateReady,
         heldTiles: store.heldTiles,
         heldCells: store.heldCells,
         heldChunks: store.heldChunks,
@@ -838,6 +881,8 @@
 
   // The filter and sort are shared with the Indices tab (`ctx.indexView`). Text typing is debounced.
   let appliedQ = untrack(() => view.q.trim());
+  // Rows and columns do not move when only the color layer changes, so the scroll position stays.
+  let appliedRows = untrack(() => filterKey({ ...snapshotFilter(), metric: 'state' }));
   $effect(() => {
     const f = snapshotFilter();
     const qChanged = f.q.trim() !== appliedQ;
@@ -845,15 +890,25 @@
       () => {
         appliedQ = f.q.trim();
         store.setFilter(f);
+        lastViewKey = '';
+        const rows = filterKey({ ...f, metric: 'state' });
+        if (rows === appliedRows) return;
+        appliedRows = rows;
         sel = null;
         panelOpen = false;
         hoverPos = null;
-        lastViewKey = '';
         scroller?.scrollTo({ left: 0, top: 0 });
       },
       qChanged ? 250 : 0,
     );
     return () => clearTimeout(timer);
+  });
+
+  // The rate layer changes with time, not with the snapshot: it asks for fresh counters on every
+  // refresh tick (the grid itself never calls Elasticsearch; the feed is the Rates sample).
+  $effect(() => {
+    if (metric !== 'rate') return;
+    return followRefresh(ctx.refreshMs, (h) => ctx.onInvalidate(h), () => store.refresh(), 2000);
   });
 
   // Redraw when the selection or the data changed.
@@ -893,6 +948,13 @@
     <span class="scale" title={scaleHelp(level)} data-testid="grid-scale">
       {scaleText(level).replace('\n', ', ')} <span aria-hidden="true" class="qm">?</span>
     </span>
+    <label class="colorby">
+      <span class="muted">Color by</span>
+      <select bind:value={metric} data-testid="grid-metric" aria-label="Color the grid by">
+        {#each METRICS as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
+      </select>
+    </label>
+    <Hint text={METRIC_HINT} label="About the color layers" />
     <span class="spacer"></span>
     <AllocationControl {ctx} />
     <a class="table-link" href={tableHref} data-testid="open-as-table">Open as table</a>
@@ -914,13 +976,16 @@
     <button type="button" class="link" onclick={toggleLegend} aria-expanded={legendOpen}>
       {legendOpen ? 'Hide legend' : 'Show legend'}
     </button>
-    {#if legendOpen}<GridLegend />{/if}
+    {#if legendOpen}<GridLegend {metric} rateReady={store.rateReady} />{/if}
   </div>
 
   <p class="summary" id="grid-summary" data-testid="grid-summary">
     {summaryText}
     <span class="hint">Scroll or drag to pan, Ctrl or Cmd with the wheel (or pinch) to zoom, arrow keys to move the selection.</span>
   </p>
+  {#if metricNote}
+    <p class="summary metricnote" data-testid="grid-metric-note">{metricNote}</p>
+  {/if}
 
   {#if error}
     <ErrorView {error} onretry={() => store.refresh()} compact />
@@ -1063,6 +1128,15 @@
   }
   .table-link {
     white-space: nowrap;
+  }
+  .colorby {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+  }
+  .metricnote {
+    padding-top: 0;
   }
   .legendbar {
     display: flex;

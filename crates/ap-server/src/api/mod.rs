@@ -139,6 +139,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/c/{c}/searchanalysis/shapes", get(searchanalysis::shapes))
         .route(
+            "/c/{c}/searchanalysis/slowlog",
+            get(searchanalysis::slowlog),
+        )
+        .route(
+            "/c/{c}/searchanalysis/slowlog-thresholds",
+            get(searchanalysis::slowlog_thresholds),
+        )
+        .route(
             "/c/{c}/searchanalysis/indices",
             get(searchanalysis::indices),
         )

@@ -48,29 +48,46 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn http_get(addr: SocketAddr, path: &str) -> (u16, String) {
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).expect("connect");
+/// One attempt; `None` when the connection or the read failed or the answer had no status line
+/// (a server that is busy starting, or a machine under load).
+fn try_get(addr: SocketAddr, path: &str) -> Option<(u16, String)> {
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).ok()?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .expect("timeout");
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .ok()?;
     write!(
         stream,
         "GET {path} HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n"
     )
-    .expect("write");
+    .ok()?;
     let mut response = Vec::new();
-    let _ = stream.read_to_end(&mut response);
+    let read = stream.read_to_end(&mut response);
     let response = text(&response);
-    let status = response
+    let status: u16 = response
         .lines()
         .next()
         .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
+        .and_then(|s| s.parse().ok())?;
+    if read.is_err() && !response.contains("\r\n\r\n") {
+        return None;
+    }
     let body = response
         .split_once("\r\n\r\n")
         .map_or(String::new(), |(_, b)| b.to_owned());
-    (status, body)
+    Some((status, body))
+}
+
+/// A GET that is retried while the server gives no answer at all (an answer, whatever its status,
+/// is returned as it is, so what the tests assert is unchanged).
+fn http_get(addr: SocketAddr, path: &str) -> (u16, String) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(answer) = try_get(addr, path) {
+            return answer;
+        }
+        assert!(Instant::now() < deadline, "no answer to GET {path}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Starts the server, waits until it answers, runs `check`, stops it, and returns its stdout.
@@ -87,7 +104,8 @@ fn serve_and_check(mut cmd: Command, check: impl FnOnce(SocketAddr)) -> String {
         .spawn()
         .expect("spawn ap-server");
     let up = Instant::now();
-    while TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_err() {
+    // Ready means it answers HTTP, not only that the port accepts a connection.
+    while try_get(addr, "/healthz").is_none() {
         if let Some(exit) = child.try_wait().expect("wait") {
             panic!(
                 "ap-server exited early: {exit:?}\n{}",
@@ -95,7 +113,7 @@ fn serve_and_check(mut cmd: Command, check: impl FnOnce(SocketAddr)) -> String {
             );
         }
         assert!(
-            up.elapsed() < Duration::from_secs(20),
+            up.elapsed() < Duration::from_secs(90),
             "server did not start"
         );
         std::thread::sleep(Duration::from_millis(50));
