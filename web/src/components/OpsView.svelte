@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
+  import { api } from '../lib/api';
+  import { followRefresh } from '../lib/autorefresh';
+  import Hint from './Hint.svelte';
   import type { OpsFinding } from '../api-types/OpsFinding';
   import type { ClusterContext } from '../lib/cluster.svelte';
-  import { findingSentence, mergeFindings, NO_FINDINGS, severityLabel } from '../lib/opsinsight';
+  import { findingSentence, FINDING_SOURCES, mergeSources, NO_FINDINGS, severityLabel, sourcesToLoad, unavailableText } from '../lib/opsinsight';
   import { clusterHash } from '../lib/route';
   import HotspotsPanel from './HotspotsPanel.svelte';
   import HotThreadsPanel from './HotThreadsPanel.svelte';
@@ -22,7 +25,8 @@
     rates: 'Rates',
     hotspots: 'Hot spots',
     findings: 'Findings',
-    note: 'Findings come from the data loaded in this view so far.',
+    unavailableHint: (names: string) => `These sources could not be read, so their findings are missing from this strip: ${names}. The account may lack permission, or Elasticsearch did not answer.`,
+    unavailableLabel: 'About unavailable sources',
   };
 
   type Sub = 'pools' | 'tasks' | 'queue' | 'pressure' | 'threads' | 'rates' | 'hotspots';
@@ -32,12 +36,63 @@
   const section = $derived<Sub>(arg === 'tasks' ? 'tasks' : arg === 'queue' ? 'queue' : arg === 'pressure' ? 'pressure' : arg === 'threads' ? 'threads' : arg === 'rates' ? 'rates' : arg === 'hotspots' ? 'hotspots' : 'pools');
   const apiBase = untrack(() => ctx.apiBase);
 
-  let bySource = $state.raw<Record<string, OpsFinding[]>>({});
-  const findings = $derived(mergeFindings(...Object.values(bySource)));
+  /** Section id to the findings source its panel reports (sections without findings are absent). */
+  const PANEL_SOURCE: Partial<Record<Sub, string>> = { pools: 'pools', tasks: 'tasks', pressure: 'pressure', hotspots: 'hotspots' };
 
+  let bySource = $state.raw<Record<string, OpsFinding[]>>({});
+  let failed = $state.raw<string[]>([]);
+  let tasksOpened = $state(false);
+  let tasksAuto = $state(false);
+  const last: Record<string, number> = {};
+  const controllers = new Map<string, AbortController>();
+  const findings = $derived(mergeSources(bySource));
+  const failedLabels = $derived(FINDING_SOURCES.filter((s) => failed.includes(s.id)).map((s) => s.label));
+
+  /** A panel loaded its own data: keep its findings and count that as this source's refresh. */
   function report(source: string, list: OpsFinding[]): void {
+    last[source] = Date.now();
     bySource = { ...bySource, [source]: list };
+    if (failed.includes(source)) failed = failed.filter((id) => id !== source);
   }
+
+  /** One small request per source that no panel is refreshing; a failing source is skipped, never fatal. */
+  async function loadSource(id: string): Promise<void> {
+    const src = FINDING_SOURCES.find((s) => s.id === id);
+    if (!src) return;
+    controllers.get(id)?.abort();
+    const mine = new AbortController();
+    controllers.set(id, mine);
+    last[id] = Date.now();
+    try {
+      const r = await api.get<{ findings: OpsFinding[] }>(`${apiBase}/${src.path}`, src.query, mine.signal);
+      if (controllers.get(id) !== mine) return;
+      bySource = { ...bySource, [id]: r.findings };
+      if (failed.includes(id)) failed = failed.filter((x) => x !== id);
+    } catch {
+      if (mine.signal.aborted || controllers.get(id) !== mine) return;
+      if (!failed.includes(id)) failed = [...failed, id];
+    }
+  }
+
+  function loadStrip(): void {
+    const todo = sourcesToLoad({ active: PANEL_SOURCE[section] ?? '', tasksOpened, auto: tasksAuto, last, now: Date.now(), minGapMs: 2000 });
+    for (const s of todo) void loadSource(s.id);
+  }
+
+  $effect(() => {
+    if (section === 'tasks') tasksOpened = true;
+  });
+  // On entry, on a section change and when a heavy source becomes allowed.
+  $effect(() => {
+    void section;
+    void tasksOpened;
+    void tasksAuto;
+    untrack(loadStrip);
+  });
+  $effect(() => followRefresh(ctx.refreshMs, (h) => ctx.onInvalidate(h), loadStrip, 2000));
+  onDestroy(() => {
+    for (const c of controllers.values()) c.abort();
+  });
 
   const links: ReadonlyArray<{ id: Sub; arg?: string; label: string }> = [
     { id: 'pools', label: TEXT.pools },
@@ -72,11 +127,14 @@
         {/each}
       </ul>
     {/if}
+    {#if failedLabels.length > 0}
+      <p class="unavail" data-testid="ops-findings-unavailable">{unavailableText(failed)} <Hint text={TEXT.unavailableHint(failedLabels.join(', '))} label={TEXT.unavailableLabel} /></p>
+    {/if}
   </section>
 
   <div class="content">
     {#if section === 'tasks'}
-      <TasksPanel {ctx} {apiBase} onfindings={(l) => report('tasks', l)} />
+      <TasksPanel {ctx} {apiBase} bind:auto={tasksAuto} onfindings={(l) => report('tasks', l)} />
     {:else if section === 'queue'}
       <MasterQueuePanel {ctx} {apiBase} />
     {:else if section === 'pressure'}
@@ -146,6 +204,11 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
+  }
+  .unavail {
+    margin-top: 3px !important;
+    color: var(--text-muted);
+    font-size: 13px;
   }
   .quiet {
     color: var(--text-muted);
@@ -294,6 +357,13 @@
     gap: 10px;
     align-items: center;
     padding: 6px 16px;
+  }
+  :global(.ops .perpage) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    color: var(--text-muted);
   }
   :global(.ops .acts) {
     display: inline-flex;

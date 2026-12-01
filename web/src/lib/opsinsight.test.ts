@@ -2,6 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { OpsFinding } from '../api-types/OpsFinding';
 import { EM_DASH } from './format';
 import {
+  FINDING_SOURCES,
+  PAGE_SIZES,
+  loadTasksFindings,
+  mergeSources,
+  normalizePageSize,
+  offsetAfterRefresh,
+  offsetForPageSize,
+  pageLabel,
+  sourcesToLoad,
+  unavailableText,
   ariaSort,
   barWidth,
   buildPoolsQuery,
@@ -302,5 +312,67 @@ describe('small helpers', () => {
 
   it('lists unique sorted node names', () => {
     expect(nodeNames([{ node: 'b' }, { node: 'a' }, { node: 'b' }])).toEqual(['a', 'b']);
+  });
+});
+
+describe('findings sources', () => {
+  const f = (code: string, severity: OpsFinding['severity']): OpsFinding => ({ code, severity, value: 1 }) as OpsFinding;
+  const base = { active: 'none', tasksOpened: false, auto: false, last: {}, now: 10_000, minGapMs: 2000 };
+
+  it('merges all sources sorted by severity and skips missing ones', () => {
+    const out = mergeSources({ pools: [f('a', 'info')], tasks: undefined, pressure: [f('b', 'crit')] });
+    expect(out.map((x) => x.code)).toEqual(['b', 'a']);
+  });
+
+  it('loads tasks findings only after the tab was opened or with auto refresh', () => {
+    expect(loadTasksFindings(false, false)).toBe(false);
+    expect(loadTasksFindings(true, false)).toBe(true);
+    expect(loadTasksFindings(false, true)).toBe(true);
+    expect(sourcesToLoad(base).map((s) => s.id)).toEqual(['pools', 'pressure', 'hotspots']);
+    expect(sourcesToLoad({ ...base, auto: true }).map((s) => s.id)).toContain('tasks');
+  });
+
+  it('skips the active panel and recently loaded sources', () => {
+    expect(sourcesToLoad({ ...base, active: 'pools' }).map((s) => s.id)).not.toContain('pools');
+    const ids = sourcesToLoad({ ...base, last: { pressure: 9000, hotspots: 7000 } }).map((s) => s.id);
+    expect(ids).toEqual(['pools', 'hotspots']);
+  });
+
+  it('uses the smallest window for pools and tasks', () => {
+    expect(FINDING_SOURCES.find((s) => s.id === 'pools')?.query).toEqual({ limit: 1 });
+    expect(FINDING_SOURCES.find((s) => s.id === 'tasks')?.query).toEqual({ limit: 1 });
+  });
+
+  it('words the unavailable note', () => {
+    expect(unavailableText([])).toBe('');
+    expect(unavailableText(['a'])).toBe('1 source unavailable');
+    expect(unavailableText(['a', 'b'])).toBe('2 sources unavailable');
+  });
+});
+
+describe('page size rules', () => {
+  it('accepts only offered sizes', () => {
+    expect(PAGE_SIZES).toEqual([50, 100, 250, 500]);
+    expect(normalizePageSize(250)).toBe(250);
+    expect(normalizePageSize(77)).toBe(100);
+  });
+
+  it('realigns the offset when the size changes', () => {
+    expect(offsetForPageSize(300, 250)).toBe(250);
+    expect(offsetForPageSize(100, 500)).toBe(0);
+    expect(offsetForPageSize(0, 50)).toBe(0);
+  });
+
+  it('keeps the page across refreshes and steps back when the table shrank', () => {
+    expect(offsetAfterRefresh(200, 1234, 100)).toBe(200);
+    expect(offsetAfterRefresh(200, 150, 100)).toBe(100);
+    expect(offsetAfterRefresh(200, 200, 100)).toBe(100);
+    expect(offsetAfterRefresh(200, 0, 100)).toBe(0);
+    expect(offsetAfterRefresh(0, 0, 100)).toBe(0);
+  });
+
+  it('labels the page', () => {
+    expect(pageLabel(100, 1234, 100)).toBe('Page 2 of 13');
+    expect(pageLabel(0, 0, 100)).toBe('Page 1 of 1');
   });
 });

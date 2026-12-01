@@ -21,6 +21,11 @@
     formatDuration,
     hasTaskFilters,
     initialTasksState,
+    PAGE_SIZES,
+    normalizePageSize,
+    offsetAfterRefresh,
+    offsetForPageSize,
+    pageLabel,
     pageRange,
     truncate,
     type TasksState,
@@ -67,20 +72,21 @@
     filterParent: (id: string) => `Show the children of ${id}`,
     truncated: 'The list was cut: Elasticsearch has more tasks than Aperio reads or this page lies beyond the first 2,000 rows. Narrow the filters.',
     total: (n: number, all: number) => `${formatInt(n)} of ${formatInt(all)} tasks`,
-    prev: 'Previous',
-    next: 'Next',
+    prev: 'Previous page',
+    perPage: 'Rows per page',
+    pagerLabel: 'Pages',
+    next: 'Next page',
     filterNode: (n: string) => `Show only tasks on ${n}`,
     filterAction: (a: string) => `Show only ${a} tasks`,
     none: EM_DASH,
   };
 
-  let { ctx, apiBase, onfindings }: { ctx: ClusterContext; apiBase: string; onfindings: (l: OpsFinding[]) => void } = $props();
+  let { ctx, apiBase, onfindings, auto = $bindable(false) }: { ctx: ClusterContext; apiBase: string; onfindings: (l: OpsFinding[]) => void; auto?: boolean } = $props();
 
   let q = $state<TasksState>(initialTasksState());
   let data = $state.raw<TasksResponse | null>(null);
   let error = $state<unknown>(null);
   let loading = $state(false);
-  let auto = $state(false);
   let notice = $state('');
   let problem = $state('');
   let target = $state.raw<TaskRow | null>(null);
@@ -104,6 +110,11 @@
       data = r;
       error = null;
       onfindings(r.findings);
+      const off = offsetAfterRefresh(q.offset, r.total, q.limit);
+      if (off !== q.offset) {
+        q = { ...q, offset: off };
+        void load();
+      }
     } catch (e) {
       if (gen !== generation || mine.signal.aborted) return;
       error = e;
@@ -114,6 +125,12 @@
 
   function change(patch: Partial<TasksState>): void {
     q = { ...q, offset: 0, ...patch };
+    void load();
+  }
+
+  function setPageSize(value: string): void {
+    const limit = normalizePageSize(Number(value));
+    q = { ...q, limit, offset: offsetForPageSize(q.offset, limit) };
     void load();
   }
 
@@ -268,10 +285,16 @@
           </tbody>
         </table>
       </div>
-      <div class="pager">
+      <div class="pager" role="group" aria-label={TEXT.pagerLabel}>
         <button type="button" onclick={() => page(-1)} disabled={q.offset === 0 || loading}>{TEXT.prev}</button>
-        <span role="status">{pageRange(data.offset, data.rows.length, data.total)}</span>
+        <span role="status" data-testid="pager-range">{pageRange(data.offset, data.rows.length, data.total)}</span>
+        <span class="muted">{pageLabel(data.offset, data.total, q.limit)}</span>
         <button type="button" onclick={() => page(1)} disabled={data.offset + data.rows.length >= data.total || loading}>{TEXT.next}</button>
+        <label class="perpage">{TEXT.perPage}
+          <select value={q.limit} onchange={(e) => setPageSize(e.currentTarget.value)} data-testid="page-size">
+            {#each PAGE_SIZES as n (n)}<option value={n}>{n}</option>{/each}
+          </select>
+        </label>
         <AccessReason action="tasks.cancel" />
       </div>
     {/if}
