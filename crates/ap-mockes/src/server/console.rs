@@ -7,11 +7,13 @@ use std::time::Duration;
 use axum::routing::{any, get, post};
 
 use super::*;
+use crate::filter::resolve_indices;
+use crate::generator::NO_NODE;
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/_search", get(search).post(search))
-        .route("/{index}/_search", get(search).post(search))
+        .route("/_search", get(search_all).post(search_all))
+        .route("/{index}/_search", get(search_index).post(search_index))
         .route("/{index}/_delete_by_query", post(delete_by_query))
         .route("/_bulk", post(bulk).put(bulk))
         .route("/{index}/_bulk", post(bulk).put(bulk))
@@ -28,16 +30,80 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/_ap_mock/stats", get(stats))
 }
 
-async fn search(q: Params) -> Response {
-    ok_json(
-        json!({
-            "took": 1,
-            "timed_out": false,
-            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
-            "hits": {"total": {"value": 0, "relation": "eq"}, "max_score": null, "hits": []},
-        }),
-        &q,
-    )
+async fn search_all(State(st): Shared, q: Params, body: Bytes) -> Response {
+    search(&st, "_all", &q, &body)
+}
+
+async fn search_index(
+    State(st): Shared,
+    Path(expr): Path<String>,
+    q: Params,
+    body: Bytes,
+) -> Response {
+    search(&st, &expr, &q, &body)
+}
+
+/// No hits. With `"profile": true` in the body, a profile for the first shards of the searched
+/// indices (the query inspector reads it): a boolean query with two term clauses and a top-hits
+/// collector per shard, the first shard slowest.
+fn search(st: &AppState, expr: &str, q: &HashMap<String, String>, body: &[u8]) -> Response {
+    let wants_profile = serde_json::from_slice::<Value>(body)
+        .ok()
+        .is_some_and(|v| v.get("profile").and_then(Value::as_bool) == Some(true));
+    let mut shards = Vec::new();
+    if wants_profile {
+        let c = st.snapshot();
+        if let Ok(mask) = resolve_indices(&c, expr) {
+            let live = c.shards.iter().filter(|s| {
+                s.primary && s.node != NO_NODE && mask[s.index as usize] && s.state.is_live()
+            });
+            for (seen, s) in live.take(4).enumerate() {
+                let node = &c.nodes[s.node as usize].id;
+                let index = &c.indices[s.index as usize].name;
+                let t = 4_000_000 - seen as u64 * 900_000;
+                shards.push(json!({
+                    "id": format!("[{node}][{index}][{}]", s.shard),
+                    "node_id": node,
+                    "shard_id": s.shard,
+                    "index": index,
+                    "searches": [{
+                        "query": [{
+                            "type": "BooleanQuery",
+                            "description": "+title:error #title:warn",
+                            "time_in_nanos": t,
+                            "breakdown": {"score": t / 3, "next_doc": t / 4, "advance": t / 8,
+                                          "score_count": 120, "next_doc_count": 300},
+                            "children": [
+                                {"type": "TermQuery", "description": "title:error",
+                                 "time_in_nanos": t / 2,
+                                 "breakdown": {"score": t / 6, "next_doc": t / 5}},
+                                {"type": "TermQuery", "description": "title:warn",
+                                 "time_in_nanos": t / 3,
+                                 "breakdown": {"score": t / 9, "next_doc": t / 7}},
+                            ],
+                        }],
+                        "rewrite_time": 21_000,
+                        "collector": [{"name": "SimpleTopScoreDocCollector",
+                                       "reason": "search_top_hits", "time_in_nanos": t / 10}],
+                    }],
+                    "aggregations": [],
+                    "fetch": {"type": "fetch", "description": "", "time_in_nanos": t / 20,
+                              "breakdown": {"next_reader": t / 40, "next_reader_count": 1}},
+                }));
+            }
+        }
+    }
+    let total = shards.len().max(1);
+    let mut body = json!({
+        "took": 1,
+        "timed_out": false,
+        "_shards": {"total": total, "successful": total, "skipped": 0, "failed": 0},
+        "hits": {"total": {"value": 0, "relation": "eq"}, "max_score": null, "hits": []},
+    });
+    if wants_profile {
+        body["profile"] = json!({"shards": shards});
+    }
+    ok_json(body, q)
 }
 
 async fn delete_by_query(q: Params) -> Response {

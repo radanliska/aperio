@@ -98,6 +98,71 @@ impl Cluster {
         Ok(())
     }
 
+    /// Makes the cluster unhealthy on purpose (`--broken`): a few hundred started copies become
+    /// unassigned with a mix of reasons (a handful of them primaries, so the status is red), one
+    /// data node is over the flood-stage watermark, three have a heap above 90 %, and the number
+    /// of master-eligible nodes is even.
+    pub fn make_broken(&mut self) {
+        const REASONS: [UnassignedReason; 7] = [
+            UnassignedReason::NodeLeft,
+            UnassignedReason::AllocationFailed,
+            UnassignedReason::IndexCreated,
+            UnassignedReason::ReplicaAdded,
+            UnassignedReason::ClusterRecovered,
+            UnassignedReason::RerouteCancelled,
+            UnassignedReason::IndexReopened,
+        ];
+        let open = |c: &Cluster, s: &crate::generator::Shard| {
+            s.state == ShardState::Started && !c.indices[s.index as usize].closed
+        };
+        let replicas: Vec<usize> = (0..self.shards.len())
+            .filter(|&p| !self.shards[p].primary && open(self, &self.shards[p]))
+            .collect();
+        let primaries: Vec<usize> = (0..self.shards.len())
+            .filter(|&p| self.shards[p].primary && open(self, &self.shards[p]))
+            .collect();
+        let stride = |n: usize, want: usize| (n / want).max(1);
+        let mut chosen: Vec<usize> = replicas
+            .iter()
+            .step_by(stride(replicas.len(), 300))
+            .copied()
+            .take(300)
+            .collect();
+        chosen.extend(
+            primaries
+                .iter()
+                .step_by(stride(primaries.len(), 6))
+                .copied()
+                .take(6),
+        );
+        for (k, p) in chosen.into_iter().enumerate() {
+            let s = &mut self.shards[p];
+            s.state = ShardState::Unassigned;
+            s.reason = Some(REASONS[k % REASONS.len()]);
+            s.node = NO_NODE;
+            s.target = NO_NODE;
+        }
+        let data: Vec<usize> = (0..self.nodes.len())
+            .filter(|&i| self.nodes[i].is_data())
+            .collect();
+        if let Some(&full) = data.first() {
+            self.nodes[full].disk_used_pct_x100 = 9_680;
+        }
+        for (k, &i) in data.iter().take(3).enumerate() {
+            self.nodes[i].heap_percent = 91 + 2 * k as u8;
+        }
+        let masters = self.nodes.iter().filter(|n| n.master_eligible()).count();
+        if masters % 2 == 1
+            && let Some(n) = self
+                .nodes
+                .iter_mut()
+                .find(|n| !n.master_eligible() && n.is_data())
+        {
+            n.roles = "dim";
+        }
+        self.refresh_all();
+    }
+
     /// Starts relocating the copy of `index`/`shard` that lives on `from` towards `to`; it stays
     /// `RELOCATING` until [`Cluster::finish_relocations`].
     pub fn start_relocation(

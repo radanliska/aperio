@@ -22,7 +22,7 @@ async function openActive(page: Page): Promise<void> {
 test('the tab lists the active moves with progress, totals, the per-node strip, filter, sort, and a detail panel', async ({ page }) => {
   await login(page);
   await openActive(page);
-  await expect(page.getByTestId('nav-group-ops')).toHaveAttribute('aria-label', /current screen: Relocating/);
+  await expect(page.getByTestId('nav-group-monitor')).toHaveAttribute('aria-label', /current screen: Relocating/);
   await expect(page.getByTestId('sub-active')).toHaveAttribute('aria-current', 'page');
 
   // Totals: every move is a confirmed relocation; the count text says how many recoveries there are.

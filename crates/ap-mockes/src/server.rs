@@ -29,7 +29,9 @@ mod create;
 mod datastreams;
 mod detail;
 mod faults;
+mod health;
 pub mod ilm;
+pub mod insight;
 pub mod relocation;
 mod restrict;
 pub mod security;
@@ -71,6 +73,7 @@ pub struct AppState {
     created: create::Created,
     templates: templates::Templates,
     datastreams: datastreams::Members,
+    insight: insight::Insight,
 }
 
 impl AppState {
@@ -94,6 +97,7 @@ impl AppState {
             created: create::Created::default(),
             templates: templates::Templates::seeded(),
             datastreams: datastreams::Members::default(),
+            insight: insight::Insight::default(),
         })
     }
 
@@ -137,6 +141,11 @@ impl AppState {
     /// refusals (tests, `--restrict-cluster`, `--grant-cluster`, `--visible-prefixes`).
     pub fn restrict(&self) -> &Restrict {
         &self.restrict
+    }
+
+    /// The cancelled tasks and the `--broken` switch (tests).
+    pub fn insight(&self) -> &insight::Insight {
+        &self.insight
     }
 
     /// Latency and failure injection for write requests, and their log (tests).
@@ -398,6 +407,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         )
         .route("/_nodes/stats", get(nodes_stats))
         .route("/_nodes/stats/{metric}", get(nodes_stats_metric))
+        .route("/_nodes/stats/{metric}/{sub}", get(nodes_stats_sub))
         .route("/_cat/indices", get(cat_indices))
         .route("/_cat/indices/{index}", get(cat_indices_pattern))
         .route("/_cat/shards", get(cat_shards))
@@ -422,6 +432,8 @@ pub fn app(state: Arc<AppState>) -> Router {
         .merge(ilm::routes())
         .merge(templates::routes())
         .merge(datastreams::routes())
+        .merge(insight::routes())
+        .merge(health::routes())
         .fallback(no_handler)
         .layer(middleware::from_fn_with_state(
             Arc::clone(&state),
@@ -535,8 +547,10 @@ async fn authenticate(
 
 async fn cluster_health(State(st): Shared, q: Params) -> Result<Response, ApiError> {
     let c = st.snapshot_full();
+    let broken = st.insight.broken();
     let value = blocking(move || {
         let counts = c.counts();
+        let (pending, longest) = insight::pending_summary(&c, broken);
         let total = counts.active + counts.initializing + counts.unassigned;
         let pct = if total == 0 {
             100.0
@@ -555,9 +569,9 @@ async fn cluster_health(State(st): Shared, q: Params) -> Result<Response, ApiErr
             "initializing_shards": counts.initializing,
             "unassigned_shards": counts.unassigned,
             "delayed_unassigned_shards": 0,
-            "number_of_pending_tasks": 0,
+            "number_of_pending_tasks": pending,
             "number_of_in_flight_fetch": 0,
-            "task_max_waiting_in_queue_millis": 0,
+            "task_max_waiting_in_queue_millis": longest,
             "active_shards_percent_as_number": pct,
         })
     })
@@ -805,6 +819,7 @@ async fn reroute(State(st): Shared, q: Params, body: Bytes) -> Result<Response, 
 
 // ---- _nodes/stats ---------------------------------------------------------------------
 
+/// The metrics `_nodes/stats/{metric}` accepts (ES spells the section `breakers` as `breaker`).
 const NODE_METRICS: &[&str] = &[
     "indices",
     "os",
@@ -814,10 +829,25 @@ const NODE_METRICS: &[&str] = &[
     "fs",
     "transport",
     "http",
-    "breakers",
+    "breaker",
+    "indexing_pressure",
 ];
 
-fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>) -> Value {
+/// The index sub-metrics of `_nodes/stats/indices/{sub}` and the key of each in the answer.
+const INDEX_METRICS: &[(&str, &str)] = &[
+    ("docs", "docs"),
+    ("store", "store"),
+    ("search", "search"),
+    ("indexing", "indexing"),
+    ("get", "get"),
+    ("merge", "merges"),
+    ("shard_stats", "shard_stats"),
+    ("query_cache", "query_cache"),
+    ("request_cache", "request_cache"),
+    ("fielddata", "fielddata"),
+];
+
+fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>, broken: bool) -> Value {
     let n = c.nodes.len();
     let (mut docs, mut store, mut shards) = (vec![0u64; n], vec![0u64; n], vec![0u64; n]);
     for s in &c.shards {
@@ -837,6 +867,7 @@ fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>) -> Value {
         let heap_used = node.heap_used();
         let disk_free = node.disk_total - node.disk_used();
         let ctr = crate::cat::node_counters(c.seed, i, crate::cat::uptime_ms());
+        let (open_fds, max_fds) = insight::file_descriptors(c, i, broken);
         let mut stats = json!({
             "timestamp": NOW_MS,
             "name": node.name,
@@ -849,7 +880,8 @@ fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>) -> Value {
                 "docs": {"count": docs[i], "deleted": docs[i] / 64},
                 "store": {"size_in_bytes": store[i]},
                 "shard_stats": {"total_count": shards[i]},
-                "search": {"query_total": ctr[2], "query_time_in_millis": ctr[2] * 3,
+                "search": {"open_contexts": h % 12, "query_total": ctr[2],
+                           "query_time_in_millis": ctr[2] * 3,
                            "fetch_total": ctr[3], "fetch_time_in_millis": ctr[3] * 2},
                 "indexing": {"index_total": ctr[0], "index_time_in_millis": ctr[0] / 4,
                              "delete_total": ctr[1]},
@@ -873,8 +905,8 @@ fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>) -> Value {
             },
             "process": {
                 "timestamp": NOW_MS,
-                "open_file_descriptors": 1000 + h % 9000,
-                "max_file_descriptors": 1_048_576,
+                "open_file_descriptors": open_fds,
+                "max_file_descriptors": max_fds,
                 "cpu": {"percent": node.cpu, "total_in_millis": uptime / 20},
             },
             "jvm": {
@@ -893,10 +925,8 @@ fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>) -> Value {
                     "old": {"collection_count": h % 20, "collection_time_in_millis": h % 9000},
                 }},
             },
-            "thread_pool": {
-                "search": {"threads": 25, "queue": h % 5, "active": h % 12, "rejected": 0, "largest": 25, "completed": h % 900_000_000},
-                "write": {"threads": 16, "queue": h % 3, "active": h % 8, "rejected": h % 4, "largest": 16, "completed": h % 900_000_000},
-            },
+            "thread_pool": insight::thread_pool_stats(c, i, broken),
+            "indexing_pressure": insight::indexing_pressure(c, i, broken),
             "fs": {
                 "timestamp": NOW_MS,
                 "total": {
@@ -907,18 +937,18 @@ fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>) -> Value {
             },
             "transport": {"server_open": 13, "rx_count": h % 900_000_000, "tx_count": h % 900_000_000},
             "http": {"current_open": 10 + h % 50, "total_opened": h % 1_000_000},
-            "breakers": {"parent": {
-                "limit_size_in_bytes": node.heap_max / 100 * 95,
-                "estimated_size_in_bytes": heap_used,
-                "overhead": 1.0,
-                "tripped": 0,
-            }},
+            "breakers": insight::breakers(node, i, broken),
         });
+        if let Some(extra) = insight::index_extras(c, i).as_object() {
+            let indices = stats["indices"].as_object_mut().expect("indices");
+            indices.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
         if let Some(wanted) = metrics {
             let obj = stats.as_object_mut().expect("object");
             for m in NODE_METRICS {
+                let section = if *m == "breaker" { "breakers" } else { m };
                 if !wanted.iter().any(|w| w == m) {
-                    obj.remove(*m);
+                    obj.remove(section);
                 }
             }
         }
@@ -935,6 +965,7 @@ async fn nodes_stats_common(
     st: Arc<AppState>,
     q: HashMap<String, String>,
     metric: Option<String>,
+    sub: Option<String>,
 ) -> Result<Response, ApiError> {
     let metrics: Option<Vec<String>> = match metric.as_deref() {
         None | Some("_all") | Some("*") => None,
@@ -948,10 +979,46 @@ async fn nodes_stats_common(
             Some(list)
         }
     };
+    // `_nodes/stats/indices/merge,search`: only those parts of the indices section.
+    let sub_keys: Option<Vec<&'static str>> = match sub.as_deref() {
+        None | Some("_all") | Some("*") => None,
+        Some(s) => {
+            let mut keys = Vec::new();
+            for name in s.split(',') {
+                let Some((_, key)) = INDEX_METRICS.iter().find(|(n, _)| *n == name) else {
+                    return Err(ApiError::bad_request(format!(
+                        "request [/_nodes/stats/{}/{s}] contains unrecognized index metric: [{name}]",
+                        metric.as_deref().unwrap_or("indices")
+                    )));
+                };
+                keys.push(*key);
+            }
+            Some(keys)
+        }
+    };
+    if sub.is_some()
+        && !metrics
+            .as_ref()
+            .is_some_and(|m| m.iter().any(|x| x == "indices"))
+    {
+        return Err(ApiError::bad_request(
+            "the second metric level is only allowed for [indices]".to_owned(),
+        ));
+    }
     let c = st.snapshot_full();
+    let broken = st.insight.broken();
     let filter = q.get("filter_path").cloned();
     let bytes = blocking(move || {
-        let mut value = nodes_stats_value(&c, metrics.as_deref());
+        let mut value = nodes_stats_value(&c, metrics.as_deref(), broken);
+        if let Some(keys) = &sub_keys
+            && let Some(nodes) = value["nodes"].as_object_mut()
+        {
+            for stats in nodes.values_mut() {
+                if let Some(indices) = stats["indices"].as_object_mut() {
+                    indices.retain(|k, _| keys.contains(&k.as_str()));
+                }
+            }
+        }
         if let Some(expr) = filter {
             value = filter_path(value, &expr);
         }
@@ -965,7 +1032,7 @@ async fn nodes_stats_common(
 }
 
 async fn nodes_stats(State(st): Shared, q: Params) -> Result<Response, ApiError> {
-    nodes_stats_common(st, q.0, None).await
+    nodes_stats_common(st, q.0, None, None).await
 }
 
 async fn nodes_stats_metric(
@@ -973,7 +1040,15 @@ async fn nodes_stats_metric(
     Path(metric): Path<String>,
     q: Params,
 ) -> Result<Response, ApiError> {
-    nodes_stats_common(st, q.0, Some(metric)).await
+    nodes_stats_common(st, q.0, Some(metric), None).await
+}
+
+async fn nodes_stats_sub(
+    State(st): Shared,
+    Path((metric, sub)): Path<(String, String)>,
+    q: Params,
+) -> Result<Response, ApiError> {
+    nodes_stats_common(st, q.0, Some(metric), Some(sub)).await
 }
 
 // ---- _cat -----------------------------------------------------------------------------

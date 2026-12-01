@@ -104,7 +104,7 @@ describe('why text, links, refresh', () => {
   });
 
   it('labels links with the screen name and falls back to the tab id', () => {
-    expect(linkLabel({ tab: 'ops' })).toBe('Open Tasks and thread pools');
+    expect(linkLabel({ tab: 'ops' })).toBe('Open Performance');
     expect(linkLabel({ tab: 'grid' })).toBe('Open Overview');
     expect(linkLabel({ tab: 'mystery' })).toBe('Open mystery');
   });

@@ -13,7 +13,7 @@
   import ThreadPoolsPanel from './ThreadPoolsPanel.svelte';
 
   const TEXT = {
-    nav: 'Tasks and thread pools sections',
+    nav: 'Performance sections',
     pools: 'Thread pools',
     tasks: 'Running tasks',
     queue: 'Master queue',

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The Tasks and thread pools screen is loaded when its tab is first opened, so its code stays out of the main bundle.
+  // The Performance screen (tasks and thread pools) is loaded when its tab is first opened, so its code stays out of the main bundle.
   import type { ClusterContext } from '../lib/cluster.svelte';
 
   const TEXT = {

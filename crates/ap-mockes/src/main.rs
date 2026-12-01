@@ -106,6 +106,13 @@ struct Args {
     /// valid and everything else works.
     #[arg(long, value_name = "CSV")]
     refuse_paths: Option<String>,
+    /// A deliberately unhealthy cluster for the Health check: status red with a few hundred
+    /// unassigned shards, `cluster.routing.allocation.enable: none`, a node over the flood-stage
+    /// watermark, heap above 90 % on a few nodes, a trial license that ends in five days, an SLM
+    /// policy whose last run failed, an even number of master-eligible nodes, a long master
+    /// queue, and rejections, tripped breakers, and open file descriptors near the limit.
+    #[arg(long)]
+    broken: bool,
 }
 
 fn csv(list: &str) -> Vec<&str> {
@@ -224,6 +231,9 @@ async fn main() -> std::io::Result<()> {
         state
             .faults()
             .set_refusals_as_403(args.restrict_style == "ror172");
+    }
+    if args.broken {
+        state.set_broken();
     }
     axum::serve(listener, app(state))
         .with_graceful_shutdown(async {
