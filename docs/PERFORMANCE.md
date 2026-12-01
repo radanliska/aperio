@@ -138,6 +138,25 @@ No endpoint was slower than 2 s cold or 300 ms at p95 warm.
 
 **Not measured:** the p95 of a rendered screen in a browser; Linux numbers; a real Elasticsearch (answers in milliseconds here, so the cold numbers are mostly the server's own work and the snapshot build); several users; the sampler cost on its own; `hotspots/skew` and `tasks` with real running tasks (the mock has few).
 
+### 2.5 First load of the Overview (0.6.0)
+
+On a large cluster the Overview showed "Loading the shard matrix" until the first answer of `GET overview`, which waits for the cluster snapshot. What was found, measured on the synthetic 50,000-index / 329,382-shard / 200-node mock (release builds, loopback, this laptop with other work running, so absolute times are noisy):
+
+**The build is already parallel.** The four required sources run at once; the build lasts as long as the slowest of them, which is `_cat/shards`: its body is 60 MB of JSON (8 MB gzipped), downloaded and then gunzipped and parsed in one task. Without any artificial latency: `_cat/shards` 111 ms fetch + 113 ms parse, `_cat/indices` 45 + 34 ms (12.6 MB, 50,086 rows), `_cat/nodes` and `_cluster/health` 1 to 2 ms, `_cat/nodeattrs` 5 ms, assembling the tables 2 ms; the whole build 225 ms (first `overview` request 0.23 s in the first run; 0.38 to 0.46 s in later runs while the machine was busy). On a real cluster the fetch dominates (Elasticsearch itself spends seconds on `_cat/shards` for hundreds of thousands of shards), so the parse is small beside it. All columns of the `_cat/shards` and `_cat/indices` requests are used (the unassigned reason, document and store counts, the uuid, and the creation date appear on screen), so there is nothing to trim.
+
+**Optional sources must not extend the first load.** Before 0.6.0 the build also waited for `_nodes/os` (processor counts, a fan-out to every node) and `_cat/nodeattrs`, however long they took. They now get at most 2 s after the required sources are in. With `APERIO_MOCK_READ_DELAY_MS`:
+
+| mock latency | before | after |
+|---|---|---|
+| shards 3,000 ms, indices 1,500, nodes 300, health 200, `_nodes/os` 2,500, nodeattrs 200 | 3.23 s | 3.22 s (the shards dominate; nothing else could be hidden) |
+| shards 3,000 ms, `_nodes/os` 8,000 ms | 8.01 s | 5.23 s (3.1 s shards + 2 s grace) |
+
+The required sources are also queued ahead of the optional ones for the cluster's in-flight slots (3 for a background build with the default cap of 4), and the shards are started first.
+
+**Not done, and why.** A progressive first answer (indices and nodes before the shards arrive) would need a partial snapshot: the tables are joined with the shard counts, the overview answer is built from the whole snapshot, and a half-built snapshot would have to be told apart everywhere it is read. The browser still never receives the whole snapshot. Instead the loading text says what is happening (elapsed seconds and the real stage, `GET snapshot/progress`, ARCHITECTURE 5.14).
+
+**Reading the timing on your own cluster.** Switch on the debug mode (Ctrl+K, "Switch on debug mode"), open the Overview once (or wait for a refresh), then download the bundle on the Diagnostics screen. `summary.snapshot_build` holds, per source (`indices`, `shards`, `nodes`, `health`, `attrs`): the number of builds, average and maximum download (`fetch_*_ms`) and parse (`parse_*_ms`) time, `total_avg_ms` (download plus parse, what the build waits for), the rows and bytes of the last answer (wire and decoded); `builds` is the time of whole builds, `assemble` the time to join the tables, and `dominant_required_source` names the required source with the largest `total_avg_ms`. The raw events (`snapshot` / `source`, `fetched`, `assembled`, `refresh`) are in `server_events`, and `summary.es_endpoints` has the per-endpoint averages and maxima of every call including queueing for a slot. A source whose `fetch_*_ms` is far above the others is Elasticsearch (or the network); a large `parse_*_ms` is this server. The timing needs the debug mode, which is off by default.
+
 ### 2.4 Load check before 0.5.0
 
 A short run of `ap-loadtest` with the 0.5.0 release binaries against the synthetic 50,000 indices / 200 nodes mock on one laptop (10 cores), with other work running at the same time (so the latencies are pessimistic). One account per user, think time 1 to 4 s, all screens visited, ramp-up 15 to 20 s, then 30 to 60 s of steady state:

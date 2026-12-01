@@ -2,6 +2,14 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.6.0 (unreleased)
+
+### Changed
+- **Overview first load:** the loading text of the shard matrix now shows the elapsed seconds and the real stage of the server (which of indices, shards, nodes and cluster health it is still waiting for, then node details, then building the snapshot); when the server has nothing to report only the seconds are shown, and there is never a percentage. New route `GET /api/c/{c}/snapshot/progress` (no Elasticsearch call, no privilege needed).
+- **Faster first load on a slow cluster:** the optional node attributes and processor counts no longer hold the first snapshot back for more than 2 seconds once the required data is in.
+- **Diagnostics:** the debug bundle's summary has a `snapshot_build` section with the download and parse time, rows, and bytes of every source of the snapshot build and names the source that dominates; see `docs/PERFORMANCE.md` 2.5.
+- **Mock Elasticsearch:** `APERIO_MOCK_READ_DELAY_MS` delays chosen `GET` paths to imitate a slow cluster.
+
 ## 0.5.0 (2026-12-01)
 
 ### Added
