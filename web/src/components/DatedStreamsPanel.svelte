@@ -176,8 +176,8 @@
               <tr title={g.tip} class={state} data-testid="dated-row">
                 <td>
                   {g.display}
-                  {#if state === 'resolved'}<span class="badge" title={TEXT.resolvedTitle}>{TEXT.resolvedBadge}</span>
-                  {:else if state === 'idle'}<span class="badge" title={TEXT.idleTitle}>{TEXT.idleBadge}</span>{/if}
+                  {#if state === 'resolved'}<span class="gstate" title={TEXT.resolvedTitle}>{TEXT.resolvedBadge}</span>
+                  {:else if state === 'idle'}<span class="gstate" title={TEXT.idleTitle}>{TEXT.idleBadge}</span>{/if}
                 </td>
                 <td class="num">{g.members}</td>
                 <td>{newCell(g)}</td>
@@ -262,7 +262,7 @@
   tr.idle {
     color: var(--text-muted);
   }
-  .badge {
+  .gstate {
     display: inline-block;
     margin-left: 6px;
     padding: 0 8px;
