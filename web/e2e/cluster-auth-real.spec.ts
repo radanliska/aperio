@@ -76,7 +76,7 @@ test.describe('native Elasticsearch accounts, no LDAP', () => {
       await signIn(page, USER, PASS);
       await expectData(page, version);
       await expect(signOutButton(page)).toBeVisible();
-      const cookies = (await page.context().cookies()).filter((c) => c.name.startsWith('ap_c_'));
+      const cookies = (await page.context().cookies()).filter((c) => c.name.startsWith('ap_t_'));
       expect(cookies).toHaveLength(1);
       expect(cookies[0]).toMatchObject({ httpOnly: true });
       expect(cookies[0]!.path).toContain(`/api/c/${id}/`);
@@ -89,7 +89,7 @@ test.describe('native Elasticsearch accounts, no LDAP', () => {
       await signOutButton(page).click();
       await expect(form(page)).toBeVisible();
       await expect(strip(page)).toHaveCount(0);
-      expect((await page.context().cookies()).filter((c) => c.name.startsWith('ap_c_'))).toHaveLength(0);
+      expect((await page.context().cookies()).filter((c) => c.name.startsWith('ap_t_'))).toHaveLength(0);
       expect((await page.request.get(`./api/c/${id}/summary`, { failOnStatusCode: false })).status()).toBe(401);
     });
   }
@@ -119,7 +119,7 @@ test.describe('native Elasticsearch accounts, no LDAP', () => {
     await expect(form(page)).toHaveCount(0);
     await expect(page.getByTestId('cluster-needs-credentials')).toHaveCount(0);
     await expect(signOutButton(page)).toHaveCount(0);
-    expect((await page.context().cookies()).filter((c) => c.name.startsWith('ap_c_'))).toHaveLength(0);
+    expect((await page.context().cookies()).filter((c) => c.name.startsWith('ap_t_'))).toHaveLength(0);
     await page.screenshot({ path: 'e2e/screenshots/cluster-auth-real-open.png' });
   });
 });

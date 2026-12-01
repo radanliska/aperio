@@ -4,6 +4,8 @@ import { ApiError } from './api';
 import { CookieNotKeptError, clusterAuth, describeSignInError } from './clusterauth.svelte';
 import { clusters } from './clusters.svelte';
 import { storage } from './storage';
+import { getTabCluster, getTabId, isNewborn, setTabCluster } from './tabid';
+import { resetTabLinkForTests, startTabLink, type ChannelLike } from './tabinherit';
 import { errorBody, json, stubApi, stubLocation } from './testkit';
 
 const LIST: ClustersResponse = {
@@ -274,5 +276,115 @@ describe('enter: the entry check of a cluster (before any data call or stream)',
     await clusterAuth.signOut('prod');
     expect(clusterAuth.isSignedIn('prod')).toBe(false);
     expect(clusterAuth.needsSignIn('prod')).toBe(true);
+  });
+});
+
+
+describe('one signed-in cluster per tab', () => {
+  const session = (id: string, method: string, make: () => Response) => (c: { path: string; method: string }) =>
+    c.path === `api/c/${id}/session` && c.method === method ? make() : undefined;
+  const list = (c: { path: string }) => (c.path === 'api/clusters' ? json(LIST) : undefined);
+
+  beforeEach(() => {
+    clusters.data = null;
+    clusterAuth.resetEntryForTests();
+    setTabCluster(null);
+  });
+
+  it('keeps at most one signed-in cluster in memory: signing in to B replaces A', async () => {
+    stubApi(list, () => json({ username: 'u' }));
+    await clusterAuth.signIn('prod', 'u', 'p');
+    expect(clusterAuth.isSignedIn('prod')).toBe(true);
+    expect(getTabCluster()).toBe('prod');
+    await clusterAuth.signIn('m.tok', 'u', 'p');
+    expect(clusterAuth.isSignedIn('m.tok')).toBe(true);
+    expect(clusterAuth.isSignedIn('prod')).toBe(false);
+    expect(getTabCluster()).toBe('m.tok');
+  });
+
+  it('a 401 for the cluster the tab remembered, and a sign-out, forget it; the note names the other cluster', async () => {
+    clusters.data = LIST;
+    stubApi(list, () => json({ username: 'u' }));
+    await clusterAuth.signIn('prod', 'u', 'p');
+    expect(clusterAuth.noteFor('prod')).toBeNull();
+    expect(clusterAuth.noteFor('dev')).toBe('In this tab you are signed in to Production. Signing in here signs you out of it in this tab.');
+    clusterAuth.mark('prod');
+    expect(getTabCluster()).toBeNull();
+    expect(clusterAuth.noteFor('dev')).toBeNull();
+    await clusterAuth.signIn('prod', 'u', 'p');
+    stubApi(session('prod', 'DELETE', () => new Response(null, { status: 204 })));
+    await clusterAuth.signOut('prod');
+    expect(getTabCluster()).toBeNull();
+  });
+
+  describe('inheritance on the first cluster route of a newborn tab', () => {
+    function startChannel(replies: (cluster: string | null) => unknown[]): void {
+      resetTabLinkForTests();
+      const listeners: ((e: { data: unknown }) => void)[] = [];
+      const ch: ChannelLike = {
+        postMessage: (m) => {
+          const d = m as { t: string; nonce: string; cluster: string | null };
+          if (d.t !== 'hello') return;
+          for (const r of replies(d.cluster)) for (const l of listeners) l({ data: { t: 'here', nonce: d.nonce, ...(r as object) } });
+        },
+        addEventListener: (_t, l) => listeners.push(l),
+      };
+      startTabLink(() => ch);
+    }
+    afterEach(() => {
+      resetTabLinkForTests();
+    });
+
+    it('is a newborn tab here (the id was made in this page load)', () => {
+      expect(isNewborn()).toBe(true);
+    });
+
+    it('401, an origin answers: one inherit call from that tab, then a second probe signs in', async () => {
+      startChannel((c) => [{ tab: 'origin-tab-id-0123456789', cluster: c, last: Date.now() }]);
+      let probes = 0;
+      const { calls } = stubApi(
+        list,
+        session('prod', 'GET', () => (probes++ === 0 ? errorBody('cluster_unauthenticated', 'Sign in', 401) : json({ username: 'elastic' }))),
+                (c) => (c.path === 'api/c/prod/session/inherit' ? json({}) : undefined),
+      );
+      await expect(clusterAuth.enter('prod')).resolves.toBe('open');
+      const inherit = calls.filter((c) => c.path.endsWith('/inherit'));
+      expect(inherit).toHaveLength(1);
+      expect(inherit[0]).toMatchObject({ method: 'POST', body: { from_tab: 'origin-tab-id-0123456789' } });
+      expect(inherit[0]?.headers['X-Aperio-Tab']).toBe(getTabId());
+      expect(inherit[0]?.headers['X-Requested-With']).toBe('aperio');
+      expect(clusterAuth.isSignedIn('prod')).toBe(true);
+      expect(getTabCluster()).toBe('prod');
+    });
+
+    it('a refused inherit (401) falls through to the sign-in form, and a second entry does not try again', async () => {
+      startChannel((c) => [{ tab: 'origin-tab-id-0123456789', cluster: c, last: Date.now() }]);
+      const { calls } = stubApi(
+        list,
+        (c) => (c.path === 'api/c/prod/session/inherit' ? errorBody('cluster_unauthenticated', 'Sign in', 401) : undefined),
+        (c) => (c.path === 'api/c/prod/session' ? errorBody('cluster_unauthenticated', 'Sign in', 401) : undefined),
+      );
+      await expect(clusterAuth.enter('prod')).resolves.toBe('signin');
+      await expect(clusterAuth.enter('prod')).resolves.toBe('signin');
+      expect(calls.filter((c) => c.path.endsWith('/inherit'))).toHaveLength(1);
+    });
+
+    it('no origin (nobody answers for this cluster, or only a stale tab): no inherit call, the form shows', async () => {
+      startChannel((c) => [
+        { tab: 'other-cluster-tab-0123456', cluster: c === 'prod' ? 'dev' : 'prod', last: Date.now() },
+        { tab: 'stale-tab-0123456789012', cluster: c, last: Date.now() - 60_000 },
+      ]);
+      const { calls } = stubApi(list, (c) => (c.path === 'api/c/prod/session' ? errorBody('cluster_unauthenticated', 'Sign in', 401) : undefined));
+      await expect(clusterAuth.enter('prod')).resolves.toBe('signin');
+      expect(calls.some((c) => c.path.endsWith('/inherit'))).toBe(false);
+    });
+
+    it('never for a cluster without credentials of its own: first route consumed by a none cluster', async () => {
+      startChannel((c) => [{ tab: 'origin-tab-id-0123456789', cluster: c, last: Date.now() }]);
+      const { calls } = stubApi(list, (c) => (c.path === 'api/c/prod/session' ? errorBody('cluster_unauthenticated', 'Sign in', 401) : undefined));
+      await expect(clusterAuth.enter('dev')).resolves.toBe('open');
+      await expect(clusterAuth.enter('prod')).resolves.toBe('signin'); // a later route: no handshake, no inherit
+      expect(calls.some((c) => c.path.endsWith('/inherit'))).toBe(false);
+    });
   });
 });

@@ -79,7 +79,7 @@ async function appLogin(page: Page, user = A_USER, pass = A_PASS): Promise<void>
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
-const clusterCookies = async (ctx: BrowserContext) => (await ctx.cookies()).filter((c) => c.name.startsWith('ap_c_'));
+const clusterCookies = async (ctx: BrowserContext) => (await ctx.cookies()).filter((c) => c.name.startsWith('ap_t_'));
 
 /** Connect form (typed URL): fills the URL, picks the mode by its visible label, presses Connect. */
 type Mode = 'none' | 'basic' | 'login';
@@ -181,7 +181,7 @@ test.describe('server without an application login (--auth none)', () => {
     expect(cookies).toHaveLength(1);
     expect(cookies[0]).toMatchObject({ httpOnly: true, sameSite: 'Strict' });
     expect(cookies[0]!.path).toMatch(/\/api\/c\/basic-a\/$/);
-    expect(await page.evaluate(() => document.cookie)).not.toContain('ap_c_');
+    expect(await page.evaluate(() => document.cookie)).not.toContain('ap_t_');
     const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
     expect(stored).not.toContain(A_PASS);
 

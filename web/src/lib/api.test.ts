@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TAB_HEADER, getTabId } from './tabid';
 import {
   ApiError,
   CSRF_HEADER,
   apiUrl,
+  isClusterPath,
   classifyUnauthorized,
   clusterIdOfPath,
   parseErrorBody,
@@ -72,6 +74,25 @@ describe('request', () => {
     const post = fn.mock.calls[1]?.[1]?.headers as Record<string, string>;
     expect(get[CSRF_HEADER]).toBeUndefined();
     expect(post[CSRF_HEADER]).toBe('aperio');
+  });
+
+  it('sends the tab id on cluster paths only (fetch and stream)', async () => {
+    const fn = stubFetch(() => new Response('{}', { status: 200 }));
+    await request('api/c/prod/summary', { base: 'http://h/' });
+    await request('api/c/prod/session/inherit', { method: 'POST', body: {}, base: 'http://h/' });
+    await request('api/clusters', { base: 'http://h/' });
+    await request('api/auth/me', { base: 'http://h/' });
+    await requestStream('api/c/prod/bulk', { base: 'http://h/' });
+    await requestStream('api/other', { base: 'http://h/' });
+    const h = (i: number) => fn.mock.calls[i]?.[1]?.headers as Record<string, string>;
+    expect(h(0)[TAB_HEADER]).toBe(getTabId());
+    expect(h(1)[TAB_HEADER]).toBe(getTabId());
+    expect(h(2)[TAB_HEADER]).toBeUndefined();
+    expect(h(3)[TAB_HEADER]).toBeUndefined();
+    expect(h(4)[TAB_HEADER]).toBe(getTabId());
+    expect(h(5)[TAB_HEADER]).toBeUndefined();
+    expect(isClusterPath('/api/c/x')).toBe(true);
+    expect(isClusterPath('api/clusters')).toBe(false);
   });
 
   it('maps 401 and 403 to distinct error kinds', async () => {
