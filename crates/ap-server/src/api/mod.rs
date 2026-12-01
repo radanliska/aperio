@@ -39,6 +39,7 @@ pub mod ilm;
 pub mod node_detail;
 pub mod ops;
 pub mod opsinsight;
+pub mod progress;
 pub mod relocating;
 pub mod searchanalysis;
 pub mod settings;

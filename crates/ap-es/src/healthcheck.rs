@@ -33,6 +33,7 @@ use crate::snapshot::{ClusterSnapshot, now_ms};
 use crate::tables::{HEALTH_NONE, Health, NONE_ID, NULL_U64, ShardState, role};
 use crate::ttlcache::TtlCache;
 use crate::watermarks::marks_for;
+use crate::workprogress::Progress;
 
 /// How long a finished run is reused.
 pub const TTL: Duration = Duration::from_secs(15);
@@ -88,6 +89,8 @@ pub struct Inputs<'a> {
     pub ilm: &'a IlmCaches,
     pub streams: &'a TtlCache<DataStreamTable>,
     pub config: &'a HealthCheckConfig,
+    /// Where a run reports its progress (does nothing unless the caller asked for it).
+    pub progress: Progress,
 }
 
 impl HealthCheckCache {
@@ -467,16 +470,29 @@ fn replica_relevant(name: &str) -> bool {
 // ---------------------------------------------------------------- run
 
 /// Runs `check` unless its id is switched off in the configuration (then no call is made).
-async fn unless_off<F>(off: bool, check: F) -> Option<HealthCheckItem>
+/// Runs a check unless it is turned off; a finished check counts as one unit of progress.
+async fn unless_off<F>(progress: &Progress, off: bool, check: F) -> Option<HealthCheckItem>
 where
     F: std::future::Future<Output = HealthCheckItem>,
 {
-    if off { None } else { Some(check.await) }
+    if off {
+        return None;
+    }
+    let item = check.await;
+    progress.tick(1);
+    Some(item)
 }
 
 async fn execute(inp: &Inputs<'_>) -> HealthCheckResponse {
     let off = |id: &str| inp.config.disabled.iter().any(|d| d == id);
     let unassigned = inp.snapshot.shards.counts.unassigned;
+    // One unit per check that is on: every finished check counts, so the bar grows as they land.
+    let enabled = ap_config::HEALTH_CHECK_IDS
+        .iter()
+        .filter(|id| !off(id))
+        .count() as u64;
+    let progress = &inp.progress;
+    progress.phase("Running the checks", enabled, enabled, "checks");
     let (snapshot_items, explain, pending, rejections, pressure, node_stats) = tokio::join!(
         snapshot_checks(inp, !off("disk_watermarks")),
         async {
@@ -486,29 +502,45 @@ async fn execute(inp: &Inputs<'_>) -> HealthCheckResponse {
                 None
             }
         },
-        unless_off(off("pending_tasks"), check_pending(inp)),
-        unless_off(off("thread_pool_rejections"), check_rejections(inp)),
-        unless_off(off("indexing_pressure"), check_pressure(inp)),
+        unless_off(progress, off("pending_tasks"), check_pending(inp)),
+        unless_off(
+            progress,
+            off("thread_pool_rejections"),
+            check_rejections(inp)
+        ),
+        unless_off(progress, off("indexing_pressure"), check_pressure(inp)),
         async {
             if off("file_descriptors") && off("circuit_breakers") {
                 Vec::new()
             } else {
-                check_node_stats(inp).await
+                let items = check_node_stats(inp).await;
+                for _ in &items {
+                    progress.tick(1);
+                }
+                items
             }
         },
     );
     let (read_only, settings, ilm, ilm_unmanaged, slm, license) = tokio::join!(
-        unless_off(off("read_only_blocks"), check_read_only(inp)),
-        unless_off(off("allocation_settings"), check_settings(inp)),
-        unless_off(off("ilm"), check_ilm(inp)),
-        unless_off(off("ilm_unmanaged"), check_ilm_unmanaged(inp)),
-        unless_off(off("slm"), check_slm(inp)),
-        unless_off(off("license"), check_license(inp)),
+        unless_off(progress, off("read_only_blocks"), check_read_only(inp)),
+        unless_off(progress, off("allocation_settings"), check_settings(inp)),
+        unless_off(progress, off("ilm"), check_ilm(inp)),
+        unless_off(progress, off("ilm_unmanaged"), check_ilm_unmanaged(inp)),
+        unless_off(progress, off("slm"), check_slm(inp)),
+        unless_off(progress, off("license"), check_license(inp)),
     );
     let (fields, deprecations, dated) = tokio::join!(
-        unless_off(off("total_fields_limit"), check_total_fields(inp)),
-        unless_off(off("upgrade_deprecations"), check_deprecations(inp)),
-        unless_off(off("datastream_dated_names"), check_dated_names(inp)),
+        unless_off(progress, off("total_fields_limit"), check_total_fields(inp)),
+        unless_off(
+            progress,
+            off("upgrade_deprecations"),
+            check_deprecations(inp)
+        ),
+        unless_off(
+            progress,
+            off("datastream_dated_names"),
+            check_dated_names(inp)
+        ),
     );
 
     let mut checks = snapshot_items;
@@ -563,6 +595,7 @@ async fn execute(inp: &Inputs<'_>) -> HealthCheckResponse {
             St::NotUsed => counts.not_used += 1,
         }
     }
+    progress.finish();
     HealthCheckResponse {
         taken_at: now_ms(),
         counts,
@@ -593,7 +626,8 @@ async fn snapshot_checks(inp: &Inputs<'_>, with_disk: bool) -> Vec<HealthCheckIt
     };
     let snap = Arc::clone(&inp.snapshot);
     let cfg = inp.config.clone();
-    run_build(move || snapshot_items(&snap, &cfg, marks.as_deref()))
+    let progress = inp.progress.clone();
+    run_build(move || snapshot_items(&snap, &cfg, marks.as_deref(), &progress))
         .await
         .unwrap_or_else(|_| {
             vec![mk(
@@ -611,20 +645,27 @@ fn snapshot_items(
     snap: &ClusterSnapshot,
     cfg: &HealthCheckConfig,
     marks: Option<&Watermarks>,
+    progress: &Progress,
 ) -> Vec<HealthCheckItem> {
-    let mut out = vec![check_cluster_status(snap), check_unassigned(snap)];
+    let mut out = Vec::new();
+    let mut add = |item: HealthCheckItem| {
+        out.push(item);
+        progress.tick(1);
+    };
+    add(check_cluster_status(snap));
+    add(check_unassigned(snap));
     if let Some(marks) = marks {
-        out.push(check_disk(snap, marks));
+        add(check_disk(snap, marks));
     }
-    out.push(check_shards_per_node(snap, cfg));
-    out.push(check_shards_per_heap(snap, cfg));
-    out.push(check_tiny_shards(snap, cfg));
-    out.push(check_huge_shards(snap, cfg));
-    out.push(check_zero_replicas(snap));
-    out.push(check_heap(snap, cfg));
-    out.push(check_cpu(snap, cfg));
-    out.push(check_masters(snap));
-    out.push(check_versions(snap));
+    add(check_shards_per_node(snap, cfg));
+    add(check_shards_per_heap(snap, cfg));
+    add(check_tiny_shards(snap, cfg));
+    add(check_huge_shards(snap, cfg));
+    add(check_zero_replicas(snap));
+    add(check_heap(snap, cfg));
+    add(check_cpu(snap, cfg));
+    add(check_masters(snap));
+    add(check_versions(snap));
     out
 }
 

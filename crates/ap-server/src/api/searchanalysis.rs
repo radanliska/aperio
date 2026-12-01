@@ -22,6 +22,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
 use super::detail::es_context;
+use super::progress::{self, Streaming};
 use crate::cluster_auth::ClusterCreds;
 use crate::error::ApiErr;
 use crate::extract::{ApiJson, ApiQuery};
@@ -67,15 +68,28 @@ pub async fn shapes(
 pub async fn indices(
     State(state): State<Arc<AppState>>,
     creds: ClusterCreds,
+    streaming: Streaming,
     ApiQuery(query): ApiQuery<SearchIndexStatsQuery>,
 ) -> Result<Response, ApiErr> {
     let parsed = IndexStatsParsed::parse(&query)?;
     let (client, auth) = es_context(&creds)?;
-    let body: SearchIndexStatsResponse = state
-        .ops_insight
-        .search_index_stats(&client, &auth, &creds.cluster, &creds.cache_key, parsed)
-        .await?;
-    Ok(private_json(body))
+    let key = streaming.key(&creds.cluster, &creds.cache_key, "searchanalysis/indices");
+    let task_state = Arc::clone(&state);
+    progress::respond(&state, &streaming, key, move |progress| async move {
+        let body: SearchIndexStatsResponse = task_state
+            .ops_insight
+            .search_index_stats(
+                &client,
+                &auth,
+                &creds.cluster,
+                &creds.cache_key,
+                parsed,
+                &progress,
+            )
+            .await?;
+        Ok(body)
+    })
+    .await
 }
 
 /// `POST /c/{c}/searchanalysis/profile`: logs the fact of the call, never the query.

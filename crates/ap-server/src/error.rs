@@ -104,6 +104,13 @@ impl ApiErr {
         )
     }
 
+    /// The status and the envelope body, for an error that has to travel inside a 200 stream
+    /// (the NDJSON progress answer, which cannot change its status once it has started).
+    pub fn into_parts(self) -> (StatusCode, ApiError) {
+        let Inner { status, error, .. } = *self.0;
+        (status, error)
+    }
+
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,

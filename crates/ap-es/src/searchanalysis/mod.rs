@@ -22,6 +22,7 @@ use crate::client::{BasicAuth, EsClient, WriteMethod};
 use crate::error::EsError;
 use crate::opsinsight::{OpsInsightCache, fetch_parse, fetch_tasks, run_build};
 use crate::ttlcache::TtlCache;
+use crate::workprogress::Progress;
 
 use shapes::{ShapeSort, ShapeStore};
 use stats::{IndexSearchRaw, IndexStatsParsed, NodeSearchRaw};
@@ -84,7 +85,11 @@ impl OpsInsightCache {
         cluster: &str,
         user_key: &str,
         parsed: IndexStatsParsed,
+        progress: &Progress,
     ) -> Result<SearchIndexStatsResponse, EsError> {
+        // Two calls of very different size (the index counters of a big cluster take most of the
+        // time): they are counted, but no percentage is shown.
+        progress.indeterminate_counted("Reading the search statistics", 2, "requests");
         let raw = self
             .search
             .index_stats
@@ -92,6 +97,7 @@ impl OpsInsightCache {
                 fetch_parse(client, auth, stats::INDEX_PATH, stats::parse_index_search)
             })
             .await?;
+        progress.tick(1);
         // The node block is best effort: a missing privilege must not hide the index table.
         let nodes = self
             .search
@@ -100,12 +106,14 @@ impl OpsInsightCache {
                 fetch_parse(client, auth, stats::NODE_PATH, stats::parse_node_search)
             })
             .await;
+        progress.tick(1);
         let (nodes, nodes_error) = match nodes {
             Ok(n) => (Some(n.rows.clone()), None),
             Err(e) => (None, Some(e.to_string())),
         };
         let taken_at = raw.taken_at;
         let truncated = raw.truncated;
+        progress.indeterminate("Ranking the indices");
         let (rows, matching) = run_build(move || stats::top_indices(&raw, &parsed)).await?;
         Ok(SearchIndexStatsResponse {
             taken_at,

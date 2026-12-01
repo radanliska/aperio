@@ -46,6 +46,7 @@ use crate::snapshot::{ClusterSnapshot, now_ms};
 use crate::tables::{NONE_ID, NULL_U64, ShardState, role};
 use crate::ttlcache::TtlCache;
 use crate::watermarks::marks_for;
+use crate::workprogress::Progress;
 
 // ---------------------------------------------------------------- constants
 
@@ -107,6 +108,8 @@ pub struct Inputs<'a> {
     pub snapshot: Arc<ClusterSnapshot>,
     pub sources: Sources<'a>,
     pub config: &'a ForceMergeConfig,
+    /// Where the run reports its progress (does nothing unless the caller asked for it).
+    pub progress: Progress,
 }
 
 impl ForceMergeCache {
@@ -490,25 +493,42 @@ async fn fetch_chunk(
 }
 
 /// The segments of `names`; no request at all for no names.
+///
+/// Progress: one unit per chunk of names, weighted by the number of indices the chunk covers (the
+/// rows to read and parse grow with it), so the total is the number of indices.
 async fn fetch_segments(
     client: &EsClient,
     auth: &BasicAuth,
     names: &[String],
+    progress: &Progress,
 ) -> Result<Vec<SegmentRaw>, EsError> {
     let mut rows: Vec<SegmentRaw> = Vec::new();
-    let mut pending = segment_paths(names).into_iter();
+    let paths = segment_paths(names);
+    if !paths.is_empty() {
+        progress.phase(
+            "Reading segments",
+            names.len() as u64,
+            paths.len() as u64,
+            "chunks",
+        );
+    }
+    let mut pending = paths.into_iter();
     let mut set = tokio::task::JoinSet::new();
     loop {
         while set.len() < MAX_PARALLEL_CHUNKS
             && let Some((path, covered)) = pending.next()
         {
             let (client, auth) = (client.clone(), auth.clone());
-            set.spawn(async move { fetch_chunk(&client, &auth, path, covered).await });
+            let weight = covered.len() as u64;
+            set.spawn(async move { (weight, fetch_chunk(&client, &auth, path, covered).await) });
         }
         let Some(joined) = set.join_next().await else {
             break;
         };
-        match joined {
+        match joined.map(|(weight, rows)| {
+            progress.tick(weight);
+            rows
+        }) {
             Ok(Ok(mut r)) => rows.append(&mut r),
             Ok(Err(e)) => {
                 set.abort_all();
@@ -791,6 +811,13 @@ async fn merge_load(client: &EsClient, auth: &BasicAuth) -> Option<(u64, u64)> {
     ))
 }
 
+/// Awaits `f` and counts it as one finished call of the current phase.
+async fn ticked<F: std::future::Future>(progress: &Progress, f: F) -> F::Output {
+    let out = f.await;
+    progress.tick(1);
+    out
+}
+
 async fn execute(inputs: &Inputs<'_>, query: &ParsedQuery) -> Result<ForceMergeResponse, EsError> {
     let (client, auth, cluster, user) =
         (inputs.client, inputs.auth, inputs.cluster, inputs.user_key);
@@ -801,24 +828,45 @@ async fn execute(inputs: &Inputs<'_>, query: &ParsedQuery) -> Result<ForceMergeR
         only_errors: false,
     };
     let explain_key = format!("{user}\u{1}{}", explain_fetch.key());
+    let progress = &inputs.progress;
+    // Seven reads of unequal, unknowable size: the calls are counted, but no percentage is shown.
+    progress.indeterminate_counted("Reading the cluster lists", 7, "requests");
     let (streams, aliases, policies, explain, activity, marks, merges) = tokio::join!(
-        src.streams
-            .get(cluster, user, || crate::datastreams::fetch_table(
-                client, auth
-            )),
-        src.aliases
-            .get(cluster, user, || crate::aliases::fetch_table(client, auth)),
-        src.ilm
-            .policies
-            .get(cluster, user, || crate::ilm::fetch_policies(client, auth)),
-        src.ilm.explain.get(cluster, &explain_key, || fetch_explain(
-            client,
-            auth,
-            &explain_fetch
-        )),
-        src.ops.index_activity(client, auth, cluster, user),
-        src.relocation.watermarks(client, auth, cluster, user),
-        merge_load(client, auth),
+        ticked(
+            progress,
+            src.streams
+                .get(cluster, user, || crate::datastreams::fetch_table(
+                    client, auth
+                ))
+        ),
+        ticked(
+            progress,
+            src.aliases
+                .get(cluster, user, || crate::aliases::fetch_table(client, auth))
+        ),
+        ticked(
+            progress,
+            src.ilm
+                .policies
+                .get(cluster, user, || crate::ilm::fetch_policies(client, auth))
+        ),
+        ticked(
+            progress,
+            src.ilm.explain.get(cluster, &explain_key, || fetch_explain(
+                client,
+                auth,
+                &explain_fetch
+            ))
+        ),
+        ticked(
+            progress,
+            src.ops.index_activity(client, auth, cluster, user)
+        ),
+        ticked(
+            progress,
+            src.relocation.watermarks(client, auth, cluster, user)
+        ),
+        ticked(progress, merge_load(client, auth)),
     );
     let (streams, aliases) = (streams.ok(), aliases.ok());
     let (policies, explain) = (policies.ok(), explain.ok());
@@ -859,11 +907,13 @@ async fn execute(inputs: &Inputs<'_>, query: &ParsedQuery) -> Result<ForceMergeR
     });
 
     // The pre-filter and the page on the blocking pool, then the segment call, then the verdicts.
+    progress.indeterminate("Choosing the indices to examine");
     let planned = {
         let (sources, config, q) = (Arc::clone(&sources), Arc::clone(&config), query.clone());
         run_build(move || plan(&sources.ctx(&config), &q)).await?
     };
-    let segments = fetch_segments(client, auth, &planned.targets).await?;
+    let segments = fetch_segments(client, auth, &planned.targets, &inputs.progress).await?;
+    progress.indeterminate("Working out the verdicts");
     let done = {
         let (sources, config, q) = (Arc::clone(&sources), Arc::clone(&config), query.clone());
         run_build(move || {
@@ -1276,7 +1326,7 @@ async fn collect_pile_ups(inputs: &Inputs<'_>) -> Result<Vec<PileUpGroup>, EsErr
         })
         .await?
     };
-    let segments = fetch_segments(client, auth, &plan.names).await?;
+    let segments = fetch_segments(client, auth, &plan.names, &inputs.progress).await?;
     run_build(move || {
         let mut by_index: HashMap<&str, Vec<&SegmentRaw>> = HashMap::new();
         for s in &segments {
