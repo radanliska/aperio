@@ -7,6 +7,7 @@
   import { DIAGNOSTICS_HASH, clusterHash, loginHash } from '../lib/route';
   import { router } from '../lib/router.svelte';
   import { REFRESH_OPTIONS } from '../lib/prefs';
+  import BrandWordmark from './BrandWordmark.svelte';
   import ClusterSwitcher from './ClusterSwitcher.svelte';
   import HealthDot from './HealthDot.svelte';
   import LimitsIndicator from './LimitsIndicator.svelte';
@@ -45,7 +46,7 @@
 </script>
 
 <header class="topbar">
-  <a class="brand" href="#/connect">aperio</a>
+  <a class="brand" href="#/connect" aria-label="Aperio, all clusters" title="Aperio, all clusters"><BrandWordmark width={100} /></a>
 
   {#if ctx}
     <div class="cluster">
@@ -147,9 +148,9 @@
     border-bottom: 1px solid var(--border);
   }
   .brand {
-    font-weight: 700;
-    font-size: 16px;
-    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    flex: none;
     text-decoration: none;
   }
   .cluster {

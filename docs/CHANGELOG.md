@@ -5,6 +5,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 ## Unreleased
 
 ### Added
+- **Branding:** the application icon replaces the text in the top bar, the full Aperio logo is shown on the login and Connect pages, both with light and dark variants that follow the application theme, plus a favicon set (ICO, SVG for light and dark systems, Apple touch icon).
 - **Tasks and thread pools** (Data inspect): thread pools per node and pool with queue, rejections and completions per second, an approximate queue wait (labeled approximate, since Elasticsearch does not expose it), per-pool skew and sparklines; running tasks with presets, filters, summaries, parent and child grouping and a confirmed *Cancel*; the master pending-task queue; indexing pressure per node; hot threads on demand; a findings strip over all of it. A small server-side sampler keeps recent counters only while someone watches (request-driven, nothing stored on disk, nothing kept for idle users).
 - **Rates:** indexing and search rates for the cluster, nodes, the busiest indices and data streams, and one index, shown on the new *Rates* section, the Overview, the node detail and the index detail.
 - **Hot spots:** hot nodes against the tier average, hot shards among a bounded set of sampled candidates, skew of the shards of one index, and an uneven shard placement check, with findings.

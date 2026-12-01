@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import BrandWordmark from './BrandWordmark.svelte';
   import type { AccountCheck } from '../api-types/AccountCheck';
   import type { ClusterAuthMode } from '../api-types/ClusterAuthMode';
   import type { ConnectRequest } from '../api-types/ConnectRequest';
@@ -72,6 +73,7 @@
 </script>
 
 <main class="connect">
+  <div class="brandline"><BrandWordmark width={220} /></div>
   <h2>Connect to a cluster</h2>
 
   {#if clusters.error}
@@ -213,6 +215,11 @@
 </main>
 
 <style>
+  .brandline {
+    display: flex;
+    justify-content: center;
+    padding: 4px 0;
+  }
   .connect {
     max-width: 720px;
     width: 100%;
