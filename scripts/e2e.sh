@@ -387,6 +387,8 @@ group cat-recovery 10s
 # Cluster settings editor (backlog item 5): a small mock is enough (it lists about 900 settings regardless).
 MOCK_EXTRA="--indices 300 --nodes 12" group cluster-settings 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group cluster-settings-perf 10s
+# First load of the Overview on a slow cluster: the mock holds back `_cat/shards` for 4 s.
+APERIO_MOCK_READ_DELAY_MS="_cat/shards=4000" MOCK_EXTRA="--indices 300 --nodes 12" group load-progress 10s
 # The Relocating tab: the mock has shards moving (progress advances with the clock) and planned moves.
 MOCK_EXTRA="--relocating 300 --planned 400" group relocating 10s
 MOCK_EXTRA="--relocating 3000 --planned 4000" group relocating-perf 10s

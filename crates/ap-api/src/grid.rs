@@ -369,3 +369,23 @@ pub struct OverviewResponse {
     #[ts(optional)]
     pub limits: Option<crate::Limits>,
 }
+
+// ---- Snapshot build progress ----
+
+/// Answer of `GET /api/c/{c}/snapshot/progress`: what the cluster snapshot build of the calling
+/// account is doing right now. It reads server memory only (no Elasticsearch call) and holds no
+/// names or data. `phase` is `fetching` (reading the four required sources), `details` (the
+/// optional extras), or `assembling`; `null` when no build is running. There is no percentage:
+/// the build cannot know how long a source will take.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "SnapshotProgress.ts")]
+pub struct SnapshotProgress {
+    pub phase: Option<String>,
+    /// Milliseconds since the build started (0 when none runs).
+    #[ts(type = "number")]
+    pub elapsed_ms: u64,
+    /// Required sources that have answered: `indices`, `shards`, `nodes`, `health`.
+    pub done: Vec<String>,
+    /// Required sources still awaited.
+    pub pending: Vec<String>,
+}

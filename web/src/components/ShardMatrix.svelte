@@ -40,6 +40,7 @@
     type PagerAction,
     type ShardCell,
   } from '../lib/overview';
+  import { LoadWatch, loadingText } from '../lib/loadwatch.svelte';
   import { OverviewStore, fetchOverview } from '../lib/overviewStore.svelte';
   import { clusterHash } from '../lib/route';
   import { ShardsCache } from '../lib/shards';
@@ -79,6 +80,7 @@
     'Show only the nodes that have these roles as rows. With several roles, OR keeps nodes that have any of them and AND only nodes that have all of them. Shards on the hidden nodes are not drawn; the note next to the pager says how many there are on this page. Unassigned shards always stay.';
   const apiBase = untrack(() => ctx.apiBase);
   const cache = new ShardsCache(apiBase);
+  const watch = new LoadWatch(apiBase);
   const store = new OverviewStore(
     fetchOverview(apiBase),
     copyOverviewFilter(view, nodeView, roles, zoneSel.zone),
@@ -130,7 +132,7 @@
   const atFirst = $derived(store.offset <= 0);
   const atLast = $derived(!model || store.offset + store.size >= matched);
   const shownCount = $derived(model?.indices.length ?? 0);
-  const summary = $derived(model ? summaryLine(model.offset, shownCount, model.matched, model.total) : 'Loading the shard matrix…');
+  const summary = $derived(model ? summaryLine(model.offset, shownCount, model.matched, model.total) : loadingText('Loading the shard matrix', watch.elapsedSec, watch.progress));
   const hasMatrix = $derived(model !== null && model.indices.length > 0);
   const half = $derived(Math.floor(store.size / 2));
 
@@ -469,6 +471,13 @@
   const unassignedHere = $derived(model?.unassignedCount ?? 0);
 
   // ---- lifecycle ----------------------------------------------------------------------------------------
+  // The elapsed time and the server's stage are shown only while the first page is awaited.
+  $effect(() => {
+    const waiting = model === null && !store.error;
+    untrack(() => (waiting ? watch.start() : watch.stop()));
+  });
+  onMount(() => () => watch.stop());
+
   onMount(() => {
     const el = scroller!;
     const onScroll = () => {
@@ -788,7 +797,11 @@
         {:else}
           <div class="empty" data-testid="matrix-empty">
             {#if model === null}
-              {store.error ? 'The shard matrix could not be loaded.' : 'Loading the shard matrix…'}
+              {#if store.error}
+                The shard matrix could not be loaded.
+              {:else}
+                <span role="status" data-testid="matrix-loading">{loadingText('Loading the shard matrix', watch.elapsedSec, watch.progress)}</span>
+              {/if}
             {:else}
               {summary}
               {#if matched === 0 && model.total > 0}

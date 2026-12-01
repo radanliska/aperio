@@ -4,7 +4,9 @@
 //!
 //! - `http.request`: `route`, `method`, `status`, `ms`
 //! - `es.call`: `method`, `path`, `status` (0 without a response), `ms`, `error` (category)
-//! - `snapshot.source`: `source`, `path`, `ok`, `status`, `optional`
+//! - `snapshot.source`: `source`, `path`, `ok`, `status`, `optional`; when `ok`: `fetch_ms`,
+//!   `parse_ms`, `rows`, `wire_bytes`, `body_bytes`
+//! - `snapshot.refresh`: `ms` (a whole build); `snapshot.assembled`: `ms`
 //! - `auth.login`: `outcome`
 
 use std::collections::BTreeMap;
@@ -48,6 +50,51 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
+/// Timing of one source of the snapshot build over the held events.
+#[derive(Default)]
+struct SourceStat {
+    path: String,
+    count: u64,
+    fetch_total: f64,
+    fetch_max: f64,
+    parse_total: f64,
+    parse_max: f64,
+    rows: u64,
+    wire_bytes: u64,
+    body_bytes: u64,
+}
+
+impl SourceStat {
+    fn avg(total: f64, count: u64) -> f64 {
+        if count == 0 {
+            0.0
+        } else {
+            round2(total / count as f64)
+        }
+    }
+
+    /// Average time the build waits for this source: the download and the parse run one after
+    /// the other inside it.
+    fn avg_total(&self) -> f64 {
+        Self::avg(self.fetch_total + self.parse_total, self.count)
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "path": self.path,
+            "count": self.count,
+            "fetch_avg_ms": Self::avg(self.fetch_total, self.count),
+            "fetch_max_ms": round2(self.fetch_max),
+            "parse_avg_ms": Self::avg(self.parse_total, self.count),
+            "parse_max_ms": round2(self.parse_max),
+            "total_avg_ms": self.avg_total(),
+            "rows_last": self.rows,
+            "wire_bytes_last": self.wire_bytes,
+            "body_bytes_last": self.body_bytes,
+        })
+    }
+}
+
 const SLOWEST: usize = 10;
 
 fn keep_slowest(list: &mut Vec<(f64, Value)>, ms: f64, item: Value) {
@@ -66,6 +113,9 @@ pub fn summarize(lines: &[String]) -> Value {
     let mut kinds: BTreeMap<String, u64> = BTreeMap::new();
     let mut logins: BTreeMap<String, u64> = BTreeMap::new();
     let mut unparsable = 0u64;
+    let mut sources: BTreeMap<String, SourceStat> = BTreeMap::new();
+    let mut builds = Stat::default();
+    let mut assembles = Stat::default();
     let (mut first, mut last) = (i64::MAX, 0i64);
 
     for line in lines {
@@ -117,6 +167,27 @@ pub fn summarize(lines: &[String]) -> Value {
                     json!({"t": event["t"], "rid": event["rid"], "path": path, "method": method, "status": status, "ms": ms}),
                 );
             }
+            ("snapshot", "source") if event["ok"] == Value::Bool(true) => {
+                let name = event["source"].as_str().unwrap_or("?");
+                let st = sources.entry(name.to_owned()).or_default();
+                let (fetch, parse) = (
+                    event["fetch_ms"].as_f64().unwrap_or(0.0),
+                    event["parse_ms"].as_f64().unwrap_or(0.0),
+                );
+                st.path = event["path"].as_str().unwrap_or("").to_owned();
+                st.count += 1;
+                st.fetch_total += fetch;
+                st.fetch_max = st.fetch_max.max(fetch);
+                st.parse_total += parse;
+                st.parse_max = st.parse_max.max(parse);
+                st.rows = event["rows"].as_u64().unwrap_or(0);
+                st.wire_bytes = event["wire_bytes"].as_u64().unwrap_or(0);
+                st.body_bytes = event["body_bytes"].as_u64().unwrap_or(0);
+            }
+            ("snapshot", "refresh") if event["ok"] == Value::Bool(true) => {
+                builds.add(ms, "", false);
+            }
+            ("snapshot", "assembled") => assembles.add(ms, "", false),
             ("snapshot", "source") if event["ok"] == Value::Bool(false) => {
                 let source = event["source"].as_str().unwrap_or("?");
                 let status = event["status"].as_u64().unwrap_or(0);
@@ -147,7 +218,20 @@ pub fn summarize(lines: &[String]) -> Value {
     let all = |m: &BTreeMap<String, Stat>| -> Value {
         Value::Object(m.iter().map(|(k, s)| (k.clone(), s.json())).collect())
     };
+    // The source the build waits for longest on average is the one that dominates a first load
+    // (the sources run at once; assembling comes after the slowest of them).
+    let dominant = sources
+        .iter()
+        .filter(|(name, _)| name.as_str() != "attrs")
+        .max_by(|a, b| a.1.avg_total().total_cmp(&b.1.avg_total()))
+        .map(|(name, _)| name.clone());
     json!({
+        "snapshot_build": {
+            "builds": builds.json(),
+            "assemble": assembles.json(),
+            "sources": Value::Object(sources.iter().map(|(k, v)| (k.clone(), v.json())).collect()),
+            "dominant_required_source": dominant,
+        },
         "events": lines.len(),
         "unparsable_events": unparsable,
         "first_event_t": if first == i64::MAX { Value::Null } else { json!(first) },
@@ -178,6 +262,11 @@ mod tests {
             r#"{"t":5,"cat":"es","ev":"call","method":"GET","path":"/_cat/shards","status":0,"ms":10000.0,"error":"timeout"}"#,
             r#"{"t":6,"cat":"snapshot","ev":"source","source":"attrs","ok":false,"status":403,"optional":true}"#,
             r#"{"t":7,"cat":"auth","ev":"login","outcome":"invalid"}"#,
+            r#"{"t":8,"cat":"snapshot","ev":"source","source":"shards","path":"/_cat/shards","ok":true,"fetch_ms":900.0,"parse_ms":100.0,"rows":5,"wire_bytes":10,"body_bytes":50}"#,
+            r#"{"t":9,"cat":"snapshot","ev":"source","source":"indices","path":"/_cat/indices","ok":true,"fetch_ms":200.0,"parse_ms":20.0,"rows":2,"wire_bytes":1,"body_bytes":5}"#,
+            r#"{"t":10,"cat":"snapshot","ev":"source","source":"attrs","path":"/_cat/nodeattrs","ok":true,"fetch_ms":5000.0,"parse_ms":1.0,"rows":1,"wire_bytes":1,"body_bytes":1}"#,
+            r#"{"t":11,"cat":"snapshot","ev":"assembled","ms":30.0}"#,
+            r#"{"t":12,"cat":"snapshot","ev":"refresh","ok":true,"ms":1050.0}"#,
             "not json",
         ]
         .iter()
@@ -202,5 +291,12 @@ mod tests {
             1
         );
         assert_eq!(s["logins"]["invalid"], 1);
+        let b = &s["snapshot_build"];
+        assert_eq!(b["dominant_required_source"], "shards");
+        assert_eq!(b["sources"]["shards"]["fetch_avg_ms"], 900.0);
+        assert_eq!(b["sources"]["shards"]["total_avg_ms"], 1000.0);
+        assert_eq!(b["sources"]["shards"]["rows_last"], 5);
+        assert_eq!(b["builds"]["max_ms"], 1050.0);
+        assert_eq!(b["assemble"]["count"], 1);
     }
 }

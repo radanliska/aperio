@@ -7,6 +7,10 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 ### Changed
 - **Memory:** the cache of `_cat` tables behind the Indices, Shards, and Nodes screens is now capped by size (`cache.cat_max_bytes`, 256 MiB by default) and by tables per account (`cache.cat_max_entries_per_user`, 16 by default), least recently used first, so one user trying many column sets can no longer grow the server without bound.
 - **Dated data streams check:** every group is now reachable, not only the worst ten: the check lists all groups in pages (25 at a time, sorted by any column on the server), the groups that are still growing (a new stream in the last 7 days) first. Only still-growing groups set the severity; groups that stopped growing are counted as "N old streams to clean up". Filters *Only still growing* and *Hide resolved* (no new stream for 30 days), *Copy names* (one `base*` pattern per line), a link per group to Data Streams filtered to it, and *Ignore* per browser; `[health_check] dated_ds_ignore` ignores groups by name prefix on the server. The Data Streams route accepts `?q=` to prefill its filter.
+- **Overview first load:** the loading text of the shard matrix now shows the elapsed seconds and the real stage of the server (which of indices, shards, nodes and cluster health it is still waiting for, then node details, then building the snapshot); when the server has nothing to report only the seconds are shown, and there is never a percentage. New route `GET /api/c/{c}/snapshot/progress` (no Elasticsearch call, no privilege needed).
+- **Faster first load on a slow cluster:** the optional node attributes and processor counts no longer hold the first snapshot back for more than 2 seconds once the required data is in.
+- **Diagnostics:** the debug bundle's summary has a `snapshot_build` section with the download and parse time, rows, and bytes of every source of the snapshot build and names the source that dominates; see `docs/PERFORMANCE.md` 2.5.
+- **Mock Elasticsearch:** `APERIO_MOCK_READ_DELAY_MS` delays chosen `GET` paths to imitate a slow cluster.
 
 ## 0.5.0 (2026-12-01)
 

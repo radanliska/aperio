@@ -77,6 +77,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/c/{c}/nodes", get(windows::nodes))
         .route("/c/{c}/grid", get(grid::grid))
         .route("/c/{c}/overview", get(grid::overview))
+        .route("/c/{c}/snapshot/progress", get(grid::snapshot_progress))
         .route("/c/{c}/shards", get(grid::shards))
         .route(
             "/c/{c}/shards/relocate",
