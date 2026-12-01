@@ -2,7 +2,7 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
-## Unreleased
+## 0.5.0 (2026-12-01)
 
 ### Added
 - **Branding:** the application icon replaces the text in the top bar, the full Aperio logo is shown on the login and Connect pages, both with light and dark variants that follow the application theme, plus a favicon set (ICO, SVG for light and dark systems, Apple touch icon).
@@ -19,10 +19,12 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - **Prefetch and cache:** after the first screen the browser warms the cheap list screens at low priority (`[ui] prefetch`, and `prefetch` per cluster); the server refuses prefetch for heavy endpoints and backs off when busy. The new `[cache]` section sets the freshness of slow-changing and fast-changing data; stale data is served while it is refreshed in the background, and responses carry `X-Aperio-Data-Age`.
 - **Kubernetes:** a Helm chart (`charts/aperio`), Argo CD examples, and a chart workflow.
 - **Inherit endpoint:** `POST /api/c/{c}/session/inherit` lets a tab opened from a signed-in tab take over that tab's sign-in for that one cluster, with the same absolute end of life (a different cluster, an expired, corrupt or missing origin cookie, and equal tab ids are refused). New error kind `invalid_tab_id` (400).
+- **Mock Elasticsearch:** serves tasks, pending tasks, indexing pressure, hot threads, license, SLM, segments, dated data streams, and growing indexing and search counters; the new option `--broken` makes a deliberately unhealthy cluster (red status, many unassigned copies) for the Health check; a larger default data set.
 
 ### Fixed
 - **Missing-permission guidance on every screen.** A refused request on any screen (overview, indices, nodes, Performance, Rates, Hot spots, Health check, Force merge, Search analysis, Capacity, Data streams, aliases, templates, ILM, snapshots, and all writes) now says what to ask the administrator for, in both variants: *Elastic with security: the privilege* and *ReadonlyREST: allow the action ...*, with a "Needs:" list for screens that make several calls. A health check that is not checked because of a refusal shows the privilege and the ReadonlyREST action of each of its calls (new `needs` on a check). The force merge, flush and refresh privilege is now named correctly (`maintenance`, clearing caches `manage`), moving an ILM step names the cluster privilege `manage_ilm`, and the restores list names the recovery privilege. A test fails when a route of the API has no privilege entry in the catalog.
 - The processor counts read from `_nodes/os` were cached per cluster only, so counts fetched under one account could be reused for another. They are now cached per cluster and account.
+- Layouts that overflowed or clipped at a window width of 320 px (top bar, tables, dialogs, and forms) now fit.
 
 ### Changed
 - **Dependencies:** updated to the latest compatible versions of every Rust crate and npm package, plus `base64` 0.23, `brotli-decompressor` 6 and `chacha20poly1305` 0.11 (same XChaCha20-Poly1305 construction and nonce size, so existing session cookies stay readable), and the GitHub Actions of the workflows. The `url` crate is updated to 2.5.9, which fixes the stack overflow of RUSTSEC-2026-0592 (`Url::origin()` on nested `blob:` URLs). `cargo audit` and `npm audit` report no vulnerabilities.
@@ -30,6 +32,11 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - **The default application login is now none.** Without `auth.provider` and without an `[auth.ldap]` section there is no login screen and every cluster defaults to `auth = "basic"` (an Elasticsearch account typed per cluster); no LDAP is needed to start. Compatibility: when an `[auth.ldap]` section exists and `auth.provider` is not set, the provider stays `ldap`, so existing files keep their login. A config with neither `[auth]` nor `[auth.ldap]` used to refuse to start and now starts with provider `none`; an explicit `provider = "ldap"` without `[auth.ldap]` still refuses. The start warning about a server without an application login now appears only when a cluster has `auth = "none"`. The example config and the docs show the simple setup first and the LDAP login (with `auth = "login"` or `auth = "basic"` clusters) as an advanced option; the Helm chart renders no `[auth]` section unless a provider or an `ldap` block is set.
 - Slow-changing lists (aliases, templates, ILM policies, data streams, repositories) stay fresh for 30 seconds instead of 5 (`[cache] ttl_static_secs`).
 - The top menu is organized by task: **Data** (Aliases, Create index, Data Streams, ILM, Indices, Snapshots, Templates), **Monitor** (Health check, Performance, Relocating, Search analysis) and **Tools** (Analysis, Capacity planner, Cat, Force merge advisor). The screen formerly called Tasks and thread pools is now called Performance; its address is unchanged.
+
+### Security
+- `Referrer-Policy` is now `same-origin` instead of `no-referrer`. The browser still sends nothing to other sites and never the fragment, but a link opened inside Aperio carries its own address as the referrer, which is how the application tells a tab opened from an Aperio tab from a typed address (the cluster sign-in inheritance above).
+- The `url` crate is updated to 2.5.9, which fixes RUSTSEC-2026-0592 (stack overflow in `Url::origin()` on nested `blob:` URLs); `cargo audit` and `npm audit` report no vulnerabilities.
+- The per-account cache of processor counts (see Fixed) closes a case where a value fetched under one account was reused for another.
 
 ## 0.4.0 (2026-11-11)
 

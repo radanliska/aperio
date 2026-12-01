@@ -4,8 +4,8 @@ description: >-
   Aperio, a server-side web admin UI for Elasticsearch 8 and 9. Aperio is source-available under
   the PolyForm Noncommercial License 1.0.0 (commercial use needs a license from IT Bay, s.r.o.).
 type: application
-version: 0.4.0
-appVersion: "0.4.0"
+version: 0.5.0
+appVersion: "0.5.0"
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/radanliska/aperio
 sources:

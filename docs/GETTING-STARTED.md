@@ -2,6 +2,8 @@
 
 Aperio keeps its sign-ins in `Secure` cookies, so for anything other than `localhost` it must be opened over HTTPS. `scripts/aperio-setup.sh` prepares everything for that in one directory: a private CA, a server certificate, a session key, a Caddy reverse proxy, a `docker-compose.yaml`, and a starter `aperio.toml`.
 
+By default there is no login to Aperio itself: you open it, pick a cluster, and sign in with an Elasticsearch account. Elasticsearch decides what that account may do. An LDAP or Active Directory login in front of Aperio is an advanced option (`[auth]` and `[auth.ldap]`, see [CONFIGURATION.md](CONFIGURATION.md)); nothing in this guide needs it. To try Aperio on one machine first, without HTTPS and without the setup script, run `docker run --rm -p 127.0.0.1:9000:9000 radan16/aperio:<version>`, open http://localhost:9000, and type the URL of your Elasticsearch (the README quick start has the variant with a config file).
+
 ## 1. Prerequisites
 
 - A Linux host (or any machine) with Docker and the compose plugin (`docker compose`) or `docker-compose`.
@@ -26,7 +28,7 @@ Options:
 | `--port N` | The HTTPS port published on the host. Default 9000. |
 | `--san NAME_OR_IP` | An extra name or IP for the certificate; repeatable. Host name, short name, `localhost`, `127.0.0.1`, and the host's own IPs are always included. |
 | `--tls 1.3\|1.2` | Minimum TLS version of the proxy. Default 1.3 only; `1.2` allows 1.2 and 1.3. |
-| `--image IMAGE` | The Aperio image. Default `radan16/aperio:0.4.0`. |
+| `--image IMAGE` | The Aperio image. Default `radan16/aperio:0.5.0`. |
 | `--proxy-image IMAGE` | The proxy image. Default `caddy:2`. |
 | `--renew` | Issue a new server certificate (the CA is kept). |
 | `--start` | Run `docker compose up -d` at the end. |

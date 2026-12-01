@@ -15,7 +15,7 @@ Nothing is pushed anywhere by the scripts; section 3.5 shows how to publish the 
 
 ```bash
 colima start                 # macOS only, once per boot
-scripts/build-linux.sh        # or: scripts/build-linux.sh registry.example.com/aperio:0.4.0
+scripts/build-linux.sh        # or: scripts/build-linux.sh registry.example.com/aperio:0.5.0
 ```
 
 The whole build runs inside Docker (BuildKit); nothing is installed on the host. `docker/Dockerfile` has four stages:
@@ -73,10 +73,10 @@ docker run -d --name aperio \
 
 with `server.session_key_file = "/run/secrets/session_key"` in the config (or pass `-e APERIO_SESSION_KEY=...` instead). The image already sets `APERIO_CONFIG=/etc/aperio/aperio.toml`, so mounting the file there is all that is needed. The container needs no writable path, no capabilities, and no volumes besides the read-only config, key, and CA files; `--read-only --cap-drop ALL --user 10001:10001` was verified.
 
-The image sets `APERIO_CONFIG`; when the file is not mounted the defaults are used, with a warning that says the file was not found and that ALL safeguards (`allow_custom_urls`, `allow_insecure`, the allowlist) are at their permissive defaults. **A misspelled mount path is therefore not an error**: the server starts without your config and without your safeguards (with an LDAP-only setup it still refuses to start for lack of a login method, but with `APERIO_AUTH=none` or `--dev-auth` it does not); check the log for that warning (a path given with `--config` must exist, and a file that exists must be valid). The defaults have no login method, so the container then needs `--dev-auth` or `--auth none` (`-e APERIO_AUTH=none`), otherwise it exits with "no login method configured". The shortest start is therefore one line, for a trial against clusters with native Elasticsearch accounts (each cluster signs in on its own; see `CONFIGURATION.md` section 4.8):
+The image sets `APERIO_CONFIG`; when the file is not mounted the defaults are used, with a warning that says the file was not found and that ALL safeguards (`allow_custom_urls`, `allow_insecure`, the allowlist) are at their permissive defaults. **A misspelled mount path is therefore not an error**: the server starts without your config and without your safeguards; check the log for that warning (a path given with `--config` must exist, and a file that exists must be valid). The defaults have no application login (`auth.provider` unset and no `[auth.ldap]` section mean provider `none`), so the container starts without any flag or variable, and every cluster takes an Elasticsearch account typed for it. Only an explicit `provider = "ldap"` without an `[auth.ldap]` section (and without `--dev-auth`) exits with "no login method configured". The shortest start is therefore one line, for a trial against clusters with native Elasticsearch accounts (each cluster signs in on its own; see `CONFIGURATION.md` section 4.8):
 
 ```bash
-docker run --rm -p 127.0.0.1:9000:9000 -e APERIO_AUTH=none aperio:dev
+docker run --rm -p 127.0.0.1:9000:9000 aperio:dev
 ```
 
 In the image it logs three warnings: that the config file named by `APERIO_CONFIG` was not found (defaults and permissive safeguards apply), that nobody has to log in to the application itself (with a cluster of mode `none`, anyone who can reach the port can use it; the warning appears only then), and that the session key is random (sessions end at restart and replicas do not share them). Mount a config file, a session key, and safeguards for anything beyond a trial. With an application login (LDAP) that login gates every request, so a `basic` cluster means signing in twice (application, then cluster) and a `none` cluster is protected by the LDAP login; with `--auth none` there is no gate at all and a `none` cluster is open to every visitor. Verified with the image: a mounted `[server]` file plus `--dev-auth` answers `/healthz` and `docker stop` takes 0.1 s with exit code 0. The one-line start without a file is covered by tests of the binary (`crates/ap-server/tests/binary_auth.rs`); it has not been run in the image.
@@ -245,8 +245,8 @@ PrivateTmp=true
 ### 3.5 Publishing the image and handing it to a colleague
 
 ```bash
-scripts/build-linux.sh registry.example.com/team/aperio:0.4.0     # builds and tags the image
-docker push registry.example.com/team/aperio:0.4.0                # after `docker login registry.example.com`
+scripts/build-linux.sh registry.example.com/team/aperio:0.5.0     # builds and tags the image
+docker push registry.example.com/team/aperio:0.5.0                # after `docker login registry.example.com`
 ```
 
 A colleague then needs Docker, a config file, and a session key. A minimal `aperio.toml` for one cluster whose users type their own Elasticsearch account (no LDAP):
@@ -273,12 +273,12 @@ auth = "basic"
 ```
 
 ```bash
-docker pull registry.example.com/team/aperio:0.4.0
+docker pull registry.example.com/team/aperio:0.5.0
 openssl rand -base64 32 > session_key
 docker run -d --name aperio --restart unless-stopped --read-only --cap-drop ALL --user 10001:10001 \
   -p 127.0.0.1:9000:9000 --stop-timeout 15 \
   -v "$PWD/aperio.toml:/etc/aperio/aperio.toml:ro" -v "$PWD/session_key:/run/secrets/session_key:ro" \
-  registry.example.com/team/aperio:0.4.0
+  registry.example.com/team/aperio:0.5.0
 # open http://localhost:9000 and sign in to the cluster with your Elasticsearch account
 ```
 
@@ -291,7 +291,7 @@ Notes for the colleague: on a Linux host the mounted key file must be readable b
 | `APERIO_SESSION_KEY` | session key, base64 (also accepts URL-safe and unpadded base64), 32 bytes; takes precedence over `server.session_key_file` |
 | `APERIO_CONFIG` | config file path; set to `/etc/aperio/aperio.toml` in the image |
 | `APERIO_LISTEN` | listen address; not set in the image, so `server.listen` applies (an env value wins over the config file) |
-| `APERIO_AUTH` | `ldap` or `none` (see 3.1: `none` is for trials and private machines) |
+| `APERIO_AUTH` | `ldap` or `none`; optional, the default is `none` unless the config has an `[auth.ldap]` section (see 3.1) |
 | `APERIO_DEV_AUTH` | `1`, `true`, `yes`, `on` (or `0`, `false`, `no`, `off`) |
 | `APERIO_INSECURE_COOKIES` | same values |
 | `APERIO_DEBUG` | `1`, `true`, `yes`, `on`, `debug`, `trace` switch the extended debug mode on at that level; `0`, `false`, `no`, `off` force it off. For troubleshooting a deployment (`docker run -e APERIO_DEBUG=1 ...`, then `docker logs`, or download the bundle from the Diagnostics screen); it records no credentials |
@@ -390,7 +390,7 @@ Security notes:
 - The image has no shell and no package manager; the app writes nothing, so a read-only root filesystem works (`--read-only`, no tmpfs needed). Run non-root with all capabilities dropped; it listens on an unprivileged port.
 - Keep `--dev-auth` out of every real configuration; it accepts any credentials and the app prints a warning at start.
 - The session key, LDAP URL with `ldaps://`, and CA files are the sensitive inputs; mount them read-only.
-- Responses carry a strict CSP, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer` and related headers (ARCHITECTURE 8). Mutating requests need `X-Requested-With: aperio` plus the `SameSite=Strict` cookie.
+- Responses carry a strict CSP, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin` and related headers (ARCHITECTURE 8). Mutating requests need `X-Requested-With: aperio` plus the `SameSite=Strict` cookie.
 - Restrict manual URLs for production: `safeguards.allow_custom_urls = false`, or `custom_url_allowlist`, and `allow_insecure = false`. The default is permissive on purpose.
 - Publish the container port on a private interface or only to the proxy, not to the Internet.
 
@@ -435,7 +435,7 @@ Accounts do not have to be administrators. The application runs every request as
 
 ## 12. Kubernetes and Argo CD
 
-The Helm chart is in `charts/aperio` (values reference: `charts/aperio/README.md`), Argo CD examples in `deploy/argocd/`. **Untested:** the chart and the examples were written without Helm, kubeconform, or a cluster at hand; the `chart` workflow runs `helm lint`, `helm template`, and kubeconform on every pull request that touches them, but nothing has been installed in a real cluster yet.
+The Helm chart is in `charts/aperio` (values reference: `charts/aperio/README.md`), Argo CD examples in `deploy/argocd/`. **Not installed in a cluster:** the chart was linted with Helm 4 (`helm lint --strict`) and its rendered `aperio.toml` was started with `ap-server`, but the chart and the examples have never been installed into a Kubernetes cluster or Argo CD; the `chart` workflow runs `helm lint`, `helm template`, and kubeconform on every pull request that touches them, but nothing has been installed in a real cluster yet.
 
 What the chart does:
 
