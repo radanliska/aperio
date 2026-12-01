@@ -17,6 +17,7 @@
   } from '../lib/datastreams';
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
   import { clusterHash } from '../lib/route';
+  import { router } from '../lib/router.svelte';
   import { WindowedList } from '../lib/windowed.svelte';
   import DataStreamAssignDialog from './DataStreamAssignDialog.svelte';
   import HealthDot from './HealthDot.svelte';
@@ -66,7 +67,22 @@
   let { ctx }: { ctx: ClusterContext } = $props();
 
   const apiBase = untrack(() => ctx.apiBase);
-  let query = $state<DataStreamListQuery>(untrack(recallQuery));
+  // A `?q=` in the route (the link of the health check) is the filter; it wins over the remembered one.
+  const routeQ = (): string => {
+    const r = router.route;
+    return r.name === 'cluster' && r.tab === 'datastreams' && !r.arg ? (r.q ?? '') : '';
+  };
+  let query = $state<DataStreamListQuery>(untrack(() => ({ ...recallQuery(), ...(routeQ() ? { q: routeQ() } : {}) })));
+  let lastRouteQ = untrack(routeQ);
+  $effect(() => {
+    const q = routeQ();
+    untrack(() => {
+      if (q !== lastRouteQ) {
+        lastRouteQ = q;
+        if (q) query.q = q;
+      }
+    });
+  });
   let takenAt = $state<number | null>(null);
   let lastWriteLoaded = $state(false);
   let now = $state(Date.now());

@@ -34,6 +34,8 @@
     whyText,
     type StatusFilter,
   } from '../lib/healthcheck';
+  import { DATED_CHECK_ID } from '../lib/datedstreams';
+  import DatedStreamsPanel from './DatedStreamsPanel.svelte';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
 
@@ -200,7 +202,9 @@
                     {#each needsLines(c.needs) as line (line)}<span class="line">{line}</span>{/each}
                   </p>
                 {:else if c.note}<p class="note">{c.note}</p>{/if}
-                {#if c.detail}
+                {#if c.detail && c.id === DATED_CHECK_ID}
+                  <DatedStreamsPanel {ctx} />
+                {:else if c.detail}
                   <div class="scroll">
                     <table aria-label="{TEXT.offenders}: {c.title}">
                       <thead>

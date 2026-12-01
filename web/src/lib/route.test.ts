@@ -39,6 +39,15 @@ describe('route', () => {
     expect(parseHash(clusterHash('a b/c', 'x'))).toEqual({ name: 'cluster', cluster: 'a b/c', tab: 'x' });
   });
 
+  it('carries a list filter in the query part of the route', () => {
+    expect(clusterHash('prod', 'datastreams', undefined, undefined, 'logs-app-*')).toBe('#/c/prod/datastreams?q=logs-app-*');
+    expect(parseHash('#/c/prod/datastreams?q=logs-app-*')).toEqual({ name: 'cluster', cluster: 'prod', tab: 'datastreams', q: 'logs-app-*' });
+    expect(parseHash(clusterHash('p', 'datastreams', undefined, undefined, 'a b&c=d'))).toMatchObject({ tab: 'datastreams', q: 'a b&c=d' });
+    expect(parseHash('#/c/prod/datastreams?q=')).not.toHaveProperty('q');
+    expect(parseHash('#/c/prod/datastreams')).not.toHaveProperty('q');
+    expect(parseHash('#/c/prod/datastreams/logs-1?q=x')).toMatchObject({ arg: 'logs-1', q: 'x' });
+  });
+
   it('carries and sanitizes the return target of login', () => {
     const h = loginHash('#/c/prod/indices');
     expect(parseHash(h)).toEqual({ name: 'login', next: '#/c/prod/indices' });
