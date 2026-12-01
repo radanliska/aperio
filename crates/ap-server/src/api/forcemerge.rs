@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use ap_api::ForceMergeQuery;
-use ap_es::forcemerge::{Inputs, ParsedQuery, Sources, build_ilm};
+use ap_es::forcemerge::{Inputs, ParsedQuery, Sources, add_pile_up_findings, build_ilm};
 use ap_es::snapshot::now_ms;
 use axum::Json;
 use axum::extract::State;
@@ -79,8 +79,38 @@ pub async fn ilm(
         })
         .await?;
     let config = state.config.force_merge.clone();
-    let body = tokio::task::spawn_blocking(move || build_ilm(&table, &config, now_ms()))
-        .await
-        .map_err(|e| ApiErr::internal(format!("force merge ilm task failed: {e}")))?;
+    // The piling-segments finding reads the sampled segments (cached 10 s); when that fails the
+    // other findings are still shown.
+    let groups = match load_snapshot(&state, &creds).await {
+        Ok(snapshot) => state
+            .force_merge
+            .pile_ups(Inputs {
+                client: &client,
+                auth: &auth,
+                cluster: &creds.cluster,
+                user_key: &creds.cache_key,
+                snapshot,
+                sources: Sources {
+                    streams: &state.data_stream_cache,
+                    aliases: &state.alias_cache,
+                    ilm: &state.ilm_cache,
+                    ops: &state.ops_insight,
+                    relocation: &state.relocation_cache,
+                },
+                config: &state.config.force_merge,
+            })
+            .await
+            .ok(),
+        Err(_) => None,
+    };
+    let body = tokio::task::spawn_blocking(move || {
+        let mut body = build_ilm(&table, &config, now_ms());
+        if let Some(groups) = groups {
+            add_pile_up_findings(&mut body, &table, &groups);
+        }
+        body
+    })
+    .await
+    .map_err(|e| ApiErr::internal(format!("force merge ilm task failed: {e}")))?;
     Ok(private_json(body))
 }

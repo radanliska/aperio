@@ -46,7 +46,11 @@ fn reachable(port: u16) -> bool {
 const WRONG_PW: &str = "definitely-not-it";
 const REAL_PW: &str = "changeme";
 
+/// The debug capture is process-global, so the two tests of this file must not overlap.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn debug_trace_records_real_calls_and_no_secret(port: u16) {
+    let _serial = SERIAL.lock().await;
     if !reachable(port) {
         eprintln!("SKIPPED: no Elasticsearch on localhost:{port}");
         return;

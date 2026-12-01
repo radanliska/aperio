@@ -326,6 +326,8 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/hotspots/placement", &["GET"]),
     ("/c/{c}/searchanalysis/shapes", &["GET"]),
     ("/c/{c}/searchanalysis/indices", &["GET"]),
+    ("/c/{c}/searchanalysis/slowlog", &["GET"]),
+    ("/c/{c}/searchanalysis/slowlog-thresholds", &["GET"]),
     ("/c/{c}/searchanalysis/profile", &["POST"]),
 ];
 

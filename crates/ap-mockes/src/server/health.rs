@@ -13,6 +13,7 @@ use crate::generator::iso_millis;
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/_license", get(license))
+        .route("/_migration/deprecations", get(deprecations))
         .route("/_slm/policy", get(slm_policies))
         .route("/_slm/policy/{name}", get(slm_policy))
         .route("/_slm/status", get(slm_status))
@@ -40,6 +41,80 @@ impl AppState {
 /// the flood-stage watermark: a few on the big preset, one on a small cluster.
 pub(super) fn read_only_blocked(position: usize) -> bool {
     position % 9973 == 17 || position % 12_011 == 5
+}
+
+// ---- upgrade deprecations ----------------------------------------------------------------
+
+fn deprecation(level: &str, message: &str) -> Value {
+    json!({
+        "level": level,
+        "message": message,
+        "url": "https://www.elastic.co/guide/en/elasticsearch/reference/current/breaking-changes.html",
+        "details": "Mock entry for the Health check.",
+    })
+}
+
+/// `GET _migration/deprecations`: a few entries for cluster, node, and index settings. The index
+/// entries name existing indices (the 2nd and the 4th). With `--broken` the entries are critical.
+async fn deprecations(State(st): Shared, q: Params) -> Response {
+    let c = st.snapshot_full();
+    let broken = st.insight.broken();
+    let name = |i: usize| c.indices.get(i).map(|x| x.name.clone());
+    let mut index_settings = serde_json::Map::new();
+    if let Some(n) = name(1) {
+        index_settings.insert(
+            n,
+            json!([deprecation(
+                "warning",
+                "Setting [index.translog.retention.size] is deprecated and will be removed"
+            )]),
+        );
+    }
+    if let Some(n) = name(3) {
+        let mut list = vec![deprecation(
+            "critical",
+            "Index created before 7.0 must be reindexed before the upgrade",
+        )];
+        if broken {
+            list.push(deprecation(
+                "critical",
+                "Index uses the removed setting [index.store.type: simplefs]",
+            ));
+        }
+        index_settings.insert(n, Value::Array(list));
+    }
+    if broken && let Some(n) = name(5) {
+        index_settings.insert(
+            n,
+            json!([deprecation(
+                "critical",
+                "Index uses the removed mapping parameter [_all]"
+            )]),
+        );
+    }
+    let level = if broken { "critical" } else { "warning" };
+    let mut node_settings = vec![deprecation(
+        level,
+        "Setting [node.ml] is deprecated, use [node.roles] instead",
+    )];
+    if broken {
+        node_settings.push(deprecation(
+            "critical",
+            "Setting [xpack.monitoring.collection.enabled] is no longer supported",
+        ));
+    }
+    let body = json!({
+        "cluster_settings": [deprecation(
+            level,
+            "The [cluster.routing.allocation.disk.watermark.enable_for_single_data_node] setting is deprecated",
+        )],
+        "node_settings": node_settings,
+        "index_settings": index_settings,
+        "data_streams": {},
+        "ilm_policies": {},
+        "templates": {},
+    });
+    ok_json(body, &q)
 }
 
 // ---- license ------------------------------------------------------------------------------

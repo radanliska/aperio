@@ -25,6 +25,7 @@ pub mod error;
 pub mod events;
 pub mod forcemerge;
 pub mod grid;
+pub mod gridrate;
 pub mod healthcheck;
 pub mod hotspots;
 pub mod ilm;
@@ -54,7 +55,7 @@ pub use client::{
     WriteMethod,
 };
 pub use error::{EsError, EsFailure};
-pub use grid::{grid, shards_of};
+pub use grid::{grid, grid_with, shards_of};
 pub use nodeshards::{NodeShardsAnswer, node_shards};
 pub use overview::overview;
 pub use query::{

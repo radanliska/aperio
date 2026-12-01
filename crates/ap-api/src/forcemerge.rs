@@ -143,7 +143,8 @@ pub struct ForceMergeIlmPolicy {
 #[ts(export, export_to = "ForceMergeIlmFinding.ts")]
 pub struct ForceMergeIlmFinding {
     pub policy: String,
-    /// `forcemerge_in_hot` or `forcemerge_before_delete`.
+    /// `forcemerge_in_hot`, `forcemerge_before_delete`, or `segments_pile_up` (a policy without a
+    /// forcemerge action whose warm or cold indices pile up segments).
     pub code: String,
     /// `warning` or `info`.
     pub severity: String,
@@ -157,6 +158,13 @@ pub struct ForceMergeIlmFinding {
     pub days_to_delete: Option<f64>,
     pub in_use_indices: u32,
     pub in_use_data_streams: u32,
+    /// `segments_pile_up` only: sampled indices at or above the segment threshold. For this code
+    /// `phase` is the phase (warm or cold) with the most of them.
+    pub indices_counted: Option<u32>,
+    /// `segments_pile_up` only: their average segments per primary shard.
+    pub segments_avg: Option<f64>,
+    /// `segments_pile_up` only: the numbers come from the sampled candidates, not every index.
+    pub sampled: Option<bool>,
 }
 
 /// Answer of `GET /api/c/{c}/forcemerge/ilm`.

@@ -35,6 +35,7 @@ pub mod insight;
 pub mod relocation;
 mod restrict;
 pub mod security;
+mod slowlog;
 pub mod snapshots;
 mod templates;
 
@@ -434,6 +435,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .merge(datastreams::routes())
         .merge(insight::routes())
         .merge(health::routes())
+        .merge(slowlog::routes())
         .fallback(no_handler)
         .layer(middleware::from_fn_with_state(
             Arc::clone(&state),

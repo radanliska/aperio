@@ -24,6 +24,7 @@ use serde_json::Value;
 
 use crate::client::{BasicAuth, EsClient};
 use crate::error::EsError;
+use crate::ilm::{IlmCaches, fetch_policies};
 use crate::opsinsight::{OpsInsightCache, run_build};
 use crate::relocating::RelocationCache;
 use crate::snapshot::{ClusterSnapshot, now_ms};
@@ -49,6 +50,14 @@ const READ_ONLY_PATH: &str = "/_all/_settings/index.blocks.read_only_allow_delet
 const CLUSTER_SETTINGS_PATH: &str = "/_cluster/settings?filter_path=persistent.cluster.routing.*,transient.cluster.routing.*,persistent.cluster.blocks.*,transient.cluster.blocks.*";
 const EXPLAIN_PATH: &str = "/_cluster/allocation/explain?filter_path=index,shard,primary,current_state,unassigned_info.reason,allocate_explanation,can_allocate,node_allocation_decisions.node_name,node_allocation_decisions.deciders";
 const ILM_EXPLAIN_PATH: &str = "/*/_ilm/explain?only_errors=true&expand_wildcards=open,hidden&filter_path=indices.*.index,indices.*.policy,indices.*.step,indices.*.failed_step";
+const DATA_STREAMS_PATH: &str = "/_data_stream?expand_wildcards=all&filter_path=data_streams.indices.index_name,data_streams.indices.managed_by";
+const MAPPING_FILTER: &str = "filter_path=*.mappings.properties,*.mappings.runtime&ignore_unavailable=true&expand_wildcards=all";
+const LIMIT_FILTER: &str = "filter_path=*.settings.index.mapping.total_fields.limit&ignore_unavailable=true&expand_wildcards=all";
+const DEPRECATIONS_PATH: &str = "/_migration/deprecations?filter_path=cluster_settings.level,cluster_settings.message,node_settings.level,node_settings.message,index_settings.*.level,index_settings.*.message";
+/// Index names per `_mapping` / `_settings` call of the field limit check.
+const FIELDS_CHUNK: usize = 20;
+/// `index.mapping.total_fields.limit` when an index does not set it.
+const DEFAULT_FIELDS_LIMIT: u64 = 1000;
 const LICENSE_PATH: &str =
     "/_license?filter_path=license.status,license.type,license.expiry_date_in_millis";
 
@@ -74,6 +83,7 @@ pub struct Inputs<'a> {
     pub snapshot: Arc<ClusterSnapshot>,
     pub ops: &'a OpsInsightCache,
     pub relocation: &'a RelocationCache,
+    pub ilm: &'a IlmCaches,
     pub config: &'a HealthCheckConfig,
 }
 
@@ -238,28 +248,48 @@ fn replica_relevant(name: &str) -> bool {
 
 // ---------------------------------------------------------------- run
 
+/// Runs `check` unless its id is switched off in the configuration (then no call is made).
+async fn unless_off<F>(off: bool, check: F) -> Option<HealthCheckItem>
+where
+    F: std::future::Future<Output = HealthCheckItem>,
+{
+    if off { None } else { Some(check.await) }
+}
+
 async fn execute(inp: &Inputs<'_>) -> HealthCheckResponse {
+    let off = |id: &str| inp.config.disabled.iter().any(|d| d == id);
     let unassigned = inp.snapshot.shards.counts.unassigned;
     let (snapshot_items, explain, pending, rejections, pressure, node_stats) = tokio::join!(
-        snapshot_checks(inp),
+        snapshot_checks(inp, !off("disk_watermarks")),
         async {
-            if unassigned > 0 {
+            if unassigned > 0 && !off("unassigned_shards") {
                 Some(fetch_explain(inp.client, inp.auth).await)
             } else {
                 None
             }
         },
-        check_pending(inp),
-        check_rejections(inp),
-        check_pressure(inp),
-        check_node_stats(inp),
+        unless_off(off("pending_tasks"), check_pending(inp)),
+        unless_off(off("thread_pool_rejections"), check_rejections(inp)),
+        unless_off(off("indexing_pressure"), check_pressure(inp)),
+        async {
+            if off("file_descriptors") && off("circuit_breakers") {
+                Vec::new()
+            } else {
+                check_node_stats(inp).await
+            }
+        },
     );
-    let (read_only, settings, ilm, slm, license) = tokio::join!(
-        check_read_only(inp),
-        check_settings(inp),
-        check_ilm(inp),
-        check_slm(inp),
-        check_license(inp),
+    let (read_only, settings, ilm, ilm_unmanaged, slm, license) = tokio::join!(
+        unless_off(off("read_only_blocks"), check_read_only(inp)),
+        unless_off(off("allocation_settings"), check_settings(inp)),
+        unless_off(off("ilm"), check_ilm(inp)),
+        unless_off(off("ilm_unmanaged"), check_ilm_unmanaged(inp)),
+        unless_off(off("slm"), check_slm(inp)),
+        unless_off(off("license"), check_license(inp)),
+    );
+    let (fields, deprecations) = tokio::join!(
+        unless_off(off("total_fields_limit"), check_total_fields(inp)),
+        unless_off(off("upgrade_deprecations"), check_deprecations(inp)),
     );
 
     let mut checks = snapshot_items;
@@ -279,15 +309,19 @@ async fn execute(inp: &Inputs<'_>) -> HealthCheckResponse {
             }
         }
     }
-    checks.push(pending);
-    checks.push(rejections);
-    checks.push(pressure);
+    checks.extend(pending);
+    checks.extend(rejections);
+    checks.extend(pressure);
     checks.extend(node_stats);
-    checks.push(read_only);
-    checks.push(settings);
-    checks.push(ilm);
-    checks.push(slm);
-    checks.push(license);
+    checks.extend(read_only);
+    checks.extend(settings);
+    checks.extend(ilm);
+    checks.extend(ilm_unmanaged);
+    checks.extend(slm);
+    checks.extend(license);
+    checks.extend(fields);
+    checks.extend(deprecations);
+    checks.retain(|c| !off(&c.id));
 
     let mut counts = HealthCheckCounts::default();
     for c in &checks {
@@ -303,18 +337,33 @@ async fn execute(inp: &Inputs<'_>) -> HealthCheckResponse {
         taken_at: now_ms(),
         counts,
         checks,
+        disabled: disabled_ids(&inp.config.disabled),
     }
 }
 
+/// The disabled ids in the order of the known list, each once.
+fn disabled_ids(configured: &[String]) -> Vec<String> {
+    ap_config::HEALTH_CHECK_IDS
+        .iter()
+        .filter(|id| configured.iter().any(|d| d == *id))
+        .map(|id| (*id).to_owned())
+        .collect()
+}
+
 /// The checks that read only the snapshot (and the watermarks, one cached call).
-async fn snapshot_checks(inp: &Inputs<'_>) -> Vec<HealthCheckItem> {
-    let marks = inp
-        .relocation
-        .watermarks(inp.client, inp.auth, inp.cluster, inp.user_key)
-        .await;
+async fn snapshot_checks(inp: &Inputs<'_>, with_disk: bool) -> Vec<HealthCheckItem> {
+    let marks = if with_disk {
+        Some(
+            inp.relocation
+                .watermarks(inp.client, inp.auth, inp.cluster, inp.user_key)
+                .await,
+        )
+    } else {
+        None
+    };
     let snap = Arc::clone(&inp.snapshot);
     let cfg = inp.config.clone();
-    run_build(move || snapshot_items(&snap, &cfg, &marks))
+    run_build(move || snapshot_items(&snap, &cfg, marks.as_deref()))
         .await
         .unwrap_or_else(|_| {
             vec![mk(
@@ -331,10 +380,12 @@ async fn snapshot_checks(inp: &Inputs<'_>) -> Vec<HealthCheckItem> {
 fn snapshot_items(
     snap: &ClusterSnapshot,
     cfg: &HealthCheckConfig,
-    marks: &Watermarks,
+    marks: Option<&Watermarks>,
 ) -> Vec<HealthCheckItem> {
     let mut out = vec![check_cluster_status(snap), check_unassigned(snap)];
-    out.push(check_disk(snap, marks));
+    if let Some(marks) = marks {
+        out.push(check_disk(snap, marks));
+    }
     out.push(check_shards_per_node(snap, cfg));
     out.push(check_shards_per_heap(snap, cfg));
     out.push(check_tiny_shards(snap, cfg));
@@ -1892,4 +1943,622 @@ async fn check_license(inp: &Inputs<'_>) -> HealthCheckItem {
         )
     };
     mk(ID, TITLE, status, summary)
+}
+
+// ---------------------------------------------------------------- ILM: indices without a policy
+
+/// An index that is expected to carry an ILM policy: open, not a system index (a leading dot,
+/// except backing indices of data streams) and not a mounted searchable snapshot.
+fn ilm_candidate(name: &str) -> bool {
+    replica_relevant(name)
+}
+
+/// Names of backing indices that a data stream lifecycle manages (from `GET _data_stream`).
+fn dsl_managed(body: &Value) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    if let Some(streams) = body.get("data_streams").and_then(Value::as_array) {
+        for stream in streams {
+            let Some(indices) = stream.get("indices").and_then(Value::as_array) else {
+                continue;
+            };
+            for i in indices {
+                if i.get("managed_by").and_then(Value::as_str) == Some("Data stream lifecycle")
+                    && let Some(name) = i.get("index_name").and_then(Value::as_str)
+                {
+                    out.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The verdict of the unmanaged-index check from its count: informational (`ok`) up to the
+/// threshold, a warning above it.
+fn unmanaged_status(total: usize, warning: u32) -> St {
+    if total > warning as usize {
+        St::Warning
+    } else {
+        St::Ok
+    }
+}
+
+async fn check_ilm_unmanaged(inp: &Inputs<'_>) -> HealthCheckItem {
+    const ID: &str = "ilm_unmanaged";
+    const TITLE: &str = "Indices without an ILM policy";
+    const WHAT: &str = "the ILM policies (_ilm/policy)";
+    let cfg = inp.config;
+    if indices_refused(&inp.snapshot) {
+        return refused(ID, TITLE, "the index list (_cat/indices)");
+    }
+    let table = match inp
+        .ilm
+        .policies
+        .get(inp.cluster, inp.user_key, || {
+            fetch_policies(inp.client, inp.auth)
+        })
+        .await
+    {
+        Ok(t) => t,
+        Err(e) => return not_checked(ID, TITLE, WHAT, &e),
+    };
+    if !table.in_use() {
+        let mut it = mk(
+            ID,
+            TITLE,
+            St::NotUsed,
+            "No ILM policy is used by an index or a data stream.",
+        );
+        it.link = link("ilm", None);
+        return it;
+    }
+    let snap = Arc::clone(&inp.snapshot);
+    let t2 = Arc::clone(&table);
+    // (store size, row) of the candidates that no policy lists, largest first.
+    let found = run_build(move || {
+        let t = &snap.indices;
+        let flags = t2.managed_flags((0..t.len()).map(|i| t.name(i)));
+        let mut out: Vec<(u64, usize)> = (0..t.len())
+            .filter(|&i| {
+                !flags[i] && !t.closed.get(i).copied().unwrap_or(false) && ilm_candidate(t.name(i))
+            })
+            .map(|i| (t.store_of(i).unwrap_or(0), i))
+            .collect();
+        out.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        out
+    })
+    .await;
+    let Ok(mut unmanaged) = found else {
+        return mk(
+            ID,
+            TITLE,
+            St::NotChecked,
+            "The index list could not be compared with the ILM policies.",
+        );
+    };
+    let mut note = None;
+    let t = &inp.snapshot.indices;
+    if unmanaged
+        .iter()
+        .any(|&(_, i)| t.name(i).starts_with(".ds-"))
+    {
+        match inp
+            .client
+            .get_json::<Value>(inp.auth, DATA_STREAMS_PATH)
+            .await
+        {
+            Ok(body) => {
+                let dsl = dsl_managed(&body);
+                unmanaged.retain(|&(_, i)| !dsl.contains(t.name(i)));
+            }
+            Err(_) => {
+                unmanaged.retain(|&(_, i)| !t.name(i).starts_with(".ds-"));
+                note = Some(
+                    "Data stream backing indices were left out because the data streams could not be read."
+                        .to_owned(),
+                );
+            }
+        }
+    }
+    let total = unmanaged.len();
+    let status = unmanaged_status(total, cfg.ilm_unmanaged_warning);
+    let summary = if total == 0 {
+        "Every open index is managed by an ILM policy or a data stream lifecycle.".to_owned()
+    } else {
+        format!(
+            "{} no ILM policy (warning above {}).",
+            plural(total, "index has", "indices have"),
+            cfg.ilm_unmanaged_warning
+        )
+    };
+    let mut it = mk(ID, TITLE, status, summary);
+    it.note = note.or_else(|| {
+        (total > 0).then(|| {
+            "Informational: not every index needs a lifecycle. System indices, mounted searchable snapshots, and data streams under a data stream lifecycle are not counted."
+                .to_owned()
+        })
+    });
+    it.detail = detail(
+        &["Index", "Size"],
+        unmanaged
+            .iter()
+            .take(DETAIL_ROWS)
+            .map(|&(size, i)| vec![t.name(i).to_owned(), fmt_bytes(size)])
+            .collect(),
+        total,
+    );
+    it.link = link("ilm", None);
+    it
+}
+
+// ---------------------------------------------------------------- mapping field limit
+
+/// The number of fields that count against `index.mapping.total_fields.limit` in the `mappings`
+/// object of one index: every field and object mapping under `properties` (nested at any depth),
+/// every multi-field under `fields`, and every runtime field.
+pub fn count_fields(mappings: &Value) -> usize {
+    fn properties(props: &Value) -> usize {
+        let Some(map) = props.as_object() else {
+            return 0;
+        };
+        map.values()
+            .map(|def| {
+                1 + def
+                    .get("fields")
+                    .and_then(Value::as_object)
+                    .map_or(0, serde_json::Map::len)
+                    + def.get("properties").map_or(0, properties)
+            })
+            .sum()
+    }
+    mappings.get("properties").map_or(0, properties)
+        + mappings
+            .get("runtime")
+            .and_then(Value::as_object)
+            .map_or(0, serde_json::Map::len)
+}
+
+/// The share of the limit that a field count uses and the verdict for it.
+pub fn fields_level(count: usize, limit: u64, warning: u32, critical: u32) -> (St, f64) {
+    if limit == 0 {
+        return (St::Ok, 0.0);
+    }
+    let pct = count as f64 * 100.0 / limit as f64;
+    (level(pct, f64::from(warning), f64::from(critical)), pct)
+}
+
+/// The field limit of every index of a `_settings` answer (missing: the default 1000).
+fn fields_limits(body: &Value) -> HashMap<String, u64> {
+    let mut out = HashMap::new();
+    if let Some(map) = body.as_object() {
+        for (name, v) in map {
+            let limit = v
+                .pointer("/settings/index/mapping/total_fields/limit")
+                .and_then(|l| {
+                    l.as_str()
+                        .map(str::to_owned)
+                        .or_else(|| l.as_u64().map(|n| n.to_string()))
+                })
+                .and_then(|l| l.trim().parse::<u64>().ok())
+                .unwrap_or(DEFAULT_FIELDS_LIMIT);
+            out.insert(name.clone(), limit);
+        }
+    }
+    out
+}
+
+/// The `n` open indices with the most documents (ties: lower row first), by row.
+fn largest_indices(snap: &ClusterSnapshot, n: usize) -> Vec<usize> {
+    let t = &snap.indices;
+    let mut rows: Vec<(u64, usize)> = (0..t.len())
+        .filter(|&i| !t.closed.get(i).copied().unwrap_or(false))
+        .filter_map(|i| t.docs_of(i).map(|d| (d, i)))
+        .collect();
+    let by = |a: &(u64, usize), b: &(u64, usize)| b.0.cmp(&a.0).then(a.1.cmp(&b.1));
+    if rows.len() > n {
+        rows.select_nth_unstable_by(n, by);
+        rows.truncate(n);
+    }
+    rows.sort_by(by);
+    rows.into_iter().map(|r| r.1).collect()
+}
+
+fn names_path(names: &[&str]) -> String {
+    names
+        .iter()
+        .map(|n| crate::detail::path_segment(n))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Field counts and limits of one chunk of exact index names.
+async fn read_fields(
+    inp: &Inputs<'_>,
+    names: &[&str],
+) -> Result<Vec<(String, usize, u64)>, EsError> {
+    let list = names_path(names);
+    let mapping_path = format!("/{list}/_mapping?{MAPPING_FILTER}");
+    let settings_path = format!("/{list}/_settings?{LIMIT_FILTER}");
+    let (mappings, limits) = tokio::join!(
+        inp.client.get_bytes(inp.auth, &mapping_path),
+        inp.client.get_bytes(inp.auth, &settings_path),
+    );
+    let mappings = mappings?;
+    let limits = limits?;
+    run_build(move || -> Result<Vec<(String, usize, u64)>, EsError> {
+        let m: Value =
+            serde_json::from_slice(&mappings).map_err(|e| EsError::Invalid(e.to_string()))?;
+        let l: Value =
+            serde_json::from_slice(&limits).map_err(|e| EsError::Invalid(e.to_string()))?;
+        let limits = fields_limits(&l);
+        let mut out = Vec::new();
+        if let Some(map) = m.as_object() {
+            for (name, v) in map {
+                let count = v.get("mappings").map_or(0, count_fields);
+                let limit = limits.get(name).copied().unwrap_or(DEFAULT_FIELDS_LIMIT);
+                out.push((name.clone(), count, limit));
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|_| EsError::Invalid("cannot parse the mappings".to_owned()))?
+}
+
+async fn check_total_fields(inp: &Inputs<'_>) -> HealthCheckItem {
+    const ID: &str = "total_fields_limit";
+    const TITLE: &str = "Mapping field limit";
+    const WHAT: &str = "the mappings and settings of the largest indices";
+    let cfg = inp.config;
+    if indices_refused(&inp.snapshot) {
+        return refused(ID, TITLE, "the index list (_cat/indices)");
+    }
+    let max = cfg.total_fields_max_indices as usize;
+    let rows = largest_indices(&inp.snapshot, max);
+    if rows.is_empty() {
+        return mk(ID, TITLE, St::Ok, "No open index to examine.");
+    }
+    let t = &inp.snapshot.indices;
+    let names: Vec<&str> = rows.iter().map(|&i| t.name(i)).collect();
+    let mut found: Vec<(String, usize, u64)> = Vec::new();
+    let mut failed = 0usize;
+    let mut first_error: Option<EsError> = None;
+    for chunk in names.chunks(FIELDS_CHUNK) {
+        match read_fields(inp, chunk).await {
+            Ok(mut v) => found.append(&mut v),
+            Err(e) => {
+                failed += chunk.len();
+                first_error.get_or_insert(e);
+            }
+        }
+    }
+    if found.is_empty() {
+        return match first_error {
+            Some(e) => not_checked(ID, TITLE, WHAT, &e),
+            None => mk(ID, TITLE, St::Ok, "No open index to examine."),
+        };
+    }
+    let (warn, crit) = (
+        cfg.total_fields_warning_percent,
+        cfg.total_fields_critical_percent,
+    );
+    let mut status = St::Ok;
+    let mut worst: Option<(f64, String, usize, u64)> = None;
+    let mut hits: Vec<(f64, Vec<String>)> = Vec::new();
+    for (name, count, limit) in &found {
+        let (s, pct) = fields_level(*count, *limit, warn, crit);
+        if worst.as_ref().is_none_or(|w| pct > w.0) {
+            worst = Some((pct, name.clone(), *count, *limit));
+        }
+        if s != St::Ok {
+            if s == St::Critical {
+                status = St::Critical;
+            } else if status == St::Ok {
+                status = St::Warning;
+            }
+            hits.push((
+                pct,
+                vec![
+                    name.clone(),
+                    count.to_string(),
+                    limit.to_string(),
+                    fmt_pct(pct),
+                ],
+            ));
+        }
+    }
+    let total = hits.len();
+    hits.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let examined = found.len();
+    let summary = match (&worst, total) {
+        (Some((pct, name, count, limit)), 0) => format!(
+            "The fullest of the {examined} largest indices uses {} of its field limit ({count} of {limit} fields in {name}; warning at {warn}%).",
+            fmt_pct(*pct)
+        ),
+        (Some((pct, ..)), n) => format!(
+            "{} of the {examined} largest indices use at least {warn}% of their field limit; the fullest uses {}.",
+            n,
+            fmt_pct(*pct)
+        ),
+        (None, _) => "No index to examine.".to_owned(),
+    };
+    let mut note = format!(
+        "Only the {} largest indices by document count were examined (of {} indices), because reading every mapping is too heavy on a big cluster.",
+        examined,
+        t.len()
+    );
+    if failed > 0 {
+        note.push_str(&format!(" {failed} could not be read."));
+    }
+    let mut it = mk(ID, TITLE, status, summary);
+    it.note = Some(note);
+    it.detail = detail(
+        &["Index", "Fields", "Limit", "Used"],
+        hits.into_iter().take(DETAIL_ROWS).map(|h| h.1).collect(),
+        total,
+    );
+    it.link = link("indices", None);
+    it
+}
+
+// ---------------------------------------------------------------- upgrade deprecations
+
+/// What `GET _migration/deprecations` reports for cluster, node, and index settings.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct DeprecationSummary {
+    pub critical: usize,
+    pub warnings: usize,
+    /// (scope, name, level, message), critical first, at most [`DETAIL_ROWS`].
+    pub rows: Vec<[String; 4]>,
+}
+
+/// Counts the entries of the three setting groups; `info` and `none` entries are ignored.
+pub fn summarize_deprecations(body: &Value) -> DeprecationSummary {
+    let mut out = DeprecationSummary::default();
+    let mut all: Vec<(bool, [String; 4])> = Vec::new();
+    let mut take = |scope: &str, name: &str, entry: &Value| {
+        let level = entry.get("level").and_then(Value::as_str).unwrap_or("");
+        let critical = match level {
+            "critical" => true,
+            "warning" => false,
+            _ => return,
+        };
+        if critical {
+            out.critical += 1;
+        } else {
+            out.warnings += 1;
+        }
+        let message = entry.get("message").and_then(Value::as_str).unwrap_or("");
+        all.push((
+            critical,
+            [
+                scope.to_owned(),
+                name.to_owned(),
+                level.to_owned(),
+                truncate(message, MAX_TEXT),
+            ],
+        ));
+    };
+    for (key, scope) in [("cluster_settings", "cluster"), ("node_settings", "node")] {
+        if let Some(list) = body.get(key).and_then(Value::as_array) {
+            for e in list {
+                take(scope, "-", e);
+            }
+        }
+    }
+    if let Some(map) = body.get("index_settings").and_then(Value::as_object) {
+        let mut names: Vec<&String> = map.keys().collect();
+        names.sort();
+        for name in names {
+            if let Some(list) = map[name].as_array() {
+                for e in list {
+                    take("index", name, e);
+                }
+            }
+        }
+    }
+    // Stable: critical before warnings, the group order kept inside each.
+    all.sort_by_key(|(critical, _)| !*critical);
+    out.rows = all.into_iter().take(DETAIL_ROWS).map(|a| a.1).collect();
+    out
+}
+
+async fn check_deprecations(inp: &Inputs<'_>) -> HealthCheckItem {
+    const ID: &str = "upgrade_deprecations";
+    const TITLE: &str = "Upgrade deprecations";
+    let bytes = match inp.client.get_bytes(inp.auth, DEPRECATIONS_PATH).await {
+        Ok(b) => b,
+        Err(EsError::NotFound(_)) => return no_deprecations(ID, TITLE),
+        Err(EsError::Es(f)) if f.status == 400 => return no_deprecations(ID, TITLE),
+        Err(e) => {
+            return not_checked(
+                ID,
+                TITLE,
+                "the deprecation report (_migration/deprecations)",
+                &e,
+            );
+        }
+    };
+    let parsed = run_build(move || {
+        serde_json::from_slice::<Value>(&bytes).map(|v| summarize_deprecations(&v))
+    })
+    .await;
+    let summary = match parsed {
+        Ok(Ok(s)) => s,
+        _ => {
+            return not_checked(
+                ID,
+                TITLE,
+                "the deprecation report (_migration/deprecations)",
+                &EsError::Invalid("cannot parse the deprecation report".to_owned()),
+            );
+        }
+    };
+    let status = if summary.critical > 0 {
+        St::Critical
+    } else if summary.warnings > 0 {
+        St::Warning
+    } else {
+        St::Ok
+    };
+    let text = if status == St::Ok {
+        "No deprecation issues reported in cluster, node, or index settings.".to_owned()
+    } else {
+        format!(
+            "{} critical and {} warning deprecations in cluster, node, and index settings.",
+            summary.critical, summary.warnings
+        )
+    };
+    let total = summary.critical + summary.warnings;
+    let mut it = mk(ID, TITLE, status, text);
+    it.note = (status != St::Ok).then(|| {
+        "Critical issues must be fixed before the upgrade to the next major version.".to_owned()
+    });
+    it.detail = detail(
+        &["Scope", "Name", "Level", "Issue"],
+        summary.rows.into_iter().map(Vec::from).collect(),
+        total,
+    );
+    it.link = link("settings", None);
+    it
+}
+
+fn no_deprecations(id: &str, title: &str) -> HealthCheckItem {
+    let mut it = mk(id, title, St::Ok, "No deprecation issues reported.");
+    it.note = Some(
+        "This Elasticsearch version has no deprecation report to read, so there is nothing to fix before an upgrade."
+            .to_owned(),
+    );
+    it.link = link("settings", None);
+    it
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn counts_objects_leaves_multifields_and_runtime_fields() {
+        let m = json!({
+            "properties": {
+                "@timestamp": {"type": "date"},
+                "message": {"type": "text", "fields": {"keyword": {"type": "keyword"}, "raw": {"type": "keyword"}}},
+                "host": {"properties": {"name": {"type": "keyword"}, "ip": {"type": "ip"}}},
+            },
+            "runtime": {"day": {"type": "keyword"}}
+        });
+        // @timestamp 1, message 1 + 2, host 1 + name + ip = 3, runtime 1.
+        assert_eq!(count_fields(&m), 1 + 3 + 3 + 1);
+        assert_eq!(count_fields(&json!({})), 0);
+        assert_eq!(count_fields(&json!({"properties": "bad"})), 0);
+    }
+
+    #[test]
+    fn field_levels_follow_the_thresholds() {
+        assert_eq!(fields_level(799, 1000, 80, 95).0, St::Ok);
+        assert_eq!(fields_level(800, 1000, 80, 95).0, St::Warning);
+        assert_eq!(fields_level(949, 1000, 80, 95).0, St::Warning);
+        assert_eq!(fields_level(950, 1000, 80, 95).0, St::Critical);
+        assert_eq!(fields_level(5000, 1000, 80, 95).0, St::Critical);
+        // A raised limit moves the thresholds with it.
+        assert_eq!(fields_level(1700, 2000, 80, 95).0, St::Warning);
+        assert_eq!(fields_level(10, 0, 80, 95).0, St::Ok);
+    }
+
+    #[test]
+    fn the_limit_defaults_to_one_thousand() {
+        let body = json!({
+            "a": {"settings": {"index": {"mapping": {"total_fields": {"limit": "2000"}}}}},
+            "b": {},
+            "c": {"settings": {"index": {"mapping": {"total_fields": {"limit": 50}}}}},
+            "d": {"settings": {"index": {"mapping": {"total_fields": {"limit": "x"}}}}},
+        });
+        let l = fields_limits(&body);
+        assert_eq!(l["a"], 2000);
+        assert_eq!(l["b"], 1000);
+        assert_eq!(l["c"], 50);
+        assert_eq!(l["d"], 1000);
+    }
+
+    #[test]
+    fn unmanaged_is_informational_up_to_the_threshold() {
+        assert_eq!(unmanaged_status(0, 100), St::Ok);
+        assert_eq!(unmanaged_status(100, 100), St::Ok);
+        assert_eq!(unmanaged_status(101, 100), St::Warning);
+    }
+
+    #[test]
+    fn system_and_mounted_indices_are_not_candidates() {
+        assert!(ilm_candidate("logs-1"));
+        assert!(ilm_candidate(".ds-logs-2026.01.01-000001"));
+        assert!(!ilm_candidate(".kibana_1"));
+        assert!(!ilm_candidate("partial-x"));
+        assert!(!ilm_candidate("restored-x"));
+    }
+
+    #[test]
+    fn data_stream_lifecycle_backing_indices_are_found() {
+        let body = json!({"data_streams": [
+            {"indices": [
+                {"index_name": ".ds-a-1", "managed_by": "Data stream lifecycle"},
+                {"index_name": ".ds-a-2", "managed_by": "Index Lifecycle Management"},
+                {"index_name": ".ds-a-3", "managed_by": "Unmanaged"},
+            ]},
+            {"indices": [{"index_name": ".ds-b-1", "managed_by": "Data stream lifecycle"}]},
+        ]});
+        let set = dsl_managed(&body);
+        assert!(set.contains(".ds-a-1") && set.contains(".ds-b-1"));
+        assert_eq!(set.len(), 2);
+        assert!(dsl_managed(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn deprecations_count_critical_and_warning_entries() {
+        let body = json!({
+            "cluster_settings": [{"level": "warning", "message": "c1"}],
+            "node_settings": [{"level": "critical", "message": "n1"}, {"level": "info", "message": "skip"}],
+            "index_settings": {
+                "b": [{"level": "critical", "message": "b1"}, {"level": "none", "message": "skip"}],
+                "a": [{"level": "warning", "message": "a1"}],
+            },
+            "data_streams": {"x": [{"level": "critical", "message": "not counted"}]},
+        });
+        let s = summarize_deprecations(&body);
+        assert_eq!((s.critical, s.warnings), (2, 2));
+        let levels: Vec<&str> = s.rows.iter().map(|r| r[2].as_str()).collect();
+        assert_eq!(levels, ["critical", "critical", "warning", "warning"]);
+        assert_eq!(s.rows[1][0], "index");
+        assert_eq!(s.rows[1][1], "b");
+        assert_eq!(
+            summarize_deprecations(&json!({})),
+            DeprecationSummary::default()
+        );
+    }
+
+    #[test]
+    fn deprecation_rows_are_bounded() {
+        let many: Vec<Value> = (0..40)
+            .map(|i| json!({"level": "critical", "message": format!("m{i}")}))
+            .collect();
+        let s = summarize_deprecations(&json!({"node_settings": many}));
+        assert_eq!(s.critical, 40);
+        assert_eq!(s.rows.len(), DETAIL_ROWS);
+    }
+
+    #[test]
+    fn disabled_ids_are_listed_in_the_order_of_the_known_ids() {
+        let cfg = vec![
+            "license".to_owned(),
+            "tiny_shards".to_owned(),
+            "license".to_owned(),
+        ];
+        assert_eq!(disabled_ids(&cfg), ["tiny_shards", "license"]);
+        assert!(disabled_ids(&[]).is_empty());
+    }
+
+    #[test]
+    fn index_names_are_escaped_in_the_path() {
+        assert_eq!(names_path(&["a", ".ds-b", "c d"]), "a,.ds-b,c%20d");
+    }
 }

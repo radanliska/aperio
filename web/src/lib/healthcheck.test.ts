@@ -3,21 +3,34 @@ import type { HealthCheckCounts } from '../api-types/HealthCheckCounts';
 import type { HealthCheckItem } from '../api-types/HealthCheckItem';
 import type { HealthCheckStatus } from '../api-types/HealthCheckStatus';
 import {
+  CHECKS,
   FILTERS,
+  HIDDEN_KEY,
+  HINT_INTRO,
   MIN_REFRESH_MS,
   STATUS_ORDER,
+  checkTitle,
   countStatuses,
+  disabledText,
   filterChecks,
   filterCount,
   filterLabel,
+  hiddenCount,
+  hiddenLine,
+  hideToggleLabel,
+  hintLines,
   linkHref,
   linkLabel,
+  loadHidden,
   overallStatus,
   refreshIntervalMs,
+  saveHidden,
   sortChecks,
   statusLabel,
   statusRank,
   summaryText,
+  toggleHidden,
+  visibleChecks,
   whyText,
 } from './healthcheck';
 
@@ -118,5 +131,99 @@ describe('why text, links, refresh', () => {
     expect(refreshIntervalMs(0)).toBe(0);
     expect(refreshIntervalMs(5000)).toBe(MIN_REFRESH_MS);
     expect(refreshIntervalMs(120_000)).toBe(120_000);
+  });
+});
+
+// Every id the server can run (`ap_config::HEALTH_CHECK_IDS`), kept here as a literal so a new
+// check cannot be added on one side only.
+const SERVER_IDS = [
+  'cluster_status', 'unassigned_shards', 'disk_watermarks', 'shards_per_node', 'shards_per_heap', 'tiny_shards', 'huge_shards',
+  'zero_replicas', 'heap', 'cpu', 'master_nodes', 'versions', 'pending_tasks', 'thread_pool_rejections', 'indexing_pressure',
+  'file_descriptors', 'circuit_breakers', 'read_only_blocks', 'allocation_settings', 'ilm', 'ilm_unmanaged', 'slm', 'license',
+  'total_fields_limit', 'upgrade_deprecations',
+];
+
+describe('the hint covers every check', () => {
+  it('has a title and one sentence for every id of the server, and nothing else', () => {
+    expect(CHECKS.map((c) => c.id).sort()).toEqual([...SERVER_IDS].sort());
+    for (const c of CHECKS) {
+      expect(c.title).not.toBe('');
+      expect(c.why).toMatch(/\.$/);
+      expect(whyText(c.id)).toBe(c.why);
+    }
+  });
+
+  it('lists every check once, with its title and sentence', () => {
+    const lines = hintLines();
+    expect(lines.map((l) => l.id)).toEqual(CHECKS.map((c) => c.id));
+    expect(new Set(lines.map((l) => l.id)).size).toBe(SERVER_IDS.length);
+    expect(lines.find((l) => l.id === 'total_fields_limit')?.why).toContain('field limit');
+    expect(HINT_INTRO).toContain('never as OK');
+  });
+
+  it('names a disabled check by its title and keeps an unknown id as it is', () => {
+    expect(checkTitle('tiny_shards')).toBe('Many tiny shards');
+    expect(checkTitle('zzz')).toBe('zzz');
+    expect(disabledText([])).toBe('');
+    expect(disabledText(['tiny_shards', 'license'])).toBe('Disabled by configuration: Many tiny shards, License');
+  });
+});
+
+describe('hiding checks in the browser', () => {
+  const list = [item('a', 'A', 'critical'), item('b', 'B', 'warning'), item('c', 'C', 'ok'), item('d', 'D', 'ok')];
+
+  it('toggles an id on and off', () => {
+    expect(toggleHidden([], 'a')).toEqual(['a']);
+    expect(toggleHidden(['a', 'b'], 'a')).toEqual(['b']);
+  });
+
+  it('leaves hidden checks out of the list, the counts, and the filter counts', () => {
+    const shown = visibleChecks(list, ['a', 'c']);
+    expect(shown.map((c) => c.id)).toEqual(['b', 'd']);
+    const c = countStatuses(shown);
+    expect(c).toEqual(counts({ warning: 1, ok: 1 }));
+    expect(summaryText(c)).toBe('1 warning, 1 OK');
+    expect(filterCount(c, 'all')).toBe(2);
+    expect(filterCount(c, 'critical')).toBe(0);
+    expect(filterChecks(shown, 'ok').map((x) => x.id)).toEqual(['d']);
+  });
+
+  it('counts only hidden ids that exist in the answer', () => {
+    expect(hiddenCount(list, ['a', 'gone'])).toBe(1);
+    expect(hiddenCount(list, [])).toBe(0);
+    expect(visibleChecks(list, [])).toHaveLength(4);
+  });
+
+  it('words the toggle and the restore line', () => {
+    expect(hideToggleLabel(false)).toBe('Hide this check');
+    expect(hideToggleLabel(true)).toBe('Show again');
+    expect(hiddenLine(1)).toBe('1 check hidden:');
+    expect(hiddenLine(3)).toBe('3 checks hidden:');
+  });
+
+  it('keeps the choice in the storage and reads it back', () => {
+    const store = new Map<string, string>();
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    expect(saveHidden(['a', 'b'], storage)).toBe(true);
+    expect(store.get(HIDDEN_KEY)).toBe('["a","b"]');
+    expect(loadHidden(storage)).toEqual(['a', 'b']);
+  });
+
+  it('survives a storage that throws, is missing, or holds garbage', () => {
+    const throwing = {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+      setItem: () => {
+        throw new Error('quota');
+      },
+    };
+    expect(loadHidden(throwing)).toEqual([]);
+    expect(saveHidden(['a'], throwing)).toBe(false);
+    expect(loadHidden(null)).toEqual([]);
+    expect(saveHidden(['a'], null)).toBe(false);
+    expect(loadHidden({ getItem: () => 'not json' })).toEqual([]);
+    expect(loadHidden({ getItem: () => '{"a":1}' })).toEqual([]);
+    expect(loadHidden({ getItem: () => '["a",3,"a","b"]' })).toEqual(['a', 'b']);
   });
 });

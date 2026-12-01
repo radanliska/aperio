@@ -44,6 +44,8 @@ pub struct Config {
     #[serde(default)]
     pub force_merge: ForceMergeConfig,
     #[serde(default)]
+    pub search_analysis: SearchAnalysisConfig,
+    #[serde(default)]
     pub auth: AuthConfig,
     #[serde(default)]
     pub clusters: Vec<ClusterConfig>,
@@ -103,6 +105,7 @@ impl Config {
         self.debug.validate()?;
         self.health_check.validate()?;
         self.force_merge.validate()?;
+        self.search_analysis.validate()?;
         if self.session.idle_timeout.is_zero() || self.session.max_age.is_zero() {
             return Err(ConfigError::Invalid(
                 "session.idle_timeout and session.max_age must be greater than zero".into(),
@@ -322,7 +325,42 @@ pub mod health_check_defaults {
     pub const LICENSE_WARNING_DAYS: u32 = 30;
     pub const LICENSE_CRITICAL_DAYS: u32 = 7;
     pub const SLM_MAX_SNAPSHOT_AGE_HOURS: u32 = 48;
+    pub const ILM_UNMANAGED_WARNING: u32 = 100;
+    pub const TOTAL_FIELDS_MAX_INDICES: u32 = 50;
+    pub const TOTAL_FIELDS_WARNING_PERCENT: u32 = 80;
+    pub const TOTAL_FIELDS_CRITICAL_PERCENT: u32 = 95;
 }
+
+/// The ids of all health checks, in the order the page lists them before sorting. A check id in
+/// `[health_check] disabled` must be one of these; the same list is documented in
+/// `docs/CONFIGURATION.md` (a test keeps the two in step).
+pub const HEALTH_CHECK_IDS: &[&str] = &[
+    "cluster_status",
+    "unassigned_shards",
+    "disk_watermarks",
+    "shards_per_node",
+    "shards_per_heap",
+    "tiny_shards",
+    "huge_shards",
+    "zero_replicas",
+    "heap",
+    "cpu",
+    "master_nodes",
+    "versions",
+    "pending_tasks",
+    "thread_pool_rejections",
+    "indexing_pressure",
+    "file_descriptors",
+    "circuit_breakers",
+    "read_only_blocks",
+    "allocation_settings",
+    "ilm",
+    "ilm_unmanaged",
+    "slm",
+    "license",
+    "total_fields_limit",
+    "upgrade_deprecations",
+];
 
 /// Thresholds of the cluster health check page (`[health_check]`). Every key is optional.
 #[derive(Debug, Clone, Deserialize)]
@@ -349,6 +387,14 @@ pub struct HealthCheckConfig {
     pub license_warning_days: u32,
     pub license_critical_days: u32,
     pub slm_max_snapshot_age_hours: u32,
+    /// Indices without an ILM policy from which the check warns (only when ILM is in use).
+    pub ilm_unmanaged_warning: u32,
+    /// How many of the largest indices (by document count) the field limit check examines.
+    pub total_fields_max_indices: u32,
+    pub total_fields_warning_percent: u32,
+    pub total_fields_critical_percent: u32,
+    /// Ids of checks that are not run at all (see [`HEALTH_CHECK_IDS`]).
+    pub disabled: Vec<String>,
 }
 
 impl Default for HealthCheckConfig {
@@ -376,6 +422,11 @@ impl Default for HealthCheckConfig {
             license_warning_days: d::LICENSE_WARNING_DAYS,
             license_critical_days: d::LICENSE_CRITICAL_DAYS,
             slm_max_snapshot_age_hours: d::SLM_MAX_SNAPSHOT_AGE_HOURS,
+            ilm_unmanaged_warning: d::ILM_UNMANAGED_WARNING,
+            total_fields_max_indices: d::TOTAL_FIELDS_MAX_INDICES,
+            total_fields_warning_percent: d::TOTAL_FIELDS_WARNING_PERCENT,
+            total_fields_critical_percent: d::TOTAL_FIELDS_CRITICAL_PERCENT,
+            disabled: Vec::new(),
         }
     }
 }
@@ -478,7 +529,35 @@ impl HealthCheckConfig {
             3650,
             true,
         )?;
+        Self::pair(
+            (
+                "total_fields_warning_percent",
+                "total_fields_critical_percent",
+            ),
+            self.total_fields_warning_percent,
+            self.total_fields_critical_percent,
+            100,
+            false,
+        )?;
+        for id in &self.disabled {
+            if !HEALTH_CHECK_IDS.contains(&id.as_str()) {
+                return Err(ConfigError::Invalid(format!(
+                    "health_check.disabled names an unknown check {id:?}; valid ids: {}",
+                    HEALTH_CHECK_IDS.join(", ")
+                )));
+            }
+        }
         for (name, v, max) in [
+            (
+                "ilm_unmanaged_warning",
+                self.ilm_unmanaged_warning,
+                100_000_000,
+            ),
+            (
+                "total_fields_max_indices",
+                self.total_fields_max_indices,
+                1000,
+            ),
             ("tiny_shard_mb", self.tiny_shard_mb, 100_000),
             ("tiny_shards_warning", self.tiny_shards_warning, 100_000_000),
             (
@@ -505,6 +584,7 @@ pub mod force_merge_defaults {
     pub const MIN_REMAINING_LIFETIME_DAYS: u32 = 7;
     pub const MIN_SHARD_GB: u32 = 1;
     pub const MAX_CANDIDATES: u32 = 100;
+    pub const ILM_PILE_UP_MIN_INDICES: u32 = 3;
 }
 
 /// Thresholds of the force merge advisor (`[force_merge]`). Every key is optional.
@@ -517,6 +597,7 @@ pub struct ForceMergeConfig {
     pub min_remaining_lifetime_days: u32,
     pub min_shard_gb: u32,
     pub max_candidates: u32,
+    pub ilm_pile_up_min_indices: u32,
 }
 
 impl Default for ForceMergeConfig {
@@ -529,6 +610,7 @@ impl Default for ForceMergeConfig {
             min_remaining_lifetime_days: d::MIN_REMAINING_LIFETIME_DAYS,
             min_shard_gb: d::MIN_SHARD_GB,
             max_candidates: d::MAX_CANDIDATES,
+            ilm_pile_up_min_indices: d::ILM_PILE_UP_MIN_INDICES,
         }
     }
 }
@@ -552,12 +634,124 @@ impl ForceMergeConfig {
             ),
             ("min_shard_gb", self.min_shard_gb, 0, 100_000),
             ("max_candidates", self.max_candidates, 1, 200),
+            (
+                "ilm_pile_up_min_indices",
+                self.ilm_pile_up_min_indices,
+                1,
+                10_000,
+            ),
         ] {
             if !(min..=max).contains(&v) {
                 return Err(ConfigError::Invalid(format!(
                     "force_merge.{name} must be between {min} and {max}"
                 )));
             }
+        }
+        Ok(())
+    }
+}
+
+/// Defaults of the slow-log source of the Search analysis screen: the field names of the
+/// Filebeat `elasticsearch` module.
+pub mod search_analysis_defaults {
+    pub const TIME_FIELD: &str = "@timestamp";
+    pub const SOURCE_FIELD: &str = "elasticsearch.slowlog.source";
+    pub const TOOK_FIELD: &str = "elasticsearch.slowlog.took";
+    pub const TOOK_UNIT: &str = "ms";
+    pub const INDEX_FIELD: &str = "elasticsearch.index.name";
+    pub const NODE_FIELD: &str = "elasticsearch.node.name";
+}
+
+/// The units a plain number in the took field can be in.
+pub const SLOWLOG_TOOK_UNITS: &[&str] = &["ns", "us", "ms", "s"];
+
+/// The optional slow-log source of the Search analysis screen (`[search_analysis]`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchAnalysisConfig {
+    /// Index pattern that holds search slow-log documents; empty or unset switches the source off.
+    pub slowlog_index: Option<String>,
+    pub slowlog_time_field: String,
+    pub slowlog_source_field: String,
+    pub slowlog_took_field: String,
+    /// Unit of a plain number in the took field (`ns`, `us`, `ms`, `s`); text such as `12.3ms`
+    /// carries its own unit.
+    pub slowlog_took_unit: String,
+    pub slowlog_index_field: String,
+    pub slowlog_node_field: String,
+}
+
+impl Default for SearchAnalysisConfig {
+    fn default() -> Self {
+        use search_analysis_defaults as d;
+        Self {
+            slowlog_index: None,
+            slowlog_time_field: d::TIME_FIELD.to_owned(),
+            slowlog_source_field: d::SOURCE_FIELD.to_owned(),
+            slowlog_took_field: d::TOOK_FIELD.to_owned(),
+            slowlog_took_unit: d::TOOK_UNIT.to_owned(),
+            slowlog_index_field: d::INDEX_FIELD.to_owned(),
+            slowlog_node_field: d::NODE_FIELD.to_owned(),
+        }
+    }
+}
+
+impl SearchAnalysisConfig {
+    /// The configured pattern, or None when the source is off.
+    pub fn slowlog_pattern(&self) -> Option<&str> {
+        self.slowlog_index
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let bad = |m: String| Err(ConfigError::Invalid(m));
+        if let Some(pattern) = self.slowlog_pattern() {
+            let ok = pattern.len() <= 255
+                && pattern.split(',').all(|t| {
+                    let t = t.trim();
+                    !t.is_empty()
+                        && t != "."
+                        && t != ".."
+                        && !t.starts_with(['_', '-', '+'])
+                        && t.chars().all(|c| {
+                            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '*')
+                        })
+                });
+            if !ok {
+                return bad(format!(
+                    "search_analysis.slowlog_index {pattern:?} must be index names or patterns made of letters, digits, . _ - and *, separated by commas"
+                ));
+            }
+        }
+        for (name, value) in [
+            ("slowlog_time_field", &self.slowlog_time_field),
+            ("slowlog_source_field", &self.slowlog_source_field),
+            ("slowlog_took_field", &self.slowlog_took_field),
+            ("slowlog_index_field", &self.slowlog_index_field),
+            ("slowlog_node_field", &self.slowlog_node_field),
+        ] {
+            let ok = !value.is_empty()
+                && value.len() <= 200
+                && !value.starts_with('.')
+                && !value.ends_with('.')
+                && !value.contains("..")
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@'));
+            if !ok {
+                return bad(format!(
+                    "search_analysis.{name} must be a field name made of letters, digits, . _ - and @ (at most 200 characters), got {value:?}"
+                ));
+            }
+        }
+        if !SLOWLOG_TOOK_UNITS.contains(&self.slowlog_took_unit.as_str()) {
+            return bad(format!(
+                "search_analysis.slowlog_took_unit must be one of {}, got {:?}",
+                SLOWLOG_TOOK_UNITS.join(", "),
+                self.slowlog_took_unit
+            ));
         }
         Ok(())
     }

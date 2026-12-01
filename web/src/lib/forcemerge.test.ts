@@ -77,6 +77,9 @@ const finding = (o: Partial<ForceMergeIlmFinding> = {}): ForceMergeIlmFinding =>
   days_to_delete: null,
   in_use_indices: 1,
   in_use_data_streams: 0,
+  indices_counted: null,
+  segments_avg: null,
+  sampled: null,
   ...o,
 });
 
@@ -217,6 +220,27 @@ describe('ILM findings and snippets', () => {
     expect(ilmFindingText(wasted, 14)).toBe(
       'Policy logs merges in the warm phase (from 7d), but deletes the index only 3 days later (less than 14 days). The merge is wasted I/O; remove it.',
     );
+  });
+
+  it('words the piling segments finding and says when it is sampled', () => {
+    const f = finding({ code: 'segments_pile_up', phase: 'cold', indices_counted: 4, segments_avg: 7.5, sampled: false, severity: 'info' });
+    expect(ilmFindingText(f, 14)).toBe(
+      'Policy logs has no forcemerge action, but 4 indices in the cold phase pile up segments (7.5 segments per shard on average). Add a forcemerge action to the warm phase.',
+    );
+    expect(ilmFindingText({ ...f, sampled: true }, 14)).toContain('based on the sampled candidates');
+    expect(ilmFindingText({ ...f, indices_counted: 1 }, 14)).toContain('1 index in');
+  });
+
+  it('suggests a warm phase forcemerge for the piling segments finding, never hot', () => {
+    const f = finding({ code: 'segments_pile_up', phase: 'warm', warm_min_age: '10d', has_warm_phase: true });
+    const snippet = ilmSnippet(f, 7, false);
+    expect(snippet).toContain('"warm": {');
+    expect(snippet).toContain('"min_age": "10d"');
+    expect(snippet).toContain('"max_num_segments": 1');
+    expect(snippet).not.toContain('"hot"');
+    expect(ilmSnippet(f, 7, true)).toContain('"index_codec": "best_compression"');
+    expect(ilmSnippetHelp(f)).toContain('Never merge in the hot phase');
+    expect(ilmSnippetHelp({ ...f, has_warm_phase: false })).toContain('Add this warm phase');
   });
 
   it('gives the snippet and help that fit the finding', () => {

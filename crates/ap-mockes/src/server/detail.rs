@@ -171,10 +171,16 @@ async fn get_index_settings(
         let c = st.snapshot();
         let ids = resolve(&c, &expr)?;
         let overrides = st.extra.overrides.lock().expect("overrides lock");
+        let largest = largest_positions(&c);
         let mut out = serde_json::Map::new();
         for i in ids {
             let idx = &c.indices[i];
-            let settings = with_blocks(i, effective_settings(idx, overrides.get(&idx.name)));
+            let mut settings = with_blocks(i, effective_settings(idx, overrides.get(&idx.name)));
+            if let Some((_, Some(limit))) = near_limit(&largest, i) {
+                settings
+                    .entry("index.mapping.total_fields.limit".to_owned())
+                    .or_insert_with(|| Value::String(limit.to_string()));
+            }
             let mut entry = json!({"settings": render_settings(&settings, flat)});
             if want_analysis && let Some(analysis) = super::analysis::definitions(&idx.name) {
                 entry["settings"]["index"]["analysis"] = analysis;
@@ -396,10 +402,48 @@ fn field_type(i: usize) -> &'static str {
     ["keyword", "long", "date", "text", "double", "boolean", "ip"][i % 7]
 }
 
-fn mapping_for(idx: &Index) -> Value {
+/// Total fields counted against `index.mapping.total_fields.limit` in the generated mapping
+/// without the `field_N` extras (`@timestamp`, `message` and its keyword, `host` and its two
+/// children).
+const BASE_FIELDS: usize = 6;
+
+/// The three open indices with the most documents carry a mapping near the field limit, so the
+/// Health check (which examines only the largest indices) has something to find: 970 fields
+/// (97 % of the default limit), 850 (85 %), and 1,700 under a raised limit of 2,000 (85 %).
+const NEAR_LIMIT_TARGETS: [(usize, Option<u64>); 3] =
+    [(970, None), (850, None), (1_700, Some(2_000))];
+
+/// The positions of the largest open indices, largest first (one pass; compute it once per request).
+fn largest_positions(c: &Cluster) -> Vec<usize> {
+    let mut top: Vec<(u64, usize)> = c
+        .indices
+        .iter()
+        .enumerate()
+        .filter(|(_, x)| !x.closed)
+        .map(|(i, x)| (x.docs, i))
+        .collect();
+    let by = |a: &(u64, usize), b: &(u64, usize)| b.0.cmp(&a.0).then(a.1.cmp(&b.1));
+    let n = NEAR_LIMIT_TARGETS.len().min(top.len());
+    if n > 0 && top.len() > n {
+        top.select_nth_unstable_by(n, by);
+        top.truncate(n);
+    }
+    top.sort_by(by);
+    top.into_iter().map(|t| t.1).collect()
+}
+
+/// `(total fields, explicit limit)` for the index at `position` when it is one of `largest`.
+fn near_limit(largest: &[usize], position: usize) -> Option<(usize, Option<u64>)> {
+    let rank = largest.iter().position(|&p| p == position)?;
+    NEAR_LIMIT_TARGETS.get(rank).copied()
+}
+
+fn mapping_with(idx: &Index, total_fields: Option<usize>) -> Value {
     let h = mix(idx.uuid as u64 ^ (idx.uuid >> 64) as u64);
     // `huge` exceeds the 8 MB cap of the API, `wide` is big but below it.
-    let fields = if idx.name.contains("huge") {
+    let fields = if let Some(total) = total_fields {
+        total.saturating_sub(BASE_FIELDS)
+    } else if idx.name.contains("huge") {
         300_000
     } else if idx.name.contains("wide") {
         5_000
@@ -436,21 +480,29 @@ fn mapping_for(idx: &Index) -> Value {
 async fn get_mapping(
     State(st): Shared,
     Path(expr): Path<String>,
+    q: Params,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let gzip = accepts_gzip(&headers);
     let bytes = blocking(move || -> Result<Vec<u8>, ApiError> {
         let c = st.snapshot();
         let ids = resolve(&c, &expr)?;
+        let largest = largest_positions(&c);
         let mut out = serde_json::Map::new();
         for i in ids {
             let mappings = st
                 .created
                 .mappings_of(&c.indices[i].name)
-                .unwrap_or_else(|| mapping_for(&c.indices[i]));
+                .unwrap_or_else(|| {
+                    mapping_with(&c.indices[i], near_limit(&largest, i).map(|n| n.0))
+                });
             out.insert(c.indices[i].name.clone(), json!({"mappings": mappings}));
         }
-        Ok(serde_json::to_vec(&Value::Object(out)).unwrap_or_default())
+        let mut value = Value::Object(out);
+        if let Some(expr) = q.get("filter_path") {
+            value = crate::filter::filter_path(value, expr);
+        }
+        Ok(serde_json::to_vec(&value).unwrap_or_default())
     })
     .await??;
     let (bytes, gz) = maybe_gzip(bytes, gzip);

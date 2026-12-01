@@ -260,6 +260,13 @@ Thresholds of the Health check screen (`GET /api/c/{c}/healthcheck`). Every key 
 | `health_check.license_warning_days` | integer, `30` | days left before the license expires: warning (an expired license is always critical) |
 | `health_check.license_critical_days` | integer, `7` | days left before the license expires: critical; must not exceed the warning value |
 | `health_check.slm_max_snapshot_age_hours` | integer, `48` | a snapshot policy whose last success is older than this many hours is a warning |
+| `health_check.ilm_unmanaged_warning` | integer, `100` | the "Indices without an ILM policy" check is informational (OK with a note) up to this many indices and warns above it; it runs only when some policy is in use |
+| `health_check.total_fields_max_indices` | integer, `50` | the field limit check examines only this many of the largest indices by document count (1 to 1000), with one `_mapping` and one `_settings` call per 20 names; reading every mapping would be too heavy on a big cluster |
+| `health_check.total_fields_warning_percent` | integer, `80` | share of `index.mapping.total_fields.limit` (default 1000, read from the index settings) that an index may use before the check warns |
+| `health_check.total_fields_critical_percent` | integer, `95` | share of the field limit at which the check is critical |
+| `health_check.disabled` | array of strings, `[]` | ids of checks that are not run at all (no call to Elasticsearch); each id must be one of the ids listed below, an unknown id stops the start and the message lists the valid ones. The screen shows the disabled checks under its hint ("Disabled by configuration"), greyed, and a browser cannot switch them on |
+
+The check ids, for `health_check.disabled`: `cluster_status`, `unassigned_shards`, `disk_watermarks`, `shards_per_node`, `shards_per_heap`, `tiny_shards`, `huge_shards`, `zero_replicas`, `heap`, `cpu`, `master_nodes`, `versions`, `pending_tasks`, `thread_pool_rejections`, `indexing_pressure`, `file_descriptors`, `circuit_breakers`, `read_only_blocks`, `allocation_settings`, `ilm`, `ilm_unmanaged`, `slm`, `license`, `total_fields_limit`, `upgrade_deprecations`. Example: `disabled = ["tiny_shards", "cpu"]`. A user can also hide a check in the browser (kept in `localStorage`, per browser); that does not stop the server from running it.
 
 The check results are cached for 15 seconds per cluster and user, so several browser tabs share one run. A check that the account may not run (403) or that fails is shown as "Not checked", never as OK. Unused features (ILM, snapshots) are shown as "Not used".
 
@@ -274,9 +281,26 @@ Thresholds of the Force merge advisor (`GET /api/c/{c}/forcemerge/advice`). Ever
 | `force_merge.min_age_days` | integer, `2` | an index younger than this many days since rollover (ILM) or creation is skipped; `0` switches the check off |
 | `force_merge.min_remaining_lifetime_days` | integer, `7` | an index that ILM (delete `min_age` minus the age of the index) or the data stream retention deletes sooner is skipped; `0` switches the check off |
 | `force_merge.min_shard_gb` | integer, `1` | indices whose average primary shard is smaller than this many GB are skipped; `0` switches the check off |
-| `force_merge.max_candidates` | integer, `100` | the most indices whose segments are read for one request (1 to 200); only candidates of the requested page are read |
+| `force_merge.max_candidates` | integer, `100` | the most indices whose segments are read for one request (1 to 200); only candidates of the requested page are read; in the ILM view it is also the sample size per policy |
+| `force_merge.ilm_pile_up_min_indices` | integer, `3` | ILM view: a policy without a forcemerge action gets the `segments_pile_up` finding when at least this many of its sampled indices in the warm or cold phase have `min_segments_per_shard` segments per shard or more (1 to 10000) |
 
 The advice is cached for 10 seconds per cluster, user, and query. Nothing is merged by the advisor itself: "Force merge selected" opens the same confirmation as the Indices screen.
+
+### 4.14 `[search_analysis]`
+
+The optional slow-log source of the Search analysis screen (`GET /api/c/{c}/searchanalysis/slowlog`). Elasticsearch writes the search slow log to files, so Aperio can only read it when something ships those lines into an index (the Filebeat `elasticsearch` module or the Elastic Agent Elasticsearch integration). Every key is optional; without `slowlog_index` the "Slow log" sub-tab only explains how to switch it on. The field names default to what the Filebeat module writes (dotted names; documents with nested objects work too). A bad value stops the start.
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `search_analysis.slowlog_index` | string, unset | index name or pattern (comma separated allowed) that holds the slow-log documents, for example `filebeat-*`; empty or unset switches the source off |
+| `search_analysis.slowlog_time_field` | string, `"@timestamp"` | the date field of a document; the window and the order of the most recent documents use it |
+| `search_analysis.slowlog_source_field` | string, `"elasticsearch.slowlog.source"` | the field with the request body (JSON text) of the slow search |
+| `search_analysis.slowlog_took_field` | string, `"elasticsearch.slowlog.took"` | the time the search took: a number in `slowlog_took_unit`, or text such as `12.3ms`, `1.5s`, `800micros` |
+| `search_analysis.slowlog_took_unit` | string, `"ms"` | unit of a plain number in the took field: `ns`, `us`, `ms`, or `s`; text with its own unit ignores it |
+| `search_analysis.slowlog_index_field` | string, `"elasticsearch.index.name"` | the field with the name of the index that was searched |
+| `search_analysis.slowlog_node_field` | string, `"elasticsearch.node.name"` | the field with the name of the node that logged the search |
+
+One request reads at most the 1,000 most recent slow-log documents of the chosen window (1 to 720 hours), with `_source` limited to these six fields and `track_total_hits: false`, and groups them in server memory by the same query shape as the live shapes (all literal values masked). The slow-log query text is never logged and never stored. A 403 or 404 for the pattern is shown as "Slow log not readable", not as an error; when the window held more than 1,000 documents the screen says it was capped.
 
 ## 5. The session key
 

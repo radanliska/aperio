@@ -80,4 +80,8 @@ pub struct HealthCheckResponse {
     pub taken_at: i64,
     pub counts: HealthCheckCounts,
     pub checks: Vec<HealthCheckItem>,
+    /// Ids of the checks that the configuration switched off (`[health_check] disabled`); they
+    /// were not run and are in neither `checks` nor `counts`.
+    #[serde(default)]
+    pub disabled: Vec<String>,
 }

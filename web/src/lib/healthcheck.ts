@@ -80,34 +80,135 @@ export function overallStatus(counts: HealthCheckCounts): HealthCheckStatus {
   return counts.not_checked > 0 ? 'not_checked' : 'not_used';
 }
 
-/** One sentence per check: why it matters. Unknown ids get no sentence. */
-const WHY: Record<string, string> = {
-  cluster_status: 'Red means a primary shard is missing and its data cannot be read or written; yellow means a replica is missing and one node failure could lose data.',
-  unassigned_shards: 'Unassigned shards are not searchable or not protected; the reason says what keeps Elasticsearch from placing them.',
-  disk_watermarks: 'Past the low watermark no new shards arrive, past the high one shards are moved away, and at flood stage indices become read only.',
-  shards_per_node: 'Every shard costs memory and cluster state; a node over the limit refuses new indices.',
-  shards_per_heap: 'More than about 20 shards per GB of heap makes a node slow and fragile under memory pressure.',
-  tiny_shards: 'Thousands of tiny shards waste heap and slow every search that has to visit them; merge them or use fewer shards.',
-  huge_shards: 'Very large shards recover slowly after a failure and are hard to rebalance; split the index or roll it over earlier.',
-  zero_replicas: 'An index without replicas loses data when a node is lost and stops serving when its node restarts.',
-  heap: 'A heap that stays near full means long garbage collections and, in the end, circuit breaker trips or out of memory errors.',
-  cpu: 'A node that is out of CPU slows searches and indexing and can fall out of the cluster.',
-  master_nodes: 'The cluster needs a majority of master-eligible nodes to elect a master; three is the smallest number that survives a loss.',
-  versions: 'Mixed versions are only supported during a rolling upgrade; a long mixed state blocks features and shard moves.',
-  pending_tasks: 'The master handles cluster state changes one by one; a long queue delays mappings, settings, and shard moves.',
-  thread_pool_rejections: 'A rejection means a request was refused because the node was too busy; clients see errors or retries.',
-  indexing_pressure: 'When indexing memory is full, Elasticsearch rejects bulk requests with HTTP 429 even if the thread pools look fine.',
-  file_descriptors: 'A node that runs out of file descriptors cannot open shard files or connections and fails in odd ways.',
-  circuit_breakers: 'A tripped breaker refused a request to protect the node from running out of memory.',
-  read_only_blocks: 'A read-only block makes every write to the index fail until it is lifted.',
-  allocation_settings: 'A forgotten allocation or exclude setting keeps shards from being assigned or moved, and a cluster block stops writes.',
-  ilm: 'An index stuck in an ILM error step never rolls over, shrinks, or gets deleted, so storage keeps growing; a stopped ILM does nothing at all.',
-  slm: 'Without recent successful snapshots a lost cluster cannot be restored.',
-  license: 'An expired license switches paid features off, and security stops working on some license types.',
-};
+/** One check: its id, the title the server gives it, and one sentence on what it looks at and why it matters. */
+export interface CheckInfo {
+  id: string;
+  title: string;
+  why: string;
+}
 
+/**
+ * Every check the server can run, in display order of the hint. This is the single source of the
+ * "why it matters" sentences, the hint at the top of the screen, and the titles of checks that
+ * the configuration switched off. A new check needs a row here (a test compares it with the
+ * ids the server knows).
+ */
+export const CHECKS: readonly CheckInfo[] = [
+  { id: 'cluster_status', title: 'Cluster status', why: 'Red means a primary shard is missing and its data cannot be read or written; yellow means a replica is missing and one node failure could lose data.' },
+  { id: 'unassigned_shards', title: 'Unassigned shards', why: 'Unassigned shards are not searchable or not protected; the reason says what keeps Elasticsearch from placing them.' },
+  { id: 'disk_watermarks', title: 'Disk watermarks', why: 'Past the low watermark no new shards arrive, past the high one shards are moved away, and at flood stage indices become read only.' },
+  { id: 'shards_per_node', title: 'Shards per node', why: 'Every shard costs memory and cluster state; a node over the limit refuses new indices.' },
+  { id: 'shards_per_heap', title: 'Shards per GB of heap', why: 'More than about 20 shards per GB of heap makes a node slow and fragile under memory pressure.' },
+  { id: 'tiny_shards', title: 'Many tiny shards', why: 'Thousands of tiny shards waste heap and slow every search that has to visit them; merge them or use fewer shards.' },
+  { id: 'huge_shards', title: 'Huge shards', why: 'Very large shards recover slowly after a failure and are hard to rebalance; split the index or roll it over earlier.' },
+  { id: 'zero_replicas', title: 'Indices without replicas', why: 'An index without replicas loses data when a node is lost and stops serving when its node restarts.' },
+  { id: 'heap', title: 'Heap usage', why: 'A heap that stays near full means long garbage collections and, in the end, circuit breaker trips or out of memory errors.' },
+  { id: 'cpu', title: 'CPU usage', why: 'A node that is out of CPU slows searches and indexing and can fall out of the cluster.' },
+  { id: 'master_nodes', title: 'Master-eligible nodes', why: 'The cluster needs a majority of master-eligible nodes to elect a master; three is the smallest number that survives a loss.' },
+  { id: 'versions', title: 'Elasticsearch versions', why: 'Mixed versions are only supported during a rolling upgrade; a long mixed state blocks features and shard moves.' },
+  { id: 'pending_tasks', title: 'Master queue', why: 'The master handles cluster state changes one by one; a long queue delays mappings, settings, and shard moves.' },
+  { id: 'thread_pool_rejections', title: 'Thread pool rejections', why: 'A rejection means a request was refused because the node was too busy; clients see errors or retries.' },
+  { id: 'indexing_pressure', title: 'Indexing pressure', why: 'When indexing memory is full, Elasticsearch rejects bulk requests with HTTP 429 even if the thread pools look fine.' },
+  { id: 'file_descriptors', title: 'File descriptors', why: 'A node that runs out of file descriptors cannot open shard files or connections and fails in odd ways.' },
+  { id: 'circuit_breakers', title: 'Circuit breakers', why: 'A tripped breaker refused a request to protect the node from running out of memory.' },
+  { id: 'read_only_blocks', title: 'Read-only indices', why: 'A read-only block makes every write to the index fail until it is lifted.' },
+  { id: 'allocation_settings', title: 'Allocation settings', why: 'A forgotten allocation or exclude setting keeps shards from being assigned or moved, and a cluster block stops writes.' },
+  { id: 'ilm', title: 'Index lifecycle management', why: 'An index stuck in an ILM error step never rolls over, shrinks, or gets deleted, so storage keeps growing; a stopped ILM does nothing at all.' },
+  { id: 'ilm_unmanaged', title: 'Indices without an ILM policy', why: 'An index without a lifecycle policy is never rolled over, moved to cheaper storage, or deleted, so it grows for ever; this is only a hint, because some indices are meant to be kept by hand.' },
+  { id: 'slm', title: 'Snapshots and SLM', why: 'Without recent successful snapshots a lost cluster cannot be restored.' },
+  { id: 'license', title: 'License', why: 'An expired license switches paid features off, and security stops working on some license types.' },
+  { id: 'total_fields_limit', title: 'Mapping field limit', why: 'An index that reaches its field limit (1000 by default) rejects every document that needs a new field, and a huge mapping slows the cluster state; only the largest indices are examined.' },
+  { id: 'upgrade_deprecations', title: 'Upgrade deprecations', why: 'Critical deprecations are settings that stop working in the next major version; fix them before the upgrade, or a node or an index may refuse to start.' },
+];
+
+const BY_ID = new Map(CHECKS.map((c) => [c.id, c]));
+
+/** One sentence per check: why it matters. Unknown ids get no sentence. */
 export function whyText(id: string): string {
-  return WHY[id] ?? '';
+  return BY_ID.get(id)?.why ?? '';
+}
+
+/** The title of a check by id, or the id itself when it is not known. */
+export function checkTitle(id: string): string {
+  return BY_ID.get(id)?.title ?? id;
+}
+
+/** The hint at the top of the screen: what every check looks at and why it matters. */
+export const HINT_INTRO =
+  'A read-only check of common cluster problems, run with your own account. A check that cannot run is shown as not checked, never as OK. Results are cached for 15 seconds.';
+
+/** The lines of the expandable list in the hint: one per check, title and sentence. */
+export function hintLines(): { id: string; title: string; why: string }[] {
+  return CHECKS.map((c) => ({ id: c.id, title: c.title, why: c.why }));
+}
+
+/** `Disabled by configuration: A, B` (titles; empty text when nothing is disabled). */
+export function disabledText(ids: readonly string[]): string {
+  return ids.length === 0 ? '' : `Disabled by configuration: ${ids.map(checkTitle).join(', ')}`;
+}
+
+// ---- hiding checks in this browser ----
+
+/** `localStorage` key of the ids of the checks this browser hides. */
+export const HIDDEN_KEY = 'ap.healthcheck.hidden';
+
+type ReadStorage = Pick<Storage, 'getItem'>;
+type WriteStorage = Pick<Storage, 'setItem'>;
+
+function defaultStorage(): Storage | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The hidden ids; any failure of the storage, or a stored value of the wrong shape, gives an empty list. */
+export function loadHidden(storage: ReadStorage | null = defaultStorage()): string[] {
+  try {
+    const raw = storage?.getItem(HIDDEN_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? [...new Set(parsed.filter((x): x is string => typeof x === 'string'))] : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Keeps the hidden ids; returns false when the storage refused (the choice then lasts until the page closes). */
+export function saveHidden(ids: readonly string[], storage: WriteStorage | null = defaultStorage()): boolean {
+  try {
+    if (!storage) return false;
+    storage.setItem(HIDDEN_KEY, JSON.stringify(ids));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The ids with `id` added, or removed when it was there. */
+export function toggleHidden(hidden: readonly string[], id: string): string[] {
+  return hidden.includes(id) ? hidden.filter((h) => h !== id) : [...hidden, id];
+}
+
+/** The checks that are not hidden in this browser. */
+export function visibleChecks(checks: readonly HealthCheckItem[], hidden: readonly string[]): HealthCheckItem[] {
+  return hidden.length === 0 ? [...checks] : checks.filter((c) => !hidden.includes(c.id));
+}
+
+/** How many of the returned checks are hidden (ids of checks that no longer exist do not count). */
+export function hiddenCount(checks: readonly HealthCheckItem[], hidden: readonly string[]): number {
+  return checks.filter((c) => hidden.includes(c.id)).length;
+}
+
+/** The text of the toggle on a check row. */
+export function hideToggleLabel(hidden: boolean): string {
+  return hidden ? 'Show again' : 'Hide this check';
+}
+
+/** `1 check hidden:` / `3 checks hidden:` (a button "show" follows). */
+export function hiddenLine(n: number): string {
+  return `${n} ${n === 1 ? 'check' : 'checks'} hidden:`;
 }
 
 /** The names of the screens a check can point to. */
