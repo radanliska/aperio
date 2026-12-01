@@ -320,6 +320,13 @@ fn classify(method: &Method, segs: &[&str]) -> Plan {
                 }
             };
         }
+        "_tasks" | "_license" | "_slm" => {
+            plan.rule = if read {
+                rule(&["monitor"], "cluster:monitor/tasks/lists")
+            } else {
+                rule(&["manage"], "cluster:admin/tasks/cancel")
+            };
+        }
         "_internal" => {
             plan.rule = if read {
                 rule(&["monitor"], "cluster:monitor/desired_balance")

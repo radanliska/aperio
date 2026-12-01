@@ -23,6 +23,7 @@ pub mod error;
 pub mod extract;
 pub mod headers;
 pub mod middleware;
+pub mod prefetch;
 pub mod secret;
 pub mod serve;
 pub mod state;

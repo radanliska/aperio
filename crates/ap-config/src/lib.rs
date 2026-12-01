@@ -40,6 +40,12 @@ pub struct Config {
     #[serde(default)]
     pub ui: UiConfig,
     #[serde(default)]
+    pub health_check: HealthCheckConfig,
+    #[serde(default)]
+    pub force_merge: ForceMergeConfig,
+    #[serde(default)]
+    pub search_analysis: SearchAnalysisConfig,
+    #[serde(default)]
     pub auth: AuthConfig,
     #[serde(default)]
     pub clusters: Vec<ClusterConfig>,
@@ -80,8 +86,26 @@ impl Config {
                 "cache.max_inflight_per_cluster must be between 1 and 256".into(),
             ));
         }
+        if !(1..=3600).contains(&self.cache.ttl_static_secs) {
+            return Err(ConfigError::Invalid(
+                "cache.ttl_static_secs must be between 1 and 3600".into(),
+            ));
+        }
+        if !(1..=300).contains(&self.cache.ttl_dynamic_secs) {
+            return Err(ConfigError::Invalid(
+                "cache.ttl_dynamic_secs must be between 1 and 300".into(),
+            ));
+        }
+        if !(8..=4096).contains(&self.cache.max_entries) {
+            return Err(ConfigError::Invalid(
+                "cache.max_entries must be between 8 and 4096".into(),
+            ));
+        }
         self.console.validate()?;
         self.debug.validate()?;
+        self.health_check.validate()?;
+        self.force_merge.validate()?;
+        self.search_analysis.validate()?;
         if self.session.idle_timeout.is_zero() || self.session.max_age.is_zero() {
             return Err(ConfigError::Invalid(
                 "session.idle_timeout and session.max_age must be greater than zero".into(),
@@ -125,6 +149,15 @@ impl Config {
         Ok(())
     }
 
+    /// Whether some predefined cluster takes no credentials at all (mode `none`), which is the
+    /// only case where a server without an application login exposes a cluster to anyone who
+    /// can reach it.
+    pub fn has_open_cluster(&self, login_available: bool) -> bool {
+        self.cluster_auth_modes(login_available)
+            .map(|modes| modes.contains(&ClusterAuthMode::None))
+            .unwrap_or(false)
+    }
+
     /// The credentials mode of each predefined cluster, in config order, given whether an
     /// application login exists (`login_available`: LDAP or `--dev-auth`). A cluster without an
     /// `auth` key gets [`default_cluster_auth`]. A cluster that asks for `login` while there is
@@ -164,7 +197,8 @@ impl Config {
 }
 
 /// The credentials mode of a cluster that does not name one: the application login's
-/// credentials when a login exists, otherwise an account typed for the cluster.
+/// credentials when a login exists, otherwise an account typed for the cluster. Without an
+/// application login that is `basic`, which is also the default of a file without `[auth]`.
 pub fn default_cluster_auth(login_available: bool) -> ClusterAuthMode {
     if login_available {
         ClusterAuthMode::Login
@@ -239,6 +273,21 @@ pub struct CacheConfig {
     #[serde(with = "duration_str")]
     pub refresh_interval: Duration,
     pub max_inflight_per_cluster: usize,
+    /// Seconds a slow-changing answer (templates, ILM policies, aliases, data stream list) is
+    /// served as fresh; the hard limit is four times this.
+    pub ttl_static_secs: u32,
+    /// Seconds a fast-changing answer (snapshot lists, ILM explain) is served as fresh; the
+    /// hard limit is twice this.
+    pub ttl_dynamic_secs: u32,
+    /// Entries one of those caches holds (one per cluster and account).
+    pub max_entries: usize,
+}
+
+/// Ranges and defaults of the cache TTLs, in one place.
+pub mod cache_defaults {
+    pub const TTL_STATIC_SECS: u32 = 30;
+    pub const TTL_DYNAMIC_SECS: u32 = 5;
+    pub const MAX_ENTRIES: usize = 64;
 }
 
 impl Default for CacheConfig {
@@ -246,7 +295,486 @@ impl Default for CacheConfig {
         Self {
             refresh_interval: Duration::from_secs(10),
             max_inflight_per_cluster: 4,
+            ttl_static_secs: cache_defaults::TTL_STATIC_SECS,
+            ttl_dynamic_secs: cache_defaults::TTL_DYNAMIC_SECS,
+            max_entries: cache_defaults::MAX_ENTRIES,
         }
+    }
+}
+
+/// Defaults of the thresholds of the cluster health check, in one place.
+pub mod health_check_defaults {
+    pub const PENDING_TASKS_WARNING: u32 = 10;
+    pub const PENDING_TASKS_CRITICAL: u32 = 100;
+    pub const SHARDS_PER_NODE_WARNING: u32 = 800;
+    pub const SHARDS_PER_NODE_CRITICAL: u32 = 1000;
+    pub const SHARDS_PER_GB_HEAP_WARNING: u32 = 20;
+    pub const SHARDS_PER_GB_HEAP_CRITICAL: u32 = 40;
+    pub const TINY_SHARD_MB: u32 = 10;
+    pub const TINY_SHARDS_WARNING: u32 = 1000;
+    pub const HUGE_SHARD_GB_WARNING: u32 = 50;
+    pub const HUGE_SHARD_GB_CRITICAL: u32 = 100;
+    pub const HEAP_WARNING_PERCENT: u32 = 85;
+    pub const HEAP_CRITICAL_PERCENT: u32 = 95;
+    pub const CPU_WARNING_PERCENT: u32 = 90;
+    pub const CPU_CRITICAL_PERCENT: u32 = 98;
+    pub const FILE_DESCRIPTORS_WARNING_PERCENT: u32 = 80;
+    pub const FILE_DESCRIPTORS_CRITICAL_PERCENT: u32 = 95;
+    pub const REJECTIONS_WARNING: u32 = 1;
+    pub const REJECTIONS_CRITICAL: u32 = 1000;
+    pub const LICENSE_WARNING_DAYS: u32 = 30;
+    pub const LICENSE_CRITICAL_DAYS: u32 = 7;
+    pub const SLM_MAX_SNAPSHOT_AGE_HOURS: u32 = 48;
+    pub const ILM_UNMANAGED_WARNING: u32 = 100;
+    pub const TOTAL_FIELDS_MAX_INDICES: u32 = 50;
+    pub const TOTAL_FIELDS_WARNING_PERCENT: u32 = 80;
+    pub const TOTAL_FIELDS_CRITICAL_PERCENT: u32 = 95;
+    pub const DATED_DS_WARNING: u32 = 5;
+    pub const DATED_DS_CRITICAL: u32 = 20;
+}
+
+/// The ids of all health checks, in the order the page lists them before sorting. A check id in
+/// `[health_check] disabled` must be one of these; the same list is documented in
+/// `docs/CONFIGURATION.md` (a test keeps the two in step).
+pub const HEALTH_CHECK_IDS: &[&str] = &[
+    "cluster_status",
+    "unassigned_shards",
+    "disk_watermarks",
+    "shards_per_node",
+    "shards_per_heap",
+    "tiny_shards",
+    "huge_shards",
+    "zero_replicas",
+    "heap",
+    "cpu",
+    "master_nodes",
+    "versions",
+    "pending_tasks",
+    "thread_pool_rejections",
+    "indexing_pressure",
+    "file_descriptors",
+    "circuit_breakers",
+    "read_only_blocks",
+    "allocation_settings",
+    "ilm",
+    "ilm_unmanaged",
+    "slm",
+    "license",
+    "total_fields_limit",
+    "upgrade_deprecations",
+    "datastream_dated_names",
+];
+
+/// Thresholds of the cluster health check page (`[health_check]`). Every key is optional.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HealthCheckConfig {
+    pub pending_tasks_warning: u32,
+    pub pending_tasks_critical: u32,
+    pub shards_per_node_warning: u32,
+    pub shards_per_node_critical: u32,
+    pub shards_per_gb_heap_warning: u32,
+    pub shards_per_gb_heap_critical: u32,
+    pub tiny_shard_mb: u32,
+    pub tiny_shards_warning: u32,
+    pub huge_shard_gb_warning: u32,
+    pub huge_shard_gb_critical: u32,
+    pub heap_warning_percent: u32,
+    pub heap_critical_percent: u32,
+    pub cpu_warning_percent: u32,
+    pub cpu_critical_percent: u32,
+    pub file_descriptors_warning_percent: u32,
+    pub file_descriptors_critical_percent: u32,
+    pub rejections_warning: u32,
+    pub rejections_critical: u32,
+    pub license_warning_days: u32,
+    pub license_critical_days: u32,
+    pub slm_max_snapshot_age_hours: u32,
+    /// Indices without an ILM policy from which the check warns (only when ILM is in use).
+    pub ilm_unmanaged_warning: u32,
+    /// How many of the largest indices (by document count) the field limit check examines.
+    pub total_fields_max_indices: u32,
+    pub total_fields_warning_percent: u32,
+    pub total_fields_critical_percent: u32,
+    /// Data streams in one group whose names differ only by a time token, from which the dated
+    /// data stream check warns and turns critical.
+    pub dated_ds_warning: u32,
+    pub dated_ds_critical: u32,
+    /// Ids of checks that are not run at all (see [`HEALTH_CHECK_IDS`]).
+    pub disabled: Vec<String>,
+}
+
+impl Default for HealthCheckConfig {
+    fn default() -> Self {
+        use health_check_defaults as d;
+        Self {
+            pending_tasks_warning: d::PENDING_TASKS_WARNING,
+            pending_tasks_critical: d::PENDING_TASKS_CRITICAL,
+            shards_per_node_warning: d::SHARDS_PER_NODE_WARNING,
+            shards_per_node_critical: d::SHARDS_PER_NODE_CRITICAL,
+            shards_per_gb_heap_warning: d::SHARDS_PER_GB_HEAP_WARNING,
+            shards_per_gb_heap_critical: d::SHARDS_PER_GB_HEAP_CRITICAL,
+            tiny_shard_mb: d::TINY_SHARD_MB,
+            tiny_shards_warning: d::TINY_SHARDS_WARNING,
+            huge_shard_gb_warning: d::HUGE_SHARD_GB_WARNING,
+            huge_shard_gb_critical: d::HUGE_SHARD_GB_CRITICAL,
+            heap_warning_percent: d::HEAP_WARNING_PERCENT,
+            heap_critical_percent: d::HEAP_CRITICAL_PERCENT,
+            cpu_warning_percent: d::CPU_WARNING_PERCENT,
+            cpu_critical_percent: d::CPU_CRITICAL_PERCENT,
+            file_descriptors_warning_percent: d::FILE_DESCRIPTORS_WARNING_PERCENT,
+            file_descriptors_critical_percent: d::FILE_DESCRIPTORS_CRITICAL_PERCENT,
+            rejections_warning: d::REJECTIONS_WARNING,
+            rejections_critical: d::REJECTIONS_CRITICAL,
+            license_warning_days: d::LICENSE_WARNING_DAYS,
+            license_critical_days: d::LICENSE_CRITICAL_DAYS,
+            slm_max_snapshot_age_hours: d::SLM_MAX_SNAPSHOT_AGE_HOURS,
+            ilm_unmanaged_warning: d::ILM_UNMANAGED_WARNING,
+            total_fields_max_indices: d::TOTAL_FIELDS_MAX_INDICES,
+            total_fields_warning_percent: d::TOTAL_FIELDS_WARNING_PERCENT,
+            total_fields_critical_percent: d::TOTAL_FIELDS_CRITICAL_PERCENT,
+            dated_ds_warning: d::DATED_DS_WARNING,
+            dated_ds_critical: d::DATED_DS_CRITICAL,
+            disabled: Vec::new(),
+        }
+    }
+}
+
+impl HealthCheckConfig {
+    /// A pair "warning / critical" where critical must not be below warning (for the days of the
+    /// license the order is reversed: critical is the nearer date).
+    fn pair(
+        (warn_key, crit_key): (&str, &str),
+        warning: u32,
+        critical: u32,
+        max: u32,
+        reversed: bool,
+    ) -> Result<(), ConfigError> {
+        let in_range = |v: u32| (1..=max).contains(&v);
+        if !in_range(warning) || !in_range(critical) {
+            return Err(ConfigError::Invalid(format!(
+                "health_check.{warn_key} and health_check.{crit_key} must be between 1 and {max}"
+            )));
+        }
+        let ordered = if reversed {
+            critical <= warning
+        } else {
+            warning <= critical
+        };
+        if !ordered {
+            return Err(ConfigError::Invalid(if reversed {
+                format!("health_check.{crit_key} must not be larger than health_check.{warn_key}")
+            } else {
+                format!("health_check.{warn_key} must not be larger than health_check.{crit_key}")
+            }));
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        Self::pair(
+            ("pending_tasks_warning", "pending_tasks_critical"),
+            self.pending_tasks_warning,
+            self.pending_tasks_critical,
+            1_000_000,
+            false,
+        )?;
+        Self::pair(
+            ("shards_per_node_warning", "shards_per_node_critical"),
+            self.shards_per_node_warning,
+            self.shards_per_node_critical,
+            100_000,
+            false,
+        )?;
+        Self::pair(
+            ("shards_per_gb_heap_warning", "shards_per_gb_heap_critical"),
+            self.shards_per_gb_heap_warning,
+            self.shards_per_gb_heap_critical,
+            10_000,
+            false,
+        )?;
+        Self::pair(
+            ("huge_shard_gb_warning", "huge_shard_gb_critical"),
+            self.huge_shard_gb_warning,
+            self.huge_shard_gb_critical,
+            100_000,
+            false,
+        )?;
+        Self::pair(
+            ("heap_warning_percent", "heap_critical_percent"),
+            self.heap_warning_percent,
+            self.heap_critical_percent,
+            100,
+            false,
+        )?;
+        Self::pair(
+            ("cpu_warning_percent", "cpu_critical_percent"),
+            self.cpu_warning_percent,
+            self.cpu_critical_percent,
+            100,
+            false,
+        )?;
+        Self::pair(
+            (
+                "file_descriptors_warning_percent",
+                "file_descriptors_critical_percent",
+            ),
+            self.file_descriptors_warning_percent,
+            self.file_descriptors_critical_percent,
+            100,
+            false,
+        )?;
+        Self::pair(
+            ("rejections_warning", "rejections_critical"),
+            self.rejections_warning,
+            self.rejections_critical,
+            u32::MAX,
+            false,
+        )?;
+        Self::pair(
+            ("license_warning_days", "license_critical_days"),
+            self.license_warning_days,
+            self.license_critical_days,
+            3650,
+            true,
+        )?;
+        Self::pair(
+            (
+                "total_fields_warning_percent",
+                "total_fields_critical_percent",
+            ),
+            self.total_fields_warning_percent,
+            self.total_fields_critical_percent,
+            100,
+            false,
+        )?;
+        if self.dated_ds_warning < 2 || self.dated_ds_critical < 2 {
+            return Err(ConfigError::Invalid(
+                "health_check.dated_ds_warning and health_check.dated_ds_critical must be at least 2"
+                    .to_owned(),
+            ));
+        }
+        if self.dated_ds_warning > self.dated_ds_critical {
+            return Err(ConfigError::Invalid(
+                "health_check.dated_ds_warning must not be larger than health_check.dated_ds_critical"
+                    .to_owned(),
+            ));
+        }
+        for id in &self.disabled {
+            if !HEALTH_CHECK_IDS.contains(&id.as_str()) {
+                return Err(ConfigError::Invalid(format!(
+                    "health_check.disabled names an unknown check {id:?}; valid ids: {}",
+                    HEALTH_CHECK_IDS.join(", ")
+                )));
+            }
+        }
+        for (name, v, max) in [
+            (
+                "ilm_unmanaged_warning",
+                self.ilm_unmanaged_warning,
+                100_000_000,
+            ),
+            (
+                "total_fields_max_indices",
+                self.total_fields_max_indices,
+                1000,
+            ),
+            ("tiny_shard_mb", self.tiny_shard_mb, 100_000),
+            ("tiny_shards_warning", self.tiny_shards_warning, 100_000_000),
+            (
+                "slm_max_snapshot_age_hours",
+                self.slm_max_snapshot_age_hours,
+                87_600,
+            ),
+        ] {
+            if !(1..=max).contains(&v) {
+                return Err(ConfigError::Invalid(format!(
+                    "health_check.{name} must be between 1 and {max}"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Defaults of the thresholds of the force merge advisor, in one place.
+pub mod force_merge_defaults {
+    pub const MIN_SEGMENTS_PER_SHARD: u32 = 5;
+    pub const MIN_DELETED_PERCENT: u32 = 10;
+    pub const MIN_AGE_DAYS: u32 = 2;
+    pub const MIN_REMAINING_LIFETIME_DAYS: u32 = 7;
+    pub const MIN_SHARD_GB: u32 = 1;
+    pub const MAX_CANDIDATES: u32 = 100;
+    pub const ILM_PILE_UP_MIN_INDICES: u32 = 3;
+}
+
+/// Thresholds of the force merge advisor (`[force_merge]`). Every key is optional.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ForceMergeConfig {
+    pub min_segments_per_shard: u32,
+    pub min_deleted_percent: u32,
+    pub min_age_days: u32,
+    pub min_remaining_lifetime_days: u32,
+    pub min_shard_gb: u32,
+    pub max_candidates: u32,
+    pub ilm_pile_up_min_indices: u32,
+}
+
+impl Default for ForceMergeConfig {
+    fn default() -> Self {
+        use force_merge_defaults as d;
+        Self {
+            min_segments_per_shard: d::MIN_SEGMENTS_PER_SHARD,
+            min_deleted_percent: d::MIN_DELETED_PERCENT,
+            min_age_days: d::MIN_AGE_DAYS,
+            min_remaining_lifetime_days: d::MIN_REMAINING_LIFETIME_DAYS,
+            min_shard_gb: d::MIN_SHARD_GB,
+            max_candidates: d::MAX_CANDIDATES,
+            ilm_pile_up_min_indices: d::ILM_PILE_UP_MIN_INDICES,
+        }
+    }
+}
+
+impl ForceMergeConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        for (name, v, min, max) in [
+            (
+                "min_segments_per_shard",
+                self.min_segments_per_shard,
+                2,
+                1_000,
+            ),
+            ("min_deleted_percent", self.min_deleted_percent, 1, 100),
+            ("min_age_days", self.min_age_days, 0, 3_650),
+            (
+                "min_remaining_lifetime_days",
+                self.min_remaining_lifetime_days,
+                0,
+                3_650,
+            ),
+            ("min_shard_gb", self.min_shard_gb, 0, 100_000),
+            ("max_candidates", self.max_candidates, 1, 200),
+            (
+                "ilm_pile_up_min_indices",
+                self.ilm_pile_up_min_indices,
+                1,
+                10_000,
+            ),
+        ] {
+            if !(min..=max).contains(&v) {
+                return Err(ConfigError::Invalid(format!(
+                    "force_merge.{name} must be between {min} and {max}"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Defaults of the slow-log source of the Search analysis screen: the field names of the
+/// Filebeat `elasticsearch` module.
+pub mod search_analysis_defaults {
+    pub const TIME_FIELD: &str = "@timestamp";
+    pub const SOURCE_FIELD: &str = "elasticsearch.slowlog.source";
+    pub const TOOK_FIELD: &str = "elasticsearch.slowlog.took";
+    pub const TOOK_UNIT: &str = "ms";
+    pub const INDEX_FIELD: &str = "elasticsearch.index.name";
+    pub const NODE_FIELD: &str = "elasticsearch.node.name";
+}
+
+/// The units a plain number in the took field can be in.
+pub const SLOWLOG_TOOK_UNITS: &[&str] = &["ns", "us", "ms", "s"];
+
+/// The optional slow-log source of the Search analysis screen (`[search_analysis]`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchAnalysisConfig {
+    /// Index pattern that holds search slow-log documents; empty or unset switches the source off.
+    pub slowlog_index: Option<String>,
+    pub slowlog_time_field: String,
+    pub slowlog_source_field: String,
+    pub slowlog_took_field: String,
+    /// Unit of a plain number in the took field (`ns`, `us`, `ms`, `s`); text such as `12.3ms`
+    /// carries its own unit.
+    pub slowlog_took_unit: String,
+    pub slowlog_index_field: String,
+    pub slowlog_node_field: String,
+}
+
+impl Default for SearchAnalysisConfig {
+    fn default() -> Self {
+        use search_analysis_defaults as d;
+        Self {
+            slowlog_index: None,
+            slowlog_time_field: d::TIME_FIELD.to_owned(),
+            slowlog_source_field: d::SOURCE_FIELD.to_owned(),
+            slowlog_took_field: d::TOOK_FIELD.to_owned(),
+            slowlog_took_unit: d::TOOK_UNIT.to_owned(),
+            slowlog_index_field: d::INDEX_FIELD.to_owned(),
+            slowlog_node_field: d::NODE_FIELD.to_owned(),
+        }
+    }
+}
+
+impl SearchAnalysisConfig {
+    /// The configured pattern, or None when the source is off.
+    pub fn slowlog_pattern(&self) -> Option<&str> {
+        self.slowlog_index
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let bad = |m: String| Err(ConfigError::Invalid(m));
+        if let Some(pattern) = self.slowlog_pattern() {
+            let ok = pattern.len() <= 255
+                && pattern.split(',').all(|t| {
+                    let t = t.trim();
+                    !t.is_empty()
+                        && t != "."
+                        && t != ".."
+                        && !t.starts_with(['_', '-', '+'])
+                        && t.chars().all(|c| {
+                            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '*')
+                        })
+                });
+            if !ok {
+                return bad(format!(
+                    "search_analysis.slowlog_index {pattern:?} must be index names or patterns made of letters, digits, . _ - and *, separated by commas"
+                ));
+            }
+        }
+        for (name, value) in [
+            ("slowlog_time_field", &self.slowlog_time_field),
+            ("slowlog_source_field", &self.slowlog_source_field),
+            ("slowlog_took_field", &self.slowlog_took_field),
+            ("slowlog_index_field", &self.slowlog_index_field),
+            ("slowlog_node_field", &self.slowlog_node_field),
+        ] {
+            let ok = !value.is_empty()
+                && value.len() <= 200
+                && !value.starts_with('.')
+                && !value.ends_with('.')
+                && !value.contains("..")
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@'));
+            if !ok {
+                return bad(format!(
+                    "search_analysis.{name} must be a field name made of letters, digits, . _ - and @ (at most 200 characters), got {value:?}"
+                ));
+            }
+        }
+        if !SLOWLOG_TOOK_UNITS.contains(&self.slowlog_took_unit.as_str()) {
+            return bad(format!(
+                "search_analysis.slowlog_took_unit must be one of {}, got {:?}",
+                SLOWLOG_TOOK_UNITS.join(", "),
+                self.slowlog_took_unit
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -338,6 +866,9 @@ pub struct UiConfig {
     /// front of everything, so the cluster list stays hidden until sign-in. Without an
     /// application login the key has no effect.
     pub public_cluster_list: bool,
+    /// Whether the browser may load the screens a user has not opened yet in the background
+    /// (low priority requests). A cluster can turn it off for itself (`clusters[].prefetch`).
+    pub prefetch: bool,
 }
 
 impl Default for UiConfig {
@@ -345,6 +876,7 @@ impl Default for UiConfig {
         Self {
             theme: ThemeSetting::System,
             public_cluster_list: true,
+            prefetch: true,
         }
     }
 }
@@ -409,20 +941,13 @@ impl Default for DebugConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AuthConfig {
-    pub provider: String,
+    /// `"ldap"` or `"none"`. Unset: `ldap` when an `[auth.ldap]` section exists (so an upgraded
+    /// file keeps its login screen), otherwise `none`.
+    pub provider: Option<String>,
     pub ldap: Option<LdapConfig>,
-}
-
-impl Default for AuthConfig {
-    fn default() -> Self {
-        Self {
-            provider: "ldap".into(),
-            ldap: None,
-        }
-    }
 }
 
 /// The application login providers `auth.provider` can name.
@@ -447,9 +972,24 @@ impl ProviderKind {
 }
 
 impl AuthConfig {
-    /// The configured provider.
+    /// The configured provider. When `provider` is not set: `ldap` if an `[auth.ldap]` section
+    /// exists, otherwise `none`.
     pub fn kind(&self) -> Result<ProviderKind, ConfigError> {
-        ProviderKind::parse(&self.provider)
+        match self.provider.as_deref() {
+            Some(name) => ProviderKind::parse(name),
+            None if self.ldap.is_some() => Ok(ProviderKind::Ldap),
+            None => Ok(ProviderKind::None),
+        }
+    }
+
+    /// The provider name as it applies after the defaulting rule of [`AuthConfig::kind`]
+    /// (an unknown explicit name is returned as written).
+    pub fn provider_name(&self) -> String {
+        match self.kind() {
+            Ok(ProviderKind::Ldap) => "ldap".to_owned(),
+            Ok(ProviderKind::None) => "none".to_owned(),
+            Err(_) => self.provider.clone().unwrap_or_default(),
+        }
     }
 }
 
@@ -485,7 +1025,7 @@ pub struct ClusterConfig {
     #[serde(default)]
     pub ca_file: String,
     /// Where requests to this cluster get their credentials: `login`, `basic`, or `none`. When
-    /// absent: `login` with an application login, otherwise `basic` (see
+    /// absent: `login` with an application login (LDAP), otherwise `basic` (see
     /// [`default_cluster_auth`]).
     #[serde(default)]
     pub auth: Option<ClusterAuthMode>,
@@ -493,6 +1033,23 @@ pub struct ClusterConfig {
     /// `basic`; anything else with a non-default value is refused at start.
     #[serde(default)]
     pub auth_check: CredentialCheck,
+    /// `false` turns the browser's background prefetch off for this cluster (the server then
+    /// refuses prefetch requests to it). Unset: the value of `ui.prefetch`.
+    #[serde(default)]
+    pub prefetch: Option<bool>,
+}
+
+impl Config {
+    /// Whether background prefetch is allowed for the predefined cluster `id`.
+    pub fn prefetch_enabled(&self, id: &str) -> bool {
+        self.ui.prefetch
+            && self
+                .clusters
+                .iter()
+                .find(|c| c.id == id)
+                .and_then(|c| c.prefetch)
+                .unwrap_or(true)
+    }
 }
 
 /// How the credentials typed for a `basic` cluster are verified at sign-in.
@@ -783,11 +1340,56 @@ insecure = true
         for bad in ["", "LDAP", "oidc", "None"] {
             assert!(ProviderKind::parse(bad).is_err(), "{bad:?}");
         }
-        // The default, without any file, is still LDAP.
-        assert_eq!(Config::default().auth.kind().unwrap(), ProviderKind::Ldap);
+        // The default, without any file, is no application login.
+        assert_eq!(Config::default().auth.kind().unwrap(), ProviderKind::None);
         let none = Config::from_toml("[auth]\nprovider = \"none\"").unwrap();
         assert_eq!(none.auth.kind().unwrap(), ProviderKind::None);
         assert!(none.auth.ldap.is_none());
+    }
+
+    #[test]
+    fn provider_default_is_none_unless_an_ldap_section_exists() {
+        let empty = Config::from_toml("").unwrap();
+        assert_eq!(empty.auth.provider, None);
+        assert_eq!(empty.auth.kind().unwrap(), ProviderKind::None);
+        assert_eq!(empty.auth.provider_name(), "none");
+        // An [auth.ldap] section without a provider keeps the login (upgrade compatibility).
+        let ldap = Config::from_toml(
+            "[auth.ldap]\nurl = \"ldaps://x\"\nuser_dn_template = \"uid={username},dc=x\"",
+        )
+        .unwrap();
+        assert_eq!(ldap.auth.kind().unwrap(), ProviderKind::Ldap);
+        assert_eq!(ldap.auth.provider_name(), "ldap");
+        // An explicit provider wins over the section.
+        let off = Config::from_toml(
+            "[auth]\nprovider = \"none\"\n[auth.ldap]\nurl = \"ldaps://x\"\nuser_dn_template = \"u\"",
+        )
+        .unwrap();
+        assert_eq!(off.auth.kind().unwrap(), ProviderKind::None);
+        // Explicit ldap without a section parses; the server refuses it at start.
+        let bare = Config::from_toml("[auth]\nprovider = \"ldap\"").unwrap();
+        assert_eq!(bare.auth.kind().unwrap(), ProviderKind::Ldap);
+        assert!(bare.auth.ldap.is_none());
+    }
+
+    #[test]
+    fn default_clusters_are_basic_and_only_mode_none_is_open() {
+        let config =
+            Config::from_toml("[[clusters]]\nid = \"a\"\nname = \"A\"\nurl = \"https://a:9200\"")
+                .unwrap();
+        let login = config.auth.kind().unwrap() == ProviderKind::Ldap;
+        assert!(!login);
+        assert_eq!(
+            config.cluster_auth_modes(login).unwrap(),
+            [ClusterAuthMode::Basic]
+        );
+        assert!(!config.has_open_cluster(login));
+        let open = Config::from_toml(
+            "[[clusters]]\nid = \"a\"\nname = \"A\"\nurl = \"http://a:9200\"\nauth = \"none\"",
+        )
+        .unwrap();
+        assert!(open.has_open_cluster(false));
+        assert!(!Config::default().has_open_cluster(false));
     }
 
     const TWO_CLUSTERS: &str = r#"

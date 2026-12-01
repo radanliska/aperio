@@ -74,6 +74,83 @@ The three runs at 100 users, by endpoint (p50 / p95 / p99, milliseconds):
 
 **Event streams.** 100 users held 100 streams for the whole run in every mode with one identity per user (239 openings in `mix`, where users move between clusters), with no drop, no stall, no reconnect, and no `reset`; the messages are one `invalidate` per refresh, `change` messages when something changed, and a keepalive every 15 s. With `--shared-account` all 100 users are one account, and the limit of 16 streams per user and cluster (5.5) applies as designed: 17 streams were open, and the other 83 clients were refused with 429 and retried every second (10,811 refusals in 2 minutes; the driver now waits for the `Retry-After` of the answer).
 
+### 2.2 Density map color layers (indexing rate and size)
+
+`GET grid?metric=rate` and `metric=size` (ARCHITECTURE 5.12) on the synthetic 50,000-index, 200-node mock, release builds of `ap-server` and `ap-mockes` with no application login, snapshot refresh interval 10 minutes (so the snapshot is not rebuilt during a run). The machine is a laptop (macOS arm64, 10 cores, 16 GB) and the mock is synthetic with generated counters, so absolute numbers say little about a real cluster; the ratios are what matter. One sequential client over loopback, 100 requests per row (30 where marked), no `If-None-Match`, latency until the whole body arrived. The rate rows were measured with two fresh counter samples about 3 s apart.
+
+| request (200 columns) | p50 | p95 | body |
+|---|---:|---:|---:|
+| slice, 50 rows, state | 0.42 ms | 0.73 ms | 10 KB |
+| slice, 50 rows, rate | 0.48 ms | 0.75 ms | 11 KB |
+| slice, 50 rows, size | 0.48 ms | 0.75 ms | 14 KB |
+| aggregate K=100, 19 rows (what the client asks for), state | 0.40 ms | 0.46 ms | 60 KB |
+| aggregate K=100, 19 rows, rate | 1.69 ms | 2.32 ms | 77 KB |
+| aggregate K=100, 19 rows, size | 0.82 ms | 1.10 ms | 107 KB |
+| aggregate K=100, 500 rows (the server cap, 30 requests), state | 7.2 ms | 8.5 ms | 1.6 MB |
+| aggregate K=100, 500 rows, rate | 38 ms | 46 ms | 2.0 MB |
+| `rates/indices?limit=1` (the feed the client sends before each rate refresh) | 11 ms | 13 ms | 0.4 KB |
+
+**Server memory** (RSS, one process): 123 MB with the state layer after the first snapshot and the requests above; 125 MB after the rate and size requests, with a peak of 135 MB while they ran (the second counter sample of 50,000 indices is kept by Rates in any case). The layer adds no per-request state: the sums are computed per answer from the counter pair that Rates keeps, and the grid handler makes no Elasticsearch call.
+
+**What the extra cost is.** A rate answer looks up the two counters of every index of the answered window (a binary search in each sample), so a chunk the size the client asks for costs about 1 ms more and the 500-bucket cap (never requested by the client) about 30 ms more, all on the blocking pool. A size answer is a plain sum over the shards already walked. The extra bytes are the `values` array (two decimals for rates, whole bytes for sizes).
+
+**Drawing was not measured in a browser.** The draw code path is the same: the color step of every cell and tile is computed once when a chunk is decoded (`Uint8Array`), and the frame looks up the fill by step instead of by state, so the per-cell cost is one array read, but the p95 frame time with the layer on was not measured.
+
+### 2.3 New screens, 0.5.0
+
+The data paths added in 0.5.0, measured on the synthetic 50,000-index, 200-node mock (`ap-mockes --user elastic --password changeme`) with a release `ap-server` (`--auth none`, one cluster of mode `basic`, default `[cache]`, so a snapshot refresh interval of 10 s). The machine is this laptop (macOS arm64, 10 cores, 16 GB, loopback), single user, one sequential client, no `Accept-Encoding`, latency until the whole body arrived, and **other heavy processes (browser tests, a Docker stack) were running on the same machine during the runs**, so absolute numbers are noisy. "Cold" is the first call on a fresh server; the snapshot is built by the first call that needs it (`rates/indices`, 76 ms and `hotspots/nodes`, 233 ms in the run below: the snapshot build is about 240 ms), so the endpoints that come after it in the list are cheaper cold than they would be as the very first call. "Warm" is 30 further calls straight after; most of these are answers from the per-screen caches (TTLs of ARCHITECTURE 3.7 and CONFIGURATION 4.4), so the warm column measures the cache path and the JSON encoding, not Elasticsearch. The `rates*` and `hotspots*` rows were measured after a second sample 6 s later, so that rates exist.
+
+| endpoint | cold ms | warm p50 / p95 / max ms | KB | notes |
+|---|---:|---:|---:|---|
+| `threadpools` | 13.5 | 1.4 / 1.6 / 1.7 | 23 | 200 nodes |
+| `tasks` | 1.3 | 0.2 / 0.3 / 0.7 | 14 | |
+| `pending-tasks` | 0.6 | 0.2 / 0.3 / 0.5 | 0.9 | |
+| `indexing-pressure` | 5.3 | 0.3 / 0.4 / 0.5 | 85 | the largest of the page; 200 nodes |
+| `rates` | 5.2 | 0.3 / 0.4 / 0.4 | 37 | 25 KB before the second sample |
+| `rates/indices?limit=100` | 75.8 | 7.6 / 8.8 / 9.3 | 16 | 97 ms right after the second sample (first sort of 50,000 rates) |
+| `rates/datastreams` | 1.6 | 7.8 / 8.1 / 9.1 | 4.5 | |
+| `hotspots/nodes` | 232.6 | 1.5 / 1.6 / 1.6 | 53 | cold includes the snapshot build |
+| `hotspots/shards` | 53.2 | 11.0 / 11.3 / 11.6 | 0.4 | |
+| `hotspots/placement` | 4.4 | 11.5 / 12.4 / 13.2 | 15 | the slowest warm endpoint of the set |
+| `healthcheck` | 65.1 | 0.2 / 0.3 / 0.3 | 18 | cached 15 s; a fresh server is 340 ms including the snapshot build (below) |
+| `forcemerge/advice?limit=50` | 54.3 | 0.2 / 0.2 / 0.2 | 25 | cached 10 s |
+| `forcemerge/ilm` | 11.3 | 0.2 / 0.2 / 0.2 | 0.2 | |
+| `searchanalysis/shapes` | 0.4 | 0.2 / 0.3 / 0.7 | 2.7 | |
+| `searchanalysis/indices?limit=50` | 104.8 | 2.4 / 2.6 / 111 | 95 | the max is the rebuild of the table once per sample |
+| `searchanalysis/slowlog` | 0.3 | 0.2 / 0.2 / 0.2 | 0.2 | |
+| `grid?metric=rate` | 0.4 | 0.3 / 0.3 / 0.4 | 21 | from the snapshot, see 2.2 for the chunk sizes |
+| `grid?metric=size` | 0.4 | 0.2 / 0.2 / 0.3 | 26 | |
+| `indices` (prefetch) | 0.5 | 0.2 / 0.3 / 0.3 | 47 | |
+| `nodes` (prefetch) | 0.4 | 0.4 / 0.4 / 0.4 | 131 | the largest list answer |
+| `aliases` (prefetch) | 0.3 | 0.2 / 0.2 / 0.2 | 43 | |
+| `templates/composable` (prefetch) | 0.8 | 0.1 / 0.1 / 0.1 | 1.4 | |
+| `data-streams` (prefetch) | 1.3 | 0.2 / 0.2 / 0.2 | 48 | |
+
+No endpoint was slower than 2 s cold or 300 ms at p95 warm.
+
+**Health check at 50,000 indices.** A fresh server answers in 334 to 337 ms (two runs), 65 ms when the snapshot already exists. With every check disabled the same request takes 240 ms, which is the snapshot build alone (the check run reads the snapshot), so the 26 checks add about 95 ms. Enabling one group at a time on top of that: the ILM group (`ilm`, `ilm_unmanaged`, `datastream_dated_names`) +110 ms, the `_all/_settings` and mapping group (`read_only_blocks`, `total_fields_limit`) +28 ms, `_cat/indices` and cluster health (`cluster_status`, `zero_replicas`) +27 ms, the `_nodes/stats` group +9 ms, the `_cat/shards` group +1 ms (it reads the snapshot), the rest under 15 ms. Nothing dominates apart from ILM.
+
+**Server memory** (RSS, `ps -o rss=`, macOS): idle server 11 to 12 MB, 12 MB after sign-in (before the first call); 117 MB after the cold calls of the table (snapshot of 50,000 indices included); 140 MB after 100 more calls of the heaviest endpoint (`hotspots/placement`). A burst of 50 concurrent `indices` on a fresh server peaked at 131 MB.
+
+**Samplers and pair stores, polled for 2 minutes each at 5 s** (the screen's own calls every 5 s, after the snapshot was built; RSS before / after, with the minimum and maximum seen): Rates 97 to 56 MB (52 to 114), Hot spots 33 to 162 MB (72 to 222), Search analysis 52 to 59 MB (48 to 76). 30 s after all three the server was at 11 MB. **These deltas are not a clean measure**: RSS on macOS falls and rises by tens of MB when the system compresses pages under memory pressure (the machine was busy), the numbers above include the transient snapshot refresh every 10 s, and the idle value of 11 MB shows that the stores and snapshot are released once nobody polls. What can be said is that none of the three screens, polled continuously, kept the server above 222 MB, far from the +300 MB limit. The per-sampler cost was not isolated; a Linux run with `/proc/<pid>/smaps_rollup` would.
+
+**Coalescing and prefetch.** 50 concurrent `indices` calls on a fresh server (no snapshot yet): all 200, p50 248 ms, **6 requests reached the mock** (one snapshot build). The same 50 calls right after: 0 requests at the mock, p50 11 ms. After 12 s (past the refresh interval): 5 requests at the mock for 50 calls, p50 250 ms, because the read waits for the refresh (section 4, item 1). 50 prefetch `indices` calls on an idle server: all 200. With 10 different `_cat/shards` tables in flight (about 190 ms each, 4 permits) the first four prefetch calls (30 ms apart) were refused with 429 in 0.6 to 18 ms, and the next six, after the cluster had room again (fewer than half the permits busy), were 200 in about 1 ms; a prefetch call right afterwards is 200. Side observation, not new in 0.5.0: ten different `_cat/shards` column sets held in the cat cache took the server to 436 MB.
+
+**Not measured:** the p95 of a rendered screen in a browser; Linux numbers; a real Elasticsearch (answers in milliseconds here, so the cold numbers are mostly the server's own work and the snapshot build); several users; the sampler cost on its own; `hotspots/skew` and `tasks` with real running tasks (the mock has few).
+
+### 2.4 Load check before 0.5.0
+
+A short run of `ap-loadtest` with the 0.5.0 release binaries against the synthetic 50,000 indices / 200 nodes mock on one laptop (10 cores), with other work running at the same time (so the latencies are pessimistic). One account per user, think time 1 to 4 s, all screens visited, ramp-up 15 to 20 s, then 30 to 60 s of steady state:
+
+| Mode | Users | Requests | Per second | p50 | p95 | Longest | Failed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `none` | 10 | 255 | 8.5 | 1.3 ms | 16 ms | 358 ms | 0 |
+| `login` | 10 | 248 | 8.3 | 2.6 ms | 109 ms | 518 ms | 0 |
+| `mix` | 25 | 1,023 | 22.7 | 1.8 ms | 70 ms | 245 ms | 0 |
+| `login` | 50 | 2,486 | 41.4 | 2.1 ms | 237 ms | 2.6 s | 0 |
+
+No request failed in any run, and the event streams ended without an error (50 users: 50 hello, 351 invalidate, 100 change messages). The server started at 11 MB of resident memory. The longest request in each run is the first snapshot build of a user. These are short runs; the 100-user, two-minute runs of the earlier measurements were not repeated.
+
 ## 3. Problems found, and fixed
 
 1. **Only 16 users of an open cluster got live updates** (fixed in this branch). The limit of 16 event streams belongs to the event hub, and a hub belongs to a cache key; a cluster in mode `none` has one key for every visitor, so the 17th browser tab of the whole server was answered `429`. The first 100-user run in mode `none` opened 22 streams and got 5,754 refusals as the clients retried. `MAX_ANONYMOUS_STREAMS` (512) now applies to the shared anonymous key; named users keep 16. People who sign in with one shared account, to a `basic` cluster or to the application, still share 16 (ARCHITECTURE 5.5); the same holds for one `login` account used by many people (the `--shared-account` run, above). Regression test: `visitors_of_an_open_cluster_do_not_share_the_sixteen_streams_of_one_user` (`crates/ap-server/tests/events.rs`).

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use ap_api::{GridQuery, OverviewQuery, ShardsQuery};
+use ap_es::gridrate::Freshness;
 use ap_es::{ClusterSnapshot, etag, etag_matches};
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
@@ -40,8 +41,26 @@ pub(super) fn with_etag(mut response: Response, tag: &str) -> Response {
     response
 }
 
+/// `ETag` of a request whose answer also follows the counter samples (`metric=rate`): the
+/// version, the URL and the sample stamp, so it is never validated by the version alone.
+fn conditional_scoped(headers: &HeaderMap, uri: &Uri, version: u64, scope: &str) -> (String, bool) {
+    let tag = etag(
+        version,
+        &format!("{}?{}{scope}", uri.path(), uri.query().unwrap_or("")),
+    );
+    let fresh = headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|v| etag_matches(v, &tag));
+    (tag, fresh)
+}
+
 /// The answer is computed and serialized on the blocking pool: an aggregate walks every shard of
 /// the selected rows and can be a few hundred KB of JSON.
+///
+/// `metric=rate` reads the counter pair that the Rates screen keeps (no Elasticsearch call here)
+/// and is validated by the version plus the sample stamp instead of the version alone.
 pub async fn grid(
     State(state): State<Arc<AppState>>,
     creds: ClusterCreds,
@@ -49,14 +68,28 @@ pub async fn grid(
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Response, ApiErr> {
+    let metric = ap_es::grid::Metric::parse(query.metric.as_deref())?;
     let snapshot: Arc<ClusterSnapshot> = load_snapshot(&state, &creds).await?;
-    let (tag, fresh) = conditional(&headers, &uri, snapshot.version);
+    let rates = (metric == ap_es::grid::Metric::Rate)
+        .then(|| {
+            state
+                .ops_insight
+                .index_rate_source(&creds.cluster, &creds.cache_key)
+        })
+        .flatten();
+    let freshness = match (metric, &rates) {
+        (ap_es::grid::Metric::Rate, Some(src)) => Freshness::Sampled(src.stamp()),
+        (ap_es::grid::Metric::Rate, None) => Freshness::Sampled("none".to_owned()),
+        _ => Freshness::Snapshot,
+    };
+    let (tag, fresh) =
+        conditional_scoped(&headers, &uri, snapshot.version, &freshness.etag_scope());
     if fresh {
         return Ok(with_etag(StatusCode::NOT_MODIFIED.into_response(), &tag));
     }
     let timed = ap_debug::on().then(std::time::Instant::now);
     let body = tokio::task::spawn_blocking(move || {
-        let answer = ap_es::grid(&snapshot, &query)?;
+        let answer = ap_es::grid_with(&snapshot, &query, rates.as_ref())?;
         serde_json::to_vec(&answer)
             .map_err(|e| ApiErr::internal(format!("cannot serialize the grid: {e}")))
     })

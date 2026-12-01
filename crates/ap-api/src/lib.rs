@@ -19,6 +19,19 @@ pub use catalog::*;
 pub mod detail;
 pub use detail::*;
 
+pub mod forcemerge;
+pub use forcemerge::*;
+pub mod healthcheck;
+pub use healthcheck::*;
+pub mod opsinsight;
+pub use opsinsight::*;
+pub mod hotspots;
+pub use hotspots::*;
+pub mod rates;
+pub use rates::*;
+pub mod searchanalysis;
+pub use searchanalysis::*;
+
 pub mod relocating;
 pub use relocating::*;
 
@@ -109,6 +122,10 @@ pub enum ErrorKind {
     /// 400: a console request that needs the user's explicit confirmation (method `DELETE`, or a
     /// `_delete_by_query` path) was sent without `confirmed: true`.
     ConfirmationRequired,
+    /// 400: the tab id of `POST /api/c/{c}/session` or `POST /api/c/{c}/session/inherit` is
+    /// missing or not 16 to 64 characters of `[A-Za-z0-9_-]` (header `X-Aperio-Tab`, or
+    /// `from_tab` of the inherit body).
+    InvalidTabId,
 }
 
 /// The error answered by Elasticsearch, when it answered.
@@ -222,6 +239,15 @@ impl std::fmt::Debug for ClusterSignInRequest {
     }
 }
 
+/// `POST /api/c/{c}/session/inherit`: the tab to take the cluster sign-in over from. The new tab's
+/// own id is the `X-Aperio-Tab` header. The answer is `200 {}` and a cookie, or 401
+/// `cluster_unauthenticated`; credentials are never in a body.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export, export_to = "ClusterInheritRequest.ts")]
+pub struct ClusterInheritRequest {
+    pub from_tab: String,
+}
+
 /// Answer of a successful `POST /api/c/{c}/session` and of `GET /api/c/{c}/session` (who is
 /// signed in to this cluster).
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -242,6 +268,9 @@ pub struct ClusterInfo {
     /// cluster cannot be told here (its cookie is only sent to that cluster's own routes): ask
     /// `GET /api/c/{c}/session`.
     pub auth: ClusterAuthMode,
+    /// Whether the browser may prefetch screens of this cluster in the background
+    /// (`ui.prefetch` and `clusters[].prefetch`). The server refuses prefetch requests when false.
+    pub prefetch: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -289,6 +318,8 @@ pub struct ConnectResponse {
     pub cluster: String,
     /// The mode the token carries (the effective one when the request left it out).
     pub auth: ClusterAuthMode,
+    /// Whether the browser may prefetch screens of this cluster (`ui.prefetch`).
+    pub prefetch: bool,
 }
 
 // ---- summary ----
@@ -677,6 +708,7 @@ mod tests {
             (ErrorKind::Internal, "internal"),
             (ErrorKind::ClusterUnauthenticated, "cluster_unauthenticated"),
             (ErrorKind::InvalidCredentials, "invalid_credentials"),
+            (ErrorKind::InvalidTabId, "invalid_tab_id"),
         ] {
             assert_eq!(serde_json::to_string(&kind).unwrap(), format!("\"{name}\""));
             assert_eq!(

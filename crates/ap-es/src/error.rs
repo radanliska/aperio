@@ -21,8 +21,21 @@ impl EsFailure {
             (Some(k), Some(r)) => format!("{k}: {r}"),
             (None, Some(r)) => r.clone(),
             (Some(k), None) => k.clone(),
-            (None, None) => format!("HTTP {}", self.status),
+            (None, None) => self
+                .not_allowed_text()
+                .unwrap_or_else(|| format!("HTTP {}", self.status)),
         }
+    }
+
+    /// A readable sentence for an answer that says the request is not allowed or not implemented
+    /// on this cluster (405, 501), usually a proxy or a security layer in front of ES.
+    fn not_allowed_text(&self) -> Option<String> {
+        matches!(self.status, 405 | 501).then(|| {
+            format!(
+                "Elasticsearch (or a proxy in front of it) does not allow this request on this cluster (HTTP {}). The other parts of the screen still work.",
+                self.status
+            )
+        })
     }
 
     fn info(&self) -> EsErrorInfo {
@@ -183,7 +196,7 @@ impl EsError {
 fn with_es(kind: ErrorKind, f: &EsFailure) -> ApiError {
     ApiError {
         kind,
-        message: f.summary(),
+        message: f.not_allowed_text().unwrap_or_else(|| f.summary()),
         es: Some(f.info()),
     }
 }
@@ -350,6 +363,35 @@ mod tests {
         assert_eq!(es.privilege.as_deref(), Some("monitor,manage,all"));
         assert!(api.message.contains("monitor,manage,all"));
         assert!(!err.allows_stale());
+    }
+
+    #[test]
+    fn method_not_allowed_and_not_implemented_are_readable() {
+        for status in [405u16, 501] {
+            for body in [
+                &b""[..],
+                &br#"{"error":"Incorrect HTTP method","status":405}"#[..],
+            ] {
+                let (code, api) = EsError::from_response(status, body).to_api();
+                assert_eq!(code, status);
+                assert!(
+                    api.message.starts_with(
+                        "Elasticsearch (or a proxy in front of it) does not allow this request on this cluster"
+                    ),
+                    "{}",
+                    api.message
+                );
+                assert!(api.message.contains(&format!("(HTTP {status})")));
+                assert!(
+                    api.message
+                        .ends_with("The other parts of the screen still work.")
+                );
+                assert_eq!(api.es.expect("es").status, status);
+            }
+        }
+        // Other statuses keep their own summary.
+        let (_, api) = EsError::from_response(418, b"").to_api();
+        assert_eq!(api.message, "HTTP 418");
     }
 
     #[test]

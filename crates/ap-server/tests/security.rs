@@ -3,6 +3,8 @@
 //! throttling, and malformed-input tables (no 5xx, no panic, nothing reaches ES).
 
 mod common;
+#[path = "support/routes.rs"]
+mod routes;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -36,7 +38,7 @@ fn assert_security_headers(r: &Resp, what: &str) {
         "{what}"
     );
     assert_eq!(hdr(r, "x-content-type-options"), "nosniff", "{what}");
-    assert_eq!(hdr(r, "referrer-policy"), "no-referrer", "{what}");
+    assert_eq!(hdr(r, "referrer-policy"), "same-origin", "{what}");
     assert_eq!(hdr(r, "x-frame-options"), "DENY", "{what}");
     assert_eq!(hdr(r, "permissions-policy"), PERMISSIONS_POLICY, "{what}");
     assert_eq!(
@@ -259,6 +261,7 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/settings", &["GET", "PUT"]),
     ("/c/{c}/settings/catalog", &["GET"]),
     ("/c/{c}/session", &["DELETE", "GET", "POST"]),
+    ("/c/{c}/session/inherit", &["POST"]),
     ("/c/{c}/console", &["POST"]),
     ("/c/{c}/analyze", &["POST"]),
     ("/c/{c}/analysis/{index}", &["GET"]),
@@ -306,36 +309,29 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/capacity/ilm", &["POST"]),
     ("/c/{c}/capacity/switch", &["POST"]),
     ("/c/{c}/template-simulate", &["POST"]),
+    ("/c/{c}/healthcheck", &["GET"]),
+    ("/c/{c}/forcemerge/advice", &["GET"]),
+    ("/c/{c}/forcemerge/ilm", &["GET"]),
+    ("/c/{c}/threadpools", &["GET"]),
+    ("/c/{c}/tasks", &["GET"]),
+    ("/c/{c}/tasks/{task_id}/cancel", &["POST"]),
+    ("/c/{c}/pending-tasks", &["GET"]),
+    ("/c/{c}/indexing-pressure", &["GET"]),
+    ("/c/{c}/hot-threads", &["GET"]),
+    ("/c/{c}/rates", &["GET"]),
+    ("/c/{c}/rates/indices", &["GET"]),
+    ("/c/{c}/rates/datastreams", &["GET"]),
+    ("/c/{c}/rates/index/{name}", &["GET"]),
+    ("/c/{c}/hotspots/nodes", &["GET"]),
+    ("/c/{c}/hotspots/shards", &["GET"]),
+    ("/c/{c}/hotspots/skew", &["GET"]),
+    ("/c/{c}/hotspots/placement", &["GET"]),
+    ("/c/{c}/searchanalysis/shapes", &["GET"]),
+    ("/c/{c}/searchanalysis/indices", &["GET"]),
+    ("/c/{c}/searchanalysis/slowlog", &["GET"]),
+    ("/c/{c}/searchanalysis/slowlog-thresholds", &["GET"]),
+    ("/c/{c}/searchanalysis/profile", &["POST"]),
 ];
-
-/// `(template, methods)` pairs as found in `src/api/mod.rs`.
-fn routes_in_source() -> Vec<(String, Vec<String>)> {
-    let src = include_str!("../src/api/mod.rs");
-    let body = &src[src.find("pub fn router").expect("router fn")..];
-    let body = &body[..body.find(".fallback(").expect("fallback")];
-    let mut out = Vec::new();
-    for chunk in body.split(".route(").skip(1) {
-        let start = chunk.find('"').expect("path literal") + 1;
-        let end = start + chunk[start..].find('"').expect("path end");
-        let path = chunk[start..end].to_owned();
-        let rest = &chunk[end..];
-        let mut methods: Vec<String> = ["get", "post", "put", "delete", "patch"]
-            .iter()
-            .filter(|m| {
-                // `get(` as a call, not as the tail of an identifier such as `forget(`.
-                rest.match_indices(&format!("{m}(")).any(|(i, _)| {
-                    i == 0
-                        || !rest.as_bytes()[i - 1].is_ascii_alphanumeric()
-                            && rest.as_bytes()[i - 1] != b'_'
-                })
-            })
-            .map(|m| m.to_uppercase())
-            .collect();
-        methods.sort();
-        out.push((path, methods));
-    }
-    out
-}
 
 #[test]
 fn the_route_table_matches_the_router() {
@@ -348,7 +344,7 @@ fn the_route_table_matches_the_router() {
         })
         .collect();
     expected.sort();
-    let mut actual = routes_in_source();
+    let mut actual = routes::routes_in_source();
     actual.sort();
     assert_eq!(
         actual, expected,
@@ -366,6 +362,7 @@ fn fill_c(template: &str, cluster: &str) -> String {
         template
             .replace("{c}", cluster)
             .replace("{name}", "logs-1")
+            .replace("{task_id}", "node-1:42")
             .replace("{index}", "logs-1")
             .replace("{kind}", "composable")
             .replace("{api}", "shards")
@@ -595,7 +592,7 @@ async fn signed_in_to_the_application_each_mode_asks_for_what_it_needs() {
         ("nn", None),
     ] {
         for (template, methods) in ROUTES {
-            if !template.starts_with("/c/{c}/") || *template == "/c/{c}/session" {
+            if !template.starts_with("/c/{c}/") || template.starts_with("/c/{c}/session") {
                 continue;
             }
             for m in *methods {
@@ -635,7 +632,7 @@ async fn without_an_application_login_a_basic_cluster_is_gated_by_its_own_cookie
     let h = mode_harness("basic", false);
     let mut checked = 0;
     for (template, methods) in ROUTES {
-        if !template.starts_with("/c/{c}/") || *template == "/c/{c}/session" {
+        if !template.starts_with("/c/{c}/") || template.starts_with("/c/{c}/session") {
             continue;
         }
         for m in *methods {

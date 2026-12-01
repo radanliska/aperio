@@ -88,7 +88,7 @@
     font-variant-numeric: tabular-nums;
   }
   .delta.frees {
-    color: var(--ok);
+    color: var(--ok-text);
   }
   .delta.needs {
     color: var(--warn-text);

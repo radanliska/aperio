@@ -502,6 +502,9 @@ pub fn config_view(state: &AppState) -> Value {
         "cache": {
             "refresh_interval_secs": c.cache.refresh_interval.as_secs(),
             "max_inflight_per_cluster": c.cache.max_inflight_per_cluster,
+            "ttl_static_secs": c.cache.ttl_static_secs,
+            "ttl_dynamic_secs": c.cache.ttl_dynamic_secs,
+            "max_entries": c.cache.max_entries,
         },
         "console": {
             "max_request_bytes": c.console.max_request_bytes,
@@ -517,7 +520,7 @@ pub fn config_view(state: &AppState) -> Value {
         },
         "login": {
             "required": state.login_required(),
-            "provider": c.auth.provider,
+            "provider": c.auth.provider_name(),
             "ldap": c.auth.ldap.as_ref().map(|l| {
                 let mut v = url_view(&l.url);
                 if let Some(o) = v.as_object_mut() {
@@ -632,6 +635,25 @@ fn parse_lines(lines: Vec<String>) -> Vec<Value> {
         .collect()
 }
 
+/// Hit ratio and stale-served counters of the two TTL classes since the start (counts only).
+fn cache_classes_view(state: &AppState) -> Value {
+    let one = |stats: &ap_es::ttlcache::ClassStats| {
+        let (hits, stale, misses) = stats.snapshot();
+        let total = hits + stale + misses;
+        json!({
+            "hits": hits,
+            "stale_served": stale,
+            "misses": misses,
+            // Fresh and stale answers count as served from the cache.
+            "hit_ratio": if total == 0 { Value::Null } else { json!((hits + stale) as f64 / total as f64) },
+        })
+    };
+    json!({
+        "static": one(&state.cache_classes.static_stats),
+        "dynamic": one(&state.cache_classes.dynamic_stats),
+    })
+}
+
 /// The facts the caches hold about each cluster, merged with the configuration of the cluster.
 fn clusters_view(state: &AppState, server_events: &[Value]) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
@@ -712,6 +734,7 @@ pub async fn bundle(state: &Arc<AppState>) -> Result<Value, ApiErr> {
             },
             "config": config_view(&state),
             "clusters": clusters_view(&state, &server_events),
+            "cache_classes": cache_classes_view(&state),
             "summary": summary,
             "server_events": server_events,
             "browser_events": browser_events,

@@ -2,7 +2,7 @@
 # scripts/aperio-setup.sh writes, so you can also copy this file by hand. Guide: docs/GETTING-STARTED.md
 #
 # Expected next to this file (all of it is made by the script, or by hand as in the guide):
-#   aperio.toml         the configuration (clusters, auth)
+#   aperio.toml         the configuration (clusters; no LDAP is needed, each cluster asks for an Elasticsearch account)
 #   session_key         `openssl rand -base64 32 > session_key`, readable by uid 10001
 #   Caddyfile           see docs/GETTING-STARTED.md (TLS from /certs, reverse_proxy aperio:9000)
 #   certs/server.crt, certs/server.key   the certificate the browser will see
@@ -10,7 +10,7 @@
 #   docker compose -f compose.example.yaml up -d
 services:
   aperio:
-    image: radan16/aperio:0.4.0
+    image: radan16/aperio:0.5.0
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

@@ -333,7 +333,7 @@
   }
   .chip.yes {
     border-color: var(--ok);
-    color: var(--ok);
+    color: var(--ok-text);
   }
   .chip.no {
     border-color: var(--error);

@@ -92,6 +92,31 @@ struct Totals {
 /// The totals of every stream against one snapshot, in the order of the streams.
 type Joined = Arc<Vec<Totals>>;
 
+/// See [`DataStreamTable::backing_facts`].
+#[derive(Debug, Clone, Copy)]
+pub struct BackingFacts<'a> {
+    pub stream: &'a str,
+    pub newest: bool,
+    /// `data_retention` of the data stream lifecycle (for example `30d`), when it has one.
+    pub retention: Option<&'a str>,
+    pub policy: Option<&'a str>,
+}
+
+/// What the health check reads of one data stream: its backing indices (oldest first) and how
+/// it is retained. See [`DataStreamTable::streams_matching`].
+#[derive(Debug, Clone)]
+pub struct StreamFacts<'a> {
+    pub name: &'a str,
+    pub backing: Vec<&'a str>,
+    /// `dsl`, `ilm`, or `none`.
+    pub retention_kind: &'static str,
+    /// `data_retention` of the data stream lifecycle (for example `30d`), when it has one.
+    pub retention: Option<&'a str>,
+    /// The ILM policy of the stream, when it has one.
+    pub ilm_policy: Option<&'a str>,
+    pub system: bool,
+}
+
 /// The data streams of one cluster and user, immutable (the join with the snapshot is cached
 /// inside).
 #[derive(Debug)]
@@ -308,6 +333,15 @@ fn totals_of<'a>(
 }
 
 impl DataStreamTable {
+    /// The newest backing index (the write index) of every stream that has one. The list of
+    /// Elasticsearch is oldest first.
+    pub fn newest_backing(&self) -> Vec<&str> {
+        self.streams
+            .iter()
+            .filter_map(|s| s.backing.last().map(|b| b.name.as_str()))
+            .collect()
+    }
+
     /// Names of the backing indices of the streams whose name `matches`.
     pub fn backing_of_streams(
         &self,
@@ -317,6 +351,22 @@ impl DataStreamTable {
             .iter()
             .filter(|s| matches(&s.name))
             .flat_map(|s| s.backing.iter().map(|b| b.name.clone()))
+            .collect()
+    }
+
+    /// The streams whose name satisfies `matches`, with their backing indices and retention.
+    pub fn streams_matching(&self, matches: impl Fn(&str) -> bool) -> Vec<StreamFacts<'_>> {
+        self.streams
+            .iter()
+            .filter(|s| matches(&s.name))
+            .map(|s| StreamFacts {
+                name: &s.name,
+                backing: s.backing.iter().map(|b| b.name.as_str()).collect(),
+                retention_kind: s.retention_kind,
+                retention: s.retention.as_deref(),
+                ilm_policy: s.ilm_policy.as_deref(),
+                system: s.system,
+            })
             .collect()
     }
 
@@ -347,6 +397,27 @@ impl DataStreamTable {
                 }
             }
             map
+        })
+    }
+
+    /// What the stream of a backing index says about it: whether it is the newest (write) index,
+    /// the stream's retention, and the policy of the backing index. `None` for any other index.
+    pub fn backing_facts(&self, index: &str) -> Option<BackingFacts<'_>> {
+        let at = *self.backing_map().get(index)?;
+        let s = self.streams.get(at as usize)?;
+        Some(BackingFacts {
+            stream: &s.name,
+            newest: s.backing.last().is_some_and(|b| b.name == index),
+            retention: s.retention.as_deref(),
+            policy: s
+                .backing
+                .iter()
+                .find(|b| b.name == index)
+                .and_then(|b| b.ilm_policy.as_deref())
+                .or(s
+                    .ilm_policy
+                    .as_deref()
+                    .filter(|_| s.retention_kind == "ilm")),
         })
     }
 

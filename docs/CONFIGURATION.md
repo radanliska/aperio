@@ -17,7 +17,7 @@ Everything that can be configured: the TOML file, the command line, and the envi
 |---|---|---|
 | `-c`, `--config <file>` | `APERIO_CONFIG` | path of the TOML file (the Docker image sets it to `/etc/aperio/aperio.toml`; when only the variable names a file and it is missing, the defaults are used with a warning) |
 | `--listen <addr>` | `APERIO_LISTEN` | `host:port` to listen on; overrides `server.listen` (the flag wins over the variable, the variable over the file) |
-| `--auth <ldap\|none>` | `APERIO_AUTH` | application login provider; overrides `auth.provider` of the file (the flag wins over the variable, the variable over the file). `none` means no login screen and no application session: clusters then take their credentials themselves (section 4.8). Works without any config file: `docker run -e APERIO_AUTH=none ...`. Starts with a loud warning, because anyone who can reach the server can use it. Contradicts `--dev-auth` (start error) |
+| `--auth <ldap\|none>` | `APERIO_AUTH` | application login provider; overrides `auth.provider` of the file (the flag wins over the variable, the variable over the file). `none` means no login screen and no application session: clusters then take their credentials themselves (section 4.8). Works without any config file: `docker run -e APERIO_AUTH=none ...`. Starts with a loud warning when a cluster has `auth = "none"`, because anyone who can reach the server can then use that cluster. Contradicts `--dev-auth` (start error) |
 | `--dev-auth` | `APERIO_DEV_AUTH` | DEVELOPMENT ONLY: accept any non-empty username and password instead of LDAP; the typed credentials are still forwarded to Elasticsearch, which validates them. Prints a loud warning at start. Never on a reachable server |
 | `--insecure-cookies` | `APERIO_INSECURE_COOKIES` | omit `Secure` from the session cookie so `http://localhost` works; honored only when the listen address is loopback, otherwise ignored with a warning |
 | `--debug [level]` | `APERIO_DEBUG` | switch the extended debug mode on at start (section 4.10): `--debug` or `--debug debug`, `--debug trace`; the variable takes `1`, `true`, `yes`, `on`, `debug`, `trace`, and `0`, `false`, `no`, `off` to force it off. Overrides `debug.enabled` and `debug.level` of the file (the flag wins over the variable, the variable over the file). Never ends by itself (`debug.auto_off_minutes` is for run-time switch-ons) |
@@ -78,7 +78,7 @@ Sessions are stateless (an encrypted cookie holding the user's credentials), so 
 
 Durations take the units `s`, `m`, `h`, `d`; the keyword `never` (both keys, case-insensitive) means no limit of that kind. Long windows are fine, for example `idle_timeout = "24h"` with `max_age = "7d"`, or `max_age = "never"`. While a tab is open the sliding idle window keeps renewing, so the practical limit is `max_age`; the idle window bites after the tab was closed or the computer slept longer than it. The cookie `Max-Age` is the time left until `max_age`, never more than 10 years (so `never` writes `Max-Age=315360000`, and a limit of 100 years or more counts as `never`). With `idle_timeout = "never"` the cookie is not re-issued on activity, and with both set to `never` it effectively never expires: the cookie holds the user's encrypted credentials, cannot be revoked (only a new session key invalidates all cookies), and stays valid until Elasticsearch rejects the credentials (changed password, removed account). The server prints a loud warning at startup in that case, and it needs a fixed session key (`APERIO_SESSION_KEY` or `server.session_key_file`), otherwise every restart ends all sessions. The startup log also shows the effective limits (`session limits`).
 
-When a presented cookie is rejected the server logs one `info` line per reason per minute: `session cookie rejected reason=expired|idle_timeout|invalid age_secs=...` (never the cookie, the user name, or credentials). `invalid` means undecryptable, for example after the session key changed. The same two values apply to the per-cluster cookie of clusters with their own credentials (section 4.8).
+When a presented cookie is rejected the server logs one `info` line per reason per minute: `session cookie rejected reason=expired|idle_timeout|invalid age_secs=...` (never the cookie, the user name, or credentials). `invalid` means undecryptable, for example after the session key changed. The same two values apply to the per-tab cookie of clusters with their own credentials (section 4.8).
 
 ### 4.4 `[cache]`
 
@@ -86,17 +86,20 @@ When a presented cookie is rejected the server logs one `info` line per reason p
 |---|---|---|
 | `cache.refresh_interval` | duration, `"10s"` | how often a cluster snapshot is refreshed while somebody uses it. Minimum `1s`. A refresh never starts sooner than twice the duration of the previous one, so a slow cluster is not hammered. It is also the latency of live events (a change shows up within about one interval). Raise it for very large production clusters |
 | `cache.max_inflight_per_cluster` | integer, `4` | cap on concurrent requests to one cluster (shared by refreshes, detail reads, and bulk-operation batches; the snapshot refreshes together never take the last slot, so with 4 they use at most 3 and one stays for everything else). Allowed range 1 to 256 |
+| `cache.ttl_static_secs` | integer seconds, `30` | how long slow-changing list data (aliases, templates, ILM policies, repositories, data streams) is served as fresh per user and cluster. After that it is still served at once for up to four times this long while one background refresh runs (stale-while-revalidate, ARCHITECTURE 3.7); the answer's `X-Aperio-Data-Age` header says how old it is. Writes through Aperio drop it at once. Allowed range 1 to 3600 |
+| `cache.ttl_dynamic_secs` | integer seconds, `5` | the same for fast-changing data (ILM explain tables, snapshot lists); the hard limit is twice this, so such data is never older than twice the value. The sampled screens (tasks, rates, hot spots, search analysis, health check) and the snapshot refresh (`cache.refresh_interval`) are not affected. Allowed range 1 to 300 |
+| `cache.max_entries` | integer, `64` | entries (one per cluster and account) each of those caches holds; the least recently used is dropped first. Allowed range 8 to 4096 |
 
 ### 4.5 `[auth]` and `[auth.ldap]`
 
 | Key | Type, default | Meaning |
 |---|---|---|
-| `auth.provider` | string, `"ldap"` | application login provider: `"ldap"` or `"none"`; anything else stops the start. `"none"` is no application login at all (no login screen, `GET /api/auth/me` always answers 200 with `login_required: false`, the login endpoints answer 404), for deployments where every cluster has its own credentials (section 4.8). Overridden by `--auth` / `APERIO_AUTH`; `--dev-auth` replaces the provider for local development |
+| `auth.provider` | string, unset (see below) | application login provider: `"ldap"` or `"none"`; anything else stops the start. Unset means `"none"`, except that an `[auth.ldap]` section makes it `"ldap"` (compatibility, see below). `"none"` is no application login at all (no login screen, `GET /api/auth/me` always answers 200 with `login_required: false`, the login endpoints answer 404), for deployments where every cluster has its own credentials (section 4.8). Overridden by `--auth` / `APERIO_AUTH`; `--dev-auth` replaces the provider for local development |
 | `auth.ldap.url` | string, required in `[auth.ldap]` | `ldaps://host:port` or `ldap://host:port`; any other scheme stops the start. Plain `ldap://` sends passwords unencrypted (a warning is logged at start). **StartTLS is not implemented** |
 | `auth.ldap.user_dn_template` | string, required in `[auth.ldap]` | the bind identity, with `{username}` replaced by the typed name (see 6). Must contain `{username}` |
 | `auth.ldap.ca_file` | string, `""` | PEM file with extra CA certificates for `ldaps://`, added to the platform trust store. Ignored (with a warning) for `ldap://` |
 
-With provider `ldap`, without an `[auth.ldap]` section and without `--dev-auth` the server refuses to start ("no login method configured"). With provider `none` an `[auth.ldap]` section is ignored (with a warning). LDAP timeouts are fixed: 10 s to connect, 15 s for a whole login.
+**The default.** Nothing needs to be configured to start: without `auth.provider` and without an `[auth.ldap]` section the provider is `none`, there is no login screen, and every cluster takes an Elasticsearch account typed for it (cluster mode `basic`, section 4.8). **Compatibility rule:** when an `[auth.ldap]` section exists and `auth.provider` is not set, the provider stays `ldap`, so a file written for an earlier version keeps its login screen. Before, a file with neither `[auth]` nor `[auth.ldap]` refused to start ("no login method configured"); now it starts with provider `none`. With an explicit `provider = "ldap"`, without an `[auth.ldap]` section and without `--dev-auth`, the server still refuses to start ("no login method configured"). With provider `none` an `[auth.ldap]` section is ignored (with a warning). `--auth` / `APERIO_AUTH` and `--dev-auth` keep their precedence over the file. The start warns about a server without an application login only when a predefined cluster has mode `none` (no credentials at all); a `basic` cluster needs an account, so there is nothing to warn about. LDAP timeouts are fixed: 10 s to connect, 15 s for a whole login. The LDAP login is the advanced option, see section 6 and the examples in section 4.8.
 
 ### 4.6 `[[clusters]]` (predefined clusters, any number)
 
@@ -107,8 +110,9 @@ With provider `ldap`, without an `[auth.ldap]` section and without `--dev-auth` 
 | `clusters[].url` | string, required | base URL of Elasticsearch, `http` or `https`, no user info, a path prefix is allowed (`https://es.example.com:9200`) |
 | `clusters[].insecure` | bool, `false` | do not verify the certificate, like `curl --insecure`; flagged visibly in the UI. Conflicts with `safeguards.allow_insecure = false` (start fails) |
 | `clusters[].ca_file` | string, `""` | PEM file with the CA(s) to trust for this cluster (added to the platform store, which stays trusted) |
-| `clusters[].auth` | string, unset | where the cluster's credentials come from: `"login"`, `"basic"`, or `"none"` (section 4.8). Unset: `login` when an application login exists (LDAP or `--dev-auth`), otherwise `basic`. `login` without an application login stops the start, naming the cluster |
+| `clusters[].auth` | string, unset | where the cluster's credentials come from: `"login"`, `"basic"`, or `"none"` (section 4.8). Unset: `basic` without an application login (the default setup), `login` when an application login exists (LDAP or `--dev-auth`). `login` without an application login stops the start, naming the cluster |
 | `clusters[].auth_check` | string, `"authenticate"` | how the account typed for a `basic` cluster is verified at sign-in: `"authenticate"` calls `GET /_security/_authenticate` (Elasticsearch's own security); `"root"` calls `GET /` and treats a 200 as accepted and a 401 as refused, for a cluster whose access control sits in front of Elasticsearch (the ReadonlyREST plugin or a proxy) and that has no `_security` API. Any other value, or `"root"` on a cluster whose mode is not `basic`, stops the start. A typed URL chooses the same check in the Connect form ("Account check", sent as `auth_check` in `POST /api/connect`) |
+| `clusters[].prefetch` | bool, unset | `false` turns the browser's background prefetch off for this cluster (a fragile production cluster); unset follows `ui.prefetch`. `true` does not override `ui.prefetch = false` |
 
 There is no cluster-level service account: requests run under a person's own Elasticsearch account (the application login's, or one typed for the cluster), and Elasticsearch enforces permissions; the UI shows a 403 with the missing privilege.
 
@@ -128,18 +132,29 @@ Credentials belong to the cluster, not to the application. Each cluster, predefi
 | Mode | Where the credentials come from | Requests to Elasticsearch |
 |---|---|---|
 | `login` | the application login: the username and password typed at the login screen are forwarded to the cluster. Needs an application login (LDAP, or `--dev-auth`) | basic auth with the login's credentials |
-| `basic` | the user types an Elasticsearch account for this cluster. It is checked at sign-in (with `GET /_security/_authenticate`, or with `GET /` when the cluster sets `auth_check = "root"`, section 4.6) and kept in an encrypted cookie of that cluster only (name `ap_c_` plus a hash of the cluster address, `Path` limited to that cluster's API, bound to the cluster so it cannot be replayed on another one, same `session.*` lifetimes as the application cookie) | basic auth with that account |
+| `basic` | the user types an Elasticsearch account for this cluster. It is checked at sign-in (with `GET /_security/_authenticate`, or with `GET /` when the cluster sets `auth_check = "root"`, section 4.6) and kept in an encrypted cookie of the browser tab (name `ap_t_` plus the tab's random id, `Path` the API root, bound to the tab and to this cluster so it cannot be replayed under another tab or on another cluster, same `session.*` lifetimes as the application cookie). A tab holds one cluster's credentials at a time: signing in to another cluster in the same tab replaces them, and the Back button to the first needs a new sign-in. A tab opened from a signed-in tab inherits that cluster only. The browser keeps at most 16 such cookies; the server expires the oldest when it issues one | basic auth with that account |
 | `none` | nobody: Elasticsearch runs without security | no `Authorization` header at all |
 
 **What the application login gates.** With an application login (LDAP or `--dev-auth`) and the default `ui.public_cluster_list = true`, the cluster names (never URLs) are visible before sign-in and each cluster is gated by its own mode: a `login` cluster needs the application session (the LDAP form appears when it is picked), a `basic` cluster asks for an account of its own and is protected by that account only, and a `none` cluster is open to everybody who can reach Aperio. This is intended: it makes a cluster picker the first screen. Failed sign-ins to a `basic` cluster are throttled per cluster address and user name. Typing an address (the manual connection) still needs the application session. With `ui.public_cluster_list = false` the application login gates every request again, whatever the mode, the cluster list stays hidden until sign-in, and a `basic` cluster behind LDAP means signing in twice. Only with `auth.provider = "none"` is a `none` cluster open to every visitor whatever this key says. If a `none` cluster must be protected by the LDAP login, set `ui.public_cluster_list = false`.
 
 A typed URL is never probed: the user picks the mode explicitly, and for mode `basic` also the account check (`authenticate` by default, or `root` as `auth_check` above does; the form shows the select only for `basic`, and the server refuses `root` with another mode). The browser remembers the account check with the rest of the Connect form (`localStorage`, one choice for all typed URLs, not per cluster). Without a choice it is `login` when an application login exists, otherwise `basic`; `login` without an application login is refused. The snapshot cache of a `none` cluster is shared by all visitors (no identity is involved); `login` and `basic` keep one snapshot per account.
 
-Native Elasticsearch accounts without LDAP (every cluster signs in on its own, the server has no login screen):
+**Valid combinations** of the application login (`auth.provider`) and the cluster mode (`clusters[].auth`):
+
+| `auth.provider` | cluster `auth` | Result |
+|---|---|---|
+| `none` (the default) | `basic` (the default then) | no login screen; each cluster asks for an Elasticsearch account. What most deployments want |
+| `none` | `none` | Elasticsearch without security; anyone who reaches Aperio can use that cluster (the start warns) |
+| `none` | `login` | refused at start: there is no application login to take credentials from |
+| `ldap` | `login` (the default then) | LDAP sign-in first; the same username and password are forwarded to Elasticsearch, so the account must exist there too |
+| `ldap` | `basic` | LDAP admits the user to Aperio, then an Elasticsearch account is typed per cluster (two sign-ins) |
+| `ldap` | `none` | open cluster behind the LDAP screen (see `ui.public_cluster_list` above) |
+
+Native Elasticsearch accounts without LDAP (the default: every cluster signs in on its own, the server has no login screen):
 
 ```toml
-[auth]
-provider = "none"          # or --auth none / APERIO_AUTH=none, with no config file at all
+# No [auth] section needed. Spelled out: provider = "none", or --auth none / APERIO_AUTH=none
+# with no config file at all.
 
 [[clusters]]
 id = "prod"
@@ -160,7 +175,27 @@ An account that `GET /` refuses but that Elasticsearch's own security knows (a n
 
 ReadonlyREST also refuses an action that no rule allows with the status it uses for a wrong password: 401 up to version 1.59 (verified), 403 `forbidden_response` in 1.72 (verified; unknown and missing credentials get that 403 too, so at sign-in a 403 of `GET /` is "wrong username or password", and an account must be allowed `GET /`, the action `cluster:monitor/main`, to sign in at all). So for a cluster with `auth_check = "root"` a 401, and a 403 of Elasticsearch, on a data request is tested again with the same `GET /` and the stored account: when the account still passes, the request was refused and the account was not, and the answer is a 403 (the user stays signed in and the UI shows the refusal, with the cluster's own message for a 403); when it is rejected, the UI asks for the credentials again as below. The extra `GET /` happens only for a refusal on a `root` cluster.
 
-With `provider = "none"` anyone who can reach the server can use it (a warning says so at start, and also whether `allow_custom_urls` and the allowlist let it connect anywhere): put it behind something that decides who may open it, or keep `allow_custom_urls = false`. An Elasticsearch that answers 401 to the stored credentials of a `basic` or `none` cluster (a changed password, a disabled account) makes the UI ask for them again.
+Advanced: LDAP application login. (a) The LDAP credentials are forwarded to Elasticsearch, so the account must exist there too:
+
+```toml
+[auth]
+provider = "ldap"
+
+[auth.ldap]
+url = "ldaps://ldap.example.com:636"
+user_dn_template = "uid={username},ou=people,dc=example,dc=com"   # Active Directory: "{username}@corp.example.com"
+ca_file = "/etc/aperio/ldap-ca.pem"
+
+[[clusters]]
+id = "prod"
+name = "Production"
+url = "https://es-prod.example.com:9200"
+auth = "login"             # the default when an application login exists
+```
+
+(b) LDAP admits the user to Aperio, then an Elasticsearch account is typed per cluster: the same provider block with `auth = "basic"` on the clusters. Prefer (a) when the directory accounts also exist in Elasticsearch (one sign-in); prefer (b) when Elasticsearch has its own native accounts and the directory only decides who may open Aperio. `config/aperio.example.toml` has both as commented, complete examples.
+
+With `provider = "none"` and a cluster of mode `none`, anyone who can reach the server can use that cluster (a warning says so at start, and also whether `allow_custom_urls` and the allowlist let it connect anywhere): put it behind something that decides who may open it, or keep `allow_custom_urls = false`. An Elasticsearch that answers 401 to the stored credentials of a `basic` or `none` cluster (a changed password, a disabled account) makes the UI ask for them again.
 
 ### 4.9 `[console]`
 
@@ -196,10 +231,82 @@ Defaults of the browser UI. The section is read by the browser through `GET /api
 |---|---|---|
 | `ui.public_cluster_list` | bool, `true` | with an application login: `true` shows the cluster names before sign-in and lets `basic` and `none` clusters be used without the application session (see "What the application login gates" in section 4); `false` keeps the application login in front of everything and hides the list until sign-in. No effect without an application login. Overridden by `--ui-public-cluster-list` / `APERIO_UI_PUBLIC_CLUSTER_LIST`. Not sent to the browser: the browser learns it by asking for the list |
 | `ui.theme` | string, `"system"` | the color theme of a browser whose user has not picked one: `"system"` follows the operating system (light or dark, and it changes with it), `"light"`, or `"dark"`. Anything else stops the start. Overridden by `--ui-theme` / `APERIO_UI_THEME`. Each user can change it with the switch at the right end of the top bar; that choice is kept in the browser (`localStorage`) and wins over this default |
+| `ui.prefetch` | bool, `true` | the browser may load the screens a user has not opened yet in the background, at low priority, so that they open instantly (ARCHITECTURE 3.7). Prefetch requests only reach the cheap list endpoints and are refused with 429 while the cluster is busy. `false` turns it off for every cluster (the server then refuses such requests); a single cluster can opt out with `clusters[].prefetch = false`
+
+### 4.12 `[health_check]`
+
+Thresholds of the Health check screen (`GET /api/c/{c}/healthcheck`). Every key is optional; the defaults are the values shown. Each warning / critical pair needs warning not above critical (for the license days, critical not above warning), and every value must be at least 1. An unusable range stops the start.
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `health_check.pending_tasks_warning` | integer, `10` | master queue length (`_cluster/pending_tasks`) at which the check warns |
+| `health_check.pending_tasks_critical` | integer, `100` | master queue length at which the check is critical |
+| `health_check.shards_per_node_warning` | integer, `800` | shard copies on one data node at which the check warns (frozen-only nodes get three times the limits) |
+| `health_check.shards_per_node_critical` | integer, `1000` | shard copies on one data node at which the check is critical |
+| `health_check.shards_per_gb_heap_warning` | integer, `20` | shard copies per GB of heap on a data node: warning |
+| `health_check.shards_per_gb_heap_critical` | integer, `40` | shard copies per GB of heap on a data node: critical |
+| `health_check.tiny_shard_mb` | integer, `10` | primary shards below this size (MB) count as tiny |
+| `health_check.tiny_shards_warning` | integer, `1000` | warning once this many tiny primary shards exist |
+| `health_check.huge_shard_gb_warning` | integer, `50` | size of one primary shard in GB: warning |
+| `health_check.huge_shard_gb_critical` | integer, `100` | size of one primary shard in GB: critical |
+| `health_check.heap_warning_percent` | integer, `85` | JVM heap in use per node: warning |
+| `health_check.heap_critical_percent` | integer, `95` | JVM heap in use per node: critical |
+| `health_check.cpu_warning_percent` | integer, `90` | CPU use per node (`_cat/nodes`, a momentary value): warning |
+| `health_check.cpu_critical_percent` | integer, `98` | CPU use per node: critical |
+| `health_check.file_descriptors_warning_percent` | integer, `80` | open file descriptors of the Elasticsearch process against its limit: warning |
+| `health_check.file_descriptors_critical_percent` | integer, `95` | open file descriptors against the limit: critical |
+| `health_check.rejections_warning` | integer, `1` | thread pool (and indexing pressure) rejections of one node since it started: warning |
+| `health_check.rejections_critical` | integer, `1000` | rejections of one node since it started: critical |
+| `health_check.license_warning_days` | integer, `30` | days left before the license expires: warning (an expired license is always critical) |
+| `health_check.license_critical_days` | integer, `7` | days left before the license expires: critical; must not exceed the warning value |
+| `health_check.slm_max_snapshot_age_hours` | integer, `48` | a snapshot policy whose last success is older than this many hours is a warning |
+| `health_check.ilm_unmanaged_warning` | integer, `100` | the "Indices without an ILM policy" check is informational (OK with a note) up to this many indices and warns above it; it runs only when some policy is in use |
+| `health_check.total_fields_max_indices` | integer, `50` | the field limit check examines only this many of the largest indices by document count (1 to 1000), with one `_mapping` and one `_settings` call per 20 names; reading every mapping would be too heavy on a big cluster |
+| `health_check.total_fields_warning_percent` | integer, `80` | share of `index.mapping.total_fields.limit` (default 1000, read from the index settings) that an index may use before the check warns |
+| `health_check.total_fields_critical_percent` | integer, `95` | share of the field limit at which the check is critical |
+| `health_check.dated_ds_warning` | integer, `5` | the "Dated data stream names" check warns when this many data streams in one group differ only by a time token in their names (`logs-app-2026.12.01`, `logs-app-2026.12.02`, ...); at least 2 |
+| `health_check.dated_ds_critical` | integer, `20` | the check is critical from this many streams in one group; at least 2 and not below `dated_ds_warning` |
+| `health_check.disabled` | array of strings, `[]` | ids of checks that are not run at all (no call to Elasticsearch); each id must be one of the ids listed below, an unknown id stops the start and the message lists the valid ones. The screen shows the disabled checks under its hint ("Disabled by configuration"), greyed, and a browser cannot switch them on |
+
+The check ids, for `health_check.disabled`: `cluster_status`, `unassigned_shards`, `disk_watermarks`, `shards_per_node`, `shards_per_heap`, `tiny_shards`, `huge_shards`, `zero_replicas`, `heap`, `cpu`, `master_nodes`, `versions`, `pending_tasks`, `thread_pool_rejections`, `indexing_pressure`, `file_descriptors`, `circuit_breakers`, `read_only_blocks`, `allocation_settings`, `ilm`, `ilm_unmanaged`, `slm`, `license`, `total_fields_limit`, `upgrade_deprecations`, `datastream_dated_names`. Example: `disabled = ["tiny_shards", "cpu"]`. A user can also hide a check in the browser (kept in `localStorage`, per browser); that does not stop the server from running it.
+
+The check results are cached for 15 seconds per cluster and user, so several browser tabs share one run. A check that the account may not run (403) or that fails is shown as "Not checked", never as OK. Unused features (ILM, snapshots) are shown as "Not used".
+
+### 4.13 `[force_merge]`
+
+Thresholds of the Force merge advisor (`GET /api/c/{c}/forcemerge/advice`). Every key is optional; the defaults are the values shown. An out-of-range value stops the start.
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `force_merge.min_segments_per_shard` | integer, `5` | average number of segments per primary shard from which a merge is recommended (2 to 1000) |
+| `force_merge.min_deleted_percent` | integer, `10` | share of deleted documents (of all documents in the segments) from which a merge is recommended because it reclaims space (1 to 100) |
+| `force_merge.min_age_days` | integer, `2` | an index younger than this many days since rollover (ILM) or creation is skipped; `0` switches the check off |
+| `force_merge.min_remaining_lifetime_days` | integer, `7` | an index that ILM (delete `min_age` minus the age of the index) or the data stream retention deletes sooner is skipped; `0` switches the check off |
+| `force_merge.min_shard_gb` | integer, `1` | indices whose average primary shard is smaller than this many GB are skipped; `0` switches the check off |
+| `force_merge.max_candidates` | integer, `100` | the most indices whose segments are read for one request (1 to 200); only candidates of the requested page are read; in the ILM view it is also the sample size per policy |
+| `force_merge.ilm_pile_up_min_indices` | integer, `3` | ILM view: a policy without a forcemerge action gets the `segments_pile_up` finding when at least this many of its sampled indices in the warm or cold phase have `min_segments_per_shard` segments per shard or more (1 to 10000) |
+
+The advice is cached for 10 seconds per cluster, user, and query. Nothing is merged by the advisor itself: "Force merge selected" opens the same confirmation as the Indices screen.
+
+### 4.14 `[search_analysis]`
+
+The optional slow-log source of the Search analysis screen (`GET /api/c/{c}/searchanalysis/slowlog`). Elasticsearch writes the search slow log to files, so Aperio can only read it when something ships those lines into an index (the Filebeat `elasticsearch` module or the Elastic Agent Elasticsearch integration). Every key is optional; without `slowlog_index` the "Slow log" sub-tab only explains how to switch it on. The field names default to what the Filebeat module writes (dotted names; documents with nested objects work too). A bad value stops the start.
+
+| Key | Type, default | Meaning |
+|---|---|---|
+| `search_analysis.slowlog_index` | string, unset | index name or pattern (comma separated allowed) that holds the slow-log documents, for example `filebeat-*`; empty or unset switches the source off |
+| `search_analysis.slowlog_time_field` | string, `"@timestamp"` | the date field of a document; the window and the order of the most recent documents use it |
+| `search_analysis.slowlog_source_field` | string, `"elasticsearch.slowlog.source"` | the field with the request body (JSON text) of the slow search |
+| `search_analysis.slowlog_took_field` | string, `"elasticsearch.slowlog.took"` | the time the search took: a number in `slowlog_took_unit`, or text such as `12.3ms`, `1.5s`, `800micros` |
+| `search_analysis.slowlog_took_unit` | string, `"ms"` | unit of a plain number in the took field: `ns`, `us`, `ms`, or `s`; text with its own unit ignores it |
+| `search_analysis.slowlog_index_field` | string, `"elasticsearch.index.name"` | the field with the name of the index that was searched |
+| `search_analysis.slowlog_node_field` | string, `"elasticsearch.node.name"` | the field with the name of the node that logged the search |
+
+One request reads at most the 1,000 most recent slow-log documents of the chosen window (1 to 720 hours), with `_source` limited to these six fields and `track_total_hits: false`, and groups them in server memory by the same query shape as the live shapes (all literal values masked). The slow-log query text is never logged and never stored. A 403 or 404 for the pattern is shown as "Slow log not readable", not as an error; when the window held more than 1,000 documents the screen says it was capped.
 
 ## 5. The session key
 
-A 32-byte secret that encrypts the session cookie and the cluster cookies (XChaCha20-Poly1305) and, through derived sub-keys, signs manual-connection tokens and keys the per-user caches. Generate it with `openssl rand -base64 32`. Sources, first match wins: `APERIO_SESSION_KEY`, then `server.session_key_file`, then **a random key generated in memory at start, with a warning** ("no session key configured: using a random key; sessions end at restart and replicas will not share them"): fine for a one-line `docker run` or a single process, not for replicas or a service that restarts. A configured but malformed key stops the start. All replicas must share it; rotating it logs every user out once and invalidates cluster cookies and connection tokens (`DEPLOYMENT.md` section 5).
+A 32-byte secret that encrypts the session cookie and the tab cookies (XChaCha20-Poly1305) and, through derived sub-keys, signs manual-connection tokens and keys the per-user caches. Generate it with `openssl rand -base64 32`. Sources, first match wins: `APERIO_SESSION_KEY`, then `server.session_key_file`, then **a random key generated in memory at start, with a warning** ("no session key configured: using a random key; sessions end at restart and replicas will not share them"): fine for a one-line `docker run` or a single process, not for replicas or a service that restarts. A configured but malformed key stops the start. All replicas must share it; rotating it logs every user out once and invalidates tab cookies and connection tokens (`DEPLOYMENT.md` section 5).
 
 ## 6. LDAP and Active Directory login
 
@@ -248,7 +355,7 @@ Known limits:
 | `cluster id ... must be non-empty and contain only letters, digits, '-' and '_'`, `duplicate cluster id` | bad `clusters[].id` |
 | `cluster ... sets insecure = true but safeguards.allow_insecure is false` | contradictory settings |
 | `cannot read ca_file ... of cluster`, `cannot read CA bundle ...` | a referenced file is missing, or has no valid certificate |
-| `no login method configured` | provider `ldap` (the default) without an `[auth.ldap]` section and without `--dev-auth` or `--auth none` |
+| `no login method configured` | provider `ldap` (set explicitly or by `--auth ldap`) without an `[auth.ldap]` section and without `--dev-auth` |
 | `cluster ... sets auth = "login" but there is no application login`, `--dev-auth and --auth none contradict each other`, `unsupported auth.provider ...` | cluster credentials without an application login to forward, contradicting flags, an unknown provider name |
 | `auth.ldap.url must start with ldap:// or ldaps://`, `auth.ldap.user_dn_template must contain {username}` | LDAP section mistakes |
 | `invalid listen address`, `cannot listen on ...` | bad `server.listen` / `--listen`, or the port is taken |

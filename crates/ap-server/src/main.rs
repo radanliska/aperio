@@ -142,7 +142,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let auth = build_auth(&cli, &config)?;
-    if auth.is_none() {
+    if auth.is_none() && config.has_open_cluster(false) {
         warn_no_login(&config);
     }
 
@@ -250,9 +250,9 @@ fn build_auth(cli: &Cli, config: &Config) -> Result<Option<Arc<dyn AuthProvider>
         ProviderKind::Ldap => {
             let ldap = config.auth.ldap.as_ref().ok_or_else(|| {
                 StartupError(
-                    "no login method configured: add an [auth.ldap] section to the config file \
-                     (or pass --dev-auth for local development against ap-mockes, or --auth none \
-                     for clusters that take their own credentials)"
+                    "no login method configured: provider ldap needs an [auth.ldap] section in the \
+                     config file (or pass --dev-auth for local development against ap-mockes; \
+                     without an application login, leave auth.provider unset or use --auth none)"
                         .to_owned(),
                 )
             })?;
@@ -262,27 +262,30 @@ fn build_auth(cli: &Cli, config: &Config) -> Result<Option<Arc<dyn AuthProvider>
     }
 }
 
-/// The loud warning of a server without an application login.
+/// The loud warning of a server without an application login, shown only when a predefined
+/// cluster really takes no credentials (mode `none`): a `basic` cluster needs an account.
 fn warn_no_login(config: &Config) {
     let safeguards = &config.safeguards;
     if safeguards.allow_custom_urls {
         if safeguards.custom_url_allowlist.is_empty() {
             tracing::warn!(
-                "no application login: anyone who can reach this server can use it, and \
-                 safeguards.allow_custom_urls is true with an empty custom_url_allowlist, so \
-                 anyone can make this server connect to any URL it can reach"
+                "no application login: anyone who can reach this server can use it (a cluster \
+                 has auth = \"none\"), and safeguards.allow_custom_urls is true with an empty \
+                 custom_url_allowlist, so anyone can make this server connect to any URL it can \
+                 reach"
             );
         } else {
             tracing::warn!(
-                "no application login: anyone who can reach this server can use it, and \
-                 safeguards.allow_custom_urls is true: anyone can make this server connect to \
-                 the hosts matched by safeguards.custom_url_allowlist"
+                "no application login: anyone who can reach this server can use it (a cluster \
+                 has auth = \"none\"), and safeguards.allow_custom_urls is true: anyone can \
+                 make this server connect to the hosts matched by safeguards.custom_url_allowlist"
             );
         }
     } else {
         tracing::warn!(
-            "no application login: anyone who can reach this server can use it (only the \
-             predefined clusters can be reached: safeguards.allow_custom_urls is false)"
+            "no application login: anyone who can reach this server can use it (a cluster has \
+             auth = \"none\"; only the predefined clusters can be reached: \
+             safeguards.allow_custom_urls is false)"
         );
     }
 }

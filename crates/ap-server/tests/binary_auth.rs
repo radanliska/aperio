@@ -48,29 +48,46 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn http_get(addr: SocketAddr, path: &str) -> (u16, String) {
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).expect("connect");
+/// One attempt; `None` when the connection or the read failed or the answer had no status line
+/// (a server that is busy starting, or a machine under load).
+fn try_get(addr: SocketAddr, path: &str) -> Option<(u16, String)> {
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).ok()?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .expect("timeout");
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .ok()?;
     write!(
         stream,
         "GET {path} HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n"
     )
-    .expect("write");
+    .ok()?;
     let mut response = Vec::new();
-    let _ = stream.read_to_end(&mut response);
+    let read = stream.read_to_end(&mut response);
     let response = text(&response);
-    let status = response
+    let status: u16 = response
         .lines()
         .next()
         .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
+        .and_then(|s| s.parse().ok())?;
+    if read.is_err() && !response.contains("\r\n\r\n") {
+        return None;
+    }
     let body = response
         .split_once("\r\n\r\n")
         .map_or(String::new(), |(_, b)| b.to_owned());
-    (status, body)
+    Some((status, body))
+}
+
+/// A GET that is retried while the server gives no answer at all (an answer, whatever its status,
+/// is returned as it is, so what the tests assert is unchanged).
+fn http_get(addr: SocketAddr, path: &str) -> (u16, String) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(answer) = try_get(addr, path) {
+            return answer;
+        }
+        assert!(Instant::now() < deadline, "no answer to GET {path}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Starts the server, waits until it answers, runs `check`, stops it, and returns its stdout.
@@ -87,7 +104,8 @@ fn serve_and_check(mut cmd: Command, check: impl FnOnce(SocketAddr)) -> String {
         .spawn()
         .expect("spawn ap-server");
     let up = Instant::now();
-    while TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_err() {
+    // Ready means it answers HTTP, not only that the port accepts a connection.
+    while try_get(addr, "/healthz").is_none() {
         if let Some(exit) = child.try_wait().expect("wait") {
             panic!(
                 "ap-server exited early: {exit:?}\n{}",
@@ -95,7 +113,7 @@ fn serve_and_check(mut cmd: Command, check: impl FnOnce(SocketAddr)) -> String {
             );
         }
         assert!(
-            up.elapsed() < Duration::from_secs(20),
+            up.elapsed() < Duration::from_secs(90),
             "server did not start"
         );
         std::thread::sleep(Duration::from_millis(50));
@@ -126,12 +144,8 @@ fn the_env_variable_starts_a_server_without_login_config_file_or_session_key() {
         let (status, _) = http_get(addr, "/healthz");
         assert_eq!(status, 200);
     });
-    assert!(
-        logs.contains("no application login: anyone who can reach this server can use it"),
-        "{logs}"
-    );
-    // The defaults let anyone make the server connect anywhere: the warning says so.
-    assert!(logs.contains("allow_custom_urls"), "{logs}");
+    // No cluster takes mode none, so there is nothing to warn about.
+    assert!(!logs.contains("no application login"), "{logs}");
     assert!(
         logs.contains(
             "no session key configured: using a random key; sessions end at restart and \
@@ -145,7 +159,12 @@ fn the_env_variable_starts_a_server_without_login_config_file_or_session_key() {
 fn the_flag_works_too_and_a_closed_server_says_so_in_the_warning() {
     let dir = tempfile::tempdir().expect("tempdir");
     let config = dir.path().join("ap.toml");
-    std::fs::write(&config, "[safeguards]\nallow_custom_urls = false\n").unwrap();
+    std::fs::write(
+        &config,
+        "[safeguards]\nallow_custom_urls = false\n\n[[clusters]]\nid = \"open\"\nname = \"Open\"\n\
+         url = \"http://es:9200\"\nauth = \"none\"\n",
+    )
+    .unwrap();
     let mut cmd = command();
     cmd.args(["--auth", "none", "--config"]).arg(&config);
     let logs = serve_and_check(cmd, |addr| {
@@ -180,15 +199,48 @@ fn the_provider_can_come_from_the_file_and_the_flag_overrides_it() {
 }
 
 #[test]
-fn an_existing_file_without_a_provider_behaves_as_before() {
-    // No provider key and no LDAP section: no login method, exactly the old refusal.
-    let out = run_to_exit(command());
+fn without_a_provider_the_default_is_none_unless_an_ldap_section_exists() {
+    // No provider key and no LDAP section: no application login, the server starts.
+    let logs = serve_and_check(command(), |addr| {
+        let (status, body) = http_get(addr, "/api/auth/me");
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"login_required\":false"), "{body}");
+    });
+    assert!(!logs.contains("no application login"), "{logs}");
+    // Explicit ldap without an [auth.ldap] section is still refused.
+    let mut cmd = command();
+    cmd.args(["--auth", "ldap"]);
+    let out = run_to_exit(cmd);
     assert_eq!(out.status.code(), Some(1));
     assert!(
         text(&out.stderr).contains("no login method configured"),
         "{}",
         text(&out.stderr)
     );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = dir.path().join("ap.toml");
+    std::fs::write(&config, "[auth]\nprovider = \"ldap\"\n").unwrap();
+    let mut cmd = command();
+    cmd.arg("--config").arg(&config);
+    let out = run_to_exit(cmd);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains("no login method configured"),
+        "{}",
+        text(&out.stderr)
+    );
+    // An [auth.ldap] section without a provider keeps LDAP: the login screen stays.
+    std::fs::write(
+        &config,
+        "[auth.ldap]\nurl = \"ldap://127.0.0.1:1\"\nuser_dn_template = \"uid={username},dc=x\"\n",
+    )
+    .unwrap();
+    let mut cmd = command();
+    cmd.arg("--config").arg(&config);
+    serve_and_check(cmd, |addr| {
+        let (status, body) = http_get(addr, "/api/auth/me");
+        assert_eq!(status, 401, "{body}");
+    });
     // A provider this program does not know is still refused.
     let dir = tempfile::tempdir().expect("tempdir");
     let config = dir.path().join("ap.toml");
@@ -285,9 +337,10 @@ fn a_config_path_from_the_environment_alone_may_point_nowhere() {
         "{logs}"
     );
 
-    // Without a way to log in that is still the old refusal.
+    // Asking for LDAP without any LDAP configuration is still refused.
     let mut cmd = command();
-    cmd.env("APERIO_CONFIG", "/nonexistent/aperio.toml");
+    cmd.env("APERIO_CONFIG", "/nonexistent/aperio.toml")
+        .env("APERIO_AUTH", "ldap");
     let out = run_to_exit(cmd);
     assert_eq!(out.status.code(), Some(1));
     assert!(

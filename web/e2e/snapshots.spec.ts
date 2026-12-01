@@ -83,7 +83,7 @@ test('creating a repository shows the review and the error of Elasticsearch verb
   const sent = writes(page);
   await page.getByTestId('repo-create').click();
   await expect(dialog(page)).toBeVisible();
-  await page.getByTestId('repo-name').fill('ap-new');
+  await page.getByTestId('repo-form').getByTestId('repo-name').fill('ap-new');
   await page.getByTestId('repo-fs-location').fill('/tmp/not-allowed');
   await dialog(page).getByRole('button', { name: 'Review request' }).click();
   await expect(page.getByTestId('repo-review-json-line')).toHaveText('PUT /_snapshot/ap-new');
@@ -104,7 +104,7 @@ test('creating a repository shows the review and the error of Elasticsearch verb
 test('the JSON editor of the repository dialog validates while typing', async ({ page }) => {
   await openScreen(page);
   await page.getByTestId('repo-create').click();
-  await page.getByTestId('repo-name').fill('ap-json');
+  await page.getByTestId('repo-form').getByTestId('repo-name').fill('ap-json');
   await page.getByTestId('repo-json-toggle').check();
   await setEditor(page, 'repo-json', '{"type": "fs", "settings": {');
   // The editor reports the position of the error while typing; Review stays on the form.

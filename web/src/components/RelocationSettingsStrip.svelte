@@ -521,7 +521,7 @@
   ins {
     text-decoration: none;
     font-weight: 600;
-    color: var(--ok);
+    color: var(--ok-text);
   }
   del {
     color: var(--error);

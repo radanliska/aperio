@@ -390,7 +390,8 @@ test('the page works when the browser storage is blocked', async ({ page }) => {
   await expect(page.getByTestId('console-history-item')).toHaveCount(1);
 });
 
-test('examples fill the request, and Copy as curl puts no secret on the clipboard', async ({ page, context }) => {
+test('examples fill the request, and Copy as curl puts no secret on the clipboard', async ({ page, context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Browser limitation: only Chromium can grant the clipboard-read permission, so the copied text cannot be read back.');
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await openConsole(page);
   await page.getByTestId('console-examples').selectOption({ label: 'GET /_search' });

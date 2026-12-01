@@ -69,4 +69,11 @@ attr: string | null,
  * the shown nodes and none unassigned; `true` keeps every row. `matched` counts the rows
  * that are kept.
  */
-show_empty_rows: boolean | null, };
+show_empty_rows: boolean | null, 
+/**
+ * What the cells and tiles are colored by: `state` (default, no extra data), `size` (store
+ * bytes of the shard copies in the cell or tile, from the snapshot) or `rate` (indexing
+ * docs/s, from the latest two samples of the Rates counters). A `size` or `rate` answer
+ * carries one number per cell or tile in `values`.
+ */
+metric: string | null, };

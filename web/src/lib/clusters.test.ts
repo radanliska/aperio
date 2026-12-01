@@ -5,9 +5,9 @@ import { errorBody, json, stubApi } from './testkit';
 
 const RESPONSE: ClustersResponse = {
   clusters: [
-    { id: 'prod', name: 'Production', insecure: false, auth: 'basic' },
-    { id: 'dev', name: 'Development', insecure: true, auth: 'none' },
-    { id: 'corp', name: 'Corporate', insecure: false, auth: 'login' },
+    { id: 'prod', name: 'Production', insecure: false, auth: 'basic', prefetch: true },
+    { id: 'dev', name: 'Development', insecure: true, auth: 'none', prefetch: true },
+    { id: 'corp', name: 'Corporate', insecure: false, auth: 'login', prefetch: true },
   ],
   safeguards: { allow_custom_urls: true, allow_insecure: true, ca_bundles: [] } as unknown as ClustersResponse['safeguards'],
   login_required: true,
@@ -42,7 +42,7 @@ describe('clusters store', () => {
     stubApi(() => json(RESPONSE));
     await clusters.load();
     for (const c of clusters.data?.clusters ?? []) expect(c).not.toHaveProperty('signed_in');
-    expect(Object.keys(clusters.info('prod') ?? {}).sort()).toEqual(['auth', 'id', 'insecure', 'name']);
+    expect(Object.keys(clusters.info('prod') ?? {}).sort()).toEqual(['auth', 'id', 'insecure', 'name', 'prefetch']);
   });
 
   it('ensureLoaded loads once, shares a load in flight, and throws the load error', async () => {

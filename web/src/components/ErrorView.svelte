@@ -1,13 +1,12 @@
 <script lang="ts">
   import { ApiError } from '../lib/api';
-  import { ACTIONS, classifyRequest } from '../lib/access';
+  import { classifyRequest, needLines } from '../lib/access';
 
   const TEXT = {
     refusedTitle: 'Insufficient permissions',
     refused: 'Your account may not do this: Elasticsearch refused {method} {path} ({status}).',
     refusedNoPath: 'Your account may not do this: Elasticsearch refused the request ({status}).',
     said: 'It said:',
-    needs: 'It needs {need} (ReadonlyREST: {ror}).',
     elsewhere: 'The rest of the application keeps working.',
   } as const;
 
@@ -31,7 +30,7 @@
     return {
       what,
       said: error.es?.reason ?? error.message,
-      needs: c ? TEXT.needs.replace('{need}', ACTIONS[c.action].need).replace('{ror}', ACTIONS[c.action].ror) : null,
+      needs: c ? needLines(c.action) : null,
     };
   });
 
@@ -79,7 +78,11 @@
       <strong>{TEXT.refusedTitle}</strong>
       <span class="detail">{refusal.what}</span>
       <span class="detail" data-testid="refusal-reason">{TEXT.said} <q>{refusal.said}</q></span>
-      {#if refusal.needs}<span class="detail">{refusal.needs}</span>{/if}
+      {#if refusal.needs}
+        <span class="detail needs" data-testid="refusal-needs">
+          {#each refusal.needs as line (line)}<span class="line">{line}</span>{/each}
+        </span>
+      {/if}
       {#if info.privilege}
         <span class="priv">Missing privilege: <code>{info.privilege}</code></span>
       {/if}
@@ -144,6 +147,11 @@
   .detail q {
     font-family: var(--mono);
     font-size: 12px;
+  }
+  .needs {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
   .priv code {
     font-family: var(--mono);

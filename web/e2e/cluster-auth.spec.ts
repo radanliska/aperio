@@ -79,7 +79,10 @@ async function appLogin(page: Page, user = A_USER, pass = A_PASS): Promise<void>
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
-const clusterCookies = async (ctx: BrowserContext) => (await ctx.cookies()).filter((c) => c.name.startsWith('ap_c_'));
+/** The tab id header of the page's browser tab: the cookie of a tab is only used for requests that carry it. */
+const tabHeaders = async (page: Page) => ({ 'X-Aperio-Tab': (await page.evaluate(() => sessionStorage.getItem('ap.tab.id'))) ?? '' });
+
+const clusterCookies = async (ctx: BrowserContext) => (await ctx.cookies()).filter((c) => c.name.startsWith('ap_t_'));
 
 /** Connect form (typed URL): fills the URL, picks the mode by its visible label, presses Connect. */
 type Mode = 'none' | 'basic' | 'login';
@@ -176,12 +179,12 @@ test.describe('server without an application login (--auth none)', () => {
     await expect(signOutButton(page)).toHaveText('Sign out of cluster');
     await expect(page.getByRole('navigation', { name: 'Cluster sections' })).toBeVisible();
 
-    // One HttpOnly cookie for this cluster only; the password is nowhere JavaScript can see it.
+    // One HttpOnly cookie for this browser tab (bound to one cluster inside); the password is nowhere JavaScript can see it.
     const cookies = await clusterCookies(page.context());
     expect(cookies).toHaveLength(1);
     expect(cookies[0]).toMatchObject({ httpOnly: true, sameSite: 'Strict' });
-    expect(cookies[0]!.path).toMatch(/\/api\/c\/basic-a\/$/);
-    expect(await page.evaluate(() => document.cookie)).not.toContain('ap_c_');
+    expect(cookies[0]!.path).toMatch(/\/api\/$/);
+    expect(await page.evaluate(() => document.cookie)).not.toContain('ap_t_');
     const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
     expect(stored).not.toContain(A_PASS);
 
@@ -207,7 +210,7 @@ test.describe('server without an application login (--auth none)', () => {
     await page.reload();
     // The cookie is still there and the cluster answers with it ...
     expect(await clusterCookies(page.context())).toHaveLength(1);
-    expect((await page.request.get('./api/c/basic-a/summary')).status()).toBe(200);
+    expect((await page.request.get('./api/c/basic-a/summary', { headers: await tabHeaders(page) })).status()).toBe(200);
     // ... so the user must not be asked again.
     await expectData(page);
     await expect(form(page)).toHaveCount(0);
@@ -278,30 +281,35 @@ test.describe('server without an application login (--auth none)', () => {
     await signInToCluster(page, B_USER, B_PASS);
     await expectData(page);
 
-    // Two cookies, each limited to its own cluster's API path.
+    // One cookie per browser tab: signing in to basic-b replaced the one of basic-a in this tab.
     const cookies = await clusterCookies(page.context());
-    expect(cookies).toHaveLength(2);
-    expect(cookies.map((c) => c.path).sort()).toEqual([expect.stringMatching(/\/api\/c\/basic-a\/$/), expect.stringMatching(/\/api\/c\/basic-b\/$/)]);
-    expect(new Set(cookies.map((c) => c.name)).size).toBe(2);
-
-    // Sign out of B: A stays signed in (also after a reload), B asks again.
-    await signOutButton(page).click();
-    await expect(form(page)).toBeVisible();
+    expect(cookies).toHaveLength(1);
+    expect(cookies[0]!.path).toMatch(/\/api\/$/);
     await open(page, './', 'basic-a');
-    await expectData(page);
-    await open(page, './', 'basic-b');
     await expect(form(page)).toBeVisible();
+    await expectNoData(page);
 
-    // And the other way round: sign in to B again, sign out of A, B stays.
-    await signInToCluster(page, B_USER, B_PASS);
-    await expectData(page);
-    await open(page, './', 'basic-a');
-    await expectData(page);
-    await signOutButton(page).click();
-    await expect(form(page)).toBeVisible();
-    await open(page, './', 'basic-b');
-    await expectData(page);
+    // Another browser tab has its own cookie: signing in to basic-a there leaves this tab alone.
+    const other = await page.context().newPage();
+    await open(other, './', 'basic-a');
+    await expect(form(other)).toBeVisible();
+    await signInToCluster(other, A_USER, A_PASS);
+    await expectData(other);
+    const both = await clusterCookies(page.context());
+    expect(both).toHaveLength(2);
+    expect(new Set(both.map((c) => c.name)).size).toBe(2);
+
+    // Sign out in the other tab: this tab keeps its sign-in to basic-b (also after a reload) ...
+    await signOutButton(other).click();
+    await expect(form(other)).toBeVisible();
     expect(await clusterCookies(page.context())).toHaveLength(1);
+    await open(page, './', 'basic-b');
+    await page.reload();
+    await expectData(page);
+    // ... and it asks again for the cluster the tab does not hold.
+    await open(page, './', 'basic-a');
+    await expect(form(page)).toBeVisible();
+    await other.close();
   });
 
   test('4. a cluster in mode none that answers 401 shows the needs-credentials view and no form', async ({ page }) => {
@@ -519,18 +527,20 @@ test.describe('server without an application login (--auth none)', () => {
     await open(page, './', 'basic-a');
     await signInToCluster(page, A_USER, A_PASS);
     await expectData(page);
+    const tab = (await tabHeaders(page))['X-Aperio-Tab'];
     const inPage = (id: string) =>
-      page.evaluate(async (path) => {
-        const r = await fetch(path, { credentials: 'same-origin' });
+      page.evaluate(async ([path, tab]) => {
+        const r = await fetch(path, { credentials: 'same-origin', headers: { 'X-Aperio-Tab': tab } });
         return { status: r.status, body: (await r.text()) as string };
-      }, `api/c/${id}/session`);
+      }, [`api/c/${id}/session`, tab] as const);
     const a = await inPage('basic-a');
     expect(a.status).toBe(200);
     expect(JSON.parse(a.body)).toEqual({ username: A_USER });
     expect((await inPage('basic-b')).status).toBe(401);
-    // The same through the test's request context, which shares the browser's cookie jar.
-    expect((await page.request.get('./api/c/basic-a/session')).status()).toBe(200);
-    expect((await page.request.get('./api/c/basic-b/session', { failOnStatusCode: false })).status()).toBe(401);
+    // The same through the test's request context, which shares the browser's cookie jar (the tab id header selects the cookie).
+    const headers = await tabHeaders(page);
+    expect((await page.request.get('./api/c/basic-a/session', { headers })).status()).toBe(200);
+    expect((await page.request.get('./api/c/basic-b/session', { headers, failOnStatusCode: false })).status()).toBe(401);
 
     // The listing has no sign-in state at all.
     const list = (await (await page.request.get('./api/clusters')).json()) as { clusters: Array<Record<string, unknown>> };

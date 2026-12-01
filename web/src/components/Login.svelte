@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ApiError } from '../lib/api';
+  import BrandWordmark from './BrandWordmark.svelte';
   import { auth } from '../lib/auth.svelte';
 
   let { next }: { next: string | undefined } = $props();
@@ -37,7 +38,7 @@
 
 <main class="login">
   <form onsubmit={submit} aria-labelledby="login-title">
-    <h1 id="login-title">aperio</h1>
+    <h1 id="login-title"><BrandWordmark width={220} /></h1>
     <p class="sub">Sign in with your directory account. Elasticsearch runs under your own permissions.</p>
     {#if auth.browse}
       <p class="sub">
@@ -70,6 +71,8 @@
   .login {
     flex: 1;
     display: grid;
+    /* One column as wide as the window: with an auto column the 360 px form would widen it past a 320 px window. */
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
     padding: 24px 16px;
   }
@@ -85,8 +88,8 @@
     border-radius: 10px;
   }
   h1 {
-    color: var(--accent);
-    font-size: 22px;
+    margin: 0;
+    font-size: 0;
   }
   .sub {
     margin: 0;

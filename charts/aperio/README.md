@@ -1,0 +1,78 @@
+# Aperio Helm chart
+
+Runs [Aperio](../../README.md), the web admin UI for Elasticsearch 8 and 9, in Kubernetes. Aperio is source-available under the PolyForm Noncommercial License 1.0.0; see `COMMERCIAL.md` in the repository for commercial use.
+
+The chart was written without a Helm binary at hand and has not been linted or installed yet; run `helm lint charts/aperio` and `helm template` (the `chart` workflow does both) before relying on it.
+
+## Install
+
+```bash
+# a Secret with the session key (the chart cannot keep one stable under Argo CD, see below)
+kubectl create namespace aperio
+kubectl -n aperio create secret generic aperio-session --from-literal=session-key="$(openssl rand -base64 32)"
+
+helm install aperio charts/aperio -n aperio -f my-values.yaml \
+  --set secret.existingSecret=aperio-session
+# or from the registry: helm install aperio oci://ghcr.io/<owner>/charts/aperio --version <X.Y.Z> ...
+```
+
+A minimal `my-values.yaml`. There is no application login by default and no LDAP is needed: each cluster asks for an Elasticsearch account (`auth: basic`).
+
+```yaml
+config:
+  clusters:
+    - id: prod
+      name: Production
+      url: https://es-prod.example.com:9200
+      ca_file: /etc/aperio/ca/es-ca.pem
+      auth: basic
+extraCA:
+  secretName: aperio-ca        # key es-ca.pem
+ingress:
+  enabled: true
+  className: nginx
+  hosts: [aperio.example.com]
+  tls:
+    - secretName: aperio-tls
+      hosts: [aperio.example.com]
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+```
+
+## How it maps to the app
+
+- `config.*` is written to `aperio.toml` (ConfigMap, mounted read-only at `/etc/aperio/config/aperio.toml`, `APERIO_CONFIG` points to it). The keys are exactly those of `docs/CONFIGURATION.md`; the schema rejects unknown keys in the typed sections. A change of the ConfigMap rolls the pods (checksum annotation).
+- `server.listen` is set from `containerPort`; `server.session_key_file` is not used.
+- The session key comes from the Secret (`APERIO_SESSION_KEY`). There is no default key. See `secret.*` in `values.yaml`. With Argo CD always set `secret.existingSecret`: `lookup` does not work when Argo CD renders the chart, so a generated key would change on every sync and log all users out.
+- The LDAP login is optional and advanced. Add `config.auth.provider: ldap` and a `config.auth.ldap` block (`url`, `user_dn_template`, `ca_file`) in front of the clusters; the clusters then default to `auth: login` (the LDAP credentials are forwarded to Elasticsearch, so the account must exist there too), or set `auth: basic` on them to type an Elasticsearch account per cluster. Without a provider and without an `ldap` block no `[auth]` section is rendered.
+- LDAP login is a direct bind as the typed user, so there is no bind password and no LDAP secret in the chart.
+- Private CAs: put the PEM files in a Secret or ConfigMap (`extraCA.secretName` or `extraCA.configMapName`) and reference them as `<mountPath>/<key>` from `ca_file` and `ca_bundles`.
+- Probes: `GET <base_path>healthz` on the container port (200, no Elasticsearch or LDAP involved). The pod runs as uid/gid 10001 (the user of the image), with a read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, and no service account token.
+- No ServiceMonitor: Aperio has no Prometheus metrics endpoint.
+
+## Values
+
+| Key | Default | Meaning |
+|---|---|---|
+| `image.repository`, `image.tag`, `image.pullPolicy` | `radan16/aperio`, `""` (chart appVersion), `IfNotPresent` | the image; tags exist for `latest` and the exact version only |
+| `imagePullSecrets` | `[]` | pull secrets |
+| `replicaCount` | `1` | each replica keeps its own snapshot cache, so load on Elasticsearch grows with it |
+| `containerPort` | `9000` | listen port in the pod |
+| `service.type`, `service.port`, `service.annotations` | `ClusterIP`, `80`, `{}` | the Service |
+| `ingress.enabled`, `.className`, `.annotations`, `.hosts`, `.tls` | `false`, `""`, `{}`, `[aperio.example.com]`, `[]` | optional Ingress; users need https (Secure cookie); the path follows `config.server.base_path` |
+| `secret.existingSecret` | `""` | Secret with the session key; empty: the chart creates one |
+| `secret.sessionKeyKey` | `session-key` | key inside that Secret |
+| `secret.sessionKey` | `""` | the key in clear text (discouraged) |
+| `config.server.base_path` | `"/"` | sub-path hosting; `hsts` is also accepted |
+| `config.safeguards`, `.session`, `.cache`, `.console`, `.debug`, `.ui` | `{}` | the sections of `docs/CONFIGURATION.md`; empty means app defaults |
+| `config.auth.provider` | `""` | unset or `none`: no application login; `ldap`: the optional LDAP login (needs `config.auth.ldap`) |
+| `config.auth.ldap` | `{}` | `url`, `user_dn_template`, `ca_file` |
+| `config.clusters` | `[]` | `id`, `name`, `url`, `insecure`, `ca_file`, `auth`, `auth_check` |
+| `config.ca_bundles` | `[]` | `name`, `file` |
+| `extraCA.secretName`, `.configMapName`, `.mountPath` | `""`, `""`, `/etc/aperio/ca` | extra CA files |
+| `resources` | 100m / 128Mi requests, 512Mi memory limit | container resources |
+| `livenessProbe`, `readinessProbe` | see `values.yaml` | timing of the probes |
+| `podDisruptionBudget.*` | disabled, `maxUnavailable: 1` | optional PDB |
+| `networkPolicy.*` | disabled | `ingressFrom`, `restrictEgress`, `egressRules` |
+| `serviceAccount.*`, `podAnnotations`, `podLabels`, `nodeSelector`, `tolerations`, `affinity`, `topologySpreadConstraints`, `extraEnv`, `extraVolumes`, `extraVolumeMounts`, `nameOverride`, `fullnameOverride` | empty | the usual |

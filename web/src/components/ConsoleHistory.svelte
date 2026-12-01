@@ -58,7 +58,7 @@
   {/if}
 
   <section aria-labelledby="console-saved-title">
-    <h3 id="console-saved-title">{TEXT.savedTitle}<Hint text={TEXT.savedHint} align="end" /></h3>
+    <h2 id="console-saved-title">{TEXT.savedTitle}<Hint text={TEXT.savedHint} align="end" /></h2>
     <form
       class="save"
       onsubmit={(e) => {
@@ -95,12 +95,12 @@
   </section>
 
   <section aria-labelledby="console-history-title">
-    <h3 id="console-history-title">
+    <h2 id="console-history-title">
       {TEXT.historyTitle}<Hint text={TEXT.historyHint} align="end" />
       {#if history.length > 0}
         <button type="button" class="link clear" onclick={onclearhistory} aria-label={TEXT.clearAllLabel} data-testid="console-history-clear">{TEXT.clearAll}</button>
       {/if}
-    </h3>
+    </h2>
     {#if history.length === 0}
       <p class="empty">{TEXT.historyEmpty}</p>
     {:else}
@@ -142,7 +142,7 @@
     gap: 18px;
     min-width: 0;
   }
-  h3 {
+  h2 {
     margin: 0 0 6px;
     font-size: 13px;
     font-weight: 600;
@@ -211,7 +211,7 @@
     font-weight: 700;
   }
   .st.ok {
-    color: var(--ok);
+    color: var(--ok-text);
   }
   .st.redirect,
   .st.client {

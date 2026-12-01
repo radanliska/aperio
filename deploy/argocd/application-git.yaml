@@ -1,0 +1,54 @@
+# Argo CD Application that renders the chart straight from the Git repository.
+# Replace the placeholders (<...>) before applying. The Secret named in secret.existingSecret must
+# exist in the target namespace (see README.md): Argo CD cannot use the chart's `lookup`.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: aperio
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/<owner>/aperio.git
+    targetRevision: v0.5.0          # a tag or a branch
+    path: charts/aperio
+    helm:
+      releaseName: aperio
+      valuesObject:
+        secret:
+          existingSecret: aperio-session
+        config:
+          auth:
+            provider: ldap
+            ldap:
+              url: ldaps://<ldap-host>:636
+              user_dn_template: "cn={username},ou=users,dc=<example>,dc=<com>"
+              ca_file: /etc/aperio/ca/ldap-ca.pem
+          clusters:
+            - id: prod
+              name: Production
+              url: https://<elasticsearch-host>:9200
+              ca_file: /etc/aperio/ca/es-ca.pem
+        extraCA:
+          secretName: aperio-ca
+        ingress:
+          enabled: true
+          className: <ingress-class>
+          hosts:
+            - <aperio.example.com>
+          tls:
+            - secretName: aperio-tls
+              hosts:
+                - <aperio.example.com>
+          annotations:
+            nginx.ingress.kubernetes.io/proxy-buffering: "off"
+            nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: aperio
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

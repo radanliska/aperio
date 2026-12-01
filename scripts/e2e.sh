@@ -17,6 +17,7 @@
 #                 screen against the real stack on 9201 / 9202 (needs --real; X-Pack security or
 #                 ReadonlyREST, found out by probing, see scripts/stack.sh and docs/DEPLOYMENT.md)
 #
+# Several runs at once: set APERIO_E2E_PORT_OFFSET (for example 100, 200, 300) so each run gets its own ports.
 # Ports (override with the variables): mock ES 9600 (APERIO_E2E_MOCK_PORT), ap-server 9610
 # (APERIO_E2E_SERVER_PORT), ap-server for the real-ES specs 9611 (APERIO_E2E_REAL_SERVER_PORT).
 # cluster-auth: four mocks 9620 / 9621 / 9622 / 9623 (APERIO_E2E_AUTH_MOCK_A_PORT, _B_PORT, _C_PORT, _D_PORT: A needs
@@ -38,25 +39,29 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 WORK="${APERIO_E2E_WORK:-${ROOT}/target/e2e}"
+# A run with a port offset keeps its own work directory (results, pids, logs), so runs do not disturb each other.
+if [[ "${APERIO_E2E_PORT_OFFSET:-0}" != "0" && -z "${APERIO_E2E_WORK:-}" ]]; then WORK="${WORK}-p${APERIO_E2E_PORT_OFFSET}"; fi
 export PATH="/opt/homebrew/opt/rustup/bin:${PATH}"
 
-MOCK_PORT="${APERIO_E2E_MOCK_PORT:-9600}"
-SERVER_PORT="${APERIO_E2E_SERVER_PORT:-9610}"
-REAL_PORT="${APERIO_E2E_REAL_SERVER_PORT:-9611}"
-AUTH_MOCK_A_PORT="${APERIO_E2E_AUTH_MOCK_A_PORT:-9620}"
-AUTH_MOCK_B_PORT="${APERIO_E2E_AUTH_MOCK_B_PORT:-9621}"
-AUTH_MOCK_C_PORT="${APERIO_E2E_AUTH_MOCK_C_PORT:-9622}"
-AUTH_MOCK_D_PORT="${APERIO_E2E_AUTH_MOCK_D_PORT:-9623}"
-RESTRICTED_MOCK_A_PORT="${APERIO_E2E_RESTRICTED_MOCK_A_PORT:-9640}"
-RESTRICTED_MOCK_B_PORT="${APERIO_E2E_RESTRICTED_MOCK_B_PORT:-9641}"
-RESTRICTED_MOCK_C_PORT="${APERIO_E2E_RESTRICTED_MOCK_C_PORT:-9642}"
-RESTRICTED_MOCK_D_PORT="${APERIO_E2E_RESTRICTED_MOCK_D_PORT:-9643}"
-RESTRICTED_PORT="${APERIO_E2E_RESTRICTED_SERVER_PORT:-9650}"
-AUTH_NOLOGIN_PORT="${APERIO_E2E_AUTH_NOLOGIN_PORT:-9630}"
-AUTH_LOGIN_PORT="${APERIO_E2E_AUTH_LOGIN_PORT:-9631}"
-AUTH_PUBLIC_PORT="${APERIO_E2E_AUTH_PUBLIC_PORT:-9634}"
-REAL_AUTH_PORT="${APERIO_E2E_REAL_AUTH_SERVER_PORT:-9632}"
-REAL_SCREENS_PORT="${APERIO_E2E_REAL_SCREENS_SERVER_PORT:-9633}"
+# APERIO_E2E_PORT_OFFSET shifts every default port, so several runs (workers) can go side by side.
+OFF="${APERIO_E2E_PORT_OFFSET:-0}"
+MOCK_PORT="${APERIO_E2E_MOCK_PORT:-$((OFF + 9600))}"
+SERVER_PORT="${APERIO_E2E_SERVER_PORT:-$((OFF + 9610))}"
+REAL_PORT="${APERIO_E2E_REAL_SERVER_PORT:-$((OFF + 9611))}"
+AUTH_MOCK_A_PORT="${APERIO_E2E_AUTH_MOCK_A_PORT:-$((OFF + 9620))}"
+AUTH_MOCK_B_PORT="${APERIO_E2E_AUTH_MOCK_B_PORT:-$((OFF + 9621))}"
+AUTH_MOCK_C_PORT="${APERIO_E2E_AUTH_MOCK_C_PORT:-$((OFF + 9622))}"
+AUTH_MOCK_D_PORT="${APERIO_E2E_AUTH_MOCK_D_PORT:-$((OFF + 9623))}"
+RESTRICTED_MOCK_A_PORT="${APERIO_E2E_RESTRICTED_MOCK_A_PORT:-$((OFF + 9640))}"
+RESTRICTED_MOCK_B_PORT="${APERIO_E2E_RESTRICTED_MOCK_B_PORT:-$((OFF + 9641))}"
+RESTRICTED_MOCK_C_PORT="${APERIO_E2E_RESTRICTED_MOCK_C_PORT:-$((OFF + 9642))}"
+RESTRICTED_MOCK_D_PORT="${APERIO_E2E_RESTRICTED_MOCK_D_PORT:-$((OFF + 9643))}"
+RESTRICTED_PORT="${APERIO_E2E_RESTRICTED_SERVER_PORT:-$((OFF + 9650))}"
+AUTH_NOLOGIN_PORT="${APERIO_E2E_AUTH_NOLOGIN_PORT:-$((OFF + 9630))}"
+AUTH_LOGIN_PORT="${APERIO_E2E_AUTH_LOGIN_PORT:-$((OFF + 9631))}"
+AUTH_PUBLIC_PORT="${APERIO_E2E_AUTH_PUBLIC_PORT:-$((OFF + 9634))}"
+REAL_AUTH_PORT="${APERIO_E2E_REAL_AUTH_SERVER_PORT:-$((OFF + 9632))}"
+REAL_SCREENS_PORT="${APERIO_E2E_REAL_SCREENS_SERVER_PORT:-$((OFF + 9633))}"
 OPEN_ES_URL="${APERIO_E2E_OPEN_ES_URL:-http://localhost:9203}"
 MOCK_BIN="${ROOT}/target/release/ap-mockes"
 SERVER_BIN="${ROOT}/target/release/ap-server"
@@ -205,6 +210,10 @@ listen = "127.0.0.1:${REAL_PORT}"
 
 [cache]
 refresh_interval = "1s"
+
+# The login screen comes first (the cluster list is public by default).
+[ui]
+public_cluster_list = false
 
 [[clusters]]
 id = "es8"
@@ -438,6 +447,46 @@ for mode in denied no-security broken; do
     group_variant "relocating-edit-perm-${mode}" relocating-edit-perm 10s APERIO_E2E_PERM="${mode}"
 done
 MOCK_EXTRA="--relocating 0 --planned 5500" group relocating-planned-size 10s
+# The Performance screen: the broken mock has queues, rejections and a long master queue, so every findings source reports something.
+MOCK_EXTRA="--indices 300 --nodes 12 --broken" group performance 2s
+# Rates and Hot spots, the rate chips, and the density map layers: growing counters, 12 nodes, 600 indices.
+MOCK_EXTRA="--indices 600 --nodes 12" group rates-hotspots 2s
+# The Health check: the default mock, plus a second server with `[health_check] disabled` (the restricted runs are in group_ops_restricted).
+group_healthcheck() {
+  wanted healthcheck || return 0
+  local port2=$((OFF + 9662)) MOCK_EXTRA="--indices 300 --nodes 12"
+  echo ">> healthcheck.spec.ts (fresh mock, ap-server without and with disabled checks)"
+  start_mock healthcheck
+  write_mock_config 10s
+  sed "s/^listen = .*/listen = \"127.0.0.1:${port2}\"/" "${WORK}/mock.toml" > "${WORK}/mock-hc-disabled.toml"
+  printf '\n[health_check]\ndisabled = ["tiny_shards", "cpu"]\n' >> "${WORK}/mock-hc-disabled.toml"
+  start_server "${WORK}/mock.toml" "${SERVER_PORT}" app
+  start_server "${WORK}/mock-hc-disabled.toml" "${port2}" hc-disabled
+  run_spec healthcheck healthcheck.spec.ts APERIO_E2E_URL="${SERVER_URL}" APERIO_E2E_DISABLED_URL="http://127.0.0.1:${port2}/"
+  stop_server hc-disabled
+  stop_server app
+  stop_mock
+}
+group_healthcheck
+
+# The Force merge advisor: 2,000 indices (a few fragmented ones at fixed places), ILM-managed indices that follow their age, and a
+# second server with lowered [force_merge] thresholds so that the cold-tier policy without a forcemerge action shows segments_pile_up.
+group_forcemerge() {
+  wanted forcemerge || return 0
+  local port2=$((OFF + 9663)) MOCK_EXTRA="--indices 2000 --nodes 12 --ilm-managed 300 --ilm-by-age"
+  echo ">> forcemerge.spec.ts (fresh mock, ap-server with default and with lowered force_merge thresholds)"
+  start_mock forcemerge
+  write_mock_config 10s
+  sed "s/^listen = .*/listen = \"127.0.0.1:${port2}\"/" "${WORK}/mock.toml" > "${WORK}/mock-fm-ilm.toml"
+  printf '\n[force_merge]\nmin_segments_per_shard = 2\nilm_pile_up_min_indices = 1\nmin_remaining_lifetime_days = 0\nmin_shard_gb = 0\nmin_age_days = 0\n' >> "${WORK}/mock-fm-ilm.toml"
+  start_server "${WORK}/mock.toml" "${SERVER_PORT}" app
+  start_server "${WORK}/mock-fm-ilm.toml" "${port2}" fm-ilm
+  run_spec forcemerge forcemerge.spec.ts APERIO_E2E_URL="${SERVER_URL}" APERIO_E2E_ILM_URL="http://127.0.0.1:${port2}/"
+  stop_server fm-ilm
+  stop_server app
+  stop_mock
+}
+group_forcemerge
 group events 1s \
   APERIO_E2E_MOCK="${MOCK_URL}" APERIO_E2E_BACKEND="http://127.0.0.1:${SERVER_PORT}" \
   APERIO_E2E_RESTART_CMD="${WORK}/app-server.sh"
@@ -552,6 +601,68 @@ group_cluster_auth() {
 }
 group_cluster_auth
 
+# ---------------------------------------------------------------- Search analysis, cluster switcher, tab sessions, branding, menu groups
+# Search analysis: one fresh mock and two servers, one without and one with `[search_analysis] slowlog_index = "slowlog-demo"`.
+group_search_analysis() {
+  wanted search-analysis || return 0
+  local port2=$((OFF + 9660)) MOCK_EXTRA="--indices 300 --nodes 12"
+  echo ">> search-analysis.spec.ts (fresh mock, ap-server without and with a slow-log source)"
+  start_mock search-analysis
+  write_mock_config 10s
+  sed "s/^listen = .*/listen = \"127.0.0.1:${port2}\"/" "${WORK}/mock.toml" > "${WORK}/mock-slowlog.toml"
+  printf '\n[search_analysis]\nslowlog_index = "slowlog-demo"\n' >> "${WORK}/mock-slowlog.toml"
+  start_server "${WORK}/mock.toml" "${SERVER_PORT}" app
+  start_server "${WORK}/mock-slowlog.toml" "${port2}" sa-slowlog
+  run_spec search-analysis search-analysis.spec.ts APERIO_E2E_URL="${SERVER_URL}" APERIO_E2E_SLOWLOG_URL="http://127.0.0.1:${port2}/"
+  stop_server sa-slowlog
+  stop_server app
+  stop_mock
+}
+group_search_analysis
+
+# Cluster switcher: a server with two clusters (the default config) and one with nine (the filter appears from eight).
+group_switcher() {
+  wanted switcher || return 0
+  local port2=$((OFF + 9661)) MOCK_EXTRA="--indices 300 --nodes 12" i
+  echo ">> switcher.spec.ts (fresh mock, ap-server with 2 and with 9 clusters)"
+  start_mock switcher
+  write_mock_config 10s
+  {
+    printf '[server]\nlisten = "127.0.0.1:%s"\n\n[cache]\nrefresh_interval = "10s"\n\n[ui]\npublic_cluster_list = false\n' "${port2}"
+    i=0
+    for name in Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India; do
+      i=$((i + 1))
+      printf '\n[[clusters]]\nid = "c%s"\nname = "%s"\nurl = "http://127.0.0.1:%s"\n' "${i}" "${name}" "${MOCK_PORT}"
+    done
+  } > "${WORK}/switcher-many.toml"
+  start_server "${WORK}/mock.toml" "${SERVER_PORT}" app
+  start_server "${WORK}/switcher-many.toml" "${port2}" sw-many
+  run_spec switcher switcher.spec.ts APERIO_E2E_URL="${SERVER_URL}" APERIO_E2E_MANY_URL="http://127.0.0.1:${port2}/"
+  stop_server sw-many
+  stop_server app
+  stop_mock
+}
+group_switcher
+
+# Tab sessions: the cluster-auth mocks A (elastic / changeme) and B (other / otherpass) behind a server without an application login.
+group_tab_sessions() {
+  wanted tab-sessions || return 0
+  echo ">> tab-sessions.spec.ts (fresh mocks A/B, ap-server --auth none)"
+  start_auth_mock a "${AUTH_MOCK_A_PORT}" APERIO_E2E_AUTH_MOCK_A_PORT elastic changeme
+  start_auth_mock b "${AUTH_MOCK_B_PORT}" APERIO_E2E_AUTH_MOCK_B_PORT other otherpass
+  write_auth_configs
+  start_server "${WORK}/auth-nologin.toml" "${AUTH_NOLOGIN_PORT}" auth-nologin "--auth none --insecure-cookies"
+  run_spec tab-sessions tab-sessions.spec.ts APERIO_E2E_URL="http://127.0.0.1:${AUTH_NOLOGIN_PORT}/"
+  stop_server auth-nologin
+  stop_auth_mock a
+  stop_auth_mock b
+}
+group_tab_sessions
+
+# Branding (favicons, wordmark) and the menu groups with the tour of every screen: read-only, a small mock is enough.
+MOCK_EXTRA="--indices 300 --nodes 12" group branding 10s
+MOCK_EXTRA="--indices 300 --nodes 12" group menu-groups 10s
+
 # ---------------------------------------------------------------- accounts with partial rights (ARCHITECTURE 5.24, 5.25)
 # Four small mocks model the accounts of the restricted.spec.ts clusters (the first three see only the
 # indices logs-app-* and logs-nginx-*):
@@ -626,6 +737,31 @@ group_restricted() {
   stop_restricted_mock d
 }
 group_restricted
+
+# The Health check and Performance screens on accounts with partial rights: the restricted mocks and server of the group above,
+# the same spec files run with APERIO_E2E_VARIANT=restricted (clusters native-a and partial).
+group_ops_restricted() {
+  wanted healthcheck || wanted performance || return 0
+  echo ">> healthcheck / performance on accounts with partial rights (fresh mocks A/D, ap-server --dev-auth)"
+  start_restricted_mock a "${RESTRICTED_MOCK_A_PORT}" APERIO_E2E_RESTRICTED_MOCK_A_PORT /_security/_authenticate --restrict-cluster --visible-prefixes "${VISIBLE}"
+  start_restricted_mock b "${RESTRICTED_MOCK_B_PORT}" APERIO_E2E_RESTRICTED_MOCK_B_PORT /_security/_authenticate --grant-cluster monitor --visible-prefixes "${VISIBLE}"
+  start_restricted_mock c "${RESTRICTED_MOCK_C_PORT}" APERIO_E2E_RESTRICTED_MOCK_C_PORT / --restrict-style ror159 --restrict-cluster --no-security-api --visible-prefixes "${VISIBLE}"
+  start_restricted_mock d "${RESTRICTED_MOCK_D_PORT}" APERIO_E2E_RESTRICTED_MOCK_D_PORT / --refuse-paths /_cat/nodes,/_cluster/health --forbid-setting node_concurrent_outgoing_recoveries
+  write_restricted_config
+  start_server "${WORK}/restricted.toml" "${RESTRICTED_PORT}" restricted "--dev-auth --insecure-cookies"
+  if wanted healthcheck; then
+    run_spec healthcheck-restricted healthcheck.spec.ts APERIO_E2E_URL="http://127.0.0.1:${RESTRICTED_PORT}/" APERIO_E2E_VARIANT=restricted
+  fi
+  if wanted performance; then
+    run_spec performance-restricted performance.spec.ts APERIO_E2E_URL="http://127.0.0.1:${RESTRICTED_PORT}/" APERIO_E2E_VARIANT=restricted
+  fi
+  stop_server restricted
+  stop_restricted_mock a
+  stop_restricted_mock b
+  stop_restricted_mock c
+  stop_restricted_mock d
+}
+group_ops_restricted
 
 # ---------------------------------------------------------------- real Elasticsearch (--real)
 es_curl() { curl -sk -u "${ES_USER}:${ES_PASS}" -H 'Content-Type: application/json' "$@"; }

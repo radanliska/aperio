@@ -17,6 +17,7 @@ import {
   CELL_STRIDE,
   STATE_INITIALIZING,
   STATE_RELOCATING,
+  STATE_STARTED,
   STATE_UNASSIGNED,
   TILE_STRIDE,
   type Chunk,
@@ -40,6 +41,8 @@ export interface Palette {
   inkOnStrong: string;
   inkOnLight: string;
   ramp: string[];
+  /** Sequential ramp of the size and rate layers, step 0 (none) .. 7. */
+  heat: string[];
   amber: string;
   vermillion: string;
   /** Texture drawn over a light fill / over a strong fill. */
@@ -76,6 +79,8 @@ export function readPalette(el: Element): Palette {
   const pair = (n: string, a: string, b: string): [string, string] => [v(`--g-${n}`, a), v(`--g-${n}-light`, b)];
   const ramp: string[] = [];
   for (let i = 0; i < 8; i++) ramp.push(v(`--g-ramp-${i}`, '#4a90d9'));
+  const heat: string[] = [];
+  for (let i = 0; i < 8; i++) heat.push(v(`--g-heat-${i}`, '#2f947a'));
   return {
     surface: v('--surface', '#fff'),
     bg: v('--g-bg', '#fff'),
@@ -95,6 +100,7 @@ export function readPalette(el: Element): Palette {
     inkOnStrong: v('--g-ink-strong', '#ffffff'),
     inkOnLight: v('--g-ink-light', '#10243a'),
     ramp,
+    heat,
     amber: v('--g-amber', '#f0b429'),
     vermillion: v('--g-vermillion', '#c8400a'),
     hatchOnLight: makeHatch(v('--g-hatch-on-light', 'rgba(0,0,0,0.55)')),
@@ -329,6 +335,8 @@ function drawChunk(g: CanvasRenderingContext2D, chunk: Chunk, d: DrawInput): num
       g.textAlign = 'center';
       g.textBaseline = 'middle';
     }
+    // Size and rate layers: a sequential fill per cell; unassigned copies keep their state style.
+    const steps = chunk.steps;
     for (let r = rFirst; r <= rLast; r++) {
       const end = chunk.rowIndex[r + 1]!;
       const y = top + r * rowH;
@@ -341,12 +349,17 @@ function drawChunk(g: CanvasRenderingContext2D, chunk: Chunk, d: DrawInput): num
         const primary = (packed & 4) !== 0;
         const count = packed >> 3;
         const x = left + c * colW;
-        drawShardCell(g, P, x, y, cw, ch, state, primary, count, big, huge);
+        if (steps && state !== STATE_UNASSIGNED) {
+          drawHeatCell(g, P, x, y, cw, ch, steps[i]!, state);
+        } else {
+          drawShardCell(g, P, x, y, cw, ch, state, primary, count, big, huge);
+        }
         rects++;
       }
     }
   } else {
     const tiles = chunk.tiles;
+    const steps = chunk.steps;
     const showHatch = cw >= 8 && ch >= 8;
     let lastStyle = '';
     for (let r = rFirst; r <= rLast; r++) {
@@ -363,6 +376,7 @@ function drawChunk(g: CanvasRenderingContext2D, chunk: Chunk, d: DrawInput): num
         const unassignedPrimaries = tiles[o + 6]!;
         let style: string;
         if (unassignedPrimaries > 0) style = P.vermillion;
+        else if (steps) style = P.heat[steps[i]!]!;
         else if (unassigned > 0 || initializing > 0 || relocating > 0) style = P.amber;
         else style = P.ramp[rampStep(total, pairs, d.refDensity)]!;
         if (style !== lastStyle) {
@@ -381,6 +395,40 @@ function drawChunk(g: CanvasRenderingContext2D, chunk: Chunk, d: DrawInput): num
     }
   }
   return rects;
+}
+
+/** A cell of the size or rate layer: the sequential fill, and the glyph of a non-started state. */
+function drawHeatCell(
+  g: CanvasRenderingContext2D,
+  P: Palette,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  step: number,
+  state: number,
+): void {
+  g.fillStyle = P.heat[step] ?? P.heat[0]!;
+  g.fillRect(x, y, w, h);
+  if (state === STATE_STARTED || w < 8 || h < 8) return;
+  // Dark steps take the light ink, light steps the dark one (the steps are monotone in lightness).
+  g.fillStyle = step >= 4 ? P.inkOnStrong : P.inkOnLight;
+  g.strokeStyle = g.fillStyle;
+  if (state === STATE_RELOCATING) {
+    const cx = x + w - 3;
+    const cy = y + h / 2;
+    g.beginPath();
+    g.moveTo(cx - 4, cy - 3.5);
+    g.lineTo(cx, cy);
+    g.lineTo(cx - 4, cy + 3.5);
+    g.closePath();
+    g.fill();
+  } else if (state === STATE_INITIALIZING) {
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.arc(x + w - 5, y + h / 2, 2.5, 0, Math.PI * 2);
+    g.stroke();
+  }
 }
 
 function drawShardCell(

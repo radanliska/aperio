@@ -74,6 +74,16 @@ impl Default for IlmCaches {
 }
 
 impl IlmCaches {
+    /// Policies are slow-changing, the explain tables fast-changing.
+    pub fn with_classes(classes: &crate::ttlcache::CacheClasses) -> Self {
+        Self {
+            policies: classes.static_cache(),
+            explain: classes.dynamic_cache(),
+        }
+    }
+}
+
+impl IlmCaches {
     /// A write changed what the tables show: the next read fetches again.
     pub fn invalidate_cluster(&self, cluster: &str) {
         self.policies.invalidate_cluster(cluster);
@@ -688,6 +698,21 @@ impl PolicyTable {
     /// The policies, sorted by name.
     pub fn rows(&self) -> &[IlmPolicyRow] {
         &self.rows
+    }
+
+    /// Whether any policy is used by an index or a data stream.
+    pub fn in_use(&self) -> bool {
+        self.rows
+            .iter()
+            .any(|r| r.in_use_indices > 0 || r.in_use_data_streams > 0)
+    }
+
+    /// For each name: whether some policy lists the index as using it (the join of the health
+    /// check on unmanaged indices). Pure CPU: run it on the blocking pool.
+    pub fn managed_flags<'a>(&self, names: impl Iterator<Item = &'a str>) -> Vec<bool> {
+        let managed: rustc_hash::FxHashSet<u64> =
+            self.index_hashes.iter().flatten().copied().collect();
+        names.map(|n| managed.contains(&name_hash(n))).collect()
     }
 
     /// Size-changing actions of one policy, see [`size_changing_actions`] (empty when none).

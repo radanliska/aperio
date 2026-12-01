@@ -40,7 +40,7 @@
     'Disk space used by all shard copies of all open indices: primaries plus every replica copy, so it is what the data nodes store. Closed indices have no size and are not included.';
 </script>
 
-<div class="strip" data-testid="summary-strip" aria-label="Cluster summary">
+<div class="strip" role="region" data-testid="summary-strip" aria-label="Cluster summary">
   {#if summary}
     <span class="health {summary.health.status}" data-testid="strip-health">
       <HealthDot status={summary.health.status} />

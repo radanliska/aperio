@@ -28,11 +28,14 @@ pub async fn indices(
     uri: Uri,
 ) -> Result<Response, ApiErr> {
     let snapshot = load_snapshot(&state, &creds).await?;
-    etagged_json(&headers, &uri, snapshot.version, || {
+    let age = super::snapshot_age(snapshot.taken_at);
+    let mut response = etagged_json(&headers, &uri, snapshot.version, || {
         let window = ap_es::indices_window(&snapshot, &query)?;
         note_window(window.total, window.matched, window.rows.len());
         Ok(window)
-    })
+    })?;
+    super::set_data_age(&mut response, age);
+    Ok(response)
 }
 
 pub async fn nodes(
@@ -54,9 +57,12 @@ pub async fn nodes(
     // The marks are part of the answer, so a change of the watermarks changes the tag.
     let tag_version =
         snapshot.version ^ ap_es::watermarks::fingerprint(&watermarks).rotate_left(21);
-    etagged_json(&headers, &uri, tag_version, || {
+    let age = super::snapshot_age(snapshot.taken_at);
+    let mut response = etagged_json(&headers, &uri, tag_version, || {
         let window = ap_es::nodes_window_with(&snapshot, &query, Some(&watermarks))?;
         note_window(window.total, window.matched, window.rows.len());
         Ok(window)
-    })
+    })?;
+    super::set_data_age(&mut response, age);
+    Ok(response)
 }

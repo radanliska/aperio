@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use ap_api::{AccountCheck, ClusterAuthMode};
 use ap_auth::{
-    AuthProvider, COOKIE_NAME, SessionCodec, clear_cookie_header, cluster_cookie_name,
-    is_cookie_path_safe, set_cookie_header,
+    AuthProvider, COOKIE_NAME, SessionCodec, TabId, clear_cookie_header, cluster_cookie_name,
+    is_cookie_path_safe, set_cookie_header, tab_cookie_name,
 };
 use ap_config::{Config, CredentialCheck, default_cluster_auth};
 use ap_es::{BasicAuth, CacheRegistry, CacheSettings, ClientOptions, EsClient, EsTarget};
@@ -49,6 +49,9 @@ pub struct ResolvedCluster {
     pub mode: ClusterAuthMode,
     /// How an account typed for this cluster is verified at sign-in (mode `basic` only).
     pub check: CredentialCheck,
+    /// Whether the browser's background prefetch is allowed for this cluster (`ui.prefetch`
+    /// and `clusters[].prefetch`).
+    pub prefetch: bool,
 }
 
 /// Cache key of anonymous access (mode `none`): one shared snapshot for every visitor, which is
@@ -70,12 +73,16 @@ pub struct AppState {
     pub auth: Option<Arc<dyn AuthProvider>>,
     pub sessions: SessionCodec,
     pub caches: CacheRegistry,
+    /// The TTL classes (`[cache]`) of the list-screen caches below and their hit counters.
+    pub cache_classes: ap_es::ttlcache::CacheClasses,
     /// Short-lived `_cat` tables of the Cat browser (ARCHITECTURE 5.10).
     pub cat_cache: ap_es::cat::CatCache,
     /// The alias list of the Aliases screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.18).
     pub alias_cache: ap_es::ttlcache::TtlCache<ap_es::aliases::AliasTable>,
     /// The snapshot list of one repository per (cluster, user, repository), a few seconds (ARCHITECTURE 5.20).
     pub snapshot_cache: ap_es::ttlcache::TtlCache<ap_es::snapshots::SnapshotTable>,
+    /// The repository list of the Snapshots screen, one per (cluster, user), static class.
+    pub repository_cache: ap_es::ttlcache::TtlCache<ap_api::RepositoryList>,
     /// The policy list and the explain tables of the ILM screen, a few seconds (ARCHITECTURE 5.20).
     pub ilm_cache: ap_es::ilm::IlmCaches,
     /// The composable, component, and legacy template lists of the Templates screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.20).
@@ -86,6 +93,12 @@ pub struct AppState {
     pub data_stream_stats_cache: ap_es::ttlcache::TtlCache<ap_es::datastreams::LastWrites>,
     /// Active moves, planned moves, and throttling settings of the Relocating tab (ARCHITECTURE 5.16).
     pub relocation_cache: ap_es::relocating::RelocationCache,
+    /// Thread pools, tasks, master queue, indexing pressure, and their sample rings of the Tasks and thread pools page.
+    pub ops_insight: ap_es::opsinsight::OpsInsightCache,
+    /// The finished runs of the health check, one per (cluster, user), 15 seconds.
+    pub health_check: ap_es::healthcheck::HealthCheckCache,
+    /// The advice of the force merge advisor, 10 seconds per (cluster, user, query).
+    pub force_merge: ap_es::forcemerge::ForceMergeCache,
     /// What the account may do at cluster level, one answer per (cluster, user), a minute (ARCHITECTURE 5.25).
     pub capability_cache: ap_es::capabilities::CapabilityCache,
     pub throttle: LoginThrottle,
@@ -178,6 +191,7 @@ impl AppState {
                     client,
                     mode,
                     check: cluster.auth_check,
+                    prefetch: config.prefetch_enabled(&cluster.id),
                 },
             );
         }
@@ -193,19 +207,25 @@ impl AppState {
         let refresh_interval_ms =
             u64::try_from(config.cache.refresh_interval.as_millis()).unwrap_or(u64::MAX);
 
+        let classes = ap_es::ttlcache::CacheClasses::from_config(&config.cache);
         Ok(Self {
             caches: CacheRegistry::new(CacheSettings::from_config(&config.cache)),
             cat_cache: ap_es::cat::CatCache::default(),
-            alias_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
-            snapshot_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
-            ilm_cache: ap_es::ilm::IlmCaches::default(),
-            template_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
-            data_stream_cache: ap_es::ttlcache::TtlCache::new(std::time::Duration::from_secs(5)),
+            alias_cache: classes.static_cache(),
+            snapshot_cache: classes.dynamic_cache(),
+            repository_cache: classes.static_cache(),
+            ilm_cache: ap_es::ilm::IlmCaches::with_classes(&classes),
+            template_cache: classes.static_cache(),
+            data_stream_cache: classes.static_cache(),
             data_stream_stats_cache: ap_es::ttlcache::TtlCache::new(
                 std::time::Duration::from_secs(30),
             ),
             relocation_cache: ap_es::relocating::RelocationCache::default(),
+            ops_insight: ap_es::opsinsight::OpsInsightCache::default(),
+            health_check: ap_es::healthcheck::HealthCheckCache::default(),
+            force_merge: ap_es::forcemerge::ForceMergeCache::default(),
             capability_cache: ap_es::capabilities::CapabilityCache::default(),
+            cache_classes: classes,
             tokens: TokenSigner::new(&master),
             cache_key: master.derive("aperio-cache-key-v1"),
             sessions,
@@ -299,42 +319,39 @@ impl AppState {
         default_cluster_auth(self.login_required())
     }
 
-    /// `Path` of the cookie of cluster `c`: its API prefix, so the browser sends the cookie to
-    /// that cluster's endpoints only (`/api/c/prod/` does not match `/api/c/prod2/`).
-    pub fn cluster_cookie_path(&self, c: &str) -> Result<String, ApiErr> {
-        let path = format!("{}api/c/{c}/", self.config.server.base_path);
-        if is_cookie_path_safe(&path) {
-            Ok(path)
-        } else {
-            Err(ApiErr::bad_request(
-                "this cluster address is too long to hold a session cookie",
-            ))
-        }
+    /// `Path` of the tab cookies: the API root, so the browser sends a tab's cookie to every
+    /// `/api/c/*` route (the cookie is bound to one cluster inside its ciphertext, not by path).
+    pub fn tab_cookie_path(&self) -> String {
+        format!("{}api/", self.config.server.base_path)
     }
 
-    /// `Set-Cookie` value of the credentials cookie of cluster `c`.
-    pub fn cluster_cookie(
-        &self,
-        c: &str,
-        value: &str,
-        max_age: Duration,
-    ) -> Result<String, ApiErr> {
-        Ok(set_cookie_header(
-            &cluster_cookie_name(c),
+    /// `Set-Cookie` value of the credentials cookie of browser tab `tab`.
+    pub fn tab_cookie(&self, tab: &TabId, value: &str, max_age: Duration) -> String {
+        set_cookie_header(
+            &tab_cookie_name(tab),
             value,
             max_age,
-            &self.cluster_cookie_path(c)?,
+            &self.tab_cookie_path(),
             self.secure_cookies,
-        ))
+        )
     }
 
-    /// `Set-Cookie` value that deletes the credentials cookie of cluster `c`.
-    pub fn clear_cluster_cookie(&self, c: &str) -> Result<String, ApiErr> {
-        Ok(clear_cookie_header(
-            &cluster_cookie_name(c),
-            &self.cluster_cookie_path(c)?,
+    /// `Set-Cookie` value that deletes the credentials cookie of browser tab `tab`.
+    pub fn clear_tab_cookie(&self, tab: &TabId) -> String {
+        clear_cookie_header(
+            &tab_cookie_name(tab),
+            &self.tab_cookie_path(),
             self.secure_cookies,
-        ))
+        )
+    }
+
+    /// `Set-Cookie` value that deletes the per-cluster cookie of releases before tab cookies
+    /// (`ap_c_<hash>`, `Path=<base_path>api/c/<c>/`). `None` when the address is too long to have
+    /// been a cookie path, in which case no such cookie exists.
+    pub fn clear_legacy_cluster_cookie(&self, c: &str) -> Option<String> {
+        let path = format!("{}api/c/{c}/", self.config.server.base_path);
+        is_cookie_path_safe(&path)
+            .then(|| clear_cookie_header(&cluster_cookie_name(c), &path, self.secure_cookies))
     }
 
     /// Cache key of the identity behind `auth`: the username plus a keyed hash of the password.
@@ -471,6 +488,7 @@ impl AppState {
                 AccountCheck::Authenticate => CredentialCheck::Authenticate,
                 AccountCheck::Root => CredentialCheck::Root,
             },
+            prefetch: self.config.ui.prefetch,
         })
     }
 
@@ -561,6 +579,9 @@ pub fn spawn_background_tasks(state: &Arc<AppState>) {
             state.data_stream_cache.sweep();
             state.data_stream_stats_cache.sweep();
             state.relocation_cache.sweep();
+            state.ops_insight.sweep();
+            state.health_check.sweep();
+            state.force_merge.sweep();
             state.capability_cache.sweep();
             if stats.released + stats.removed > 0 {
                 tracing::debug!(

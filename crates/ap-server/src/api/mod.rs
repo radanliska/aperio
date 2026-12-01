@@ -32,11 +32,15 @@ pub mod datastreams;
 pub mod debug;
 pub mod detail;
 pub mod events;
+pub mod forcemerge;
 pub mod grid;
+pub mod healthcheck;
 pub mod ilm;
 pub mod node_detail;
 pub mod ops;
+pub mod opsinsight;
 pub mod relocating;
+pub mod searchanalysis;
 pub mod settings;
 pub mod snapshots;
 pub mod summary;
@@ -63,7 +67,7 @@ fn console_body_limit(state: &AppState) -> usize {
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
-    // Every route of a cluster goes through `cluster_layer`: it reads the cluster's credentials
+    // Every route of a cluster goes through `cluster_layer`: it reads the tab's credentials
     // cookie and answers Elasticsearch's own 401 as `cluster_unauthenticated` where that applies.
     let cluster_routes = Router::new()
         .route("/c/{c}/summary", get(summary::summary))
@@ -106,6 +110,50 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/c/{c}/indices/{name}/settings",
             put(detail::put_settings).layer(DefaultBodyLimit::max(SETTINGS_BODY_LIMIT)),
+        )
+        .route("/c/{c}/healthcheck", get(healthcheck::health_check))
+        .route("/c/{c}/forcemerge/advice", get(forcemerge::advice))
+        .route("/c/{c}/forcemerge/ilm", get(forcemerge::ilm))
+        .route("/c/{c}/threadpools", get(opsinsight::thread_pools))
+        .route("/c/{c}/tasks", get(opsinsight::tasks))
+        .route("/c/{c}/tasks/{task_id}/cancel", post(opsinsight::cancel))
+        .route("/c/{c}/pending-tasks", get(opsinsight::pending_tasks))
+        .route(
+            "/c/{c}/indexing-pressure",
+            get(opsinsight::indexing_pressure),
+        )
+        .route("/c/{c}/hot-threads", get(opsinsight::hot_threads))
+        .route("/c/{c}/rates", get(opsinsight::rates))
+        .route("/c/{c}/rates/indices", get(opsinsight::index_rates))
+        .route(
+            "/c/{c}/rates/datastreams",
+            get(opsinsight::data_stream_rates),
+        )
+        .route("/c/{c}/rates/index/{name}", get(opsinsight::index_rate))
+        .route("/c/{c}/hotspots/nodes", get(opsinsight::hotspot_nodes))
+        .route("/c/{c}/hotspots/shards", get(opsinsight::hotspot_shards))
+        .route("/c/{c}/hotspots/skew", get(opsinsight::hotspot_skew))
+        .route(
+            "/c/{c}/hotspots/placement",
+            get(opsinsight::hotspot_placement),
+        )
+        .route("/c/{c}/searchanalysis/shapes", get(searchanalysis::shapes))
+        .route(
+            "/c/{c}/searchanalysis/slowlog",
+            get(searchanalysis::slowlog),
+        )
+        .route(
+            "/c/{c}/searchanalysis/slowlog-thresholds",
+            get(searchanalysis::slowlog_thresholds),
+        )
+        .route(
+            "/c/{c}/searchanalysis/indices",
+            get(searchanalysis::indices),
+        )
+        .route(
+            "/c/{c}/searchanalysis/profile",
+            post(searchanalysis::profile)
+                .layer(DefaultBodyLimit::max(searchanalysis::PROFILE_BODY_LIMIT)),
         )
         .route("/c/{c}/relocations", get(relocating::active))
         .route("/c/{c}/relocations/planned", get(relocating::planned))
@@ -247,6 +295,10 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .delete(cluster_session::sign_out)
                 .layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
         )
+        .route(
+            "/c/{c}/session/inherit",
+            post(cluster_session::inherit).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
         .route_layer(from_fn_with_state(state.clone(), cluster_layer));
 
     Router::new()
@@ -300,6 +352,26 @@ async fn method_not_allowed() -> ApiErr {
         ap_api::ErrorKind::BadRequest,
         "method not allowed",
     )
+}
+
+/// Response header with the age in whole seconds of the cached data an answer was built from
+/// (0 when it was fetched for this request). The browser shows "data from N s ago".
+pub const DATA_AGE_HEADER: &str = "x-aperio-data-age";
+
+/// Sets [`DATA_AGE_HEADER`] on `response`.
+pub(crate) fn set_data_age(response: &mut Response, age: std::time::Duration) {
+    response.headers_mut().insert(
+        axum::http::HeaderName::from_static(DATA_AGE_HEADER),
+        HeaderValue::from(age.as_secs()),
+    );
+}
+
+/// Age of a cluster snapshot taken at `taken_at_ms` (unix milliseconds).
+fn snapshot_age(taken_at_ms: i64) -> std::time::Duration {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    std::time::Duration::from_millis(u64::try_from(now.saturating_sub(taken_at_ms)).unwrap_or(0))
 }
 
 /// The cached snapshot of the request's cluster for the caller, refreshed when stale.

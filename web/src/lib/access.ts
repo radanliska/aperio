@@ -34,7 +34,28 @@ export type ActionId =
   | 'index.settings'
   | 'index.create'
   | 'aliases.write'
-  | 'datastreams.assign';
+  | 'datastreams.assign'
+  | 'tasks.cancel'
+  | 'search.profile'
+  | 'overview.read'
+  | 'index.read'
+  | 'aliases.read'
+  | 'datastreams.read'
+  | 'nodestats.read'
+  | 'tasks.read'
+  | 'pending.read'
+  | 'hotthreads.read'
+  | 'rates.read'
+  | 'hotspots.read'
+  | 'healthcheck.read'
+  | 'forcemerge.read'
+  | 'relocations.read'
+  | 'ilm.explain.read'
+  | 'searchstats.read'
+  | 'slowlog.read'
+  | 'capacity.read'
+  | 'templates.simulate'
+  | 'analyze.run';
 
 export interface ActionInfo {
   /** What the action is, for sentences: "change cluster settings". */
@@ -47,7 +68,22 @@ export interface ActionInfo {
   indexScoped: boolean;
   /** Index privilege of an index-scoped action, as `capabilities/indices` names it. */
   indexPrivilege?: string;
+  /**
+   * A screen that makes several calls lists them here, each with its own privilege and action;
+   * `need` and `ror` are then the summary. The sentence shows "Needs:" and one line per call.
+   */
+  parts?: readonly NeedPart[];
 }
+
+/** One call of a screen and what grants it. */
+export interface NeedPart {
+  call: string;
+  need: string;
+  ror: string;
+}
+
+const MON = 'the cluster privilege "monitor"';
+const IDX_MON = 'the index privilege "monitor"';
 
 export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'cluster.read': { what: 'read cluster data', need: 'the cluster privilege "monitor"', ror: 'cluster:monitor/*', indexScoped: false },
@@ -55,13 +91,13 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'allocation.write': { what: 'change shard allocation', need: 'the cluster privilege "manage"', ror: 'cluster:admin/settings/update', indexScoped: false },
   'relocating.limits': { what: 'change the relocation limits', need: 'the cluster privilege "manage"', ror: 'cluster:admin/settings/update', indexScoped: false },
   'shards.relocate': { what: 'move shards', need: 'the cluster privilege "manage"', ror: 'cluster:admin/reroute', indexScoped: false },
-  'ilm.read': { what: 'read ILM policies', need: 'the cluster privilege "read_ilm"', ror: 'cluster:admin/ilm/get', indexScoped: false },
+  'ilm.read': { what: 'read ILM policies', need: 'the cluster privilege "read_ilm"', ror: 'cluster:admin/ilm/get and cluster:admin/ilm/operation_mode/get', indexScoped: false },
   'ilm.policy.write': { what: 'change ILM policies', need: 'the cluster privilege "manage_ilm"', ror: 'cluster:admin/ilm/put and cluster:admin/ilm/delete', indexScoped: false },
   'ilm.operate': { what: 'start or stop ILM', need: 'the cluster privilege "manage_ilm"', ror: 'cluster:admin/ilm/start and cluster:admin/ilm/stop', indexScoped: false },
-  'ilm.index': { what: 'change the ILM state of an index', need: 'the index privilege "manage_ilm"', ror: 'indices:admin/ilm/*', indexScoped: true, indexPrivilege: 'manage_ilm' },
-  'templates.read': { what: 'read templates', need: 'the cluster privilege "monitor"', ror: 'indices:admin/index_template/get', indexScoped: false },
-  'templates.write': { what: 'change templates', need: 'the cluster privilege "manage_index_templates"', ror: 'indices:admin/index_template/put and indices:admin/index_template/delete', indexScoped: false },
-  'snapshots.read': { what: 'read repositories and snapshots', need: 'the cluster privilege "monitor_snapshot"', ror: 'cluster:admin/repository/get and cluster:admin/snapshot/get', indexScoped: false },
+  'ilm.index': { what: 'change the ILM state of an index', need: 'the index privilege "manage_ilm" (retry, remove), the cluster privilege "manage_ilm" (move a step) and the index privilege "manage" (assign a policy)', ror: 'indices:admin/ilm/retry, indices:admin/ilm/remove_policy, cluster:admin/ilm/_move/post and indices:admin/settings/update', indexScoped: true, indexPrivilege: 'manage_ilm' },
+  'templates.read': { what: 'read templates', need: 'the cluster privilege "monitor"', ror: 'indices:admin/index_template/get, cluster:admin/component_template/get and indices:admin/template/get', indexScoped: false },
+  'templates.write': { what: 'change templates', need: 'the cluster privilege "manage_index_templates"', ror: 'indices:admin/index_template/put, indices:admin/index_template/delete, cluster:admin/component_template/put, cluster:admin/component_template/delete, indices:admin/template/put and indices:admin/template/delete', indexScoped: false },
+  'snapshots.read': { what: 'read repositories and snapshots', need: 'the cluster privilege "monitor_snapshot"', ror: 'cluster:admin/repository/get, cluster:admin/snapshot/get and cluster:admin/snapshot/status', indexScoped: false },
   'snapshots.create': { what: 'create snapshots', need: 'the cluster privilege "create_snapshot"', ror: 'cluster:admin/snapshot/create', indexScoped: false },
   'snapshots.delete': { what: 'delete snapshots', need: 'the cluster privilege "manage"', ror: 'cluster:admin/snapshot/delete', indexScoped: false },
   'snapshots.restore': { what: 'restore snapshots', need: 'the cluster privilege "manage"', ror: 'cluster:admin/snapshot/restore', indexScoped: false },
@@ -69,11 +105,132 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'index.open': { what: 'open an index', need: 'the index privilege "manage"', ror: 'indices:admin/open', indexScoped: true, indexPrivilege: 'manage' },
   'index.close': { what: 'close an index', need: 'the index privilege "manage"', ror: 'indices:admin/close', indexScoped: true, indexPrivilege: 'manage' },
   'index.delete': { what: 'delete an index', need: 'the index privilege "delete_index"', ror: 'indices:admin/delete', indexScoped: true, indexPrivilege: 'delete_index' },
-  'index.maintenance': { what: 'refresh, flush, force merge or clear caches of an index', need: 'the index privilege "manage"', ror: 'indices:admin/refresh*, indices:admin/flush*, indices:admin/forcemerge, indices:admin/cache/clear', indexScoped: true, indexPrivilege: 'manage' },
+  'index.maintenance': { what: 'refresh, flush, force merge or clear caches of an index', need: 'the index privilege "maintenance" (clearing caches needs "manage")', ror: 'indices:admin/refresh*, indices:admin/flush*, indices:admin/forcemerge, indices:admin/cache/clear', indexScoped: true, indexPrivilege: 'manage' },
   'index.settings': { what: 'change index settings', need: 'the index privilege "manage"', ror: 'indices:admin/settings/update', indexScoped: true, indexPrivilege: 'manage' },
   'index.create': { what: 'create an index', need: 'the index privilege "create_index"', ror: 'indices:admin/create', indexScoped: true, indexPrivilege: 'create_index' },
+  'tasks.cancel': { what: 'cancel running tasks', need: 'the cluster privilege "cancel_task" (or "manage")', ror: 'cluster:admin/tasks/cancel', indexScoped: false },
+  'search.profile': { what: 'run a profiled search', need: 'the index privilege "read" on the searched indices', ror: 'indices:data/read/search', indexScoped: false },
   'datastreams.assign': { what: 'add indices to a data stream', need: 'the index privilege "manage" on the data stream and the indices', ror: 'indices:admin/data_stream/modify', indexScoped: false },
   'aliases.write': { what: 'change aliases of an index', need: 'the index privilege "manage"', ror: 'indices:admin/aliases', indexScoped: true, indexPrivilege: 'manage' },
+  'overview.read': {
+    what: 'read the cluster overview (health, nodes, indices and shards)',
+    need: `${MON} and ${IDX_MON} on the indices to list`,
+    ror: 'cluster:monitor/*, indices:monitor/settings/get and indices:monitor/stats',
+    indexScoped: false,
+    parts: [
+      { call: 'GET _cluster/health', need: MON, ror: 'cluster:monitor/health' },
+      { call: 'GET _cat/nodes', need: MON, ror: 'cluster:monitor/*' },
+      { call: 'GET _cat/indices', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats' },
+      { call: 'GET _cat/shards', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state and indices:monitor/stats' },
+    ],
+  },
+  'index.read': {
+    what: 'read an index (statistics, settings, mappings)',
+    need: `${IDX_MON} and the index privilege "view_index_metadata" on the index, and ${MON}`,
+    ror: 'indices:monitor/stats, indices:monitor/settings/get, indices:admin/mappings/get and indices:admin/aliases/get',
+    indexScoped: false,
+  },
+  'aliases.read': { what: 'read aliases', need: 'the index privilege "view_index_metadata"', ror: 'indices:admin/aliases/get', indexScoped: false },
+  'datastreams.read': {
+    what: 'read data streams',
+    need: 'the index privileges "view_index_metadata" and "monitor" on the data streams',
+    ror: 'indices:admin/data_stream/get, indices:monitor/data_stream/stats and indices:monitor/settings/get',
+    indexScoped: false,
+  },
+  'nodestats.read': {
+    what: 'read node statistics (thread pools, indexing pressure)',
+    need: MON,
+    ror: 'cluster:monitor/nodes/stats and cluster:monitor/nodes/info',
+    indexScoped: false,
+  },
+  'tasks.read': { what: 'list running tasks', need: MON, ror: 'cluster:monitor/tasks/lists', indexScoped: false },
+  'pending.read': { what: 'read the master queue', need: MON, ror: 'cluster:monitor/task', indexScoped: false },
+  'hotthreads.read': { what: 'read hot threads', need: MON, ror: 'cluster:monitor/nodes/hot_threads and cluster:monitor/state', indexScoped: false },
+  'rates.read': {
+    what: 'read indexing and search rates',
+    need: `${MON} and ${IDX_MON}`,
+    ror: 'cluster:monitor/nodes/stats, cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats',
+    indexScoped: false,
+    parts: [
+      { call: 'GET _nodes/stats', need: MON, ror: 'cluster:monitor/nodes/stats' },
+      { call: 'GET _cat/indices', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats' },
+    ],
+  },
+  'hotspots.read': {
+    what: 'find hot spots',
+    need: `${MON} and ${IDX_MON}`,
+    ror: 'cluster:monitor/nodes/stats, cluster:monitor/nodes/info, cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats',
+    indexScoped: false,
+    parts: [
+      { call: 'GET _nodes/stats', need: MON, ror: 'cluster:monitor/nodes/stats and cluster:monitor/nodes/info' },
+      { call: 'GET _cat/nodes', need: MON, ror: 'cluster:monitor/*' },
+      { call: 'GET _cat/shards', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state and indices:monitor/stats' },
+      { call: 'GET _cat/indices', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats' },
+    ],
+  },
+  'healthcheck.read': {
+    what: 'run the health check',
+    need: 'the cluster privileges "monitor", "monitor_snapshot", "read_ilm", "read_slm" and "manage" (the deprecation report only), and the index privileges "monitor" and "view_index_metadata"; a check that is refused names its own calls',
+    ror: 'cluster:monitor/*, cluster:admin/repository/get, cluster:admin/ilm/get, cluster:admin/ilm/operation_mode/get, cluster:admin/slm/get, cluster:admin/slm/status, cluster:admin/xpack/deprecation/info, indices:monitor/*, indices:admin/ilm/explain, indices:admin/mappings/get and indices:admin/data_stream/get',
+    indexScoped: false,
+  },
+  'forcemerge.read': {
+    what: 'read the segments for the force merge advice',
+    need: `${MON} and ${IDX_MON}`,
+    ror: 'cluster:monitor/nodes/stats, cluster:monitor/state, indices:monitor/segments and indices:monitor/stats',
+    indexScoped: false,
+    parts: [
+      { call: 'GET _cat/segments', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state and indices:monitor/segments' },
+      { call: 'GET _nodes/stats', need: MON, ror: 'cluster:monitor/nodes/stats' },
+    ],
+  },
+  'relocations.read': {
+    what: 'read shard recoveries and relocations',
+    need: `${IDX_MON} and ${MON} (the planned moves also need the cluster privilege "manage")`,
+    ror: 'indices:monitor/recovery, cluster:monitor/state and, for the planned moves, cluster:admin/desired_balance/get',
+    indexScoped: false,
+  },
+  'ilm.explain.read': {
+    what: 'read the ILM state of indices',
+    need: 'the index privilege "view_index_metadata" or "manage_ilm"',
+    ror: 'indices:admin/ilm/explain',
+    indexScoped: false,
+  },
+  'searchstats.read': {
+    what: 'read search statistics',
+    need: `${MON} and ${IDX_MON}`,
+    ror: 'cluster:monitor/nodes/stats, cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats',
+    indexScoped: false,
+    parts: [
+      { call: 'GET _cat/indices', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats' },
+      { call: 'GET _nodes/stats', need: MON, ror: 'cluster:monitor/nodes/stats' },
+      { call: 'GET {index}/_settings', need: 'the index privilege "monitor" or "view_index_metadata"', ror: 'indices:monitor/settings/get' },
+    ],
+  },
+  'slowlog.read': {
+    what: 'read the slow log index',
+    need: 'the index privilege "read" on the slow log index',
+    ror: 'indices:data/read/search',
+    indexScoped: false,
+  },
+  'capacity.read': {
+    what: 'estimate capacity',
+    need: `${MON}, the cluster privilege "read_ilm" and ${IDX_MON}`,
+    ror: 'cluster:monitor/*, cluster:admin/ilm/get, indices:monitor/settings/get and indices:monitor/stats',
+    indexScoped: false,
+  },
+  'templates.simulate': {
+    what: 'simulate templates',
+    need: 'the cluster privilege "manage_index_templates"',
+    ror: 'indices:admin/index_template/simulate and indices:admin/index_template/simulate_index',
+    indexScoped: false,
+  },
+  'analyze.run': {
+    what: 'run the analyze API',
+    need: 'the cluster privilege "manage" (on an index: the index privilege "manage")',
+    ror: 'cluster:admin/analyze and indices:admin/analyze',
+    indexScoped: false,
+  },
 };
 
 /** True for the actions that only read (`cluster.read`, `ilm.read`, ...). */
@@ -112,13 +269,49 @@ export interface Refusal {
 export const TEXT = {
   /** `{what}` and `{need}` come from `ACTIONS`, `{detail}` from the verdict's source. */
   denied: 'This is not available: your account may not {what}. {detail}',
-  detailCapability: 'It needs {need}; ask an administrator to grant it.',
+  detailCapability: 'Ask an administrator to grant it. {needs}',
   detailRefusal: 'Elasticsearch refused it: {message}',
-  detailRefusalShort: 'Elasticsearch refused it ({status}). It needs {need}.',
+  detailRefusalShort: 'Elasticsearch refused it ({status}). {needs}',
   refusalHead: 'Your account may not do this: Elasticsearch refused {method} {path} ({status}) and said:',
   refusalHeadNoPath: 'Your account may not do this: Elasticsearch refused the request ({status}) and said:',
-  refusalNeed: 'It needs {need}.',
+  /** The two variants of what to ask the administrator for. */
+  needNative: 'Elastic with security: {need}.',
+  needRor: 'ReadonlyREST: allow the {noun} {ror}.',
+  /** Heading of the list of a screen that makes several calls. */
+  needsHead: 'Needs:',
+  needsLine: '{call}: {sentence}',
 } as const;
+
+/** "action" for one pattern, "actions" for a list. */
+export function rorNoun(ror: string): string {
+  return /,| and /.test(ror) ? 'actions' : 'action';
+}
+
+/** Both variants for one privilege and one ReadonlyREST action (pattern or list). */
+export function needSentence(need: string, ror: string): string {
+  const native = fill(TEXT.needNative, { need });
+  const readonlyrest = fill(TEXT.needRor, { noun: rorNoun(ror), ror });
+  return `${native} ${readonlyrest}`;
+}
+
+/** What to ask the administrator for to do `action`: the sentence of both variants. */
+export function needsOf(action: ActionId): string {
+  const info = ACTIONS[action];
+  return needSentence(info.need, info.ror);
+}
+
+/**
+ * The lines of the guidance of `action`: one sentence, or for a screen that makes several calls
+ * "Needs:" and a line per call.
+ */
+export function needLines(action: ActionId): string[] {
+  const info = ACTIONS[action];
+  if (!info.parts || info.parts.length === 0) return [needsOf(action)];
+  return [
+    TEXT.needsHead,
+    ...info.parts.map((p) => fill(TEXT.needsLine, { call: p.call, sentence: needSentence(p.need, p.ror) })),
+  ];
+}
 
 export function fill(template: string, vars: Readonly<Record<string, string>>): string {
   return template.replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? '');
@@ -136,8 +329,8 @@ export function reasonText(action: ActionId, refusal?: Pick<Refusal, 'status' | 
   const detail = refusal
     ? refusal.message
       ? fill(TEXT.detailRefusal, { message: clip(refusal.message, 240) })
-      : fill(TEXT.detailRefusalShort, { status: String(refusal.status), need: info.need })
-    : fill(TEXT.detailCapability, { need: info.need });
+      : fill(TEXT.detailRefusalShort, { status: String(refusal.status), needs: needsOf(action) })
+    : fill(TEXT.detailCapability, { needs: needsOf(action) });
   return fill(TEXT.denied, { what: info.what, detail });
 }
 
@@ -210,13 +403,72 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
   const [a, b, c, d, e] = parts;
 
   if (verb === 'GET' || verb === 'HEAD') {
-    if (a === 'ilm') return read('ilm.read');
-    if (a === 'templates' || a === 'template-simulate') return read('templates.read');
-    if (a === 'repositories' || a === 'snapshot-status' || a === 'restores') return read('snapshots.read');
-    if (a === 'relocations' || a === 'cat' || a === 'settings' || a === 'allocation') return read('cluster.read');
-    if (a === 'nodes' && b) return read('cluster.read');
-    return null;
+    switch (a) {
+      case 'summary':
+      case 'grid':
+      case 'overview':
+      case 'shards':
+      case 'events':
+        return read('overview.read');
+      case 'nodes':
+        return read(!b || c === 'shards' ? 'overview.read' : 'cluster.read');
+      case 'indices':
+        if (!b) return read('overview.read');
+        if (c === 'aliases') return read('aliases.read');
+        if (c === 'ilm') return read('ilm.explain.read');
+        return read('index.read');
+      case 'analysis':
+        return b ? read('index.read') : null;
+      case 'index-template-preview':
+        return read('templates.simulate');
+      case 'aliases':
+        return read('aliases.read');
+      case 'data-streams':
+        return read('datastreams.read');
+      case 'ilm':
+        return read(b === 'indices' ? 'ilm.explain.read' : 'ilm.read');
+      case 'templates':
+      case 'template-simulate':
+        return read('templates.read');
+      case 'repositories':
+      case 'snapshot-status':
+        return read('snapshots.read');
+      case 'restores':
+        return read('relocations.read');
+      case 'relocations':
+        return read(b === 'settings' || b === 'explain' ? 'cluster.read' : 'relocations.read');
+      case 'settings':
+        return b === 'catalog' ? null : read('cluster.read');
+      case 'cat':
+      case 'allocation':
+        return read('cluster.read');
+      case 'healthcheck':
+        return read('healthcheck.read');
+      case 'forcemerge':
+        return read(b === 'ilm' ? 'ilm.read' : 'forcemerge.read');
+      case 'threadpools':
+      case 'indexing-pressure':
+        return read('nodestats.read');
+      case 'tasks':
+        return read('tasks.read');
+      case 'pending-tasks':
+        return read('pending.read');
+      case 'hot-threads':
+        return read('hotthreads.read');
+      case 'rates':
+        return read('rates.read');
+      case 'hotspots':
+        return read('hotspots.read');
+      case 'searchanalysis':
+        return read(b === 'slowlog' ? 'slowlog.read' : 'searchstats.read');
+      default:
+        return null;
+    }
   }
+  if (a === 'capacity' && verb === 'POST') return read('capacity.read');
+  if (a === 'analyze' && verb === 'POST') return write('analyze.run');
+  if (a === 'template-simulate' && verb === 'POST') return write('templates.simulate');
+  if (a === 'templates' && b && c && d === 'simulate' && verb === 'POST') return write('templates.simulate');
   if (a === 'settings' && verb === 'PUT') return write('settings.write');
   if (a === 'allocation' && verb === 'PUT') return write('allocation.write');
   if (a === 'shards' && b === 'relocate') return write('shards.relocate');
@@ -238,6 +490,8 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
     if (b === 'indices' && c && d) return write('ilm.index', [c]);
     return null;
   }
+  if (a === 'tasks' && b && c === 'cancel' && verb === 'POST') return write('tasks.cancel');
+  if (a === 'searchanalysis' && b === 'profile' && verb === 'POST') return write('search.profile');
   if (a === 'data-streams' && b && c === 'assign' && verb === 'POST') return write('datastreams.assign');
   if (a === 'templates' && b && c && (verb === 'PUT' || verb === 'DELETE')) return write('templates.write');
   if (a === 'repositories' && b) {
@@ -273,6 +527,6 @@ export function refusalText(e: unknown): string | null {
   const head = path
     ? fill(TEXT.refusalHead, { method: e.method ?? 'GET', path, status: String(e.status) })
     : fill(TEXT.refusalHeadNoPath, { status: String(e.status) });
-  const need = c ? ` ${fill(TEXT.refusalNeed, { need: ACTIONS[c.action].need })}` : '';
+  const need = c ? ` ${needLines(c.action).join(' ')}` : '';
   return `${head} ${clip(said, 300)}${need}`;
 }

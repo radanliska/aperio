@@ -1,0 +1,62 @@
+# ApplicationSet that deploys Aperio to several Kubernetes clusters, one Application per entry of
+# the list. Every target cluster needs its own session Secret (see README.md). Replace the
+# placeholders (<...>).
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: aperio
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - list:
+        elements:
+          - name: staging
+            server: https://<staging-kubernetes-api>
+            host: <aperio-staging.example.com>
+            esUrl: https://<es-staging-host>:9200
+          - name: production
+            server: https://<production-kubernetes-api>
+            host: <aperio.example.com>
+            esUrl: https://<es-production-host>:9200
+  template:
+    metadata:
+      name: "aperio-{{.name}}"
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/<owner>/aperio.git
+        targetRevision: v0.5.0
+        path: charts/aperio
+        helm:
+          releaseName: aperio
+          valuesObject:
+            secret:
+              existingSecret: aperio-session
+            config:
+              auth:
+                provider: none
+              clusters:
+                - id: "{{.name}}"
+                  name: "{{.name}}"
+                  url: "{{.esUrl}}"
+                  auth: basic
+            ingress:
+              enabled: true
+              className: <ingress-class>
+              hosts:
+                - "{{.host}}"
+              tls:
+                - secretName: aperio-tls
+                  hosts:
+                    - "{{.host}}"
+      destination:
+        server: "{{.server}}"
+        namespace: aperio
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true

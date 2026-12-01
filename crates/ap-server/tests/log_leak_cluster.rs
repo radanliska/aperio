@@ -86,6 +86,35 @@ async fn cluster_sign_in_leaves_no_secret_in_the_logs() {
         &[("cookie", "ap_c_0123456789abcdef=not-a-cookie-value")],
     )
     .await;
+    // A garbage tab cookie of this tab and of another one, a hand-copied valid one, and a stray
+    // inherit request that names an origin tab.
+    let own_name = format!("ap_t_{}", common::DEFAULT_TAB);
+    let copied = format!("ap_t_copied-tab-000000000={cookie}");
+    for stray in [
+        format!("{own_name}=not-a-cookie-value"),
+        "ap_t_other-tab-0000000000=not-a-cookie-value".to_owned(),
+        copied,
+    ] {
+        h.raw(
+            axum::http::Method::GET,
+            "/api/c/mock/summary",
+            None,
+            &[("cookie", &stray), ("x-aperio-tab", common::DEFAULT_TAB)],
+        )
+        .await;
+    }
+    h.raw(
+        axum::http::Method::POST,
+        "/api/c/mock/session/inherit",
+        Some(br#"{"from_tab":"ghost-tab-00000000000"}"#.to_vec()),
+        &[
+            ("cookie", "ap_t_ghost-tab-00000000000=not-a-cookie-value"),
+            ("x-aperio-tab", "fresh-tab-00000000000"),
+            ("x-requested-with", "aperio"),
+            ("content-type", "application/json"),
+        ],
+    )
+    .await;
     mock.faults().set_reject_auth(true);
     assert_eq!(h.get("/api/c/mock/settings").await.status.as_u16(), 401);
     mock.faults().set_reject_auth(false);

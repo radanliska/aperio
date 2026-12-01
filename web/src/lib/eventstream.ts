@@ -21,6 +21,7 @@ import type { SseHello } from '../api-types/SseHello';
 import type { SseInvalidate } from '../api-types/SseInvalidate';
 import type { SseReset } from '../api-types/SseReset';
 import { apiUrl, parseErrorBody } from './api';
+import { getTabId } from './tabid';
 import { isOn as diagOn, record as diagRecord, routePath } from './diag';
 
 export type ConnectionState = 'connecting' | 'live' | 'reconnecting' | 'off';
@@ -491,5 +492,6 @@ export class EventStreamClient {
 
 /** URL of the event stream of a cluster, resolved against the page base. */
 export function eventsUrl(apiBase: string): string {
-  return apiUrl(`${apiBase}/events`);
+  // EventSource cannot set headers: the tab id travels as a query parameter (this route only).
+  return apiUrl(`${apiBase}/events`, { tab: getTabId() });
 }

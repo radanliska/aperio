@@ -37,12 +37,13 @@ pub async fn list(
     uri: Uri,
 ) -> Result<Response, ApiErr> {
     let (client, auth) = es_context(&creds)?;
-    let table = state
+    let fetched = state
         .alias_cache
-        .get(&creds.cluster, &creds.cache_key, || {
-            fetch_table(&client, &auth)
+        .get_swr(&creds.cluster, &creds.cache_key, move |bg| async move {
+            fetch_table(&client.scoped(bg), &auth).await
         })
         .await?;
+    let (table, age) = (fetched.value, fetched.age);
     let version = u64::try_from(table.taken_at).unwrap_or(0);
     let tag = etag(
         version,
@@ -58,6 +59,7 @@ pub async fn list(
     } else {
         Json(alias_window(table, query).await?).into_response()
     };
+    super::set_data_age(&mut response, age);
     let out = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(&tag) {
         out.insert(header::ETAG, value);

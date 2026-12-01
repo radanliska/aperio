@@ -520,7 +520,7 @@
   .btn.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     padding: 6px 16px;
     font-weight: 600;
   }

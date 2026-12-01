@@ -12,8 +12,10 @@ export interface SourceInfo {
   label: string;
   /** What is missing for the user while it is refused. */
   effect: string;
-  /** What would grant it, native security first, ReadonlyREST second. */
+  /** What would grant it with Elasticsearch security. */
   need: string;
+  /** The ReadonlyREST action (pattern or list) that an ACL block has to allow. */
+  ror: string;
 }
 
 export const TEXT = {
@@ -33,22 +35,26 @@ export const SOURCES: Readonly<Record<SourceId, SourceInfo>> = {
   indices: {
     label: 'Index list',
     effect: 'The Indices list, the shard matrix and the density map need it.',
-    need: 'the cluster privilege "monitor" and the index privilege "view_index_metadata" or "monitor" (ReadonlyREST: cluster:monitor/state and indices:monitor/stats)',
+    need: 'the cluster privilege "monitor" and the index privilege "monitor" on the indices to list',
+    ror: 'cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats',
   },
   shards: {
     label: 'Shard list',
     effect: 'Shard counts, the shard matrix and the density map need it.',
-    need: 'the cluster privilege "monitor" (ReadonlyREST: cluster:monitor/state)',
+    need: 'the cluster privilege "monitor" and the index privilege "monitor" on the indices to list',
+    ror: 'cluster:monitor/state and indices:monitor/stats',
   },
   nodes: {
     label: 'Node list',
     effect: 'Node capacity figures (heap, RAM, CPU, disk) are missing; node names are taken from the shard list.',
-    need: 'the cluster privilege "monitor" (ReadonlyREST: cluster:monitor/state)',
+    need: 'the cluster privilege "monitor"',
+    ror: 'cluster:monitor/*',
   },
   health: {
     label: 'Cluster health',
     effect: 'The health and the node totals are worked out from the indices you can see.',
-    need: 'the cluster privilege "monitor" (ReadonlyREST: cluster:monitor/health)',
+    need: 'the cluster privilege "monitor"',
+    ror: 'cluster:monitor/health',
   },
 };
 

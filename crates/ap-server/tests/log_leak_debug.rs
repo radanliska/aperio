@@ -114,7 +114,8 @@ async fn debug_mode_at_trace_never_records_a_secret() {
     }
     // Hostile headers and query strings.
     let bearer = format!("Bearer {BEARER}");
-    let stray = format!("ap_c_0123456789abcdef={STRAY_COOKIE}");
+    let stray =
+        format!("ap_c_0123456789abcdef={STRAY_COOKIE}; ap_t_stray-tab-000000000-1={STRAY_COOKIE}");
     h.get_with(
         &format!("/api/c/mock/indices?api_key={API_KEY}&token={QUERY_SECRET}&password={QUERY_SECRET}&q={QUERY_SECRET}"),
         &[

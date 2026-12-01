@@ -22,7 +22,7 @@ async function openActive(page: Page): Promise<void> {
 test('the tab lists the active moves with progress, totals, the per-node strip, filter, sort, and a detail panel', async ({ page }) => {
   await login(page);
   await openActive(page);
-  await expect(page.getByTestId('nav-group-ops')).toHaveAttribute('aria-label', /current screen: Relocating/);
+  await expect(page.getByTestId('nav-group-monitor')).toHaveAttribute('aria-label', /current screen: Relocating/);
   await expect(page.getByTestId('sub-active')).toHaveAttribute('aria-current', 'page');
 
   // Totals: every move is a confirmed relocation; the count text says how many recoveries there are.
@@ -116,7 +116,7 @@ test('the Planned sub-tab: a note, the desired-balance stats, the list, and the 
   await page.getByTestId('planned-filter').fill(to);
   await expect(page.getByTestId('planned-count')).toHaveText(new RegExp(`^\\d+ of ${PLANNED} planned moves$`));
   await page.getByTestId('planned-filter').fill('');
-  await page.getByRole('button', { name: /To/ }).first().click();
+  await page.getByRole('columnheader', { name: /To/ }).getByRole('button').click();
   await expect(page.getByRole('columnheader', { name: /To/ })).toHaveAttribute('aria-sort', 'ascending');
 
   // Panel with the planned from -> to and the explain.

@@ -6,6 +6,7 @@
   import { clusters } from '../lib/clusters.svelte';
   import { clearLastCluster, saveLastCluster } from '../lib/prefs';
   import { clusterHash } from '../lib/route';
+  import { startPrefetch } from '../lib/prefetch';
   import { navigate } from '../lib/router.svelte';
   import { DEFAULT_TAB, findTab } from '../lib/tabs';
   import ClusterNeedsCredentials from './ClusterNeedsCredentials.svelte';
@@ -53,6 +54,12 @@
   $effect(() => {
     if (phase !== 'ready') return;
     return untrack(() => ctx.start());
+  });
+
+  // Background preloading of the other screens once the first one has rendered (see lib/prefetch.ts).
+  $effect(() => {
+    if (phase !== 'ready' || !ctx.summary || clusterAuth.needsSignIn(cluster)) return;
+    return untrack(() => startPrefetch(cluster, clusters.info(cluster)?.prefetch));
   });
 
   // 401 `cluster_unauthenticated` (any data call, or the event stream) blocks the cluster: stop all
@@ -115,7 +122,8 @@
     <ErrorView error={ctx.error} onretry={() => void ctx.refreshNow()} compact />
   {/if}
 
-  <div class="content">
+  <main class="content">
+    {#if !arg && tab !== 'settings' && def}<h1 class="sr-only">{def.label}</h1>{/if}
     {#if clusterFailed && ctx.error instanceof ApiError && (ctx.error.status === 400 || ctx.error.status === 404)}
       <p class="gone">This cluster is not available. <a href="#/connect">Choose another cluster</a>.</p>
     {:else if def && Active}
@@ -125,7 +133,7 @@
     {:else if tab}
       <p class="gone">Unknown section "{tab}". <a href={clusterHash(cluster, DEFAULT_TAB)}>Go to the indices</a>.</p>
     {/if}
-  </div>
+  </main>
 {/if}
 
 <style>

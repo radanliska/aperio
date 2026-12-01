@@ -73,6 +73,13 @@ struct Stream {
 
 impl Stream {
     fn retention(&self) -> Retention {
+        use crate::dated::{DemoRetention, demo_retention};
+        match demo_retention(&self.name) {
+            Some(DemoRetention::Lifecycle30d) => return Retention::Dsl(Some("30d")),
+            Some(DemoRetention::Nothing) => return Retention::None,
+            Some(DemoRetention::Ilm30d) => return Retention::Ilm("ap-delete-after-30d"),
+            None => {}
+        }
         match self.hash % 10 {
             0..=3 => Retention::Ilm(POLICIES[(self.hash / 10 % 4) as usize]),
             4..=6 => Retention::Dsl(Some(RETENTIONS[(self.hash / 10 % 3) as usize])),

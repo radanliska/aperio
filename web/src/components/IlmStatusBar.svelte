@@ -85,7 +85,7 @@
     font-size: 13px;
   }
   .badge.ok {
-    color: var(--ok);
+    color: var(--ok-text);
     border-color: var(--ok);
     background: color-mix(in srgb, var(--ok) 14%, var(--surface));
   }

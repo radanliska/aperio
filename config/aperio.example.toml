@@ -38,11 +38,76 @@ max_age = "12h"             # absolute lifetime from login
 [cache]
 refresh_interval = "10s"    # snapshot interval; a refresh never starts sooner than 2x the last one took
 max_inflight_per_cluster = 4
+# How long list data is served as fresh (seconds); after that it is still served at once, for up to
+# 4x (static) or 2x (dynamic) as long, while one background refresh runs. See docs/CONFIGURATION.md.
+# ttl_static_secs = 30        # aliases, templates, ILM policies, repositories, data streams
+# ttl_dynamic_secs = 5        # ILM explain tables, snapshot lists
+# max_entries = 64            # entries per cache (one per cluster and account)
 
 [console]                   # the REST console (one request at a time, as the signed-in user)
 max_request_bytes = 10485760    # largest request body (10 MiB)
 max_response_bytes = 8388608    # larger responses are cut and marked truncated (8 MiB)
 timeout = "60s"                 # total time of one request
+
+# Thresholds of the Health check screen; all optional, the values shown are the defaults.
+# Each pair needs warning <= critical (license days: critical <= warning). See docs/CONFIGURATION.md.
+# [health_check]
+# pending_tasks_warning = 10
+# pending_tasks_critical = 100
+# shards_per_node_warning = 800
+# shards_per_node_critical = 1000
+# shards_per_gb_heap_warning = 20
+# shards_per_gb_heap_critical = 40
+# tiny_shard_mb = 10                 # primary shards below this size count as tiny
+# tiny_shards_warning = 1000
+# huge_shard_gb_warning = 50
+# huge_shard_gb_critical = 100
+# heap_warning_percent = 85
+# heap_critical_percent = 95
+# cpu_warning_percent = 90
+# cpu_critical_percent = 98
+# file_descriptors_warning_percent = 80
+# file_descriptors_critical_percent = 95
+# rejections_warning = 1             # thread pool rejections of one node and pool since it started
+# rejections_critical = 1000
+# license_warning_days = 30
+# license_critical_days = 7
+# slm_max_snapshot_age_hours = 48
+# ilm_unmanaged_warning = 100        # indices without an ILM policy: informational up to this count, a warning above
+# total_fields_max_indices = 50      # the field limit check reads only the largest N indices (by document count)
+# total_fields_warning_percent = 80  # share of index.mapping.total_fields.limit
+# total_fields_critical_percent = 95
+# dated_ds_warning = 5               # data streams whose names differ only by a date (logs-app-2026.12.01): warning from this many in one group
+# dated_ds_critical = 20             # critical from this many (both at least 2, critical not below warning)
+# Checks that are not run at all (no call to Elasticsearch). Valid ids: cluster_status, unassigned_shards,
+# disk_watermarks, shards_per_node, shards_per_heap, tiny_shards, huge_shards, zero_replicas, heap, cpu,
+# master_nodes, versions, pending_tasks, thread_pool_rejections, indexing_pressure, file_descriptors,
+# circuit_breakers, read_only_blocks, allocation_settings, ilm, ilm_unmanaged, slm, license,
+# total_fields_limit, upgrade_deprecations, datastream_dated_names. An unknown id stops the start.
+# disabled = ["tiny_shards"]
+
+# Thresholds of the Force merge advisor; all optional, the values shown are the defaults.
+# See docs/CONFIGURATION.md.
+# [force_merge]
+# min_segments_per_shard = 5         # average segments per primary shard from which a merge is worth it
+# min_deleted_percent = 10           # share of deleted documents from which a merge reclaims space
+# min_age_days = 2                   # younger indices (since rollover or creation) are skipped; 0 = off
+# min_remaining_lifetime_days = 7    # indices that ILM deletes sooner are skipped; 0 = off
+# min_shard_gb = 1                   # primary shards smaller than this are skipped; 0 = off
+# max_candidates = 100               # indices whose segments are read per request (and per policy in the ILM view)
+# ilm_pile_up_min_indices = 3        # ILM view: a policy without forcemerge is reported from this many warm/cold indices over the segment threshold
+
+# Optional slow-log source of the Search analysis screen: an index (pattern) that holds search
+# slow-log documents shipped by Filebeat (elasticsearch module) or Elastic Agent. Unset = off.
+# The field names shown are the Filebeat defaults. See docs/CONFIGURATION.md.
+# [search_analysis]
+# slowlog_index = "filebeat-*"
+# slowlog_time_field = "@timestamp"
+# slowlog_source_field = "elasticsearch.slowlog.source"
+# slowlog_took_field = "elasticsearch.slowlog.took"
+# slowlog_took_unit = "ms"           # unit of a plain number in the took field: ns, us, ms, s
+# slowlog_index_field = "elasticsearch.index.name"
+# slowlog_node_field = "elasticsearch.node.name"
 
 # Extended debug mode for troubleshooting: structured diagnostics (never credentials, cookies,
 # headers, or document data), off by default. Switch it on here, with --debug [debug|trace] /
@@ -58,21 +123,18 @@ timeout = "60s"                 # total time of one request
 # [ui]
 # theme = "system"              # "system" (follow the OS), "light", or "dark"; each user can still switch in the top bar.
 #                               # --ui-theme / APERIO_UI_THEME override it. See docs/CONFIGURATION.md.
+# prefetch = true               # the browser loads screens the user has not opened yet in the background; false = never
+#                               # (a single cluster can opt out with `prefetch = false` in its [[clusters]] block)
 # public_cluster_list = true    # with LDAP: cluster names are visible before sign-in and only "login" clusters need the
 #                               # LDAP session ("none" clusters are then open to everybody who reaches Aperio). false: the LDAP
 #                               # login comes first and hides everything. --ui-public-cluster-list / APERIO_UI_PUBLIC_CLUSTER_LIST override it.
 
-[auth]
-# Application login: "ldap" (below) or "none". "none" has no login screen: every cluster then
-# takes its own credentials (see `auth` of [[clusters]]), and anyone who can reach the server can
-# use it, so the start logs a warning. --auth / APERIO_AUTH override this key and need no file.
-provider = "ldap"
-
-[auth.ldap]
-url = "ldaps://ad.example.com:636"
-# No service account: the user DN is built from this template and bound with the typed password.
-user_dn_template = "cn={username},ou=users,dc=example,dc=com"
-ca_file = ""                # custom CA for LDAPS (company or local certificate)
+# Simple setup (the default): there is no [auth] section and no application login. Each cluster
+# below is signed in to with an Elasticsearch account that the user types for that cluster, and
+# Elasticsearch enforces the permissions. A server without an application login is fine for
+# `basic` clusters because every cluster needs credentials; the start only warns when a cluster
+# has auth = "none" (no credentials at all). --auth / APERIO_AUTH override `auth.provider`.
+# See the ADVANCED section at the end of this file for the optional LDAP application login.
 
 [[clusters]]
 id = "prod"                 # letters, digits, "-" and "_"
@@ -80,16 +142,17 @@ name = "Production"
 url = "https://es-prod.example.com:9200"
 insecure = false            # like curl --insecure; flagged visibly in the UI
 ca_file = ""                # custom CA bundle (PEM) for this cluster
-# Where this cluster's credentials come from (default: "login" when an application login exists,
-# otherwise "basic"):
+# Where this cluster's credentials come from (default: "basic" without an application login,
+# "login" with an LDAP application login):
+#   "basic"  the user types an Elasticsearch account for this cluster at sign-in (the default)
 #   "login"  the username and password of the application login are forwarded (needs LDAP)
-#   "basic"  the user types an Elasticsearch account for this cluster at sign-in
 #   "none"   no Authorization header at all (Elasticsearch without security)
-# auth = "login"
+auth = "basic"
 # How an account typed for an auth = "basic" cluster is verified at sign-in: "authenticate"
 # (default, GET /_security/_authenticate) or "root" (GET /), for clusters whose access control is
 # ReadonlyREST or a proxy and that have no _security API.
 # auth_check = "root"
+# prefetch = false          # no background prefetch from the browser for this (fragile) cluster
 
 # [[clusters]]
 # id = "dev"
@@ -101,15 +164,64 @@ ca_file = ""                # custom CA bundle (PEM) for this cluster
 # id = "lab"
 # name = "Lab (no security)"
 # url = "http://es-lab.example.com:9200"
-# auth = "none"
+# auth = "none"             # the only mode that makes the server warn when there is no application login
 
 [[ca_bundles]]              # named CAs that a manually typed URL can reference
 name = "corp"
 file = "/etc/aperio/corp-ca.pem"
 
-# Native Elasticsearch accounts without LDAP: set `provider = "none"` above (or run with
-# --auth none) and give the clusters auth = "basic" (the default then) or "none".
+# ======================================================================================
+# ADVANCED: LDAP / Active Directory application login (optional)
+# ======================================================================================
+# An application login puts a sign-in screen in front of Aperio itself. Two independent
+# settings are involved: `auth.provider` (who may enter Aperio) and `auth` of each cluster
+# (where the Elasticsearch credentials come from). When an [auth.ldap] section exists and
+# `auth.provider` is not set, the provider is "ldap". Explicit provider = "ldap" without an
+# [auth.ldap] section stops the start. Replace the simple [[clusters]] above with one of these.
 #
+# (a) LDAP credentials are forwarded to Elasticsearch (auth = "login"). The same username and
+#     password must exist as an Elasticsearch account (for example through an LDAP or AD realm).
+#
+#   [auth]
+#   provider = "ldap"
+#
+#   [auth.ldap]
+#   url = "ldaps://ldap.example.com:636"      # ldaps:// (recommended) or ldap://; no StartTLS
+#   # No service account: the user DN is built from this template and bound with the typed
+#   # password. Plain LDAP:
+#   user_dn_template = "uid={username},ou=people,dc=example,dc=com"
+#   # Active Directory (userPrincipalName), use this instead of the line above:
+#   # user_dn_template = "{username}@corp.example.com"
+#   ca_file = "/etc/aperio/ldap-ca.pem"       # extra CA for LDAPS (company certificate)
+#
+#   [[clusters]]
+#   id = "prod"
+#   name = "Production"
+#   url = "https://es-prod.example.com:9200"
+#   auth = "login"                            # the default when an application login exists
+#
+# (b) LDAP only admits the user to Aperio; an Elasticsearch account is typed per cluster
+#     (auth = "basic"). The provider block is the same as in (a).
+#
+#   [auth]
+#   provider = "ldap"
+#
+#   [auth.ldap]
+#   url = "ldaps://ldap.example.com:636"
+#   user_dn_template = "uid={username},ou=people,dc=example,dc=com"
+#   ca_file = "/etc/aperio/ldap-ca.pem"
+#
+#   [[clusters]]
+#   id = "prod"
+#   name = "Production"
+#   url = "https://es-prod.example.com:9200"
+#   auth = "basic"
+#
+# Prefer (a) when the same directory accounts exist in Elasticsearch: one sign-in, nothing to
+# type per cluster. Prefer (b) when Elasticsearch has its own native accounts (or several
+# clusters with different accounts) and the directory should only decide who may open Aperio.
+# Without any application login (the simple setup) set nothing or use `provider = "none"`.
+
 # Local development without LDAP, against the mock ES (see crates/ap-mockes/README.md):
 #   ap-server --dev-auth --insecure-cookies --listen 127.0.0.1:9100 --config dev.toml
 # --dev-auth (APERIO_DEV_AUTH=1, also accepted: true/yes/on) accepts ANY non-empty username and password. Never use it

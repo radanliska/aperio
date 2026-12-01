@@ -441,7 +441,7 @@
     text-decoration: line-through;
   }
   .ins {
-    color: var(--ok);
+    color: var(--ok-text);
     font-weight: 600;
   }
   .tag {

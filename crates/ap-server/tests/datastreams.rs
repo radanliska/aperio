@@ -14,7 +14,7 @@ use serde_json::Value;
 
 async fn setup() -> (Harness, Arc<MockState>) {
     let (url, mock) = start_mock_state(600, 8, None).await;
-    let mut h = Harness::dev(&url, "");
+    let mut h = Harness::dev(&url, "[cache]\nttl_static_secs = 1\n");
     h.login("alice", "pw").await;
     (h, mock)
 }

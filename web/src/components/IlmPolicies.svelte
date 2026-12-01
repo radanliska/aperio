@@ -12,6 +12,7 @@
     cloneName,
     deletePolicyWrite,
     ilmErrorText,
+    ilmPolicyIndicesHash,
     POLICY_DESC_FIRST,
     nextSort,
     policyBodyText,
@@ -353,7 +354,11 @@
       {:else if col.key === 'delete'}
         <span class="num" class:muted={row.retention.delete_after_ms === null} title={cellTitle(row.retention, row.phases, 'delete')} data-testid="ilm-tier-delete">{deleteText(row.retention)}</span>
       {:else if col.key === 'indices'}
-        <span class="num" class:muted={row.in_use_indices === 0} data-testid="ilm-in-use-indices">{formatInt(row.in_use_indices)}</span>
+        {#if row.in_use_indices > 0}
+          <a class="num cnt" href={ilmPolicyIndicesHash(ctx.id, row.name)} title="Show the indices that use {row.name}" data-testid="ilm-in-use-indices">{formatInt(row.in_use_indices)}</a>
+        {:else}
+          <span class="num muted" data-testid="ilm-in-use-indices">{formatInt(row.in_use_indices)}</span>
+        {/if}
       {:else if col.key === 'data'}
         <span class="num" class:muted={!row.data_bytes} title={row.data_bytes === null ? '' : `${formatInt(row.data_bytes)} bytes`} data-testid="ilm-in-use-data"
           >{row.data_bytes === null ? EM_DASH : formatBytes(row.data_bytes)}</span
@@ -428,7 +433,7 @@
   .primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     font-weight: 600;
   }
   .count {
@@ -594,5 +599,16 @@
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+  .cnt {
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .cnt:hover {
+    text-decoration: underline;
+  }
+  .cnt:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 </style>

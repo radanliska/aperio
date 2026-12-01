@@ -142,7 +142,13 @@ pub struct Harness {
     pub paths: std::collections::HashMap<String, String>,
     /// `server.base_path` without the trailing slash; prepended by `get` and `post`.
     pub prefix: String,
+    /// The tab id sent as `X-Aperio-Tab` by `get`, `post`, `put`, and `delete`, like a browser tab
+    /// does ([`DEFAULT_TAB`] unless a test changes it; `None` sends no header).
+    pub tab: Option<String>,
 }
+
+/// The tab id a [`Harness`] starts with.
+pub const DEFAULT_TAB: &str = "harness-tab-00000000";
 
 impl Harness {
     pub fn new(state: Arc<AppState>) -> Self {
@@ -158,6 +164,7 @@ impl Harness {
             cookie: None,
             jar: Vec::new(),
             paths: std::collections::HashMap::new(),
+            tab: Some(DEFAULT_TAB.to_owned()),
         }
     }
 
@@ -248,6 +255,9 @@ impl Harness {
         let mut h = Vec::new();
         if csrf {
             h.push(("x-requested-with".to_owned(), "aperio".to_owned()));
+        }
+        if let Some(tab) = &self.tab {
+            h.push(("x-aperio-tab".to_owned(), tab.clone()));
         }
         if let Some(c) = self.cookie_header_for(&format!("{}{path}", self.prefix)) {
             h.push(("cookie".to_owned(), c));

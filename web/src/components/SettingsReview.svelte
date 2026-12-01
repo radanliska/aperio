@@ -252,7 +252,7 @@
     text-decoration-thickness: 1px;
   }
   ins {
-    color: var(--ok);
+    color: var(--ok-text);
     text-decoration: none;
     font-weight: 600;
   }

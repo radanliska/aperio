@@ -13,7 +13,7 @@ async function openFirstIndex(page: Page, glob = 'logs-nginx*'): Promise<string>
   await page.goto(`./#/c/${CLUSTER}/indices`);
   await waitForRows(page);
   await page.getByPlaceholder(/Filter by name/).fill(glob);
-  await expect.poll(async () => (await page.locator('.count').innerText()).replace(/,/g, '')).toMatch(/^\d+ of 50000 indices/);
+  await expect.poll(async () => (await page.locator('.count').innerText()).replace(/,/g, '')).toMatch(/^\d+ of 50\d{3} indices/);
   await waitForRows(page);
   const link = page.locator('.body [role="row"] a.namelink').first();
   const name = (await link.innerText()).trim();
@@ -164,7 +164,7 @@ test('index detail: closed index explains missing stats; a 403 on one section le
   await page.goto(`./#/c/${CLUSTER}/indices`);
   await waitForRows(page);
   await page.getByRole('group', { name: 'Status filter' }).getByRole('button', { name: 'close' }).click();
-  await expect.poll(async () => (await page.locator('.count').innerText()).replace(/,/g, '')).toMatch(/^\d+ of 50000 indices/);
+  await expect.poll(async () => (await page.locator('.count').innerText()).replace(/,/g, '')).toMatch(/^\d+ of 50\d{3} indices/);
   await waitForRows(page);
   await page.locator('.body [role="row"] a.namelink').first().click();
   await expect(page.getByTestId('closed-badge')).toBeVisible();

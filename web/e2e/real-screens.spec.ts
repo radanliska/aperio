@@ -413,7 +413,9 @@ test.describe('every screen as an account with every right', () => {
     await expect(dialog(page)).toHaveCount(0);
     await expect(rows(page)).toHaveCount(1);
     await expect(rows(page).first()).toContainText(`${P}b`);
-    const moved = (await (await page.request.get(api(`aliases?limit=50&q=${P}al`))).json()).rows as { alias: string; index: string }[];
+    // The API needs the tab id the application names itself with (the per-tab cookie is bound to it).
+    const tab = (await page.evaluate(() => sessionStorage.getItem('ap.tab.id'))) ?? '';
+    const moved = (await (await page.request.get(api(`aliases?limit=50&q=${P}al`), { headers: { 'X-Aperio-Tab': tab } })).json()).rows as { alias: string; index: string }[];
     expect(moved.map((r) => r.index)).toEqual([`${P}b`]);
     // Remove.
     await rows(page).first().getByTestId('alias-remove').click();
@@ -577,8 +579,10 @@ test.describe('every screen as an account with every right', () => {
     await rowOf(page, `${P}snap`).getByRole('checkbox').check();
     await page.getByTestId('snap-delete-selected').click();
     await dialog(page).getByRole('button', { name: 'Delete snapshot', exact: true }).click();
-    await expect(dialog(page).getByRole('alert'), 'the deletion is not refused').toHaveCount(0);
-    await expect(dialog(page)).toHaveCount(0);
+    // The dialog closes when Elasticsearch accepts the deletion; a refusal stays in it as an alert (shown in the failure).
+    await expect
+      .poll(async () => ((await dialog(page).count()) === 0 ? 'closed' : `open: ${(await dialog(page).getByRole('alert').allInnerTexts()).join(' | ')}`), { timeout: 30_000 })
+      .toBe('closed');
     await expect(rowOf(page, `${P}snap`)).toHaveCount(0);
     await page.getByTestId('sub-repos').click();
     await row.getByTestId('repo-delete').click();
@@ -587,6 +591,233 @@ test.describe('every screen as an account with every right', () => {
     expect((await es('GET', `/_snapshot/${repo}`)).status).toBe(404);
     await expectClean(page);
     expectHealthy(w);
+  });
+});
+
+// ---------------------------------------------------------------- first pass, continued: the monitoring and tuning screens
+
+/** The nodes the cluster reports, by name. */
+async function nodeNames(): Promise<string[]> {
+  const cat = (await es('GET', '/_cat/nodes?format=json&h=name')).json as { name: string }[];
+  return Array.isArray(cat) ? cat.map((n) => n.name) : [];
+}
+
+const refreshButton = (page: Page) => page.getByRole('button', { name: 'Refresh', exact: true });
+
+/** Clicks Refresh until `ready()` holds: the server needs two samples and may keep a minimum gap between them. */
+async function refreshUntil(page: Page, ready: () => Promise<boolean>): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        if (await ready()) return true;
+        if (await refreshButton(page).isEnabled()) await refreshButton(page).click();
+        await page.waitForTimeout(500);
+        return await ready();
+      },
+      { timeout: 60_000, intervals: [300] },
+    )
+    .toBe(true);
+}
+
+test.describe('the Monitor and Tools screens as an account with every right', () => {
+  test('Health check: every check reports a status', async ({ page }) => {
+    const w = await openAdmin(page);
+    await go(page, 'health');
+    await expect(page.getByTestId('health-view')).toBeVisible();
+    await expect(page.getByTestId('health-summary')).toBeVisible();
+    await expect(page.locator('[data-testid^="health-check-"]')).toHaveCount(26);
+    await expect(page.locator('[data-testid^="health-check-"] .badge').first()).toBeVisible();
+    await expect(page.getByTestId('health-check-cluster_status')).toBeVisible();
+    await expectClean(page);
+    expectHealthy(w);
+  });
+
+  test('Performance: thread pools of every node, then the other sections', async ({ page }) => {
+    const w = await openAdmin(page);
+    const nodes = await nodeNames();
+    expect(nodes.length).toBeGreaterThanOrEqual(1);
+    await go(page, 'ops');
+    await expect(page.getByTestId('ops-view')).toBeVisible();
+    await expect(page.getByTestId('ops-findings')).toBeVisible();
+    await expect(page.getByTestId('sub-pools')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('pools-panel')).toBeVisible();
+    // One row per node and pool: the write pool has exactly one row per node.
+    await expect(page.getByTestId('pools-pool').locator('option[value="write"]')).toHaveCount(1);
+    await page.getByTestId('pools-pool').selectOption('write');
+    await expect(page.getByTestId('pools-row')).toHaveCount(nodes.length);
+    await expect(page.getByTestId('pools-cards')).toContainText('write');
+    await expectClean(page);
+
+    await page.getByTestId('sub-tasks').click();
+    await expect(page.getByTestId('tasks-panel')).toBeVisible();
+    await expect(page.getByTestId('tasks-total')).toBeVisible();
+    await expectClean(page);
+
+    await page.getByTestId('sub-queue').click();
+    await expect(page.getByTestId('queue-panel')).toBeVisible();
+    await expect(page.getByTestId('queue-stats')).toBeVisible();
+    await expectClean(page);
+
+    await page.getByTestId('sub-pressure').click();
+    await expect(page.getByTestId('pressure-panel')).toBeVisible();
+    await expect(page.getByTestId('pressure-row').first().or(page.getByTestId('pressure-empty'))).toBeVisible();
+    await expectClean(page);
+
+    await page.getByTestId('sub-threads').click();
+    await expect(page.getByTestId('threads-panel')).toBeVisible();
+    await page.getByTestId('threads-node').fill(nodes[0] ?? '');
+    await page.getByTestId('threads-get').click();
+    await expect(page.getByTestId('threads-text')).toContainText(/\S{10}/);
+    await expectClean(page);
+
+    await page.getByTestId('sub-rates').click();
+    await expect(page.getByTestId('rates-panel')).toBeVisible();
+    for (const id of ['indexing', 'search', 'get', 'delete']) await expect(page.getByTestId(`rates-card-${id}`)).toBeVisible();
+    // The server samples only while a page is open: rates appear after the second sample.
+    await refreshUntil(page, async () => (await page.getByTestId('rates-wait-note').count()) === 0 && (await page.getByTestId('rates-node-row').count()) > 0);
+    await expect(page.getByTestId('rates-card-indexing')).toContainText(/\d/);
+    await expect(page.getByTestId('rates-node-row')).toHaveCount(nodes.length);
+    await expectClean(page);
+
+    await page.getByTestId('sub-hotspots').click();
+    await expect(page.getByTestId('hotspots-panel')).toBeVisible();
+    await expect(page.getByTestId('hotnodes-row').first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('hotshards-table').or(page.getByTestId('hotshards-empty')).or(page.getByTestId('hotshards-wait'))).toBeVisible();
+    await expectClean(page);
+    expectHealthy(w);
+  });
+
+  test('Force merge advisor: indices and ILM policies', async ({ page }) => {
+    const w = await openAdmin(page);
+    await go(page, 'forcemerge');
+    await expect(page.getByTestId('forcemerge-view')).toBeVisible();
+    await expect(page.getByTestId('fm-indices')).toBeVisible();
+    await page.getByTestId('fm-q').fill(P);
+    await expect(page.getByTestId('fm-row').first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('fm-summary')).toBeVisible();
+    await expectClean(page);
+    await page.getByTestId('fm-sub-ilm').click();
+    await expect(page.getByTestId('fm-ilm')).toBeVisible();
+    await expect(page.getByTestId('fm-ilm-finding').first().or(page.getByTestId('fm-ilm-none'))).toBeVisible();
+    await expectClean(page);
+    expectHealthy(w);
+  });
+
+  test('Search analysis: the Inspector profiles a match_all, then the other sections', async ({ page }) => {
+    const w = await openAdmin(page);
+    await go(page, 'searchanalysis');
+    await expect(page.getByTestId('searchanalysis-view')).toBeVisible();
+    await expect(page.getByTestId('shapes-panel')).toBeVisible();
+    await expectClean(page);
+
+    await page.getByTestId('sa-sub-inspector').click();
+    await expect(page.getByTestId('inspector-panel')).toBeVisible();
+    await page.getByTestId('inspector-indices').fill(`${P}a`);
+    await setEditor(page, 'inspector-editor', '{"query":{"match_all":{}}}');
+    await page.getByTestId('inspector-run').click();
+    await expect(page.getByTestId('inspector-summary')).toContainText(/Took .*; \d[\d,]* hits; \d+ shards?/);
+    await expect(page.getByTestId('inspector-slow-shards')).toBeVisible();
+    await expect(page.getByTestId('inspector-findings')).toBeVisible();
+    await expect(page.getByTestId('inspector-problem')).toHaveCount(0);
+    await expectClean(page);
+
+    await page.getByTestId('sa-sub-indices').click();
+    await expect(page.getByTestId('searchstats-panel')).toBeVisible();
+    await page.getByTestId('searchstats-name').fill(`${P}a`);
+    await expect(page.getByTestId('searchstats-row').first()).toBeVisible({ timeout: 30_000 });
+    await expectClean(page);
+
+    await page.getByTestId('sa-sub-slowlog').click();
+    await expect(page.getByTestId('slowlog-panel')).toBeVisible();
+    // No slow-log source is configured for this server: the screen explains how to set one up.
+    await expect(page.getByTestId('slowlog-unavailable')).toBeVisible();
+    await expectClean(page);
+    expectHealthy(w);
+  });
+
+  test('Overview: the size and indexing rate color layers of the density map', async ({ page }) => {
+    const w = await openAdmin(page);
+    await go(page, 'grid');
+    await page.getByTestId('view-density').click();
+    const metric = page.getByTestId('grid-metric');
+    await expect(metric).toBeVisible();
+    await expect(metric.locator('option')).toHaveText(['State', 'Size', 'Indexing rate']);
+    const legend = page.getByTestId('grid-metric-legend');
+    await metric.selectOption('size');
+    await expect(page.getByTestId('grid-metric-note')).toContainText('Stored data');
+    await expectClean(page);
+    await metric.selectOption('rate');
+    await expect(page.getByTestId('grid-metric-note')).toBeVisible();
+    // The rate layer needs two samples: until then the note says so and the state colors stay.
+    await expect(legend).toBeVisible({ timeout: 60_000 });
+    await expect(legend).toContainText('Indexing rate');
+    await expect(page.getByTestId('grid-metric-note')).toContainText('Indexing rate (docs/s), averaged over');
+    await metric.selectOption('state');
+    await expect(legend).toHaveCount(0);
+    await expectClean(page);
+    expectHealthy(w);
+  });
+
+  test('Performance: a running reindex is found in Running tasks and cancelled through the confirmation dialog', async ({ page }) => {
+    const src = `${P}rsrc`;
+    const dst = `${P}rdst`;
+    const opaque = `ape2e-cancel-${Date.now()}`;
+    const auth = `Basic ${Buffer.from(`${USER}:${PASS}`).toString('base64')}`;
+    const w = await openAdmin(page);
+    try {
+      await es('DELETE', `/${src}`);
+      await es('DELETE', `/${dst}`);
+      await es('PUT', `/${src}`, { settings: { number_of_shards: 1, number_of_replicas: 0 } });
+      const bulk = Array.from({ length: 120 }, (_, i) => `{"index":{}}\n{"n":${i}}\n`).join('');
+      const b = await fetch(`${ES}/${src}/_bulk?refresh=true`, { method: 'POST', headers: { authorization: auth, 'content-type': 'application/x-ndjson' }, body: bulk });
+      expect(b.status).toBe(200);
+      // One document per batch at one request per second: it keeps running for minutes.
+      const start = await fetch(`${ES}/_reindex?wait_for_completion=false&requests_per_second=1`, {
+        method: 'POST',
+        headers: { authorization: auth, 'content-type': 'application/json', 'x-opaque-id': opaque },
+        body: JSON.stringify({ source: { index: src, size: 1 }, dest: { index: dst } }),
+      });
+      expect(start.status).toBe(200);
+      const taskId = ((await start.json()) as { task: string }).task;
+      expect(taskId).toMatch(/^[^:]+:\d+$/);
+
+      await go(page, 'ops/tasks');
+      await expect(page.getByTestId('tasks-panel')).toBeVisible();
+      await page.getByTestId('tasks-action').fill('reindex');
+      const row = page.locator(`[data-testid="tasks-row"][data-id="${taskId}"]`);
+      await refreshUntil(page, async () => (await row.count()) === 1);
+      await expect(row).toContainText('indices:data/write/reindex');
+      await row.getByTestId('task-cancel').click();
+      await expect(dialog(page)).toBeVisible();
+      await expect(page.getByTestId('cancel-facts')).toContainText(taskId);
+      await expect(page.getByTestId('task-cancel-request-line')).toContainText(`/_tasks/${taskId}/_cancel`);
+      await dialog(page).getByTestId('confirm-ok').click();
+      await expect(dialog(page)).toHaveCount(0);
+      await expect(page.getByTestId('tasks-problem')).toHaveCount(0);
+
+      // Elasticsearch itself: the task ends cancelled (or its stored result is gone).
+      await expect
+        .poll(
+          async () => {
+            const t = await es('GET', `/_tasks/${taskId}`);
+            if (t.status === 404) return 'gone';
+            const body = t.json as { completed?: boolean; task?: { cancelled?: boolean; status?: { canceled?: string } }; response?: { canceled?: string } };
+            if (!body.completed) return 'running';
+            // A cancelled reindex stores its result with `canceled: "by user request"`.
+            return body.response?.canceled || body.task?.status?.canceled || body.task?.cancelled === true ? 'cancelled' : 'finished';
+          },
+          { timeout: 60_000, intervals: [500] },
+        )
+        .toMatch(/^(cancelled|gone)$/);
+      // ... and the screen no longer lists it.
+      await refreshUntil(page, async () => (await row.count()) === 0);
+      await expect(alerts(page)).toHaveCount(0);
+      expectHealthy(w);
+    } finally {
+      await es('POST', `/_tasks/_cancel?actions=*reindex`);
+      await es('DELETE', `/${dst}`);
+      await es('DELETE', `/${src}`);
+    }
   });
 });
 

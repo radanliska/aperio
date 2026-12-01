@@ -164,6 +164,10 @@ pub struct EsClient {
     /// Requests of this handle are background work (snapshot refreshes): see
     /// [`EsClient::for_background`].
     background: bool,
+    /// Processor counts of the nodes as the account behind this handle saw them. Every user's
+    /// snapshot cache makes its own handle with [`EsClient::with_own_core_cache`], so counts
+    /// fetched under one account are never shown to another.
+    cores: Arc<crate::cores::CoreCache>,
 }
 
 struct Inner {
@@ -177,8 +181,6 @@ struct Inner {
     /// all of them.
     background_permits: Semaphore,
     options: ClientOptions,
-    /// Processor counts of the nodes, shared by all users of the cluster.
-    cores: crate::cores::CoreCache,
 }
 
 impl std::fmt::Debug for EsClient {
@@ -252,9 +254,9 @@ impl EsClient {
                 permits: Semaphore::new(options.max_inflight.max(1)),
                 background_permits: Semaphore::new(options.max_inflight.saturating_sub(1).max(1)),
                 options,
-                cores: crate::cores::CoreCache::default(),
             }),
             background: false,
+            cores: Arc::default(),
         })
     }
 
@@ -267,6 +269,26 @@ impl EsClient {
         EsClient {
             inner: Arc::clone(&self.inner),
             background: true,
+            cores: Arc::clone(&self.cores),
+        }
+    }
+
+    /// This handle, or its background form when `background` is true.
+    pub fn scoped(&self, background: bool) -> EsClient {
+        if background {
+            self.for_background()
+        } else {
+            self.clone()
+        }
+    }
+
+    /// A handle to the same cluster (connections, in-flight cap) with an empty processor-count
+    /// cache of its own: one per account, so nothing fetched under one account reaches another.
+    pub fn with_own_core_cache(&self) -> EsClient {
+        EsClient {
+            inner: Arc::clone(&self.inner),
+            background: self.background,
+            cores: Arc::default(),
         }
     }
 
@@ -275,8 +297,16 @@ impl EsClient {
         self.inner.insecure
     }
 
+    /// True when fewer than half of the in-flight slots are in use: the only time a low-priority
+    /// (prefetch) request is let in. It never queues for a slot, so it cannot delay a user.
+    pub fn has_room_for_prefetch(&self) -> bool {
+        let max = self.inner.options.max_inflight.max(1);
+        let in_use = max.saturating_sub(self.inner.permits.available_permits());
+        in_use * 2 < max
+    }
+
     pub(crate) fn core_cache(&self) -> &crate::cores::CoreCache {
-        &self.inner.cores
+        &self.cores
     }
 
     pub fn base_url(&self) -> &str {
@@ -911,5 +941,38 @@ mod tests {
         };
         assert_eq!(raw.clone().decode(1 << 20).expect("decode").len(), 10_000);
         assert!(raw.decode(100).is_err());
+    }
+
+    #[test]
+    fn own_core_cache_is_separate_but_clones_and_background_handles_share() {
+        let client = EsClient::new(
+            &EsTarget {
+                base_url: "http://127.0.0.1:9".to_owned(),
+                insecure: false,
+                ca_pem: None,
+            },
+            ClientOptions::default(),
+        )
+        .expect("client");
+        let own = client.with_own_core_cache();
+        client
+            .core_cache()
+            .store(Some(std::collections::HashMap::from([(
+                "n1".to_owned(),
+                8,
+            )])));
+        assert_eq!(client.core_cache().get().get("n1"), Some(&8));
+        assert!(
+            own.core_cache().get().is_empty(),
+            "not visible via the other client"
+        );
+        assert_eq!(client.clone().core_cache().get().len(), 1);
+        assert_eq!(client.for_background().core_cache().get().len(), 1);
+        own.core_cache()
+            .store(Some(std::collections::HashMap::from([(
+                "n2".to_owned(),
+                2,
+            )])));
+        assert!(client.core_cache().get().get("n2").is_none());
     }
 }

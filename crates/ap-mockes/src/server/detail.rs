@@ -68,6 +68,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/_nodes/{node}", get(node_info))
         .route("/_nodes/{node}/{what}", get(node_what))
         .route("/_cat/{api}", get(super::cat_more::cat_other))
+        .route("/_cat/segments/{index}", get(super::cat_more::cat_segments))
 }
 
 // ---- index settings -------------------------------------------------------------------
@@ -130,7 +131,7 @@ fn effective_settings(
     map
 }
 
-fn resolve(c: &Cluster, expr: &str) -> Result<Vec<usize>, ApiError> {
+pub(super) fn resolve(c: &Cluster, expr: &str) -> Result<Vec<usize>, ApiError> {
     let mask = resolve_indices(c, expr).map_err(|n| ApiError::index_not_found(&n))?;
     Ok(mask
         .iter()
@@ -138,6 +139,22 @@ fn resolve(c: &Cluster, expr: &str) -> Result<Vec<usize>, ApiError> {
         .filter(|(_, m)| **m)
         .map(|(i, _)| i)
         .collect())
+}
+
+/// The settings an index is shown with: generated ones, explicit changes, and the read-only
+/// block that a few indices carry (see `health::read_only_blocked`).
+fn with_blocks(i: usize, mut settings: BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    if super::health::read_only_blocked(i) {
+        settings
+            .entry("index.blocks.read_only_allow_delete".to_owned())
+            .or_insert_with(|| Value::String("true".to_owned()));
+    }
+    settings
+}
+
+pub(super) fn base_settings_for(st: &AppState, i: usize, idx: &Index) -> BTreeMap<String, Value> {
+    let overrides = st.extra.overrides.lock().expect("overrides lock");
+    with_blocks(i, effective_settings(idx, overrides.get(&idx.name)))
 }
 
 async fn get_index_settings(
@@ -154,10 +171,16 @@ async fn get_index_settings(
         let c = st.snapshot();
         let ids = resolve(&c, &expr)?;
         let overrides = st.extra.overrides.lock().expect("overrides lock");
+        let largest = largest_positions(&c);
         let mut out = serde_json::Map::new();
         for i in ids {
             let idx = &c.indices[i];
-            let settings = effective_settings(idx, overrides.get(&idx.name));
+            let mut settings = with_blocks(i, effective_settings(idx, overrides.get(&idx.name)));
+            if let Some((_, Some(limit))) = near_limit(&largest, i) {
+                settings
+                    .entry("index.mapping.total_fields.limit".to_owned())
+                    .or_insert_with(|| Value::String(limit.to_string()));
+            }
             let mut entry = json!({"settings": render_settings(&settings, flat)});
             if want_analysis && let Some(analysis) = super::analysis::definitions(&idx.name) {
                 entry["settings"]["index"]["analysis"] = analysis;
@@ -379,10 +402,48 @@ fn field_type(i: usize) -> &'static str {
     ["keyword", "long", "date", "text", "double", "boolean", "ip"][i % 7]
 }
 
-fn mapping_for(idx: &Index) -> Value {
+/// Total fields counted against `index.mapping.total_fields.limit` in the generated mapping
+/// without the `field_N` extras (`@timestamp`, `message` and its keyword, `host` and its two
+/// children).
+const BASE_FIELDS: usize = 6;
+
+/// The three open indices with the most documents carry a mapping near the field limit, so the
+/// Health check (which examines only the largest indices) has something to find: 970 fields
+/// (97 % of the default limit), 850 (85 %), and 1,700 under a raised limit of 2,000 (85 %).
+const NEAR_LIMIT_TARGETS: [(usize, Option<u64>); 3] =
+    [(970, None), (850, None), (1_700, Some(2_000))];
+
+/// The positions of the largest open indices, largest first (one pass; compute it once per request).
+fn largest_positions(c: &Cluster) -> Vec<usize> {
+    let mut top: Vec<(u64, usize)> = c
+        .indices
+        .iter()
+        .enumerate()
+        .filter(|(_, x)| !x.closed)
+        .map(|(i, x)| (x.docs, i))
+        .collect();
+    let by = |a: &(u64, usize), b: &(u64, usize)| b.0.cmp(&a.0).then(a.1.cmp(&b.1));
+    let n = NEAR_LIMIT_TARGETS.len().min(top.len());
+    if n > 0 && top.len() > n {
+        top.select_nth_unstable_by(n, by);
+        top.truncate(n);
+    }
+    top.sort_by(by);
+    top.into_iter().map(|t| t.1).collect()
+}
+
+/// `(total fields, explicit limit)` for the index at `position` when it is one of `largest`.
+fn near_limit(largest: &[usize], position: usize) -> Option<(usize, Option<u64>)> {
+    let rank = largest.iter().position(|&p| p == position)?;
+    NEAR_LIMIT_TARGETS.get(rank).copied()
+}
+
+fn mapping_with(idx: &Index, total_fields: Option<usize>) -> Value {
     let h = mix(idx.uuid as u64 ^ (idx.uuid >> 64) as u64);
     // `huge` exceeds the 8 MB cap of the API, `wide` is big but below it.
-    let fields = if idx.name.contains("huge") {
+    let fields = if let Some(total) = total_fields {
+        total.saturating_sub(BASE_FIELDS)
+    } else if idx.name.contains("huge") {
         300_000
     } else if idx.name.contains("wide") {
         5_000
@@ -419,21 +480,29 @@ fn mapping_for(idx: &Index) -> Value {
 async fn get_mapping(
     State(st): Shared,
     Path(expr): Path<String>,
+    q: Params,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let gzip = accepts_gzip(&headers);
     let bytes = blocking(move || -> Result<Vec<u8>, ApiError> {
         let c = st.snapshot();
         let ids = resolve(&c, &expr)?;
+        let largest = largest_positions(&c);
         let mut out = serde_json::Map::new();
         for i in ids {
             let mappings = st
                 .created
                 .mappings_of(&c.indices[i].name)
-                .unwrap_or_else(|| mapping_for(&c.indices[i]));
+                .unwrap_or_else(|| {
+                    mapping_with(&c.indices[i], near_limit(&largest, i).map(|n| n.0))
+                });
             out.insert(c.indices[i].name.clone(), json!({"mappings": mappings}));
         }
-        Ok(serde_json::to_vec(&Value::Object(out)).unwrap_or_default())
+        let mut value = Value::Object(out);
+        if let Some(expr) = q.get("filter_path") {
+            value = crate::filter::filter_path(value, expr);
+        }
+        Ok(serde_json::to_vec(&value).unwrap_or_default())
     })
     .await??;
     let (bytes, gz) = maybe_gzip(bytes, gzip);
@@ -682,7 +751,7 @@ async fn get_stats_metrics(
 
 /// Node selector of `_nodes/{selector}`: `_all`, `_local`, `_master`, names, ids, addresses.
 /// Unknown entries match nothing (as in Elasticsearch).
-fn select_nodes(c: &Cluster, selector: &str) -> Vec<usize> {
+pub(super) fn select_nodes(c: &Cluster, selector: &str) -> Vec<usize> {
     let mut out = Vec::new();
     for token in selector.split(',').map(str::trim).filter(|t| !t.is_empty()) {
         match token {
@@ -766,6 +835,7 @@ fn node_info_value(c: &Cluster, i: usize) -> Value {
             "gc_collectors": ["G1 Young Generation", "G1 Concurrent GC", "G1 Old Generation"],
             "input_arguments": ["-Xms1g", "-Xmx1g", "-XX:+UseG1GC", "-Des.path.home=/usr/share/elasticsearch"],
         },
+        "thread_pool": super::insight::thread_pool_info(i),
     })
 }
 
@@ -843,7 +913,7 @@ async fn node_what(
     let value = blocking(move || {
         let c = st.snapshot();
         let ids = select_nodes(&c, &selector);
-        let mut all = nodes_stats_value(&c, None);
+        let mut all = nodes_stats_value(&c, None, st.insight.broken());
         let keep: Vec<&str> = ids.iter().map(|&i| c.nodes[i].id.as_str()).collect();
         if let Some(nodes) = all["nodes"].as_object_mut() {
             nodes.retain(|id, _| keep.contains(&id.as_str()));

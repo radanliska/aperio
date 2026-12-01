@@ -688,6 +688,129 @@ pub(super) async fn cat_other(
     Ok(resp)
 }
 
+/// Indices whose shards are made of many small segments with many deleted documents, so the
+/// Force merge advisor recommends them: three in every thousand.
+pub(super) fn fragmented(position: usize) -> bool {
+    (11..=13).contains(&(position % 1000))
+}
+
+/// `GET _cat/segments/{indices}`: one row per segment of every assigned copy of the listed
+/// indices (an exact name that does not exist is a 404). The fragmented indices have 14
+/// segments per shard with a third of the documents deleted; the others one or two segments
+/// with almost no deleted documents.
+pub(super) async fn cat_segments(
+    State(st): Shared,
+    Path(pattern): Path<String>,
+    q: Params,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let json = match q.get("format").map(String::as_str) {
+        Some("json") => true,
+        None | Some("text") | Some("txt") => false,
+        Some(other) => {
+            return Err(ApiError::new(
+                StatusCode::NOT_ACCEPTABLE,
+                "illegal_argument_exception",
+                format!("format [{other}] is not supported by the mock, use json or text"),
+            ));
+        }
+    };
+    let unit = if q.get("bytes").is_some_and(|b| b == "b") {
+        crate::cat::ByteUnit::B
+    } else {
+        crate::cat::ByteUnit::Human
+    };
+    let h = q.get("h").cloned();
+    let gzip = accepts_gzip(&headers);
+    let (body, gzipped) = blocking(move || -> Result<_, ApiError> {
+        let c = st.snapshot();
+        let mask =
+            resolve_indices(&c, &pattern).map_err(|name| ApiError::index_not_found(&name))?;
+        // (shard row, segment number, segments of the shard)
+        let mut rows: Vec<(u32, u32, u32)> = Vec::new();
+        for (p, s) in c.shards.iter().enumerate() {
+            if s.node == NO_NODE || s.state == ShardState::Initializing || !mask[s.index as usize] {
+                continue;
+            }
+            let count = if fragmented(s.index as usize) {
+                14
+            } else {
+                1 + (mix(c.seed ^ p as u64) % 2) as u32
+            };
+            rows.extend((0..count).map(|k| (p as u32, k, count)));
+        }
+        let spec = Spec {
+            cols: &[
+                "index",
+                "shard",
+                "prirep",
+                "ip",
+                "id",
+                "segment",
+                "generation",
+                "docs.count",
+                "docs.deleted",
+                "size",
+                "size.memory",
+                "committed",
+                "searchable",
+                "version",
+                "compound",
+            ],
+            rows: rows.len(),
+            cell: Box::new({
+                let c = Arc::clone(&c);
+                move |r, col, out| {
+                    let (p, k, count) = rows[r];
+                    let s = &c.shards[p as usize];
+                    let node = &c.nodes[s.node as usize];
+                    let frag = fragmented(s.index as usize);
+                    let docs = s.docs / u64::from(count);
+                    let deleted = if frag { docs / 3 } else { docs / 200 };
+                    match col {
+                        0 => out.push_str(&c.indices[s.index as usize].name),
+                        1 => n(out, s.shard),
+                        2 => out.push(if s.primary { 'p' } else { 'r' }),
+                        3 => out.push_str(&node.ip),
+                        4 => out.push_str(&node.id),
+                        5 => out.push_str(&format!("_{:x}", k + 1)),
+                        6 => n(out, k + 1),
+                        7 => n(out, docs),
+                        8 => n(out, deleted),
+                        9 => {
+                            let mut tmp = Vec::new();
+                            crate::cat::push_size(&mut tmp, s.store / u64::from(count), unit);
+                            out.push_str(&String::from_utf8_lossy(&tmp));
+                        }
+                        10 => n(out, 4096),
+                        11 | 12 => out.push_str("true"),
+                        13 => out.push_str("9.11.1"),
+                        _ => out.push_str(if frag { "false" } else { "true" }),
+                    }
+                }
+            }),
+        };
+        Ok(maybe_gzip(render(&spec, h.as_deref(), json), gzip))
+    })
+    .await??;
+    let mut resp = Response::new(Body::from(body));
+    resp.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static(if json {
+            "application/json"
+        } else {
+            "text/plain; charset=UTF-8"
+        }),
+    );
+    if gzipped {
+        resp.headers_mut()
+            .insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        resp.headers_mut()
+            .insert(VARY, HeaderValue::from_static("Accept-Encoding"));
+    }
+    Ok(resp)
+}
+
 /// `_cat/aliases` from the alias store.
 fn alias_spec(st: &AppState) -> Spec {
     let mut rows = st.aliases.cat_rows();

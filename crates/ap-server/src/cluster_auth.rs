@@ -2,14 +2,16 @@
 //! cluster: its mode decides where they come from.
 //!
 //! - `login`: the application session (401 `unauthorized` without it),
-//! - `basic`: the cookie of this cluster, made by `POST /c/{c}/session` and bound to `{c}`
-//!   (401 `cluster_unauthenticated` without it),
+//! - `basic`: the cookie of the caller's browser tab (`ap_t_<tab id>`, tab id from the
+//!   `X-Aperio-Tab` header), made by `POST /c/{c}/session` and bound to `{c}` and to the tab
+//!   (401 `cluster_unauthenticated` without it, also when the tab's cookie is for another
+//!   cluster: one tab holds one cluster's credentials at a time),
 //! - `none`: nothing; requests to Elasticsearch carry no `Authorization` header.
 //!
 //! When the server has an application login, its session is required for every mode, first: the
 //! cluster's credentials are in addition to it, never instead of it.
 //!
-//! Two pieces: [`cluster_layer`] runs on every `/c/{c}/...` route, decrypts the cluster cookie
+//! Two pieces: [`cluster_layer`] runs on every `/c/{c}/...` route, decrypts the tab cookie
 //! (and renews or clears it on the way out), and maps Elasticsearch's own 401 to
 //! `cluster_unauthenticated` for clusters that do not use the application login; the
 //! [`ClusterCreds`] extractor turns what the layer found into the [`BasicAuth`] a handler uses.
@@ -18,10 +20,12 @@ use std::sync::Arc;
 
 use ap_api::ClusterAuthMode;
 use ap_auth::session::unix_now;
-use ap_auth::{Session, SessionError, cluster_cookie_name, parse_cookie};
+use ap_auth::{
+    Session, TabId, parse_cookie, tab_cookie_name, tab_cookies_in, tab_cookies_to_expire,
+};
 use ap_config::CredentialCheck;
 use ap_es::{BasicAuth, EsClient, EsError};
-use axum::extract::{FromRequestParts, Request, State};
+use axum::extract::{FromRequestParts, MatchedPath, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::middleware::Next;
@@ -32,9 +36,61 @@ use crate::error::{ApiErr, EsRefused, EsRejectedCredentials};
 use crate::extract::CurrentSession;
 use crate::state::{AppState, ResolvedCluster};
 
-/// The decrypted credentials cookie of the request's cluster, put there by [`cluster_layer`].
+/// The decrypted credentials cookie of the request's tab, put there by [`cluster_layer`] only when
+/// it is valid and bound to the request's cluster.
 #[derive(Clone)]
 pub struct ClusterSession(pub Arc<Session>);
+
+/// Request header that carries the id of the browser tab.
+pub const TAB_HEADER: &str = "x-aperio-tab";
+/// Query parameter that carries it on the event stream, which cannot set headers.
+pub const TAB_QUERY: &str = "tab";
+
+/// The tab id of the request, put there by [`cluster_layer`]: `None` when it is missing or not
+/// valid (a request without a tab never gets cluster credentials).
+#[derive(Clone)]
+pub struct RequestTab(pub Option<TabId>);
+
+/// The tab id in the header: exactly one `X-Aperio-Tab` header whose value is a valid id.
+pub fn tab_from_headers(headers: &HeaderMap) -> Option<TabId> {
+    let mut values = headers.get_all(TAB_HEADER).iter();
+    let value = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
+    TabId::parse(value.to_str().ok()?)
+}
+
+/// The tab id in the query string: exactly one `tab` parameter whose raw value is a valid id (the
+/// alphabet has nothing to percent-decode, so an encoded value is simply invalid).
+fn tab_from_query(query: Option<&str>) -> Option<TabId> {
+    let mut found = query?
+        .split('&')
+        .filter_map(|pair| pair.split_once('=').filter(|(k, _)| *k == TAB_QUERY));
+    let (_, value) = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    TabId::parse(value)
+}
+
+/// The tab id of a request: the header; for the event stream route only, when the header is
+/// absent, the `tab` query parameter. A header that is present but not valid is not replaced by
+/// the query.
+fn request_tab(req: &Request) -> Option<TabId> {
+    if req.headers().contains_key(TAB_HEADER) {
+        return tab_from_headers(req.headers());
+    }
+    let is_events = req
+        .extensions()
+        .get::<MatchedPath>()
+        .is_some_and(|m| m.as_str().ends_with("/c/{c}/events"));
+    if is_events {
+        tab_from_query(req.uri().query())
+    } else {
+        None
+    }
+}
 
 /// What a handler needs to talk to the cluster `{c}` on behalf of the caller.
 pub struct ClusterCreds {
@@ -47,7 +103,7 @@ pub struct ClusterCreds {
     /// Key of the caller's snapshot cache for this cluster ([`AppState::cache_key`]).
     pub cache_key: String,
     /// The session whose lifetime bounds an event stream: the application session in mode
-    /// `login`, the cluster cookie in mode `basic`, none in mode `none`.
+    /// `login`, the tab cookie in mode `basic`, none in mode `none`.
     pub session: Option<Arc<Session>>,
     /// The application session, when the caller has one (always, for a `login` cluster; a
     /// `basic` or `none` cluster may be used without it when the cluster list is public); an
@@ -138,25 +194,72 @@ struct ClusterParam {
     c: String,
 }
 
-/// The cookie of cluster `c` in the request's `Cookie` headers, decrypted and checked for
-/// lifetime. `Err` when there is a cookie that is unusable (invalid, other cluster, expired),
-/// `Ok(None)` when there is none.
-fn cluster_session_from_headers(
-    state: &AppState,
-    headers: &HeaderMap,
-    c: &str,
-    now: u64,
-) -> Result<Option<Session>, SessionError> {
-    let name = cluster_cookie_name(c);
-    let Some(value) = headers
+/// What the tab's cookie says about cluster `c`.
+pub enum TabLookup {
+    /// No cookie of this tab in the request.
+    Absent,
+    /// A valid cookie issued for this cluster (and this tab).
+    Mine(Session),
+    /// A valid cookie, but issued for another cluster. It is still good for that one, so it is
+    /// neither used nor cleared, and nothing says which cluster it is.
+    OtherCluster,
+    /// A cookie that is corrupt, expired, or not issued for this tab (a copy under another name).
+    Unusable,
+}
+
+/// All values of the `Cookie` headers of a request.
+fn cookie_headers(headers: &HeaderMap) -> impl Iterator<Item = &str> {
+    headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
-        .find_map(|v| parse_cookie(v, &name))
-    else {
-        return Ok(None);
+}
+
+/// The cookie of `tab` in the request's `Cookie` headers, decrypted under that tab id and checked
+/// for lifetime and for cluster `c`.
+pub fn lookup_tab_cookie(
+    state: &AppState,
+    headers: &HeaderMap,
+    c: &str,
+    tab: &TabId,
+    now: u64,
+) -> TabLookup {
+    let name = tab_cookie_name(tab);
+    let Some(value) = cookie_headers(headers).find_map(|v| parse_cookie(v, &name)) else {
+        return TabLookup::Absent;
     };
-    state.sessions.decode_scoped(value, now, c).map(Some)
+    match state.sessions.decode_tab(value, now, tab) {
+        Ok(cookie) if cookie.is_for(c) => TabLookup::Mine(cookie.session),
+        Ok(_) => TabLookup::OtherCluster,
+        Err(_) => TabLookup::Unusable,
+    }
+}
+
+/// `Set-Cookie` values that expire the oldest tab cookies of the request, to be sent along with a
+/// newly issued cookie for `target` so that the browser never holds more than
+/// [`ap_auth::MAX_TAB_COOKIES`] besides it. Age is the issue time inside the cookie; a cookie that
+/// cannot be decoded (corrupt, expired, copied) counts as the oldest.
+pub fn expire_surplus_tab_cookies(
+    state: &AppState,
+    headers: &HeaderMap,
+    target: &TabId,
+    now: u64,
+) -> Vec<String> {
+    let existing: Vec<(TabId, Option<u64>)> = tab_cookies_in(cookie_headers(headers))
+        .into_iter()
+        .map(|(tab, value)| {
+            let issued = state
+                .sessions
+                .decode_tab(value, now, &tab)
+                .ok()
+                .map(|cookie| cookie.session.issued_at());
+            (tab, issued)
+        })
+        .collect();
+    tab_cookies_to_expire(&existing, target)
+        .iter()
+        .map(|tab| state.clear_tab_cookie(tab))
+        .collect()
 }
 
 enum CookieAction {
@@ -230,14 +333,15 @@ async fn root_check_rejects(target: &ResolvedCluster, session: &Session) -> bool
     }
 }
 
-/// Layer of every `/c/{c}/...` route. On the way in it decrypts the cluster cookie of a `basic`
-/// cluster for [`ClusterCreds`]; on the way out it renews that cookie when the idle window needs
-/// it (the absolute end stays fixed) or clears it when it was unusable, and answers
+/// Layer of every `/c/{c}/...` route. On the way in it decrypts the tab's cookie for a `basic`
+/// cluster for [`ClusterCreds`] (only when it is bound to this cluster; a valid cookie of another
+/// cluster is neither used nor touched); on the way out it renews that cookie when the idle window
+/// needs it (the absolute end stays fixed) or clears it when it was unusable, and answers
 /// Elasticsearch's own 401 as `cluster_unauthenticated` when the cluster does not use the
 /// application login (for mode `login` the answer stays as it is: Elasticsearch's refusal shown
 /// to the user).
 ///
-/// A response that sets the cookie itself (`POST` and `DELETE /c/{c}/session`) is left alone.
+/// A response that sets the tab cookie itself (sign-in, inherit, sign-out) is left alone.
 pub async fn cluster_layer(
     State(state): State<Arc<AppState>>,
     mut req: Request,
@@ -254,32 +358,40 @@ pub async fn cluster_layer(
         .as_deref()
         .and_then(|c| state.resolve_target(c).ok());
     let mode = target.as_ref().map(|t| t.mode);
+    if let Some(refusal) = crate::prefetch::gate(
+        req.headers(),
+        req.method(),
+        req.uri().path(),
+        target.as_ref(),
+    ) {
+        return refusal.into_response();
+    }
 
+    let tab = request_tab(&req);
+    req.extensions_mut().insert(RequestTab(tab.clone()));
     let mut action = CookieAction::None;
     let mut signed_in: Option<Arc<Session>> = None;
-    if let (Some(c), Some(ClusterAuthMode::Basic)) = (cluster.as_deref(), mode) {
+    // Only a request that names its tab can have cluster credentials; a request that does not
+    // never gets any, and nothing is cleared on its behalf.
+    if let (Some(c), Some(ClusterAuthMode::Basic), Some(tab)) =
+        (cluster.as_deref(), mode, tab.as_ref())
+    {
         let now = unix_now();
-        match cluster_session_from_headers(&state, req.headers(), c, now) {
-            Ok(Some(session)) => {
+        match lookup_tab_cookie(&state, req.headers(), c, tab, now) {
+            TabLookup::Mine(session) => {
                 if state.sessions.needs_refresh(&session, now) {
                     let touched = state.sessions.touch(&session, now);
-                    if let Ok(encoded) = state.sessions.encode_scoped(&touched, c) {
+                    if let Ok(encoded) = state.sessions.encode_tab(&touched, c, tab) {
                         let max_age = state.sessions.remaining_lifetime(&touched, now);
-                        if let Ok(value) = state.cluster_cookie(c, &encoded, max_age) {
-                            action = CookieAction::Refresh(value);
-                        }
+                        action = CookieAction::Refresh(state.tab_cookie(tab, &encoded, max_age));
                     }
                 }
                 let session = Arc::new(session);
                 signed_in = Some(session.clone());
                 req.extensions_mut().insert(ClusterSession(session));
             }
-            Ok(None) => {}
-            Err(_) => {
-                if let Ok(value) = state.clear_cluster_cookie(c) {
-                    action = CookieAction::Clear(value);
-                }
-            }
+            TabLookup::Absent | TabLookup::OtherCluster => {}
+            TabLookup::Unusable => action = CookieAction::Clear(state.clear_tab_cookie(tab)),
         }
     }
 
@@ -299,14 +411,14 @@ pub async fn cluster_layer(
     {
         response = answer_to_es_403(response, target.as_ref(), signed_in.as_deref()).await;
     }
-    if let Some(c) = cluster.as_deref() {
-        let name = cluster_cookie_name(c);
+    if let Some(tab) = tab.as_ref() {
+        let prefix = format!("{}=", tab_cookie_name(tab));
         let sets_it = response
             .headers()
             .get_all(header::SET_COOKIE)
             .iter()
             .filter_map(|v| v.to_str().ok())
-            .any(|v| v.starts_with(&format!("{name}=")));
+            .any(|v| v.starts_with(&prefix));
         let value = match action {
             CookieAction::Refresh(v) | CookieAction::Clear(v) if !sets_it => Some(v),
             _ => None,

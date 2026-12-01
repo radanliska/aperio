@@ -1,0 +1,184 @@
+# Default values of the Aperio chart. Every key under `config` is written to aperio.toml as it is
+# (same names and meaning as docs/CONFIGURATION.md); the app rejects keys it does not know.
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: radan16/aperio
+  # Empty: the chart appVersion (an exact version). The image has the tags `latest` and the exact
+  # version only; pin the version for anything that is not a trial.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Each replica keeps its OWN snapshot cache of every cluster it is asked about, so the load on
+# Elasticsearch grows with the replica count. All replicas share the session key, so no sticky
+# sessions are needed. One replica is enough for most teams.
+replicaCount: 1
+
+# Port the app listens on inside the pod (written to server.listen).
+containerPort: 9000
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+# The session cookie is Secure: users must reach Aperio over https (a TLS-terminating Ingress).
+# For SSE (live updates) the proxy must not buffer responses and needs a long read timeout;
+# docs/DEPLOYMENT.md section 7. For ingress-nginx:
+#   annotations:
+#     nginx.ingress.kubernetes.io/proxy-buffering: "off"
+#     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+#     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+#     nginx.ingress.kubernetes.io/proxy-body-size: 32m
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - aperio.example.com
+  tls: []
+  #  - secretName: aperio-tls
+  #    hosts:
+  #      - aperio.example.com
+
+# The session key encrypts the session cookie (docs/DEPLOYMENT.md section 5). There is no default
+# key. Choose one:
+#   1. existingSecret: a Secret you manage (sealed-secrets, external-secrets, ...) with the key
+#      below holding `openssl rand -base64 32`. REQUIRED with Argo CD, which cannot use `lookup`.
+#   2. nothing set: the chart generates a key at the first install and keeps it across `helm
+#      upgrade` (lookup). Under `helm template` / Argo CD this would change at every render.
+#   3. sessionKey: the key in clear text in your values. Discouraged: it ends up in values files.
+secret:
+  existingSecret: ""
+  sessionKeyKey: session-key
+  sessionKey: ""
+
+# Written to aperio.toml. Sections that are empty are left out and the app defaults apply.
+config:
+  server:
+    # URL prefix when Aperio is served under a sub-path, e.g. "/aperio/" (must start and end with
+    # "/"; the Ingress and the probes follow it). `listen` is set from containerPort and
+    # `session_key_file` is not used (the key comes from the Secret).
+    base_path: "/"
+    # hsts: false          # true: Strict-Transport-Security when the proxy sends X-Forwarded-Proto: https
+  safeguards: {}
+    # allow_custom_urls: true
+    # allow_insecure: true
+    # custom_url_allowlist: ["*.corp.example", "10.0.0.0/8"]
+  session: {}
+    # idle_timeout: "30m"
+    # max_age: "12h"
+  cache: {}
+    # refresh_interval: "10s"
+    # max_inflight_per_cluster: 4
+  console: {}
+    # max_request_bytes: 10485760
+    # max_response_bytes: 8388608
+    # timeout: "60s"
+  debug: {}
+    # enabled: false
+    # level: "debug"
+  ui: {}
+    # theme: "system"
+    # public_cluster_list: true
+
+  auth:
+    # Unset (the default): no login to Aperio itself and no [auth] section is rendered; every
+    # cluster then takes an Elasticsearch account typed for it (`auth: basic`). No LDAP needed.
+    # "none" says the same explicitly. "ldap" (advanced, optional): direct bind as the typed user;
+    # with it a cluster's `auth` defaults to "login" (the LDAP credentials are forwarded to
+    # Elasticsearch), or set `auth: basic` per cluster to type an Elasticsearch account instead.
+    # An `ldap` block without a provider also means "ldap".
+    provider: ""
+    # Only for the LDAP login. Aperio binds as the user (no service account), so there is no bind
+    # password to configure.
+    ldap: {}
+      # url: "ldaps://ldap.example.com:636"
+      # user_dn_template: "cn={username},ou=users,dc=example,dc=com"
+      # ca_file: "/etc/aperio/ca/ldap-ca.pem"      # a file from extraCA
+
+  # Predefined clusters. Keys: id, name, url, insecure, ca_file, auth ("login", "basic" or
+  # "none"), auth_check ("authenticate" or "root").
+  clusters: []
+    # - id: prod
+    #   name: Production
+    #   url: https://es-prod.example.com:9200
+    #   ca_file: /etc/aperio/ca/es-ca.pem          # a file from extraCA
+    #   auth: basic
+
+  # Named CAs that a manually typed URL can reference. Keys: name, file.
+  ca_bundles: []
+    # - name: corp
+    #   file: /etc/aperio/ca/corp-ca.pem
+
+# Extra CA certificates (PEM) for clusters, LDAPS or ca_bundles: mount a Secret or a ConfigMap
+# whose keys are file names; reference them from config as <mountPath>/<key>. Set at most one.
+extraCA:
+  secretName: ""
+  configMapName: ""
+  mountPath: /etc/aperio/ca
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+# /healthz does not touch Elasticsearch or LDAP, so one endpoint serves both probes.
+livenessProbe:
+  initialDelaySeconds: 5
+  periodSeconds: 15
+  timeoutSeconds: 3
+  failureThreshold: 3
+readinessProbe:
+  initialDelaySeconds: 2
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+
+# Extra environment variables of the container (list of EnvVar), e.g. RUST_LOG or APERIO_DEBUG.
+extraEnv: []
+extraVolumes: []
+extraVolumeMounts: []
+
+# With one replica a PDB with minAvailable 1 blocks node drains: keep maxUnavailable 1 then.
+podDisruptionBudget:
+  enabled: false
+  minAvailable: ""
+  maxUnavailable: 1
+
+# Ingress to the pod port is limited to `ingressFrom` (empty: from anywhere). With
+# restrictEgress the pod may only use DNS plus `egressRules`: add rules (NetworkPolicyEgressRule
+# list) for every Elasticsearch cluster and the LDAP server, or sign-in fails.
+networkPolicy:
+  enabled: false
+  ingressFrom: []
+  #  - namespaceSelector:
+  #      matchLabels:
+  #        kubernetes.io/metadata.name: ingress-nginx
+  restrictEgress: false
+  egressRules: []
+  #  - to:
+  #      - ipBlock:
+  #          cidr: 10.0.0.0/8
+  #    ports:
+  #      - port: 9200
+  #        protocol: TCP
+
+# There is no ServiceMonitor: Aperio exposes no Prometheus metrics endpoint.

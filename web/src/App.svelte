@@ -16,6 +16,16 @@
     void auth.init();
   });
 
+  // A page restored from the back/forward cache would show the cluster the tab has since left: reload,
+  // so entering the cluster asks the server again who this tab is signed in to.
+  $effect(() => {
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) location.reload();
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  });
+
   const route = $derived(router.route);
   /** The command palette (Ctrl+K) outside a cluster view: it offers the debug-mode commands only. */
   let paletteOpen = $state(false);

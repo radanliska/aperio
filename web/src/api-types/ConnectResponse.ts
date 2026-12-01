@@ -9,4 +9,8 @@ cluster: string,
 /**
  * The mode the token carries (the effective one when the request left it out).
  */
-auth: ClusterAuthMode, };
+auth: ClusterAuthMode, 
+/**
+ * Whether the browser may prefetch screens of this cluster (`ui.prefetch`).
+ */
+prefetch: boolean, };

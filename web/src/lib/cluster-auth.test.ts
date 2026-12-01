@@ -49,7 +49,7 @@ beforeEach(() => {
   getMock.mockResolvedValue({ version: 5, taken_at: 1, cluster_name: 'c' } as unknown as Summary);
   vi.stubGlobal('document', { hidden: false, baseURI: 'http://localhost/', addEventListener: vi.fn(), removeEventListener: vi.fn() });
   clusters.data = {
-    clusters: [{ id: 'prod', name: 'Production', insecure: false, auth: 'basic' }],
+    clusters: [{ id: 'prod', name: 'Production', insecure: false, auth: 'basic', prefetch: true }],
     safeguards: {} as never,
     login_required: false,
   };
