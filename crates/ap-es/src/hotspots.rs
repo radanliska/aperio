@@ -1103,6 +1103,7 @@ impl OpsInsightCache {
     }
 
     /// The top shards of the candidate indices.
+    #[allow(clippy::too_many_arguments)]
     pub async fn hot_shards(
         &self,
         client: &EsClient,
