@@ -259,6 +259,7 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/settings", &["GET", "PUT"]),
     ("/c/{c}/settings/catalog", &["GET"]),
     ("/c/{c}/session", &["DELETE", "GET", "POST"]),
+    ("/c/{c}/session/inherit", &["POST"]),
     ("/c/{c}/console", &["POST"]),
     ("/c/{c}/analyze", &["POST"]),
     ("/c/{c}/analysis/{index}", &["GET"]),
@@ -616,7 +617,7 @@ async fn signed_in_to_the_application_each_mode_asks_for_what_it_needs() {
         ("nn", None),
     ] {
         for (template, methods) in ROUTES {
-            if !template.starts_with("/c/{c}/") || *template == "/c/{c}/session" {
+            if !template.starts_with("/c/{c}/") || template.starts_with("/c/{c}/session") {
                 continue;
             }
             for m in *methods {
@@ -656,7 +657,7 @@ async fn without_an_application_login_a_basic_cluster_is_gated_by_its_own_cookie
     let h = mode_harness("basic", false);
     let mut checked = 0;
     for (template, methods) in ROUTES {
-        if !template.starts_with("/c/{c}/") || *template == "/c/{c}/session" {
+        if !template.starts_with("/c/{c}/") || template.starts_with("/c/{c}/session") {
             continue;
         }
         for m in *methods {

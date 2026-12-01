@@ -27,6 +27,7 @@ export function apiUrl(path: string, query?: Record<string, string | number | bo
 
 import type { EsErrorInfo } from '../api-types/EsErrorInfo';
 import type { ErrorKind } from '../api-types/ErrorKind';
+import { TAB_HEADER, getTabId } from './tabid';
 import { isOn as diagOn, now as diagNow, record as diagRecord, routePath } from './diag';
 
 export type ApiErrorKind =
@@ -108,6 +109,7 @@ const ERROR_KINDS: readonly string[] = [
   'cluster_unauthenticated',
   'invalid_credentials',
   'confirmation_required',
+  'invalid_tab_id',
 ];
 
 function parseEsInfo(v: unknown): EsErrorInfo | undefined {
@@ -314,6 +316,11 @@ export function classifyUnauthorized(info: { serverKind?: ErrorKind | undefined;
   return 'application';
 }
 
+/** True for a cluster route (`api/c/...`): those requests carry the tab id (ARCHITECTURE 4.2). */
+export function isClusterPath(path: string): boolean {
+  return /^\/*api\/c\//.test(path);
+}
+
 /** The `{c}` of `api/c/{c}/...`, or undefined. */
 export function clusterIdOfPath(path: string): string | undefined {
   const m = /^\/*api\/c\/([^/?#]+)/.exec(path);
@@ -380,6 +387,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
   }
   if (opts.signal) init.signal = opts.signal;
   if (opts.headers) Object.assign(headers, opts.headers);
+  if (isClusterPath(path)) headers[TAB_HEADER] = getTabId();
 
   const t0 = diagOn() ? diagNow() : -1;
   let res: Response;
@@ -437,6 +445,7 @@ export async function requestStream(path: string, opts: RequestOptions & { accep
     init.body = JSON.stringify(opts.body);
   }
   if (opts.signal) init.signal = opts.signal;
+  if (isClusterPath(path)) headers[TAB_HEADER] = getTabId();
   const t0 = diagOn() ? diagNow() : -1;
   let res: Response;
   try {

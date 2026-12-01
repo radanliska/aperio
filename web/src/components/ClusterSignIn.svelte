@@ -16,6 +16,8 @@
   let waitUntil = $state(0);
   let now = $state(Date.now());
 
+  // This tab holds one cluster sign-in: signing in here replaces the one for another cluster.
+  const note = $derived(clusterAuth.noteFor(cluster));
   const waiting = $derived(waitUntil > now);
 
   $effect(() => {
@@ -60,6 +62,9 @@
       Enter an Elasticsearch account of this cluster. It is separate from the application login and is used only for
       this cluster.
     </p>
+    {#if note}
+      <p class="note" role="note" data-testid="cluster-signin-note">{note}</p>
+    {/if}
     <label>
       Cluster username
       <!-- svelte-ignore a11y_autofocus -->
@@ -105,6 +110,12 @@
     margin: 0;
     color: var(--text-muted);
     font-size: 13px;
+  }
+  .note {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text);
+    overflow-wrap: anywhere;
   }
   label {
     display: flex;

@@ -47,12 +47,37 @@ impl Stream {
         last_event_id: Option<&str>,
         extra: &[(&str, &str)],
     ) -> Stream {
+        // The tab the harness plays, as the SPA sends it.
+        Self::open_at(
+            h,
+            &format!("/api/c/{cluster}/events"),
+            h.tab.is_some(),
+            last_event_id,
+            extra,
+        )
+        .await
+    }
+
+    /// Opens `GET path_and_query` (relative to the base path) with the cookies a browser would
+    /// send to it. With `tab_header` the harness's tab id goes in the header; an EventSource
+    /// cannot set headers and uses the `tab` query parameter instead, which the caller puts in
+    /// `path_and_query`.
+    pub async fn open_at(
+        h: &Harness,
+        path_and_query: &str,
+        tab_header: bool,
+        last_event_id: Option<&str>,
+        extra: &[(&str, &str)],
+    ) -> Stream {
         let mut req = Request::builder()
             .method(Method::GET)
-            .uri(format!("{}/api/c/{cluster}/events", h.prefix));
+            .uri(format!("{}{path_and_query}", h.prefix));
         // The cookies a browser would send to this path.
-        if let Some(c) = h.cookie_header_for(&format!("{}/api/c/{cluster}/events", h.prefix)) {
+        if let Some(c) = h.cookie_header_for(&format!("{}{path_and_query}", h.prefix)) {
             req = req.header("cookie", c);
+        }
+        if let (true, Some(tab)) = (tab_header, &h.tab) {
+            req = req.header("x-aperio-tab", tab);
         }
         if let Some(id) = last_event_id {
             req = req.header("last-event-id", id);

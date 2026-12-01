@@ -79,6 +79,15 @@ impl ApiErr {
         )
     }
 
+    /// 400 for a missing or malformed tab id (never says which of the two).
+    pub fn invalid_tab_id() -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            ErrorKind::InvalidTabId,
+            "missing or invalid tab id (16 to 64 characters of A-Z, a-z, 0-9, _ and -)",
+        )
+    }
+
     pub fn forbidden(message: impl Into<String>) -> Self {
         Self::new(StatusCode::FORBIDDEN, ErrorKind::Forbidden, message)
     }
@@ -159,6 +168,7 @@ fn kind_name(kind: ErrorKind) -> &'static str {
         ErrorKind::Internal => "internal",
         ErrorKind::ClusterUnauthenticated => "cluster_unauthenticated",
         ErrorKind::InvalidCredentials => "invalid_credentials",
+        ErrorKind::InvalidTabId => "invalid_tab_id",
         #[allow(unreachable_patterns)]
         _ => "other",
     }

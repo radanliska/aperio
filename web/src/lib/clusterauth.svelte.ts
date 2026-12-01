@@ -11,6 +11,7 @@
  * value, not even the modes (the server tells the mode of a typed URL again after a reload).
  */
 import type { ClusterAuthMode } from '../api-types/ClusterAuthMode';
+import type { ClusterInheritRequest } from '../api-types/ClusterInheritRequest';
 import type { ClusterSessionInfo } from '../api-types/ClusterSessionInfo';
 import type { ClusterSignInRequest } from '../api-types/ClusterSignInRequest';
 import { ApiError, api, setClusterAuthHandler } from './api';
@@ -20,6 +21,16 @@ import { clusters } from './clusters.svelte';
 import { loadManualForm } from './prefs';
 import { loginHash } from './route';
 import { navigate, router } from './router.svelte';
+import {
+  getTabCluster,
+  getTabId,
+  isNewborn,
+  replaceTabId,
+  setTabCluster,
+  shouldTryInherit,
+  signInNote,
+} from './tabid';
+import { HANDSHAKE_WAIT_MS, collectReplies, isDuplicate, pickOrigin, setSignedCluster, startTabLink } from './tabinherit';
 
 /** What the Connect form starts with after "Connect with an account". */
 export interface ConnectPrefill {
@@ -87,6 +98,40 @@ export const COOKIE_NOT_KEPT_TEXT =
   'The browser did not keep the sign-in cookie. Open Aperio via http://localhost (SSH tunnel) or behind HTTPS. ' +
   'See docs/GETTING-STARTED.md, "First-run troubleshooting".';
 
+/**
+ * Page start, once: every tab listens for the handshake; a tab whose id came from a copied
+ * `sessionStorage` (duplicated tab) finds out that another live tab has the same id and takes a new one,
+ * so the two never share a cookie. Resolves to the tab it was copied from, for the cluster of the URL.
+ */
+let identity: Promise<{ cluster: string | null; origin: string } | null> | undefined;
+
+export function resolveTabIdentity(urlCluster: string | null): Promise<{ cluster: string | null; origin: string } | null> {
+  if (identity) return identity;
+  startTabLink();
+  if (isNewborn()) {
+    identity = Promise.resolve(null);
+    return identity;
+  }
+  identity = collectReplies(urlCluster, HANDSHAKE_WAIT_MS).then((replies) => {
+    if (!isDuplicate(replies, getTabId())) return null;
+    const origin = pickOrigin(replies, getTabId(), urlCluster, Date.now());
+    replaceTabId(); // also forgets the cluster the origin was signed in to
+    return origin ? { cluster: urlCluster, origin: origin.tab } : null;
+  });
+  return identity;
+}
+
+/** The cluster id of the URL the page was opened with (`#/c/<cluster>/...`), or null. */
+function startupCluster(): string | null {
+  const m = /^#\/c\/([^/?#]+)/.exec(typeof location === 'undefined' ? '' : location.hash);
+  if (!m?.[1]) return null;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return m[1];
+  }
+}
+
 /** How entering a cluster ended (`ClusterAuth.enter`). */
 export type EntryOutcome =
   /** Load the cluster as usual (signed in, or a mode without credentials of its own). */
@@ -101,6 +146,8 @@ class ClusterAuth {
   private signed = $state.raw<ReadonlySet<string>>(new Set());
   /** Modes of typed URLs (`m.<token>`): from `POST connect` or learned from the entry check. */
   private modes = $state.raw<Readonly<Record<string, ClusterAuthMode>>>({});
+  /** The first cluster route of this page load has been entered (inheritance is for that one only). */
+  private entered = false;
   private readonly targets = new Map<string, ManualTarget>();
   /** One-shot: the Connect form reads and clears it. */
   prefill = $state.raw<ConnectPrefill | null>(null);
@@ -109,6 +156,8 @@ class ClusterAuth {
     setClusterAuthHandler((id) => {
       if (id) this.mark(id);
     });
+    // Page start: the handshake responder, and the duplicate check against the URL the page opened with.
+    if (typeof window !== 'undefined') void resolveTabIdentity(startupCluster());
   }
 
   /** True when the cluster answered 401 `cluster_unauthenticated` (or is known not to be signed in). */
@@ -129,12 +178,23 @@ class ClusterAuth {
     this.needs = new Set(this.needs).add(id);
   }
 
+  /**
+   * A tab holds ONE cluster sign-in (the cookie is bound to one cluster), so this set never has more
+   * than one member: signing in to another cluster replaces the first.
+   */
   private setSigned(id: string, on: boolean): void {
-    if (this.signed.has(id) === on) return;
-    const next = new Set(this.signed);
-    if (on) next.add(id);
-    else next.delete(id);
-    this.signed = next;
+    if (on) {
+      if (!(this.signed.size === 1 && this.signed.has(id))) this.signed = new Set([id]);
+      setTabCluster(id);
+      setSignedCluster(id);
+      return;
+    }
+    if (this.signed.has(id)) this.signed = new Set([...this.signed].filter((x) => x !== id));
+    // a 401 or a sign-out: this tab's cookie is no longer good for the cluster
+    if (getTabCluster() === id) {
+      setTabCluster(null);
+      setSignedCluster(null);
+    }
   }
 
   private setMode(id: string, mode: ClusterAuthMode): void {
@@ -161,7 +221,24 @@ class ClusterAuth {
       navigate(loginHash(router.hash), true);
       return 'open';
     }
-    if (known === 'none' || known === 'login') return 'open';
+    if (known === 'none' || known === 'login') {
+      this.entered = true;
+      return 'open';
+    }
+    // A duplicated tab gets its own id before anything is asked of the server.
+    const origin = await resolveTabIdentity(startupCluster());
+    if (signal?.aborted) return 'open';
+    const first = !this.entered;
+    this.entered = true;
+    let outcome = await this.probe(id, known, signal);
+    if (outcome === 'signin' && shouldTryInherit({ newborn: isNewborn(), tried: !first, mode: 'basic' })) {
+      if (await this.inherit(id, origin, signal)) outcome = await this.probe(id, known, signal);
+    }
+    return outcome;
+  }
+
+  /** `GET /c/{c}/session` and what it means for the entry (see `enter`). */
+  private async probe(id: string, known: ClusterAuthMode | undefined, signal?: AbortSignal): Promise<EntryOutcome> {
     try {
       await api.get<ClusterSessionInfo>(`api/c/${encodeURIComponent(id)}/session`, undefined, signal);
     } catch (e) {
@@ -184,6 +261,35 @@ class ClusterAuth {
     this.clear(id);
     this.setSigned(id, true);
     return 'open';
+  }
+
+  /**
+   * A newborn tab, first cluster route: find the tab it was opened from and ask the server to hand
+   * its sign-in for this very cluster over (`POST /c/{c}/session/inherit`). Any failure is "no":
+   * the sign-in form shows.
+   */
+  private async inherit(id: string, startup: { cluster: string | null; origin: string } | null, signal?: AbortSignal): Promise<boolean> {
+    let from: string | null = null;
+    if (startup && startup.cluster === id) {
+      from = startup.origin; // duplicated tab: the tab with the same id
+    } else {
+      const replies = await collectReplies(id, HANDSHAKE_WAIT_MS);
+      from = pickOrigin(replies, getTabId(), id, Date.now())?.tab ?? null;
+    }
+    if (from === null || signal?.aborted) return false;
+    const body: ClusterInheritRequest = { from_tab: from };
+    try {
+      await api.post<unknown>(`api/c/${encodeURIComponent(id)}/session/inherit`, body, signal, true);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Test hook: the next `enter` counts as the first cluster route of a page load again. */
+  resetEntryForTests(): void {
+    this.entered = false;
+    this.signed = new Set();
   }
 
   clear(id: string): void {
@@ -238,6 +344,11 @@ class ClusterAuth {
   async signOut(id: string): Promise<void> {
     await api.delete<void>(`api/c/${encodeURIComponent(id)}/session`);
     this.mark(id);
+  }
+
+  /** The note for the sign-in form of `id` (this tab is signed in to another cluster), or null. */
+  noteFor(id: string): string | null {
+    return signInNote(id, getTabCluster(), (c) => clusters.nameOf(c));
   }
 
   /** The Connect form is opened with this URL and mode `basic` selected. */

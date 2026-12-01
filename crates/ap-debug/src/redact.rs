@@ -90,8 +90,29 @@ const TEXT_KEYS: &[&str] = &[
     "ap_session",
 ];
 
-/// Prefix of the names of the per-cluster cookies (`ap_c_<hex>=value`).
+/// Prefix of the names of the per-cluster cookies of earlier releases (`ap_c_<hex>=value`).
 const CLUSTER_COOKIE_PREFIX: &str = "ap_c_";
+/// Prefix of the names of the per-tab cookies (`ap_t_<tab id>=value`; the id is 16 to 64 characters
+/// of letters, digits, `_` and `-`).
+const TAB_COOKIE_PREFIX: &str = "ap_t_";
+
+/// What may follow a key before the `=` or `:` (the rest of a cookie name).
+#[derive(Clone, Copy)]
+enum Tail {
+    None,
+    Hex,
+    TabId,
+}
+
+impl Tail {
+    fn accepts(self, c: u8) -> bool {
+        match self {
+            Tail::None => false,
+            Tail::Hex => c.is_ascii_hexdigit(),
+            Tail::TabId => c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'),
+        }
+    }
+}
 
 fn is_value_end(c: u8) -> bool {
     c.is_ascii_whitespace() || matches!(c, b'"' | b'\'' | b'&' | b';' | b',' | b'}' | b')' | b'`')
@@ -111,16 +132,14 @@ pub fn str(s: &str) -> Cow<'_, str> {
     let mut ranges: Vec<(usize, usize)> = Vec::new();
 
     // `key` [name tail] [quotes/spaces] (`=` | `:`) [spaces/quotes] value
-    let scan_key = |key: &str, hex_tail: bool, ranges: &mut Vec<(usize, usize)>| {
+    let scan_key = |key: &str, tail: Tail, ranges: &mut Vec<(usize, usize)>| {
         let mut from = 0;
         while let Some(found) = lower[from..].find(key) {
             let start = from + found;
             let mut i = start + key.len();
             from = i;
-            if hex_tail {
-                while i < lb.len() && lb[i].is_ascii_hexdigit() {
-                    i += 1;
-                }
+            while i < lb.len() && tail.accepts(lb[i]) {
+                i += 1;
             }
             while i < lb.len() && matches!(lb[i], b'"' | b'\'' | b' ') {
                 i += 1;
@@ -150,9 +169,10 @@ pub fn str(s: &str) -> Cow<'_, str> {
         }
     };
     for key in TEXT_KEYS {
-        scan_key(key, false, &mut ranges);
+        scan_key(key, Tail::None, &mut ranges);
     }
-    scan_key(CLUSTER_COOKIE_PREFIX, true, &mut ranges);
+    scan_key(CLUSTER_COOKIE_PREFIX, Tail::Hex, &mut ranges);
+    scan_key(TAB_COOKIE_PREFIX, Tail::TabId, &mut ranges);
 
     // `Basic <base64>` and `Bearer <token>` anywhere.
     for scheme in ["basic ", "bearer "] {
@@ -480,6 +500,12 @@ mod tests {
             ("token: sekrit-value-1234", "sekrit"),
             ("Cookie: ap_session=AbCdEf123; other=1", "AbCdEf123"),
             ("ap_c_0123456789abcdef=ZZZZ9999", "ZZZZ9999"),
+            ("ap_t_0123456789abcdef=ZZZZ9999", "ZZZZ9999"),
+            (
+                "Cookie: ap_session=x; ap_t_Ab-Cd_Ef0123456789xyz=ZZZZ9999; a=b",
+                "ZZZZ9999",
+            ),
+            ("cookie ap_t_Ab-Cd_Ef0123456789xyz: ZZZZ9999", "ZZZZ9999"),
             ("https://alice:hunter2@es.example:9200/x", "hunter2"),
             (
                 "bad request for m.AbCdEfGhIjKlMnOpQrStUvWxYz012345",

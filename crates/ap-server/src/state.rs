@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use ap_api::{AccountCheck, ClusterAuthMode};
 use ap_auth::{
-    AuthProvider, COOKIE_NAME, SessionCodec, clear_cookie_header, cluster_cookie_name,
-    is_cookie_path_safe, set_cookie_header,
+    AuthProvider, COOKIE_NAME, SessionCodec, TabId, clear_cookie_header, cluster_cookie_name,
+    is_cookie_path_safe, set_cookie_header, tab_cookie_name,
 };
 use ap_config::{Config, CredentialCheck, default_cluster_auth};
 use ap_es::{BasicAuth, CacheRegistry, CacheSettings, ClientOptions, EsClient, EsTarget};
@@ -319,42 +319,39 @@ impl AppState {
         default_cluster_auth(self.login_required())
     }
 
-    /// `Path` of the cookie of cluster `c`: its API prefix, so the browser sends the cookie to
-    /// that cluster's endpoints only (`/api/c/prod/` does not match `/api/c/prod2/`).
-    pub fn cluster_cookie_path(&self, c: &str) -> Result<String, ApiErr> {
-        let path = format!("{}api/c/{c}/", self.config.server.base_path);
-        if is_cookie_path_safe(&path) {
-            Ok(path)
-        } else {
-            Err(ApiErr::bad_request(
-                "this cluster address is too long to hold a session cookie",
-            ))
-        }
+    /// `Path` of the tab cookies: the API root, so the browser sends a tab's cookie to every
+    /// `/api/c/*` route (the cookie is bound to one cluster inside its ciphertext, not by path).
+    pub fn tab_cookie_path(&self) -> String {
+        format!("{}api/", self.config.server.base_path)
     }
 
-    /// `Set-Cookie` value of the credentials cookie of cluster `c`.
-    pub fn cluster_cookie(
-        &self,
-        c: &str,
-        value: &str,
-        max_age: Duration,
-    ) -> Result<String, ApiErr> {
-        Ok(set_cookie_header(
-            &cluster_cookie_name(c),
+    /// `Set-Cookie` value of the credentials cookie of browser tab `tab`.
+    pub fn tab_cookie(&self, tab: &TabId, value: &str, max_age: Duration) -> String {
+        set_cookie_header(
+            &tab_cookie_name(tab),
             value,
             max_age,
-            &self.cluster_cookie_path(c)?,
+            &self.tab_cookie_path(),
             self.secure_cookies,
-        ))
+        )
     }
 
-    /// `Set-Cookie` value that deletes the credentials cookie of cluster `c`.
-    pub fn clear_cluster_cookie(&self, c: &str) -> Result<String, ApiErr> {
-        Ok(clear_cookie_header(
-            &cluster_cookie_name(c),
-            &self.cluster_cookie_path(c)?,
+    /// `Set-Cookie` value that deletes the credentials cookie of browser tab `tab`.
+    pub fn clear_tab_cookie(&self, tab: &TabId) -> String {
+        clear_cookie_header(
+            &tab_cookie_name(tab),
+            &self.tab_cookie_path(),
             self.secure_cookies,
-        ))
+        )
+    }
+
+    /// `Set-Cookie` value that deletes the per-cluster cookie of releases before tab cookies
+    /// (`ap_c_<hash>`, `Path=<base_path>api/c/<c>/`). `None` when the address is too long to have
+    /// been a cookie path, in which case no such cookie exists.
+    pub fn clear_legacy_cluster_cookie(&self, c: &str) -> Option<String> {
+        let path = format!("{}api/c/{c}/", self.config.server.base_path);
+        is_cookie_path_safe(&path)
+            .then(|| clear_cookie_header(&cluster_cookie_name(c), &path, self.secure_cookies))
     }
 
     /// Cache key of the identity behind `auth`: the username plus a keyed hash of the password.

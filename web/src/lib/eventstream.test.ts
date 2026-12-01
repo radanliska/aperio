@@ -549,3 +549,14 @@ describe('hidden tabs', () => {
     expect(FakeES.all).toHaveLength(2);
   });
 });
+
+describe('eventsUrl', () => {
+  it('adds the tab id as the query parameter `tab` (EventSource cannot set headers)', async () => {
+    const { eventsUrl } = await import('./eventstream');
+    const { getTabId } = await import('./tabid');
+    const u = new URL(eventsUrl('api/c/prod'), 'http://x/');
+    expect(u.pathname).toMatch(/api\/c\/prod\/events$/);
+    expect(u.searchParams.get('tab')).toBe(getTabId());
+    expect([...u.searchParams.keys()]).toEqual(['tab']);
+  });
+});
