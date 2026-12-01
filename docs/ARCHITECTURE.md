@@ -211,7 +211,7 @@ Every cluster has a mode (`ClusterAuthMode`, serialized lowercase):
 | `basic` | an Elasticsearch account the user types for this cluster; validated at sign-in and stored per cluster (below) | basic auth |
 | `none` | nobody (Elasticsearch without security) | **no** `Authorization` header (`ap_es::BasicAuth::anonymous()`) |
 
-A predefined cluster takes the mode from `clusters[].auth`; unset it is `login` when an application login exists (LDAP or `--dev-auth`), otherwise `basic`. A predefined cluster with `auth = "login"` and no application login stops the start with a message naming the cluster. A typed URL (`POST /api/connect`, 5.4) has its mode chosen explicitly in the Connect form, with the same default; `login` without an application login is a 400. **Nothing is probed or auto-detected.** The mode is part of the signed connection token, so `{c}` alone fixes URL, certificate handling, CA bundle, and mode; tokens issued before the mode existed are invalid.
+A predefined cluster takes the mode from `clusters[].auth`; unset it is `login` when an application login exists (LDAP or `--dev-auth`), otherwise `basic` (the default setup, since `auth.provider` defaults to `none` unless an `[auth.ldap]` section exists). A predefined cluster with `auth = "login"` and no application login stops the start with a message naming the cluster. A typed URL (`POST /api/connect`, 5.4) has its mode chosen explicitly in the Connect form, with the same default; `login` without an application login is a 400. **Nothing is probed or auto-detected.** The mode is part of the signed connection token, so `{c}` alone fixes URL, certificate handling, CA bundle, and mode; tokens issued before the mode existed are invalid.
 
 **The cluster cookie (mode `basic`).** `POST /api/c/{c}/session` (5.15) validates the account with `GET /_security/_authenticate` on that cluster (or `GET /` when the cluster sets `auth_check = "root"`, for access control in ReadonlyREST or a proxy) and sets one encrypted cookie **per cluster**:
 
@@ -1139,7 +1139,7 @@ auto_off_minutes = 30      # a run-time switch-on ends by itself; 0 = never
 buffer_mb = 8
 
 [auth]
-provider = "ldap"          # or "none": no application login, clusters take their own credentials (4.2)
+provider = "ldap"          # unset: "none" (no application login), or "ldap" when [auth.ldap] exists (4.2)
 
 [auth.ldap]
 url = "ldaps://ad.example.com:636"

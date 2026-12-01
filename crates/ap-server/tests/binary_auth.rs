@@ -126,12 +126,8 @@ fn the_env_variable_starts_a_server_without_login_config_file_or_session_key() {
         let (status, _) = http_get(addr, "/healthz");
         assert_eq!(status, 200);
     });
-    assert!(
-        logs.contains("no application login: anyone who can reach this server can use it"),
-        "{logs}"
-    );
-    // The defaults let anyone make the server connect anywhere: the warning says so.
-    assert!(logs.contains("allow_custom_urls"), "{logs}");
+    // No cluster takes mode none, so there is nothing to warn about.
+    assert!(!logs.contains("no application login"), "{logs}");
     assert!(
         logs.contains(
             "no session key configured: using a random key; sessions end at restart and \
@@ -145,7 +141,12 @@ fn the_env_variable_starts_a_server_without_login_config_file_or_session_key() {
 fn the_flag_works_too_and_a_closed_server_says_so_in_the_warning() {
     let dir = tempfile::tempdir().expect("tempdir");
     let config = dir.path().join("ap.toml");
-    std::fs::write(&config, "[safeguards]\nallow_custom_urls = false\n").unwrap();
+    std::fs::write(
+        &config,
+        "[safeguards]\nallow_custom_urls = false\n\n[[clusters]]\nid = \"open\"\nname = \"Open\"\n\
+         url = \"http://es:9200\"\nauth = \"none\"\n",
+    )
+    .unwrap();
     let mut cmd = command();
     cmd.args(["--auth", "none", "--config"]).arg(&config);
     let logs = serve_and_check(cmd, |addr| {
@@ -180,15 +181,48 @@ fn the_provider_can_come_from_the_file_and_the_flag_overrides_it() {
 }
 
 #[test]
-fn an_existing_file_without_a_provider_behaves_as_before() {
-    // No provider key and no LDAP section: no login method, exactly the old refusal.
-    let out = run_to_exit(command());
+fn without_a_provider_the_default_is_none_unless_an_ldap_section_exists() {
+    // No provider key and no LDAP section: no application login, the server starts.
+    let logs = serve_and_check(command(), |addr| {
+        let (status, body) = http_get(addr, "/api/auth/me");
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"login_required\":false"), "{body}");
+    });
+    assert!(!logs.contains("no application login"), "{logs}");
+    // Explicit ldap without an [auth.ldap] section is still refused.
+    let mut cmd = command();
+    cmd.args(["--auth", "ldap"]);
+    let out = run_to_exit(cmd);
     assert_eq!(out.status.code(), Some(1));
     assert!(
         text(&out.stderr).contains("no login method configured"),
         "{}",
         text(&out.stderr)
     );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = dir.path().join("ap.toml");
+    std::fs::write(&config, "[auth]\nprovider = \"ldap\"\n").unwrap();
+    let mut cmd = command();
+    cmd.arg("--config").arg(&config);
+    let out = run_to_exit(cmd);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains("no login method configured"),
+        "{}",
+        text(&out.stderr)
+    );
+    // An [auth.ldap] section without a provider keeps LDAP: the login screen stays.
+    std::fs::write(
+        &config,
+        "[auth.ldap]\nurl = \"ldap://127.0.0.1:1\"\nuser_dn_template = \"uid={username},dc=x\"\n",
+    )
+    .unwrap();
+    let mut cmd = command();
+    cmd.arg("--config").arg(&config);
+    serve_and_check(cmd, |addr| {
+        let (status, body) = http_get(addr, "/api/auth/me");
+        assert_eq!(status, 401, "{body}");
+    });
     // A provider this program does not know is still refused.
     let dir = tempfile::tempdir().expect("tempdir");
     let config = dir.path().join("ap.toml");
@@ -285,9 +319,10 @@ fn a_config_path_from_the_environment_alone_may_point_nowhere() {
         "{logs}"
     );
 
-    // Without a way to log in that is still the old refusal.
+    // Asking for LDAP without any LDAP configuration is still refused.
     let mut cmd = command();
-    cmd.env("APERIO_CONFIG", "/nonexistent/aperio.toml");
+    cmd.env("APERIO_CONFIG", "/nonexistent/aperio.toml")
+        .env("APERIO_AUTH", "ldap");
     let out = run_to_exit(cmd);
     assert_eq!(out.status.code(), Some(1));
     assert!(

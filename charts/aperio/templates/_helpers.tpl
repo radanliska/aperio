@@ -91,14 +91,18 @@ listen = "0.0.0.0:{{ .Values.containerPort }}"
 {{- end }}
 {{- end }}
 
+{{- $auth := .Values.config.auth }}
+{{- if $auth.provider }}
+
 [auth]
-provider = {{ include "aperio.tomlValue" .Values.config.auth.provider }}
-{{- if eq .Values.config.auth.provider "ldap" }}
-{{- if not .Values.config.auth.ldap.url }}
-{{- fail "config.auth.ldap.url is required when config.auth.provider is ldap" }}
+provider = {{ include "aperio.tomlValue" $auth.provider }}
 {{- end }}
-{{- if not .Values.config.auth.ldap.user_dn_template }}
-{{- fail "config.auth.ldap.user_dn_template is required when config.auth.provider is ldap" }}
+{{- if or (eq (toString $auth.provider) "ldap") (and (not $auth.provider) $auth.ldap) }}
+{{- if not $auth.ldap.url }}
+{{- fail "config.auth.ldap.url is required for the LDAP login" }}
+{{- end }}
+{{- if not $auth.ldap.user_dn_template }}
+{{- fail "config.auth.ldap.user_dn_template is required for the LDAP login" }}
 {{- end }}
 
 [auth.ldap]

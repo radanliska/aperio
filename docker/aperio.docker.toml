@@ -11,6 +11,8 @@ listen = "0.0.0.0:9000"
 idle_timeout = "24h"
 max_age = "7d"
 
+# This LDAP login is a test setup for the dev stack; a normal install needs no LDAP (see
+# config/aperio.example.toml).
 # Login: a direct bind as the typed user against glauth (users alice and bob, password
 # "secret"). glauth builds the DN from the user's primary group, alice is in "admins".
 [auth.ldap]

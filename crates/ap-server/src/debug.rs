@@ -520,7 +520,7 @@ pub fn config_view(state: &AppState) -> Value {
         },
         "login": {
             "required": state.login_required(),
-            "provider": c.auth.provider,
+            "provider": c.auth.provider_name(),
             "ldap": c.auth.ldap.as_ref().map(|l| {
                 let mut v = url_view(&l.url);
                 if let Some(o) = v.as_object_mut() {

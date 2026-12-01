@@ -104,17 +104,12 @@ timeout = "60s"                 # total time of one request
 #                               # LDAP session ("none" clusters are then open to everybody who reaches Aperio). false: the LDAP
 #                               # login comes first and hides everything. --ui-public-cluster-list / APERIO_UI_PUBLIC_CLUSTER_LIST override it.
 
-[auth]
-# Application login: "ldap" (below) or "none". "none" has no login screen: every cluster then
-# takes its own credentials (see `auth` of [[clusters]]), and anyone who can reach the server can
-# use it, so the start logs a warning. --auth / APERIO_AUTH override this key and need no file.
-provider = "ldap"
-
-[auth.ldap]
-url = "ldaps://ad.example.com:636"
-# No service account: the user DN is built from this template and bound with the typed password.
-user_dn_template = "cn={username},ou=users,dc=example,dc=com"
-ca_file = ""                # custom CA for LDAPS (company or local certificate)
+# Simple setup (the default): there is no [auth] section and no application login. Each cluster
+# below is signed in to with an Elasticsearch account that the user types for that cluster, and
+# Elasticsearch enforces the permissions. A server without an application login is fine for
+# `basic` clusters because every cluster needs credentials; the start only warns when a cluster
+# has auth = "none" (no credentials at all). --auth / APERIO_AUTH override `auth.provider`.
+# See the ADVANCED section at the end of this file for the optional LDAP application login.
 
 [[clusters]]
 id = "prod"                 # letters, digits, "-" and "_"
@@ -122,12 +117,12 @@ name = "Production"
 url = "https://es-prod.example.com:9200"
 insecure = false            # like curl --insecure; flagged visibly in the UI
 ca_file = ""                # custom CA bundle (PEM) for this cluster
-# Where this cluster's credentials come from (default: "login" when an application login exists,
-# otherwise "basic"):
+# Where this cluster's credentials come from (default: "basic" without an application login,
+# "login" with an LDAP application login):
+#   "basic"  the user types an Elasticsearch account for this cluster at sign-in (the default)
 #   "login"  the username and password of the application login are forwarded (needs LDAP)
-#   "basic"  the user types an Elasticsearch account for this cluster at sign-in
 #   "none"   no Authorization header at all (Elasticsearch without security)
-# auth = "login"
+auth = "basic"
 # How an account typed for an auth = "basic" cluster is verified at sign-in: "authenticate"
 # (default, GET /_security/_authenticate) or "root" (GET /), for clusters whose access control is
 # ReadonlyREST or a proxy and that have no _security API.
@@ -144,15 +139,64 @@ ca_file = ""                # custom CA bundle (PEM) for this cluster
 # id = "lab"
 # name = "Lab (no security)"
 # url = "http://es-lab.example.com:9200"
-# auth = "none"
+# auth = "none"             # the only mode that makes the server warn when there is no application login
 
 [[ca_bundles]]              # named CAs that a manually typed URL can reference
 name = "corp"
 file = "/etc/aperio/corp-ca.pem"
 
-# Native Elasticsearch accounts without LDAP: set `provider = "none"` above (or run with
-# --auth none) and give the clusters auth = "basic" (the default then) or "none".
+# ======================================================================================
+# ADVANCED: LDAP / Active Directory application login (optional)
+# ======================================================================================
+# An application login puts a sign-in screen in front of Aperio itself. Two independent
+# settings are involved: `auth.provider` (who may enter Aperio) and `auth` of each cluster
+# (where the Elasticsearch credentials come from). When an [auth.ldap] section exists and
+# `auth.provider` is not set, the provider is "ldap". Explicit provider = "ldap" without an
+# [auth.ldap] section stops the start. Replace the simple [[clusters]] above with one of these.
 #
+# (a) LDAP credentials are forwarded to Elasticsearch (auth = "login"). The same username and
+#     password must exist as an Elasticsearch account (for example through an LDAP or AD realm).
+#
+#   [auth]
+#   provider = "ldap"
+#
+#   [auth.ldap]
+#   url = "ldaps://ldap.example.com:636"      # ldaps:// (recommended) or ldap://; no StartTLS
+#   # No service account: the user DN is built from this template and bound with the typed
+#   # password. Plain LDAP:
+#   user_dn_template = "uid={username},ou=people,dc=example,dc=com"
+#   # Active Directory (userPrincipalName), use this instead of the line above:
+#   # user_dn_template = "{username}@corp.example.com"
+#   ca_file = "/etc/aperio/ldap-ca.pem"       # extra CA for LDAPS (company certificate)
+#
+#   [[clusters]]
+#   id = "prod"
+#   name = "Production"
+#   url = "https://es-prod.example.com:9200"
+#   auth = "login"                            # the default when an application login exists
+#
+# (b) LDAP only admits the user to Aperio; an Elasticsearch account is typed per cluster
+#     (auth = "basic"). The provider block is the same as in (a).
+#
+#   [auth]
+#   provider = "ldap"
+#
+#   [auth.ldap]
+#   url = "ldaps://ldap.example.com:636"
+#   user_dn_template = "uid={username},ou=people,dc=example,dc=com"
+#   ca_file = "/etc/aperio/ldap-ca.pem"
+#
+#   [[clusters]]
+#   id = "prod"
+#   name = "Production"
+#   url = "https://es-prod.example.com:9200"
+#   auth = "basic"
+#
+# Prefer (a) when the same directory accounts exist in Elasticsearch: one sign-in, nothing to
+# type per cluster. Prefer (b) when Elasticsearch has its own native accounts (or several
+# clusters with different accounts) and the directory should only decide who may open Aperio.
+# Without any application login (the simple setup) set nothing or use `provider = "none"`.
+
 # Local development without LDAP, against the mock ES (see crates/ap-mockes/README.md):
 #   ap-server --dev-auth --insecure-cookies --listen 127.0.0.1:9100 --config dev.toml
 # --dev-auth (APERIO_DEV_AUTH=1, also accepted: true/yes/on) accepts ANY non-empty username and password. Never use it

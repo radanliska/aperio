@@ -52,7 +52,7 @@ Defined in [docs/SCOPE.md](docs/SCOPE.md); how each one was verified is in [docs
 
 **Connecting and signing in**
 - Predefined clusters from the config, or a typed URL (HTTPS, optional "do not verify the certificate" with a visible warning, named custom CA bundles).
-- Authentication is chosen **per cluster**: `login` (the application login, LDAP/AD, forwarded to the cluster), `basic` (an Elasticsearch account typed for that cluster, no LDAP needed; `auth_check = "root"` verifies it with `GET /` for ReadonlyREST or a proxy that has no `_security` API), or `none` (Elasticsearch without security). The application login itself is optional (`--auth none`). With an application login the cluster picker is the first screen (`[ui] public_cluster_list`, on by default): only a `login` cluster asks for the LDAP sign-in, a `basic` cluster asks for its own account, and a `none` cluster is open; set `public_cluster_list = false` to put the LDAP login in front of everything (see docs/CONFIGURATION.md). Requests run under the user's own account, so Elasticsearch enforces permissions.
+- Authentication is chosen **per cluster**: `login` (the application login, LDAP/AD, forwarded to the cluster), `basic` (an Elasticsearch account typed for that cluster, no LDAP needed; `auth_check = "root"` verifies it with `GET /` for ReadonlyREST or a proxy that has no `_security` API), or `none` (Elasticsearch without security). The application login itself is optional and off by default: no LDAP is needed to start (the advanced LDAP login is set up with `auth.provider = "ldap"` and an `[auth.ldap]` section, see `docs/CONFIGURATION.md`). With an application login the cluster picker is the first screen (`[ui] public_cluster_list`, on by default): only a `login` cluster asks for the LDAP sign-in, a `basic` cluster asks for its own account, and a `none` cluster is open; set `public_cluster_list = false` to put the LDAP login in front of everything (see docs/CONFIGURATION.md). Requests run under the user's own account, so Elasticsearch enforces permissions.
 - Sessions are encrypted stateless cookies: `session.idle_timeout` (sliding) and `session.max_age` accept durations or `"never"`; per-cluster sign-ins are separate cookies bound to their cluster.
 - Safeguards: `allow_custom_urls`, host allowlist, `allow_insecure` (defaults permit everything), hardened response headers and CSP, CSRF protection, login throttling.
 
@@ -86,7 +86,7 @@ docker run --rm --read-only --cap-drop ALL --user 10001:10001 -p 127.0.0.1:9000:
 
 Open http://localhost:9000, type the URL of your Elasticsearch, and pick how to authenticate to it: **no authentication** (Elasticsearch without security) or **username and password** (a native Elasticsearch account, no LDAP involved). The address must be reachable from the container.
 
-- `APERIO_AUTH=none` means aperio itself has no login: anyone who can reach the port can use it, which is why the example publishes the port on `127.0.0.1` only. For a shared server configure the LDAP login (`docs/CONFIGURATION.md`).
+- Aperio itself has no login by default (`APERIO_AUTH=none` says it explicitly, the same as an empty config): every cluster asks for its own Elasticsearch account, and the example publishes the port on `127.0.0.1` only. If you also want a sign-in to Aperio itself, configure the optional LDAP login (`docs/CONFIGURATION.md`).
 - No configuration file and no session key are needed: the defaults apply and a random key is generated, so sign-ins to clusters end when the container restarts. The log says so with warnings.
 - Sign-ins are kept in `Secure` cookies. Chrome accepts them over plain http on `localhost` and `127.0.0.1` (checked); on any other host name put a TLS-terminating reverse proxy in front, because browsers refuse `Secure` cookies on other plain-http origins.
 
@@ -96,8 +96,6 @@ With a config file (one cluster, long sessions, a stable key):
 cat > aperio.toml <<'EOF'
 [server]
 session_key_file = "/run/secrets/session_key"
-[auth]
-provider = "none"
 [session]
 idle_timeout = "24h"
 max_age = "7d"

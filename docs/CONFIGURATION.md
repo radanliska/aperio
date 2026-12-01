@@ -17,7 +17,7 @@ Everything that can be configured: the TOML file, the command line, and the envi
 |---|---|---|
 | `-c`, `--config <file>` | `APERIO_CONFIG` | path of the TOML file (the Docker image sets it to `/etc/aperio/aperio.toml`; when only the variable names a file and it is missing, the defaults are used with a warning) |
 | `--listen <addr>` | `APERIO_LISTEN` | `host:port` to listen on; overrides `server.listen` (the flag wins over the variable, the variable over the file) |
-| `--auth <ldap\|none>` | `APERIO_AUTH` | application login provider; overrides `auth.provider` of the file (the flag wins over the variable, the variable over the file). `none` means no login screen and no application session: clusters then take their credentials themselves (section 4.8). Works without any config file: `docker run -e APERIO_AUTH=none ...`. Starts with a loud warning, because anyone who can reach the server can use it. Contradicts `--dev-auth` (start error) |
+| `--auth <ldap\|none>` | `APERIO_AUTH` | application login provider; overrides `auth.provider` of the file (the flag wins over the variable, the variable over the file). `none` means no login screen and no application session: clusters then take their credentials themselves (section 4.8). Works without any config file: `docker run -e APERIO_AUTH=none ...`. Starts with a loud warning when a cluster has `auth = "none"`, because anyone who can reach the server can then use that cluster. Contradicts `--dev-auth` (start error) |
 | `--dev-auth` | `APERIO_DEV_AUTH` | DEVELOPMENT ONLY: accept any non-empty username and password instead of LDAP; the typed credentials are still forwarded to Elasticsearch, which validates them. Prints a loud warning at start. Never on a reachable server |
 | `--insecure-cookies` | `APERIO_INSECURE_COOKIES` | omit `Secure` from the session cookie so `http://localhost` works; honored only when the listen address is loopback, otherwise ignored with a warning |
 | `--debug [level]` | `APERIO_DEBUG` | switch the extended debug mode on at start (section 4.10): `--debug` or `--debug debug`, `--debug trace`; the variable takes `1`, `true`, `yes`, `on`, `debug`, `trace`, and `0`, `false`, `no`, `off` to force it off. Overrides `debug.enabled` and `debug.level` of the file (the flag wins over the variable, the variable over the file). Never ends by itself (`debug.auto_off_minutes` is for run-time switch-ons) |
@@ -94,12 +94,12 @@ When a presented cookie is rejected the server logs one `info` line per reason p
 
 | Key | Type, default | Meaning |
 |---|---|---|
-| `auth.provider` | string, `"ldap"` | application login provider: `"ldap"` or `"none"`; anything else stops the start. `"none"` is no application login at all (no login screen, `GET /api/auth/me` always answers 200 with `login_required: false`, the login endpoints answer 404), for deployments where every cluster has its own credentials (section 4.8). Overridden by `--auth` / `APERIO_AUTH`; `--dev-auth` replaces the provider for local development |
+| `auth.provider` | string, unset (see below) | application login provider: `"ldap"` or `"none"`; anything else stops the start. Unset means `"none"`, except that an `[auth.ldap]` section makes it `"ldap"` (compatibility, see below). `"none"` is no application login at all (no login screen, `GET /api/auth/me` always answers 200 with `login_required: false`, the login endpoints answer 404), for deployments where every cluster has its own credentials (section 4.8). Overridden by `--auth` / `APERIO_AUTH`; `--dev-auth` replaces the provider for local development |
 | `auth.ldap.url` | string, required in `[auth.ldap]` | `ldaps://host:port` or `ldap://host:port`; any other scheme stops the start. Plain `ldap://` sends passwords unencrypted (a warning is logged at start). **StartTLS is not implemented** |
 | `auth.ldap.user_dn_template` | string, required in `[auth.ldap]` | the bind identity, with `{username}` replaced by the typed name (see 6). Must contain `{username}` |
 | `auth.ldap.ca_file` | string, `""` | PEM file with extra CA certificates for `ldaps://`, added to the platform trust store. Ignored (with a warning) for `ldap://` |
 
-With provider `ldap`, without an `[auth.ldap]` section and without `--dev-auth` the server refuses to start ("no login method configured"). With provider `none` an `[auth.ldap]` section is ignored (with a warning). LDAP timeouts are fixed: 10 s to connect, 15 s for a whole login.
+**The default.** Nothing needs to be configured to start: without `auth.provider` and without an `[auth.ldap]` section the provider is `none`, there is no login screen, and every cluster takes an Elasticsearch account typed for it (cluster mode `basic`, section 4.8). **Compatibility rule:** when an `[auth.ldap]` section exists and `auth.provider` is not set, the provider stays `ldap`, so a file written for an earlier version keeps its login screen. Before, a file with neither `[auth]` nor `[auth.ldap]` refused to start ("no login method configured"); now it starts with provider `none`. With an explicit `provider = "ldap"`, without an `[auth.ldap]` section and without `--dev-auth`, the server still refuses to start ("no login method configured"). With provider `none` an `[auth.ldap]` section is ignored (with a warning). `--auth` / `APERIO_AUTH` and `--dev-auth` keep their precedence over the file. The start warns about a server without an application login only when a predefined cluster has mode `none` (no credentials at all); a `basic` cluster needs an account, so there is nothing to warn about. LDAP timeouts are fixed: 10 s to connect, 15 s for a whole login. The LDAP login is the advanced option, see section 6 and the examples in section 4.8.
 
 ### 4.6 `[[clusters]]` (predefined clusters, any number)
 
@@ -110,7 +110,7 @@ With provider `ldap`, without an `[auth.ldap]` section and without `--dev-auth` 
 | `clusters[].url` | string, required | base URL of Elasticsearch, `http` or `https`, no user info, a path prefix is allowed (`https://es.example.com:9200`) |
 | `clusters[].insecure` | bool, `false` | do not verify the certificate, like `curl --insecure`; flagged visibly in the UI. Conflicts with `safeguards.allow_insecure = false` (start fails) |
 | `clusters[].ca_file` | string, `""` | PEM file with the CA(s) to trust for this cluster (added to the platform store, which stays trusted) |
-| `clusters[].auth` | string, unset | where the cluster's credentials come from: `"login"`, `"basic"`, or `"none"` (section 4.8). Unset: `login` when an application login exists (LDAP or `--dev-auth`), otherwise `basic`. `login` without an application login stops the start, naming the cluster |
+| `clusters[].auth` | string, unset | where the cluster's credentials come from: `"login"`, `"basic"`, or `"none"` (section 4.8). Unset: `basic` without an application login (the default setup), `login` when an application login exists (LDAP or `--dev-auth`). `login` without an application login stops the start, naming the cluster |
 | `clusters[].auth_check` | string, `"authenticate"` | how the account typed for a `basic` cluster is verified at sign-in: `"authenticate"` calls `GET /_security/_authenticate` (Elasticsearch's own security); `"root"` calls `GET /` and treats a 200 as accepted and a 401 as refused, for a cluster whose access control sits in front of Elasticsearch (the ReadonlyREST plugin or a proxy) and that has no `_security` API. Any other value, or `"root"` on a cluster whose mode is not `basic`, stops the start. A typed URL chooses the same check in the Connect form ("Account check", sent as `auth_check` in `POST /api/connect`) |
 | `clusters[].prefetch` | bool, unset | `false` turns the browser's background prefetch off for this cluster (a fragile production cluster); unset follows `ui.prefetch`. `true` does not override `ui.prefetch = false` |
 
@@ -139,11 +139,22 @@ Credentials belong to the cluster, not to the application. Each cluster, predefi
 
 A typed URL is never probed: the user picks the mode explicitly, and for mode `basic` also the account check (`authenticate` by default, or `root` as `auth_check` above does; the form shows the select only for `basic`, and the server refuses `root` with another mode). The browser remembers the account check with the rest of the Connect form (`localStorage`, one choice for all typed URLs, not per cluster). Without a choice it is `login` when an application login exists, otherwise `basic`; `login` without an application login is refused. The snapshot cache of a `none` cluster is shared by all visitors (no identity is involved); `login` and `basic` keep one snapshot per account.
 
-Native Elasticsearch accounts without LDAP (every cluster signs in on its own, the server has no login screen):
+**Valid combinations** of the application login (`auth.provider`) and the cluster mode (`clusters[].auth`):
+
+| `auth.provider` | cluster `auth` | Result |
+|---|---|---|
+| `none` (the default) | `basic` (the default then) | no login screen; each cluster asks for an Elasticsearch account. What most deployments want |
+| `none` | `none` | Elasticsearch without security; anyone who reaches Aperio can use that cluster (the start warns) |
+| `none` | `login` | refused at start: there is no application login to take credentials from |
+| `ldap` | `login` (the default then) | LDAP sign-in first; the same username and password are forwarded to Elasticsearch, so the account must exist there too |
+| `ldap` | `basic` | LDAP admits the user to Aperio, then an Elasticsearch account is typed per cluster (two sign-ins) |
+| `ldap` | `none` | open cluster behind the LDAP screen (see `ui.public_cluster_list` above) |
+
+Native Elasticsearch accounts without LDAP (the default: every cluster signs in on its own, the server has no login screen):
 
 ```toml
-[auth]
-provider = "none"          # or --auth none / APERIO_AUTH=none, with no config file at all
+# No [auth] section needed. Spelled out: provider = "none", or --auth none / APERIO_AUTH=none
+# with no config file at all.
 
 [[clusters]]
 id = "prod"
@@ -164,7 +175,27 @@ An account that `GET /` refuses but that Elasticsearch's own security knows (a n
 
 ReadonlyREST also refuses an action that no rule allows with the status it uses for a wrong password: 401 up to version 1.59 (verified), 403 `forbidden_response` in 1.72 (verified; unknown and missing credentials get that 403 too, so at sign-in a 403 of `GET /` is "wrong username or password", and an account must be allowed `GET /`, the action `cluster:monitor/main`, to sign in at all). So for a cluster with `auth_check = "root"` a 401, and a 403 of Elasticsearch, on a data request is tested again with the same `GET /` and the stored account: when the account still passes, the request was refused and the account was not, and the answer is a 403 (the user stays signed in and the UI shows the refusal, with the cluster's own message for a 403); when it is rejected, the UI asks for the credentials again as below. The extra `GET /` happens only for a refusal on a `root` cluster.
 
-With `provider = "none"` anyone who can reach the server can use it (a warning says so at start, and also whether `allow_custom_urls` and the allowlist let it connect anywhere): put it behind something that decides who may open it, or keep `allow_custom_urls = false`. An Elasticsearch that answers 401 to the stored credentials of a `basic` or `none` cluster (a changed password, a disabled account) makes the UI ask for them again.
+Advanced: LDAP application login. (a) The LDAP credentials are forwarded to Elasticsearch, so the account must exist there too:
+
+```toml
+[auth]
+provider = "ldap"
+
+[auth.ldap]
+url = "ldaps://ldap.example.com:636"
+user_dn_template = "uid={username},ou=people,dc=example,dc=com"   # Active Directory: "{username}@corp.example.com"
+ca_file = "/etc/aperio/ldap-ca.pem"
+
+[[clusters]]
+id = "prod"
+name = "Production"
+url = "https://es-prod.example.com:9200"
+auth = "login"             # the default when an application login exists
+```
+
+(b) LDAP admits the user to Aperio, then an Elasticsearch account is typed per cluster: the same provider block with `auth = "basic"` on the clusters. Prefer (a) when the directory accounts also exist in Elasticsearch (one sign-in); prefer (b) when Elasticsearch has its own native accounts and the directory only decides who may open Aperio. `config/aperio.example.toml` has both as commented, complete examples.
+
+With `provider = "none"` and a cluster of mode `none`, anyone who can reach the server can use that cluster (a warning says so at start, and also whether `allow_custom_urls` and the allowlist let it connect anywhere): put it behind something that decides who may open it, or keep `allow_custom_urls = false`. An Elasticsearch that answers 401 to the stored credentials of a `basic` or `none` cluster (a changed password, a disabled account) makes the UI ask for them again.
 
 ### 4.9 `[console]`
 
@@ -298,7 +329,7 @@ Known limits:
 | `cluster id ... must be non-empty and contain only letters, digits, '-' and '_'`, `duplicate cluster id` | bad `clusters[].id` |
 | `cluster ... sets insecure = true but safeguards.allow_insecure is false` | contradictory settings |
 | `cannot read ca_file ... of cluster`, `cannot read CA bundle ...` | a referenced file is missing, or has no valid certificate |
-| `no login method configured` | provider `ldap` (the default) without an `[auth.ldap]` section and without `--dev-auth` or `--auth none` |
+| `no login method configured` | provider `ldap` (set explicitly or by `--auth ldap`) without an `[auth.ldap]` section and without `--dev-auth` |
 | `cluster ... sets auth = "login" but there is no application login`, `--dev-auth and --auth none contradict each other`, `unsupported auth.provider ...` | cluster credentials without an application login to forward, contradicting flags, an unknown provider name |
 | `auth.ldap.url must start with ldap:// or ldaps://`, `auth.ldap.user_dn_template must contain {username}` | LDAP section mistakes |
 | `invalid listen address`, `cannot listen on ...` | bad `server.listen` / `--listen`, or the port is taken |

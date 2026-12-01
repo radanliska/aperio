@@ -13,7 +13,7 @@ It is built to stay fast on big clusters (measured on 50,000 indices, 329,000 sh
 - Data Streams, with sizes and assignment of indices.
 - Capacity planner (analysis only): moving data between tiers, ILM what-if, and switching a selection to another policy.
 - Nodes with shard counts, disk watermarks, and a list of the indices and shards on a node; relocating shards with estimated times.
-- Sign-in through LDAP or Active Directory, or straight into the cluster; requests to Elasticsearch run under the signed-in user's own account.
+- Sign-in straight into the cluster with an Elasticsearch account (the default; no LDAP needed), or optionally through LDAP or Active Directory first; requests to Elasticsearch run under the signed-in user's own account.
 
 ## Tags
 

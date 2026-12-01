@@ -146,6 +146,15 @@ impl Config {
         Ok(())
     }
 
+    /// Whether some predefined cluster takes no credentials at all (mode `none`), which is the
+    /// only case where a server without an application login exposes a cluster to anyone who
+    /// can reach it.
+    pub fn has_open_cluster(&self, login_available: bool) -> bool {
+        self.cluster_auth_modes(login_available)
+            .map(|modes| modes.contains(&ClusterAuthMode::None))
+            .unwrap_or(false)
+    }
+
     /// The credentials mode of each predefined cluster, in config order, given whether an
     /// application login exists (`login_available`: LDAP or `--dev-auth`). A cluster without an
     /// `auth` key gets [`default_cluster_auth`]. A cluster that asks for `login` while there is
@@ -185,7 +194,8 @@ impl Config {
 }
 
 /// The credentials mode of a cluster that does not name one: the application login's
-/// credentials when a login exists, otherwise an account typed for the cluster.
+/// credentials when a login exists, otherwise an account typed for the cluster. Without an
+/// application login that is `basic`, which is also the default of a file without `[auth]`.
 pub fn default_cluster_auth(login_available: bool) -> ClusterAuthMode {
     if login_available {
         ClusterAuthMode::Login
@@ -716,20 +726,13 @@ impl Default for DebugConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AuthConfig {
-    pub provider: String,
+    /// `"ldap"` or `"none"`. Unset: `ldap` when an `[auth.ldap]` section exists (so an upgraded
+    /// file keeps its login screen), otherwise `none`.
+    pub provider: Option<String>,
     pub ldap: Option<LdapConfig>,
-}
-
-impl Default for AuthConfig {
-    fn default() -> Self {
-        Self {
-            provider: "ldap".into(),
-            ldap: None,
-        }
-    }
 }
 
 /// The application login providers `auth.provider` can name.
@@ -754,9 +757,24 @@ impl ProviderKind {
 }
 
 impl AuthConfig {
-    /// The configured provider.
+    /// The configured provider. When `provider` is not set: `ldap` if an `[auth.ldap]` section
+    /// exists, otherwise `none`.
     pub fn kind(&self) -> Result<ProviderKind, ConfigError> {
-        ProviderKind::parse(&self.provider)
+        match self.provider.as_deref() {
+            Some(name) => ProviderKind::parse(name),
+            None if self.ldap.is_some() => Ok(ProviderKind::Ldap),
+            None => Ok(ProviderKind::None),
+        }
+    }
+
+    /// The provider name as it applies after the defaulting rule of [`AuthConfig::kind`]
+    /// (an unknown explicit name is returned as written).
+    pub fn provider_name(&self) -> String {
+        match self.kind() {
+            Ok(ProviderKind::Ldap) => "ldap".to_owned(),
+            Ok(ProviderKind::None) => "none".to_owned(),
+            Err(_) => self.provider.clone().unwrap_or_default(),
+        }
     }
 }
 
@@ -792,7 +810,7 @@ pub struct ClusterConfig {
     #[serde(default)]
     pub ca_file: String,
     /// Where requests to this cluster get their credentials: `login`, `basic`, or `none`. When
-    /// absent: `login` with an application login, otherwise `basic` (see
+    /// absent: `login` with an application login (LDAP), otherwise `basic` (see
     /// [`default_cluster_auth`]).
     #[serde(default)]
     pub auth: Option<ClusterAuthMode>,
@@ -1107,11 +1125,56 @@ insecure = true
         for bad in ["", "LDAP", "oidc", "None"] {
             assert!(ProviderKind::parse(bad).is_err(), "{bad:?}");
         }
-        // The default, without any file, is still LDAP.
-        assert_eq!(Config::default().auth.kind().unwrap(), ProviderKind::Ldap);
+        // The default, without any file, is no application login.
+        assert_eq!(Config::default().auth.kind().unwrap(), ProviderKind::None);
         let none = Config::from_toml("[auth]\nprovider = \"none\"").unwrap();
         assert_eq!(none.auth.kind().unwrap(), ProviderKind::None);
         assert!(none.auth.ldap.is_none());
+    }
+
+    #[test]
+    fn provider_default_is_none_unless_an_ldap_section_exists() {
+        let empty = Config::from_toml("").unwrap();
+        assert_eq!(empty.auth.provider, None);
+        assert_eq!(empty.auth.kind().unwrap(), ProviderKind::None);
+        assert_eq!(empty.auth.provider_name(), "none");
+        // An [auth.ldap] section without a provider keeps the login (upgrade compatibility).
+        let ldap = Config::from_toml(
+            "[auth.ldap]\nurl = \"ldaps://x\"\nuser_dn_template = \"uid={username},dc=x\"",
+        )
+        .unwrap();
+        assert_eq!(ldap.auth.kind().unwrap(), ProviderKind::Ldap);
+        assert_eq!(ldap.auth.provider_name(), "ldap");
+        // An explicit provider wins over the section.
+        let off = Config::from_toml(
+            "[auth]\nprovider = \"none\"\n[auth.ldap]\nurl = \"ldaps://x\"\nuser_dn_template = \"u\"",
+        )
+        .unwrap();
+        assert_eq!(off.auth.kind().unwrap(), ProviderKind::None);
+        // Explicit ldap without a section parses; the server refuses it at start.
+        let bare = Config::from_toml("[auth]\nprovider = \"ldap\"").unwrap();
+        assert_eq!(bare.auth.kind().unwrap(), ProviderKind::Ldap);
+        assert!(bare.auth.ldap.is_none());
+    }
+
+    #[test]
+    fn default_clusters_are_basic_and_only_mode_none_is_open() {
+        let config =
+            Config::from_toml("[[clusters]]\nid = \"a\"\nname = \"A\"\nurl = \"https://a:9200\"")
+                .unwrap();
+        let login = config.auth.kind().unwrap() == ProviderKind::Ldap;
+        assert!(!login);
+        assert_eq!(
+            config.cluster_auth_modes(login).unwrap(),
+            [ClusterAuthMode::Basic]
+        );
+        assert!(!config.has_open_cluster(login));
+        let open = Config::from_toml(
+            "[[clusters]]\nid = \"a\"\nname = \"A\"\nurl = \"http://a:9200\"\nauth = \"none\"",
+        )
+        .unwrap();
+        assert!(open.has_open_cluster(false));
+        assert!(!Config::default().has_open_cluster(false));
     }
 
     const TWO_CLUSTERS: &str = r#"

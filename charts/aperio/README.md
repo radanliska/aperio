@@ -16,23 +16,18 @@ helm install aperio charts/aperio -n aperio -f my-values.yaml \
 # or from the registry: helm install aperio oci://ghcr.io/<owner>/charts/aperio --version <X.Y.Z> ...
 ```
 
-A minimal `my-values.yaml`:
+A minimal `my-values.yaml`. There is no application login by default and no LDAP is needed: each cluster asks for an Elasticsearch account (`auth: basic`).
 
 ```yaml
 config:
-  auth:
-    provider: ldap
-    ldap:
-      url: ldaps://ldap.example.com:636
-      user_dn_template: "cn={username},ou=users,dc=example,dc=com"
-      ca_file: /etc/aperio/ca/ldap-ca.pem
   clusters:
     - id: prod
       name: Production
       url: https://es-prod.example.com:9200
       ca_file: /etc/aperio/ca/es-ca.pem
+      auth: basic
 extraCA:
-  secretName: aperio-ca        # keys ldap-ca.pem and es-ca.pem
+  secretName: aperio-ca        # key es-ca.pem
 ingress:
   enabled: true
   className: nginx
@@ -50,6 +45,7 @@ ingress:
 - `config.*` is written to `aperio.toml` (ConfigMap, mounted read-only at `/etc/aperio/config/aperio.toml`, `APERIO_CONFIG` points to it). The keys are exactly those of `docs/CONFIGURATION.md`; the schema rejects unknown keys in the typed sections. A change of the ConfigMap rolls the pods (checksum annotation).
 - `server.listen` is set from `containerPort`; `server.session_key_file` is not used.
 - The session key comes from the Secret (`APERIO_SESSION_KEY`). There is no default key. See `secret.*` in `values.yaml`. With Argo CD always set `secret.existingSecret`: `lookup` does not work when Argo CD renders the chart, so a generated key would change on every sync and log all users out.
+- The LDAP login is optional and advanced. Add `config.auth.provider: ldap` and a `config.auth.ldap` block (`url`, `user_dn_template`, `ca_file`) in front of the clusters; the clusters then default to `auth: login` (the LDAP credentials are forwarded to Elasticsearch, so the account must exist there too), or set `auth: basic` on them to type an Elasticsearch account per cluster. Without a provider and without an `ldap` block no `[auth]` section is rendered.
 - LDAP login is a direct bind as the typed user, so there is no bind password and no LDAP secret in the chart.
 - Private CAs: put the PEM files in a Secret or ConfigMap (`extraCA.secretName` or `extraCA.configMapName`) and reference them as `<mountPath>/<key>` from `ca_file` and `ca_bundles`.
 - Probes: `GET <base_path>healthz` on the container port (200, no Elasticsearch or LDAP involved). The pod runs as uid/gid 10001 (the user of the image), with a read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, and no service account token.
@@ -70,7 +66,7 @@ ingress:
 | `secret.sessionKey` | `""` | the key in clear text (discouraged) |
 | `config.server.base_path` | `"/"` | sub-path hosting; `hsts` is also accepted |
 | `config.safeguards`, `.session`, `.cache`, `.console`, `.debug`, `.ui` | `{}` | the sections of `docs/CONFIGURATION.md`; empty means app defaults |
-| `config.auth.provider` | `none` | `none` or `ldap` |
+| `config.auth.provider` | `""` | unset or `none`: no application login; `ldap`: the optional LDAP login (needs `config.auth.ldap`) |
 | `config.auth.ldap` | `{}` | `url`, `user_dn_template`, `ca_file` |
 | `config.clusters` | `[]` | `id`, `name`, `url`, `insecure`, `ca_file`, `auth`, `auth_check` |
 | `config.ca_bundles` | `[]` | `name`, `file` |

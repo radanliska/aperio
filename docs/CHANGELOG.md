@@ -21,6 +21,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - The processor counts read from `_nodes/os` were cached per cluster only, so counts fetched under one account could be reused for another. They are now cached per cluster and account.
 
 ### Changed
+- **The default application login is now none.** Without `auth.provider` and without an `[auth.ldap]` section there is no login screen and every cluster defaults to `auth = "basic"` (an Elasticsearch account typed per cluster); no LDAP is needed to start. Compatibility: when an `[auth.ldap]` section exists and `auth.provider` is not set, the provider stays `ldap`, so existing files keep their login. A config with neither `[auth]` nor `[auth.ldap]` used to refuse to start and now starts with provider `none`; an explicit `provider = "ldap"` without `[auth.ldap]` still refuses. The start warning about a server without an application login now appears only when a cluster has `auth = "none"`. The example config and the docs show the simple setup first and the LDAP login (with `auth = "login"` or `auth = "basic"` clusters) as an advanced option; the Helm chart renders no `[auth]` section unless a provider or an `ldap` block is set.
 - Slow-changing lists (aliases, templates, ILM policies, data streams, repositories) stay fresh for 30 seconds instead of 5 (`[cache] ttl_static_secs`).
 - The tabs of **Data inspect** now include Force merge advisor, Health check, Search analysis, and Tasks and thread pools, in alphabetical order.
 
