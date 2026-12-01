@@ -184,7 +184,7 @@
           <tbody>
             {#each repos as r (r.name)}
               <tr data-testid="repo-row" data-name={r.name}>
-                <td class="mono strong">{r.name}</td>
+                <td class="mono strong"><button type="button" class="namelink" title={TEXT.snapshotsTitle(r.name)} onclick={() => onopen(r.name)} data-testid="repo-name">{r.name}</button></td>
                 <td><span class="type">{r.type}</span></td>
                 <td class="mono" title={r.summary}>{r.summary || TEXT.noLocation}</td>
                 <td>
@@ -373,6 +373,20 @@
   }
   .text {
     margin: 0;
+  }
+  .namelink {
+    all: unset;
+    cursor: pointer;
+    color: var(--accent);
+    font: inherit;
+    overflow-wrap: anywhere;
+  }
+  .namelink:hover {
+    text-decoration: underline;
+  }
+  .namelink:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .link {
     all: unset;
