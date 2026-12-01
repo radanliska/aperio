@@ -1,0 +1,227 @@
+import { expect, test, type Page } from '@playwright/test';
+import { CLUSTER, goToTab, login, waitForRows } from './helpers';
+import { waitGridComplete } from './gridhelpers';
+import { waitMatrix } from './overviewhelpers';
+
+/**
+ * Regenerates the screenshots of the README (docs/img/*.png, 1440x900) against the mock. It only
+ * runs with APERIO_E2E_SCREENSHOTS=1, so a normal e2e run never rewrites the images:
+ *
+ *   APERIO_E2E_SCREENSHOTS=1 scripts/e2e.sh --only readme-screenshots
+ *
+ * scripts/e2e.sh runs it twice (APERIO_E2E_SHOTS_SET): on a mock with the unhealthy data of `--broken`
+ * (queues, rejections, warnings) for everything but the Force merge advisor, and on a calm mock with
+ * 2,000 indices and ILM-managed indices for the advisor. It sets the variable itself. Elements are waited for, never slept on.
+ */
+test.skip(process.env['APERIO_E2E_SCREENSHOTS'] !== '1', 'set APERIO_E2E_SCREENSHOTS=1 (scripts/e2e.sh --only readme-screenshots)');
+test.describe.configure({ mode: 'serial' });
+
+/** `main`: the unhealthy mock (--broken); `fm`: a calm mock for the Force merge advisor (the advisor holds back while 16 merges run). */
+const SET = process.env['APERIO_E2E_SHOTS_SET'] ?? 'main';
+test.beforeEach(({}, info) => {
+  test.skip((SET === 'fm') !== (info.title === 'force merge advisor'), `not part of the ${SET} set`);
+});
+
+const OUT = '../docs/img';
+const shot = (page: Page, name: string, clip?: { x: number; y: number; width: number; height: number }) =>
+  page.screenshot({ path: `${OUT}/${name}.png`, animations: 'disabled', ...(clip ? { clip } : {}) });
+
+const MOCK = process.env['APERIO_E2E_MOCK'] ?? '';
+const MOCK_AUTH = process.env['APERIO_E2E_MOCK_AUTH'] ?? 'elastic:changeme';
+async function mock(method: string, path: string, body?: unknown): Promise<void> {
+  const init: RequestInit = {
+    method,
+    headers: { authorization: `Basic ${Buffer.from(MOCK_AUTH).toString('base64')}`, 'content-type': 'application/json' },
+  };
+  if (body !== undefined) init.body = JSON.stringify(body);
+  const res = await fetch(`${MOCK}${path}`, init);
+  expect(res.ok, `${method} ${path}`).toBe(true);
+}
+
+const noBanner = (page: Page) => expect(page.getByRole('alert')).toHaveCount(0);
+
+const refreshBtn = (page: Page) => page.getByRole('button', { name: 'Refresh', exact: true });
+/** Clicks Refresh until `ready()` holds (rates need two samples of the server). */
+async function refreshUntil(page: Page, ready: () => Promise<boolean>): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        if (await ready()) return true;
+        if (await refreshBtn(page).isEnabled()) await refreshBtn(page).click();
+        return await ready();
+      },
+      { timeout: 90_000, intervals: [500] },
+    )
+    .toBe(true);
+}
+
+/** Waits until the density map canvas holds more than a blank fill (a blank canvas encodes to a tiny image). */
+async function waitPainted(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.locator('canvas').first().evaluate((c) => (c as HTMLCanvasElement).toDataURL().length), { timeout: 30_000 })
+    .toBeGreaterThan(20_000);
+}
+
+test.beforeEach(async ({ page }) => {
+  await login(page);
+});
+
+test('overview: shards', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await expect(page.getByTestId('view-shards')).toHaveAttribute('aria-pressed', 'true');
+  await waitMatrix(page);
+  await expect(page.getByTestId('index-card').first()).toBeVisible();
+  await page.mouse.move(720, 5); // park the pointer so no shard tooltip is open
+  await noBanner(page);
+  await shot(page, 'overview-shards');
+});
+
+test('overview: density map, state and indexing rate', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await page.getByTestId('view-density').click();
+  await waitGridComplete(page);
+  await expect(page.getByTestId('grid-metric')).toHaveValue('state');
+  await waitPainted(page);
+  await noBanner(page);
+  await shot(page, 'overview-grid');
+
+  await page.getByTestId('grid-metric').selectOption('rate');
+  await expect(page.getByTestId('grid-metric-legend')).toContainText('Indexing rate', { timeout: 90_000 });
+  await waitGridComplete(page);
+  await waitPainted(page);
+  await noBanner(page);
+  await shot(page, 'overview-grid-rate');
+});
+
+test('indices list and the settings review', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/indices`);
+  await waitForRows(page);
+  await expect(page.locator('.count')).toHaveText(/\d+ (of \d+ )?indices/);
+  await noBanner(page);
+  await shot(page, 'indices');
+
+  await page.getByPlaceholder(/Filter by name/).fill('logs-nginx*');
+  await expect(page.locator('.count')).toHaveText(/\d+ of [\d,]+ indices/);
+  await waitForRows(page);
+  const link = page.locator('.body [role="row"] a.namelink').first();
+  const name = (await link.innerText()).trim();
+  await link.click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+  await expect(page.getByRole('list', { name: 'Settings' })).toContainText('index.number_of_shards');
+  await page.getByRole('button', { name: 'Add setting' }).click();
+  await page.getByLabel('Setting name').fill('index.refresh_interval');
+  await page.getByLabel('Setting value').fill('30s');
+  await page.getByRole('button', { name: 'Stage', exact: true }).click();
+  await expect(page.getByTestId('pending-bar')).toContainText('1 pending change');
+  await page.getByRole('button', { name: /Review and apply/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('ins')).toHaveText('30s');
+  await expect(dialog).toContainText(/Only dynamic settings can be changed/);
+  await shot(page, 'index-settings-review');
+});
+
+test('top bar: the Data menu and the cluster switcher', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await expect(page.getByTestId('nav')).toBeVisible();
+  await page.getByTestId('nav-group-data').click();
+  await expect(page.getByRole('menuitem').first()).toBeVisible();
+  const items = await page.getByRole('menuitem').allInnerTexts();
+  expect(items.length).toBeGreaterThan(4);
+  await shot(page, 'menu-data', { x: 0, y: 0, width: 1440, height: 360 });
+  await page.keyboard.press('Escape');
+
+  await page.getByTestId('cluster-switcher').click();
+  await expect(page.getByTestId('cluster-menu')).toBeVisible();
+  await expect(page.getByTestId('cluster-option').first()).toBeVisible();
+  await shot(page, 'cluster-switcher', { x: 0, y: 0, width: 1440, height: 360 });
+});
+
+test('performance: thread pools with findings, running tasks, hot spots', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await goToTab(page, 'Performance');
+  await expect(page.getByTestId('ops-view')).toBeVisible();
+  await expect(page.getByTestId('pools-cards').locator('li').first()).toBeVisible();
+  await expect(page.getByTestId('pools-row').first()).toBeVisible();
+  await expect(page.getByTestId('ops-findings')).toBeVisible();
+  await expect(page.getByTestId('ops-findings').locator('li').first()).toBeVisible();
+  await noBanner(page);
+  await shot(page, 'performance');
+
+  await page.getByTestId('sub-tasks').click();
+  await expect(page.getByTestId('tasks-panel')).toBeVisible();
+  await expect(page.getByTestId('tasks-row').filter({ hasText: 'indices:data/write/reindex' }).first()).toBeVisible();
+  await noBanner(page);
+  await shot(page, 'performance-tasks');
+
+  await page.getByTestId('sub-hotspots').click();
+  await expect(page.getByTestId('hotspots-panel')).toBeVisible();
+  const shardRows = page.getByTestId('hotshards-row');
+  await refreshUntil(
+    page,
+    async () => (await page.getByTestId('hotnodes-wait').count()) === 0 && (await page.getByTestId('hotshards-wait').count()) === 0 && (await shardRows.count()) > 0,
+  );
+  await expect(page.getByTestId('hotnodes-row').first()).toBeVisible();
+  await noBanner(page);
+  await shot(page, 'hot-spots');
+});
+
+test('health check, light and dark', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await goToTab(page, 'Health check');
+  await expect(page.getByTestId('health-summary')).toBeVisible();
+  await expect(page.getByTestId('health-filter-critical')).toBeVisible();
+  await expect(page.locator('[data-testid^="health-check-"]').first()).toBeVisible();
+  await noBanner(page);
+  await shot(page, 'health-check');
+
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await noBanner(page);
+  await shot(page, 'health-check-dark');
+});
+
+test('force merge advisor', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await goToTab(page, 'Force merge advisor');
+  await expect(page.getByTestId('fm-table')).toBeVisible();
+  await expect(page.getByTestId('fm-row').first()).toBeVisible();
+  await expect(page.getByTestId('fm-summary')).toContainText(/candidates analyzed on this page/);
+  // the fragmented indices of the mock sit at fixed places: a name filter brings them to the page. Taken before the second sample: once indexing rates exist the mock's
+  // growing counters make every index look written to, and the advisor then holds all of them back
+  await page.getByTestId('fm-q').fill('metrics-system-files');
+  await expect(page.locator('[data-testid="fm-row"][data-verdict="recommended"]').first()).toBeVisible();
+  // an advisory note of the advisor itself is content, not an error banner
+  await expect(page.locator('[role="alert"]:not([data-testid^="fm-note-"])')).toHaveCount(0);
+  await shot(page, 'force-merge');
+});
+
+test('search analysis: live shapes', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await goToTab(page, 'Search analysis');
+  await expect(page.getByTestId('searchanalysis-view')).toBeVisible();
+  await expect(page.getByTestId('shape-row')).toHaveCount(5);
+  await noBanner(page);
+  await shot(page, 'search-analysis');
+});
+
+test('events', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('ap.refreshMs', '5000'));
+  await page.goto(`./#/c/${CLUSTER}/events`);
+  await expect(page.getByTestId('stream-state')).toHaveAttribute('data-state', 'live');
+  const res = await page.request.get(`./api/c/${CLUSTER}/indices?limit=30&q=logs-*&sort=name`);
+  const names = ((await res.json()).rows as { name: string }[]).map((r) => r.name).filter((n) => !n.startsWith('.'));
+  expect(names.length).toBeGreaterThan(8);
+  const [a, b, c] = names.slice(5, 8) as [string, string, string];
+  await mock('PUT', '/orders-2026.12.01');
+  await mock('PUT', '/orders-2026.12.02');
+  await mock('DELETE', `/${a}`);
+  await mock('POST', `/${b}/_close`);
+  await expect(page.getByRole('listitem').filter({ hasText: `Index ${a} was deleted` })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('listitem').filter({ hasText: `Index ${b} was closed` })).toBeVisible({ timeout: 15_000 });
+  await mock('POST', `/${b}/_open`);
+  await mock('DELETE', `/${c}`);
+  await expect(page.getByRole('listitem').filter({ hasText: `Index ${b} was opened` })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('listitem').filter({ hasText: `Index ${c} was deleted` })).toBeVisible({ timeout: 15_000 });
+  await noBanner(page);
+  await shot(page, 'events');
+});
