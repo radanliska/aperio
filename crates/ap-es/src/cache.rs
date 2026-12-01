@@ -27,7 +27,8 @@ use crate::client::{BasicAuth, EsClient};
 use crate::diff::{DEFAULT_MAX_EVENTS, diff};
 use crate::error::EsError;
 use crate::events::{EventHub, SubscribeError, Subscription};
-use crate::snapshot::{ClusterSnapshot, fetch_snapshot};
+use crate::progress::{BuildProgress, ProgressView};
+use crate::snapshot::{ClusterSnapshot, fetch_snapshot, fetch_snapshot_tracked};
 
 /// Where snapshots come from. [`EsClient`] is the real source; tests plug in fakes.
 pub trait SnapshotSource: Send + Sync + 'static {
@@ -35,6 +36,16 @@ pub trait SnapshotSource: Send + Sync + 'static {
         &'a self,
         auth: &'a BasicAuth,
     ) -> Pin<Box<dyn Future<Output = Result<ClusterSnapshot, EsError>> + Send + 'a>>;
+
+    /// [`SnapshotSource::fetch`] that reports its stages to `progress`. A source that has no
+    /// stages to report just fetches.
+    fn fetch_tracked<'a>(
+        &'a self,
+        auth: &'a BasicAuth,
+        _progress: &'a BuildProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<ClusterSnapshot, EsError>> + Send + 'a>> {
+        self.fetch(auth)
+    }
 }
 
 impl SnapshotSource for EsClient {
@@ -42,8 +53,18 @@ impl SnapshotSource for EsClient {
         &'a self,
         auth: &'a BasicAuth,
     ) -> Pin<Box<dyn Future<Output = Result<ClusterSnapshot, EsError>> + Send + 'a>> {
-        // A refresh is background work: it may not take every in-flight slot of the cluster.
         Box::pin(async move { fetch_snapshot(&self.for_background(), auth).await })
+    }
+
+    fn fetch_tracked<'a>(
+        &'a self,
+        auth: &'a BasicAuth,
+        progress: &'a BuildProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<ClusterSnapshot, EsError>> + Send + 'a>> {
+        // A refresh is background work: it may not take every in-flight slot of the cluster.
+        Box::pin(
+            async move { fetch_snapshot_tracked(&self.for_background(), auth, progress).await },
+        )
     }
 }
 
@@ -113,6 +134,8 @@ pub struct ClusterCache {
     /// Set by [`ClusterCache::invalidate`]: the next refresh ignores the adaptive interval.
     force: AtomicBool,
     hub: Arc<EventHub>,
+    /// What the build in flight is doing (read by the loading text, see [`BuildProgress`]).
+    progress: BuildProgress,
 }
 
 impl ClusterCache {
@@ -134,6 +157,7 @@ impl ClusterCache {
             gate: tokio::sync::Mutex::new(Gate::default()),
             force: AtomicBool::new(false),
             hub,
+            progress: BuildProgress::default(),
         }
     }
 
@@ -153,6 +177,11 @@ impl ClusterCache {
     /// The snapshot without refreshing and without counting as an access.
     pub fn current(&self) -> Option<Arc<ClusterSnapshot>> {
         self.current.load_full()
+    }
+
+    /// What the build in flight is doing; `phase` is `None` when no build runs. Never starts one.
+    pub fn progress(&self) -> ProgressView {
+        self.progress.view()
     }
 
     pub fn has_snapshot(&self) -> bool {
@@ -208,7 +237,10 @@ impl ClusterCache {
         }
 
         let start = Instant::now();
-        let result = self.source.fetch(auth).await;
+        // Ends the progress also when this future is dropped (the caller went away).
+        let build = self.progress.begin();
+        let result = self.source.fetch_tracked(auth, &self.progress).await;
+        drop(build);
         let duration = start.elapsed();
         gate.last_start = Some(start);
         gate.last_duration = duration;
@@ -703,6 +735,40 @@ mod tests {
         }
         assert_eq!(fake.calls(), 1);
         assert!(versions.iter().all(|v| *v == 1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn progress_shows_a_running_build_and_is_idle_otherwise() {
+        use crate::progress::Phase;
+        let fake = Fake::new(Duration::from_secs(5));
+        let cache = Arc::new(ClusterCache::with_source(fake, settings(10)));
+        assert_eq!(cache.progress().phase, None);
+        let task = {
+            let cache = Arc::clone(&cache);
+            tokio::spawn(async move { cache.get(&auth()).await })
+        };
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(2)).await;
+        let view = cache.progress();
+        assert_eq!(view.phase, Some(Phase::Fetching));
+        assert!(view.elapsed >= Duration::from_secs(2));
+        assert_eq!(view.pending.len(), 4);
+        // reading the progress never starts or joins a build
+        assert!(!cache.has_snapshot());
+        task.await.expect("join").expect("snapshot");
+        assert_eq!(cache.progress().phase, None);
+        // a caller that goes away mid-build does not leave a build behind
+        cache.invalidate();
+        let gone = {
+            let cache = Arc::clone(&cache);
+            tokio::spawn(async move { cache.get(&auth()).await })
+        };
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(cache.progress().phase.is_some());
+        gone.abort();
+        let _ = gone.await;
+        assert_eq!(cache.progress().phase, None);
     }
 
     #[tokio::test(start_paused = true)]

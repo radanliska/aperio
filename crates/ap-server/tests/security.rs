@@ -241,6 +241,7 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/nodes", &["GET"]),
     ("/c/{c}/grid", &["GET"]),
     ("/c/{c}/overview", &["GET"]),
+    ("/c/{c}/snapshot/progress", &["GET"]),
     ("/c/{c}/shards", &["GET"]),
     ("/c/{c}/shards/relocate", &["POST"]),
     ("/c/{c}/allocation", &["GET", "PUT"]),

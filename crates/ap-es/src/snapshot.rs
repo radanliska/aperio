@@ -9,7 +9,8 @@
 //! summary from the visible indices when `_cluster/health` is refused. Any other failure (an
 //! outage, a 5xx, a body that cannot be parsed) still fails the whole refresh.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::future::Future;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ap_api::{HealthSummary, Limits, Unavailable};
 use rustc_hash::FxHashMap;
@@ -19,6 +20,7 @@ use crate::client::{BasicAuth, EsClient, EsInfo};
 use crate::cores::{CORES_PATH, parse as parse_cores};
 use crate::error::EsError;
 use crate::parse::parse_rows;
+use crate::progress::BuildProgress;
 use crate::tables::Health;
 use crate::tables::NodeAttrs;
 use crate::tables::{
@@ -459,45 +461,99 @@ pub async fn fetch_snapshot(
     client: &EsClient,
     auth: &BasicAuth,
 ) -> Result<ClusterSnapshot, EsError> {
+    fetch_snapshot_tracked(client, auth, &BuildProgress::default()).await
+}
+
+/// How long the optional extras (node attributes, processor counts) may keep a build waiting
+/// after the four required sources are in. Without them the snapshot is still complete for every
+/// screen; the next refresh picks them up.
+const OPTIONAL_GRACE: Duration = Duration::from_secs(2);
+
+/// Runs `required` to its end, polling `optional` alongside; if `optional` is still running by
+/// then it gets at most `grace` more and is dropped after that (`None`).
+async fn required_then_optional<R, O>(
+    required: impl Future<Output = R>,
+    optional: impl Future<Output = O>,
+    grace: Duration,
+) -> (R, Option<O>) {
+    let mut required = Box::pin(required);
+    let mut optional = Box::pin(optional);
+    let mut got: Option<O> = None;
+    let done = loop {
+        // `biased`: the required sources are polled first, so their requests queue for the
+        // cluster's in-flight slots ahead of the optional ones.
+        tokio::select! {
+            biased;
+            r = &mut required => break r,
+            o = &mut optional, if got.is_none() => got = Some(o),
+        }
+    };
+    if got.is_none() {
+        got = tokio::time::timeout(grace, optional).await.ok();
+    }
+    (done, got)
+}
+
+/// [`fetch_snapshot`] that reports what it is doing to `progress` (sources answered, stage).
+pub async fn fetch_snapshot_tracked(
+    client: &EsClient,
+    auth: &BasicAuth,
+    progress: &BuildProgress,
+) -> Result<ClusterSnapshot, EsError> {
     let taken_at = now_ms();
     let phase = ap_debug::on().then(std::time::Instant::now);
+    // The four sources are independent and run at once (the biggest, the shards, is started
+    // first so it is never queued behind a smaller one when the cluster's request cap is low).
     // `refresh_cores` has no result: it only fills the cache that `assemble` reads below.
-    let (indices, shards, nodes, health, (), attrs) = tokio::join!(
-        fetch_parse(
-            client,
-            auth,
-            "indices",
-            INDICES_PATH,
-            parse_indices,
-            IndexTable::len
-        ),
-        fetch_parse(
-            client,
-            auth,
-            "shards",
-            SHARDS_PATH,
-            parse_shards,
-            |raw: &RawShards| raw.table.len()
-        ),
-        fetch_parse(
-            client,
-            auth,
-            "nodes",
-            NODES_PATH,
-            parse_nodes,
-            NodeTable::len
-        ),
-        fetch_parse(
-            client,
-            auth,
-            "health",
-            HEALTH_PATH,
-            parse_health,
-            |_: &RawHealth| 1
-        ),
-        refresh_cores(client, auth),
-        fetch_attrs(client, auth),
-    );
+    let ((shards, indices, nodes, health), optional) = required_then_optional(
+        async {
+            tokio::join!(
+                fetch_parse(
+                    client,
+                    auth,
+                    progress,
+                    "shards",
+                    SHARDS_PATH,
+                    parse_shards,
+                    |raw: &RawShards| raw.table.len()
+                ),
+                fetch_parse(
+                    client,
+                    auth,
+                    progress,
+                    "indices",
+                    INDICES_PATH,
+                    parse_indices,
+                    IndexTable::len
+                ),
+                fetch_parse(
+                    client,
+                    auth,
+                    progress,
+                    "nodes",
+                    NODES_PATH,
+                    parse_nodes,
+                    NodeTable::len
+                ),
+                fetch_parse(
+                    client,
+                    auth,
+                    progress,
+                    "health",
+                    HEALTH_PATH,
+                    parse_health,
+                    |_: &RawHealth| 1
+                ),
+            )
+        },
+        async { tokio::join!(refresh_cores(client, auth), fetch_attrs(client, auth)) },
+        OPTIONAL_GRACE,
+    )
+    .await;
+    if optional.is_none() {
+        tracing::debug!("optional snapshot sources dropped after the grace period");
+    }
+    let attrs = optional.and_then(|((), attrs)| attrs);
     let mut unavailable = Vec::new();
     // Source order, so the record reads the same on every refresh.
     let first_refusal = [
@@ -562,6 +618,7 @@ pub async fn fetch_snapshot(
             nodes.attrs = built;
         }
     }
+    progress.assembling();
     let assemble_started = ap_debug::on().then(std::time::Instant::now);
     let snapshot = tokio::task::spawn_blocking(move || {
         assemble(
@@ -694,6 +751,7 @@ async fn fetch_attrs(client: &EsClient, auth: &BasicAuth) -> Option<Vec<AttrRow>
     match fetch_parse(
         client,
         auth,
+        &BuildProgress::default(),
         "attrs",
         NODE_ATTRS_PATH,
         parse_attrs,
@@ -736,7 +794,22 @@ fn source_failed(
     });
 }
 
+/// Fetches and parses one source, then tells `progress` that it answered (also when it failed).
 async fn fetch_parse<T: Send + 'static>(
+    client: &EsClient,
+    auth: &BasicAuth,
+    progress: &BuildProgress,
+    source: &'static str,
+    path: &'static str,
+    parse: fn(&[u8]) -> Result<T, EsError>,
+    rows: fn(&T) -> usize,
+) -> Result<T, EsError> {
+    let result = fetch_parse_timed(client, auth, source, path, parse, rows).await;
+    progress.source_done(source);
+    result
+}
+
+async fn fetch_parse_timed<T: Send + 'static>(
     client: &EsClient,
     auth: &BasicAuth,
     source: &'static str,
@@ -843,6 +916,57 @@ mod tests {
     use super::testdata::*;
     use super::*;
     use crate::tables::{HEALTH_NONE, NULL_U64};
+
+    #[tokio::test(start_paused = true)]
+    async fn optional_sources_wait_only_for_the_grace_period() {
+        let sleep = |ms| tokio::time::sleep(Duration::from_millis(ms));
+        let grace = Duration::from_secs(2);
+        let t0 = tokio::time::Instant::now();
+        // optional finishes before the required ones: its result is kept, no extra wait
+        let (r, o) = required_then_optional(
+            async {
+                sleep(500).await;
+                1
+            },
+            async {
+                sleep(100).await;
+                2
+            },
+            grace,
+        )
+        .await;
+        assert_eq!((r, o), (1, Some(2)));
+        assert_eq!(t0.elapsed(), Duration::from_millis(500));
+        // optional finishes inside the grace: waited for it
+        let t1 = tokio::time::Instant::now();
+        let (_, o) = required_then_optional(
+            sleep(100),
+            async {
+                sleep(1500).await;
+                7
+            },
+            grace,
+        )
+        .await;
+        assert_eq!(o, Some(7));
+        assert_eq!(t1.elapsed(), Duration::from_millis(1500));
+        // optional is far too slow: dropped after the grace, the build is not held up longer
+        let t2 = tokio::time::Instant::now();
+        let (r, o) = required_then_optional(
+            async {
+                sleep(300).await;
+                "done"
+            },
+            async {
+                sleep(60_000).await;
+                0
+            },
+            grace,
+        )
+        .await;
+        assert_eq!((r, o), ("done", None));
+        assert_eq!(t2.elapsed(), Duration::from_millis(2300));
+    }
 
     #[test]
     fn parses_indices_including_missing_values() {

@@ -37,6 +37,8 @@ cargo test -p ap-mockes
 | `--refuse-paths CSV` | unset | refuses every request whose path contains one of these texts (for example `/_cat/nodes,/_cluster/health`) with 401 `forbidden_response` (403 with `--restrict-style ror172`); everything else works |
 | `--restrict-style` | `native` | how refusals are answered: `native` (403 `security_exception`), `ror159` (401 `forbidden_response`), `ror172` (403 `forbidden_response`) |
 
+The environment variable `APERIO_MOCK_READ_DELAY_MS` (a comma-separated list of `TEXT=MS`, for example `_cat/shards=800,_cat/indices=200`) delays every `GET` whose path contains `TEXT` by `MS` milliseconds, to imitate a slow cluster; unset, nothing is delayed.
+
 Logs go to stdout (`RUST_LOG` is honored): startup time, dataset size, and one line per request with latency. Authorization headers are never logged.
 
 ## Endpoints
