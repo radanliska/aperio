@@ -2,6 +2,11 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.6.0 (unreleased)
+
+### Changed
+- **Dated data streams check:** every group is now reachable, not only the worst ten: the check lists all groups in pages (25 at a time, sorted by any column on the server), the groups that are still growing (a new stream in the last 7 days) first. Only still-growing groups set the severity; groups that stopped growing are counted as "N old streams to clean up". Filters *Only still growing* and *Hide resolved* (no new stream for 30 days), *Copy names* (one `base*` pattern per line), a link per group to Data Streams filtered to it, and *Ignore* per browser; `[health_check] dated_ds_ignore` ignores groups by name prefix on the server. The Data Streams route accepts `?q=` to prefill its filter.
+
 ## 0.5.0 (2026-12-01)
 
 ### Added

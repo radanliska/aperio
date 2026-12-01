@@ -193,6 +193,134 @@ test.describe('default mock', () => {
     expect(await group.getAttribute('title')).toContain('Forecast (an estimate, not a measurement)');
   });
 
+  test.describe('all dated data stream groups', () => {
+    const panel = (page: Page) => check(page, 'datastream_dated_names').getByTestId('dated-panel');
+    const rows = (page: Page) => panel(page).getByTestId('dated-row');
+    const rowOf = (page: Page, base: string) => rows(page).filter({ hasText: `${base}<date>` });
+
+    test('the groups that still grow come first, the others are marked and only counted as old streams', async ({ page }) => {
+      await openHealth(page);
+      const c = check(page, 'datastream_dated_names');
+      // severity from the growing groups; the rest is an info line
+      await expect(c.locator('.badge')).toHaveText('Critical');
+      await expect(c.locator('.sum')).toContainText('23 old streams to clean up in 3 groups that no longer grow');
+      await expect(rows(page)).toHaveCount(8);
+      await expect(panel(page).getByTestId('dated-counts')).toHaveText('8 groups: 5 still growing, 3 not');
+      const names = await rows(page).locator('td:first-child').allInnerTexts();
+      const at = (b: string) => names.findIndex((n) => n.includes(`${b}<date>`));
+      for (const growing of ['backfill-dated-', 'logs-dated-', 'traces-dated-', 'metrics-dated-', 'multi-dated-']) {
+        for (const idle of ['resolved-dated-', 'quiet-dated-', 'legacy-dated-']) expect(at(growing), `${growing} before ${idle}`).toBeLessThan(at(idle));
+      }
+      await expect(rowOf(page, 'resolved-dated-')).toContainText('resolved');
+      await expect(rowOf(page, 'legacy-dated-')).toContainText('resolved');
+      await expect(rowOf(page, 'quiet-dated-')).toContainText('not growing');
+      await expect(rowOf(page, 'logs-dated-')).not.toContainText('resolved');
+    });
+
+    test('only still growing and hide resolved narrow the list', async ({ page }) => {
+      await openHealth(page);
+      await panel(page).getByTestId('dated-only-active').check();
+      await expect(rows(page)).toHaveCount(5);
+      await expect(rowOf(page, 'quiet-dated-')).toHaveCount(0);
+      await panel(page).getByTestId('dated-only-active').uncheck();
+      await panel(page).getByTestId('dated-hide-resolved').check();
+      await expect(rows(page)).toHaveCount(6);
+      await expect(rowOf(page, 'quiet-dated-')).toHaveCount(1);
+      await expect(rowOf(page, 'resolved-dated-')).toHaveCount(0);
+      await expect(rowOf(page, 'legacy-dated-')).toHaveCount(0);
+      await expect(panel(page).getByTestId('dated-range')).toHaveText('Groups 1 to 6 of 6');
+    });
+
+    test('every column sorts on the server, both ways, and says so in aria-sort', async ({ page }) => {
+      await openHealth(page);
+      const head = (key: string) => panel(page).locator('th', { has: page.getByTestId(`dated-sort-${key}`) });
+      await panel(page).getByTestId('dated-sort-group').click();
+      await expect(head('group')).toHaveAttribute('aria-sort', 'ascending');
+      await expect(rows(page).first()).toContainText('backfill-dated-<date>');
+      await panel(page).getByTestId('dated-sort-group').click();
+      await expect(head('group')).toHaveAttribute('aria-sort', 'descending');
+      await expect(rows(page).first()).toContainText('traces-dated-<date>');
+      await panel(page).getByTestId('dated-sort-members').click();
+      await panel(page).getByTestId('dated-sort-members').click();
+      await expect(head('members')).toHaveAttribute('aria-sort', 'descending');
+      await expect(head('group')).toHaveAttribute('aria-sort', 'none');
+      await expect(rows(page).first()).toContainText('logs-dated-<date>');
+      for (const key of ['new', 'shards', 'size', 'forecast', 'first', 'last']) {
+        await panel(page).getByTestId(`dated-sort-${key}`).click();
+        await expect(head(key)).toHaveAttribute('aria-sort', 'ascending');
+        await expect(rows(page)).toHaveCount(8);
+      }
+    });
+
+    test('Copy names puts one pattern per group on the clipboard', async ({ page, context }) => {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await openHealth(page);
+      await panel(page).getByTestId('dated-hide-resolved').check();
+      await expect(rows(page)).toHaveCount(6);
+      await panel(page).getByTestId('dated-copy').click();
+      await expect(panel(page).getByTestId('dated-copy-message')).toHaveText('Copied.');
+      const text = await page.evaluate(() => navigator.clipboard.readText());
+      const lines = text.split('\n').sort();
+      expect(lines).toEqual(['backfill-dated-*', 'logs-dated-*', 'metrics-dated-*', 'multi-dated-*', 'quiet-dated-*', 'traces-dated-*']);
+    });
+
+    test('a group links to Data Streams with its base name prefilled', async ({ page }) => {
+      await openHealth(page);
+      const link = rowOf(page, 'logs-dated-').getByTestId('dated-open');
+      await expect(link).toHaveAttribute('href', /#\/c\/[^/]+\/datastreams\?q=logs-dated-\*$/);
+      await link.click();
+      await expect(page).toHaveURL(/\/datastreams\?q=logs-dated-\*$/);
+      await expect(page.getByTestId('ds-search')).toHaveValue('logs-dated-*');
+      await expect(page.getByTestId('ds-open').first()).toContainText('logs-dated-');
+      await expect(page.getByTestId('ds-count')).toContainText('30');
+    });
+
+    test('a group can be ignored in this browser and brought back', async ({ page }) => {
+      await openHealth(page);
+      await rowOf(page, 'legacy-dated-').getByTestId('dated-ignore').click();
+      await expect(rows(page)).toHaveCount(7);
+      await expect(rowOf(page, 'legacy-dated-')).toHaveCount(0);
+      await expect(panel(page).getByTestId('dated-ignored')).toContainText('legacy-dated-');
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('ap.healthcheck.datedIgnore') ?? '[]'))).toEqual(['legacy-dated-']);
+      await page.reload();
+      await expect(rows(page)).toHaveCount(7);
+      await panel(page).getByTestId('dated-unignore').click();
+      await expect(rows(page)).toHaveCount(8);
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('ap.healthcheck.datedIgnore') ?? '[]'))).toEqual([]);
+    });
+
+    test('a long list is paged by the server: windows, previous and next', async ({ page }) => {
+      const total = 60;
+      const group = (i: number) => ({
+        display: `fake-${String(i).padStart(2, '0')}-<date>`, base: `fake-${String(i).padStart(2, '0')}-`, members: 5, new7: 1, per_day7: 0.2, window7: 5, new30: 1,
+        shards: 10, primary_shards: 5, store: 1000, primary_store: 500, forecast: 'no forecast', first: 'a', last: 'b', active: true, resolved: false, tip: 'tip',
+      });
+      const offsets: number[] = [];
+      await page.route('**/healthcheck/dated-streams*', async (route) => {
+        const u = new URL(route.request().url());
+        const offset = Number(u.searchParams.get('offset') ?? 0);
+        const limit = Number(u.searchParams.get('limit') ?? 25);
+        offsets.push(offset);
+        const groups = Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, k) => group(offset + k));
+        await route.fulfill({ json: { taken_at: 1, offset, matched: total, active: total, inactive: 0, ignored: 0, groups } });
+      });
+      await openHealth(page);
+      await expect(rows(page)).toHaveCount(25);
+      await expect(panel(page).getByTestId('dated-range')).toHaveText('Groups 1 to 25 of 60');
+      await expect(panel(page).getByTestId('dated-prev')).toBeDisabled();
+      await panel(page).getByTestId('dated-next').click();
+      await expect(panel(page).getByTestId('dated-range')).toHaveText('Groups 26 to 50 of 60');
+      await panel(page).getByTestId('dated-next').click();
+      await expect(panel(page).getByTestId('dated-range')).toHaveText('Groups 51 to 60 of 60');
+      await expect(rows(page)).toHaveCount(10);
+      await expect(panel(page).getByTestId('dated-next')).toBeDisabled();
+      await panel(page).getByTestId('dated-prev').click();
+      await expect(panel(page).getByTestId('dated-range')).toHaveText('Groups 26 to 50 of 60');
+      expect(offsets).toContain(25);
+      expect(offsets).toContain(50);
+    });
+  });
+
   test('the status bubbles have classes and enough contrast against their background', async ({ page }) => {
     await openHealth(page);
     for (const s of ['critical', 'warning', 'ok']) {
@@ -238,6 +366,22 @@ test.describe('a check disabled by configuration', () => {
     await page.getByTestId('health-hide-heap').click();
     await expect(page.getByTestId('health-hidden-line')).toContainText('1 check hidden:');
     await expect(page.getByTestId('health-disabled')).toBeVisible();
+  });
+});
+
+test.describe('dated stream groups ignored by configuration', () => {
+  test.skip(RESTRICTED || !DISABLED_URL, 'needs the server with [health_check] dated_ds_ignore');
+  test.use({ baseURL: DISABLED_URL || undefined });
+
+  test('a configured prefix leaves the group out of the list, the counts, and the old streams line', async ({ page }) => {
+    await openHealth(page);
+    const c = check(page, 'datastream_dated_names');
+    const panel = c.getByTestId('dated-panel');
+    await expect(panel.getByTestId('dated-row')).toHaveCount(7);
+    await expect(panel.getByTestId('dated-row').filter({ hasText: 'legacy-dated-<date>' })).toHaveCount(0);
+    await expect(panel.getByTestId('dated-counts')).toHaveText('7 groups: 5 still growing, 2 not');
+    await expect(panel.getByTestId('dated-ignored-config')).toHaveText('1 more group is ignored by the server configuration (dated_ds_ignore).');
+    await expect(c.locator('.sum')).toContainText('17 old streams to clean up in 2 groups');
   });
 });
 

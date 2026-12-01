@@ -162,10 +162,7 @@ fn plans(now: i64, broken: bool) -> Vec<Plan> {
             let day = date_dots(day_of(created));
             out.push(Plan {
                 generation: 1,
-                stream: format!(
-                    "{name}{}",
-                    if compact { day.replace('.', "") } else { day }
-                ),
+                stream: format!("{name}{}", if compact { day.replace('.', "") } else { day }),
                 created_ms: created,
                 pri: 1,
                 rep: 1,

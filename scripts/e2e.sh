@@ -459,7 +459,7 @@ group_healthcheck() {
   start_mock healthcheck
   write_mock_config 10s
   sed "s/^listen = .*/listen = \"127.0.0.1:${port2}\"/" "${WORK}/mock.toml" > "${WORK}/mock-hc-disabled.toml"
-  printf '\n[health_check]\ndisabled = ["tiny_shards", "cpu"]\n' >> "${WORK}/mock-hc-disabled.toml"
+  printf '\n[health_check]\ndisabled = ["tiny_shards", "cpu"]\ndated_ds_ignore = ["legacy-dated-"]\n' >> "${WORK}/mock-hc-disabled.toml"
   start_server "${WORK}/mock.toml" "${SERVER_PORT}" app
   start_server "${WORK}/mock-hc-disabled.toml" "${port2}" hc-disabled
   run_spec healthcheck healthcheck.spec.ts APERIO_E2E_URL="${SERVER_URL}" APERIO_E2E_DISABLED_URL="http://127.0.0.1:${port2}/"
