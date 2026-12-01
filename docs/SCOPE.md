@@ -39,14 +39,23 @@ Cross-cutting in the MVP:
 
 ## 2. Navigation and cross-cutting screens
 
-Screens are grouped in the top bar (ARCHITECTURE chapter 6): Overview, Nodes, **Data inspect** (Indices, Cat, Analysis), **Data work** (Create index, Aliases, Templates, ILM, Snapshots), **Cluster operations** (Relocating), Settings, REST console, Events. Ctrl+K (Cmd+K) opens a quick switcher over all screens. Index detail and node detail are routes below Indices and Nodes.
+Screens are grouped in the top bar (ARCHITECTURE chapter 6): Overview, Nodes, **Data inspect** (Analysis, Capacity planner, Cat, Data Streams, Force merge advisor, Health check, Indices, Search analysis, Tasks and thread pools), **Data work** (Create index, Aliases, Templates, ILM, Snapshots), **Cluster operations** (Relocating), Settings, REST console, Events. Ctrl+K (Cmd+K) opens a quick switcher over all screens. Index detail and node detail are routes below Indices and Nodes. The cluster name in the top bar opens a cluster switcher over the configured clusters that keeps the current section when the target has it.
 
 ## 3. Implemented after the first MVP definition
 
 Everything that this document once listed as phase 2 or 3 or as "later" is built and is in the module table above: templates (legacy ones read-only), repositories and snapshots, analysis, the REST console, create index, aliases, ILM, allocation explain (inside Relocating), per-cluster credentials, and the extended cluster settings editor.
 
+Added since, all read-only unless stated (details in CHANGELOG, Unreleased):
+- **Tasks and thread pools** (Data inspect): thread pools per node and pool (queue, rejections and completions per second, approximate queue wait, skew), running tasks with presets, filters, parent and child grouping and a confirmed cancel, the master pending-task queue, indexing pressure per node, hot threads on demand, and a findings strip. A request-driven sampler keeps recent counters in memory only while someone watches. (`_tasks`, `_cat/thread_pool`, `_nodes/stats`, `_cluster/pending_tasks`, `_nodes/hot_threads`)
+- **Rates and Hot spots:** indexing and search rates for the cluster, nodes, busiest indices and data streams, and one index; hot nodes against the tier average, hot shards among a bounded set of sampled candidates, shard skew of one index, uneven placement.
+- **Health check:** about twenty read-only checks with severity, offenders, and links to the fixing screen; thresholds in `[health_check]`; a check that cannot be read is shown as not checked.
+- **Force merge advisor:** a verdict per index, segments per shard, deleted share, estimated reclaimed space and transient disk need, an ILM view with policy snippets; the action reuses the existing force merge flow; thresholds in `[force_merge]`.
+- **Search analysis:** live query shapes from running searches (literals masked, memory only), search statistics per index and node, a profiling inspector for a pasted query, and query anti-pattern checks.
+- **Prefetch and cache:** low-priority warming of the cheap list screens (`[ui] prefetch`, per cluster `prefetch`), configurable freshness (`[cache]`), stale-while-revalidate, `X-Aperio-Data-Age`.
+- **Kubernetes:** a Helm chart (`charts/aperio`) and Argo CD examples.
+
 ## 4. Not implemented (deliberately)
-- SLM (snapshot lifecycle policies), data stream lifecycle, searchable snapshots, removing backing indices from a data stream and editing the index template that sets a stream's policy, the tasks API.
+- SLM (snapshot lifecycle policies), data stream lifecycle, searchable snapshots, removing backing indices from a data stream and editing the index template that sets a stream's policy.
 - REST console: endpoint and field autocomplete, several requests in one editor, history shared across browsers.
 - Writing legacy index templates (they are listed and shown read-only).
 - Analysis: several texts in the UI, templates as a source of analyzers.
