@@ -105,9 +105,8 @@
         },
         "auth": {
           "type": "object",
-          "required": ["provider"],
           "properties": {
-            "provider": { "type": "string", "enum": ["none", "ldap"] },
+            "provider": { "type": "string", "enum": ["", "none", "ldap"] },
             "ldap": {
               "type": "object",
               "properties": {

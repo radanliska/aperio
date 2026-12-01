@@ -47,14 +47,11 @@ Keep `certs/ca.key` private; anyone holding it can mint certificates your client
 
 ## 4. Edit aperio.toml
 
-The starter file has one cluster and no application login:
+The starter file has one cluster and no application login. No LDAP is needed to start: without an `[auth]` section Aperio has no login screen of its own and each cluster asks for an Elasticsearch account:
 
 ```toml
 [server]
 session_key_file = "/run/secrets/session_key"
-
-[auth]
-provider = "none"          # or "ldap" with an [auth.ldap] section, see docs/CONFIGURATION.md
 
 [[clusters]]
 id = "main"
@@ -75,8 +72,8 @@ auth = "none"
 Add one `[[clusters]]` block per cluster. Per cluster:
 
 - `auth` is how users authenticate to Elasticsearch:
-  - `login`: users sign in to Aperio with LDAP or AD and the same account is used toward the cluster. It needs an application login (`provider = "ldap"`); with `provider = "none"` Aperio refuses to start.
-  - `basic`: each user types an Elasticsearch username and password for that cluster at sign-in.
+  - `login`: users sign in to Aperio with LDAP or AD and the same account is used toward the cluster. It needs the optional application login (`provider = "ldap"` with an `[auth.ldap]` section, see docs/CONFIGURATION.md); without one Aperio refuses to start.
+  - `basic` (the default): each user types an Elasticsearch username and password for that cluster at sign-in.
   - `none`: no credentials are sent (Elasticsearch without security); anyone who can open Aperio can use that cluster.
 - `auth_check = "root"` (only with `auth = "basic"`) checks the sign-in with `GET /` instead of the `_security` API. Use it with ReadonlyREST or a proxy in front of Elasticsearch, where `_security/_authenticate` is not available.
 - `ca_file` trusts a private CA for that cluster. Mount the PEM file into the container (the commented volume in the compose file) and point `ca_file` at the path inside the container.

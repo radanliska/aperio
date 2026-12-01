@@ -79,7 +79,7 @@ The image sets `APERIO_CONFIG`; when the file is not mounted the defaults are us
 docker run --rm -p 127.0.0.1:9000:9000 -e APERIO_AUTH=none aperio:dev
 ```
 
-In the image it logs three warnings: that the config file named by `APERIO_CONFIG` was not found (defaults and permissive safeguards apply), that nobody has to log in to the application itself (anyone who can reach the port can use it, and with the default safeguards can make the server connect to any URL), and that the session key is random (sessions end at restart and replicas do not share them). Mount a config file, a session key, and safeguards for anything beyond a trial. With an application login (LDAP) that login gates every request, so a `basic` cluster means signing in twice (application, then cluster) and a `none` cluster is protected by the LDAP login; with `--auth none` there is no gate at all and a `none` cluster is open to every visitor. Verified with the image: a mounted `[server]` file plus `--dev-auth` answers `/healthz` and `docker stop` takes 0.1 s with exit code 0. The one-line start without a file is covered by tests of the binary (`crates/ap-server/tests/binary_auth.rs`); it has not been run in the image.
+In the image it logs three warnings: that the config file named by `APERIO_CONFIG` was not found (defaults and permissive safeguards apply), that nobody has to log in to the application itself (with a cluster of mode `none`, anyone who can reach the port can use it; the warning appears only then), and that the session key is random (sessions end at restart and replicas do not share them). Mount a config file, a session key, and safeguards for anything beyond a trial. With an application login (LDAP) that login gates every request, so a `basic` cluster means signing in twice (application, then cluster) and a `none` cluster is protected by the LDAP login; with `--auth none` there is no gate at all and a `none` cluster is open to every visitor. Verified with the image: a mounted `[server]` file plus `--dev-auth` answers `/healthz` and `docker stop` takes 0.1 s with exit code 0. The one-line start without a file is covered by tests of the binary (`crates/ap-server/tests/binary_auth.rs`); it has not been run in the image.
 
 Compose snippet:
 
@@ -255,8 +255,8 @@ A colleague then needs Docker, a config file, and a session key. A minimal `aper
 [server]
 session_key_file = "/run/secrets/session_key"
 
-[auth]
-provider = "none"                  # no application login: publish the port on 127.0.0.1 only
+# No [auth] section: there is no application login and no LDAP is needed. Publish the port on
+# 127.0.0.1 only, or put a TLS proxy in front.
 
 [session]
 idle_timeout = "24h"               # a sleeping laptop or tab does not log you out within a day
@@ -282,7 +282,7 @@ docker run -d --name aperio --restart unless-stopped --read-only --cap-drop ALL 
 # open http://localhost:9000 and sign in to the cluster with your Elasticsearch account
 ```
 
-Notes for the colleague: on a Linux host the mounted key file must be readable by user 10001 (or pass the key with `-e APERIO_SESSION_KEY=...` instead of a file); an Elasticsearch on the colleague's own machine is `https://host.docker.internal:9200` (section 3.1), and a cluster behind a tunnel needs the `extra_hosts` mapping of section 3.1; `auth_check = "root"` is only for clusters whose access control is not X-Pack (verifying the account with `GET /`); on a shared server use the LDAP login instead of `provider = "none"` and put a TLS proxy in front (section 7). If the container exits at once, `docker logs aperio` names the config problem.
+Notes for the colleague: on a Linux host the mounted key file must be readable by user 10001 (or pass the key with `-e APERIO_SESSION_KEY=...` instead of a file); an Elasticsearch on the colleague's own machine is `https://host.docker.internal:9200` (section 3.1), and a cluster behind a tunnel needs the `extra_hosts` mapping of section 3.1; `auth_check = "root"` is only for clusters whose access control is not X-Pack (verifying the account with `GET /`); on a shared server consider the optional LDAP login (`provider = "ldap"`, CONFIGURATION 4.5 and 4.8) and put a TLS proxy in front (section 7). If the container exits at once, `docker logs aperio` names the config problem.
 
 ## 4. Environment variables
 

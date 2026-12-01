@@ -66,5 +66,8 @@ fn the_example_config_parses() {
     let config = Config::from_toml(text).expect("example config");
     assert_eq!(config.clusters.len(), 1);
     assert_eq!(config.ca_bundles.len(), 1);
-    assert!(config.auth.ldap.is_some());
+    // The example starts with the simple setup: no application login, an account typed per cluster.
+    // The LDAP blocks in it are commented examples.
+    assert!(config.auth.ldap.is_none());
+    assert_eq!(config.auth.provider_name(), "none");
 }

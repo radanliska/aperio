@@ -91,10 +91,14 @@ config:
     # public_cluster_list: true
 
   auth:
-    # "none": no login to Aperio itself, every cluster takes its own credentials (see `auth` of a
-    # cluster). Anyone who reaches the Service can use it. "ldap": direct bind as the typed user.
-    provider: none
-    # With provider "ldap". Aperio binds as the user (no service account), so there is no bind
+    # Unset (the default): no login to Aperio itself and no [auth] section is rendered; every
+    # cluster then takes an Elasticsearch account typed for it (`auth: basic`). No LDAP needed.
+    # "none" says the same explicitly. "ldap" (advanced, optional): direct bind as the typed user;
+    # with it a cluster's `auth` defaults to "login" (the LDAP credentials are forwarded to
+    # Elasticsearch), or set `auth: basic` per cluster to type an Elasticsearch account instead.
+    # An `ldap` block without a provider also means "ldap".
+    provider: ""
+    # Only for the LDAP login. Aperio binds as the user (no service account), so there is no bind
     # password to configure.
     ldap: {}
       # url: "ldaps://ldap.example.com:636"
