@@ -5,9 +5,13 @@
  */
 export type IndexRatesQuery = { 
 /**
- * `indexing` (default) or `search`.
+ * `indexing` (default), `search`, `name`, `docs`, or `size`; `backing` too for data streams.
  */
 sort: string | null, 
+/**
+ * `asc` or `desc`; defaults to ascending for `name` and descending for the numbers.
+ */
+dir: string | null, 
 /**
  * Defaults to 25, at most 100.
  */

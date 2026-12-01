@@ -89,7 +89,7 @@ test('rates: totals, per-node bars, the node link, and the node pager text', asy
   const widths = await bars.evaluateAll((els) => els.map((e) => (e as HTMLElement).style.width));
   expect(widths.length).toBe(12);
   expect(widths.some((w) => w === '100%')).toBe(true);
-  await expect(rows.first().locator('td').nth(2)).toContainText('%');
+  await expect(rows.first().locator('td').nth(3)).toContainText('%');
   const link = rows.first().getByRole('link');
   const name = (await link.innerText()).trim();
   await link.click();
@@ -99,25 +99,40 @@ test('rates: totals, per-node bars, the node link, and the node pager text', asy
   expect(name.length).toBeGreaterThan(0);
 });
 
-test('rates: busiest indices toggle between indexing and search, filter by name, and show data streams', async ({ page }) => {
+test('rates: busiest indices sort by every column, filter by name, and show data streams', async ({ page }) => {
   await login(page);
-  await openRates(page);
+  await page.goto(`./#/c/${CLUSTER}/ops/rates/indices`);
+  await expect(page.getByTestId('rates-section-indices')).toBeVisible();
   const table = page.getByTestId('busiest-table');
   await refreshUntil(page, async () => (await table.count()) > 0);
   const rows = page.getByTestId('busiest-row');
   await expect(rows.first()).toBeVisible();
   await expect(page.getByTestId('busiest-scope-indices')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('busiest-sort-indexing')).toHaveAttribute('aria-pressed', 'true');
-  await expect(table.getByRole('columnheader', { name: 'Indexing' })).toHaveAttribute('aria-sort', 'descending');
+  const head = (name: string) => table.getByRole('columnheader', { name });
+  await expect(head('Indexing')).toHaveAttribute('aria-sort', 'descending');
 
-  // search
-  await page.getByTestId('busiest-sort-search').click();
-  await expect(page.getByTestId('busiest-sort-search')).toHaveAttribute('aria-pressed', 'true');
-  await expect(table.getByRole('columnheader', { name: 'Search' })).toHaveAttribute('aria-sort', 'descending');
-  await expect(table.getByRole('columnheader', { name: 'Indexing' })).not.toHaveAttribute('aria-sort', 'descending');
+  // every column header sorts: a click, the keyboard, and the direction flip
+  await head('Search').getByRole('button').click();
+  await expect(head('Search')).toHaveAttribute('aria-sort', 'descending');
+  await expect(head('Indexing')).toHaveAttribute('aria-sort', 'none');
   await expect(rows.first()).toBeVisible();
-  await page.getByTestId('busiest-sort-indexing').click();
-  await expect(table.getByRole('columnheader', { name: 'Indexing' })).toHaveAttribute('aria-sort', 'descending');
+  await head('Name').getByRole('button').click();
+  await expect(head('Name')).toHaveAttribute('aria-sort', 'ascending');
+  await expect.poll(async () => {
+    const names = await rows.locator('td.mono a').allInnerTexts();
+    return JSON.stringify(names) === JSON.stringify([...names].sort());
+  }).toBe(true);
+  await head('Name').getByRole('button').focus();
+  await page.keyboard.press('Enter');
+  await expect(head('Name')).toHaveAttribute('aria-sort', 'descending');
+  for (const col of ['Documents', 'Size', 'Indexing']) {
+    await head(col).getByRole('button').click();
+    await expect(head(col)).toHaveAttribute('aria-sort', 'descending');
+    await expect(rows.first()).toBeVisible();
+  }
+  await head('Size').getByRole('button').click();
+  await head('Size').getByRole('button').click();
+  await expect(head('Size')).toHaveAttribute('aria-sort', 'descending');
 
   // the name filter keeps only matching names, a name nobody has says so
   await page.getByTestId('busiest-name').fill('metrics');
@@ -130,10 +145,109 @@ test('rates: busiest indices toggle between indexing and search, filter by name,
   // data streams
   await page.getByTestId('busiest-scope-datastreams').click();
   await expect(page.getByTestId('busiest-scope-datastreams')).toHaveAttribute('aria-pressed', 'true');
-  await expect(table.getByRole('columnheader', { name: 'Backing indices' })).toBeVisible();
+  await expect(head('Backing indices')).toBeVisible();
+  await head('Backing indices').getByRole('button').click();
+  await expect(head('Backing indices')).toHaveAttribute('aria-sort', 'descending');
   await expect(rows.first().locator('td.mono a')).toHaveAttribute('href', new RegExp(`#/c/${CLUSTER}/datastreams/`));
   await page.getByTestId('busiest-scope-indices').click();
-  await expect(table.getByRole('columnheader', { name: 'Backing indices' })).toHaveCount(0);
+  await expect(head('Backing indices')).toHaveCount(0);
+  // the sort that only data streams have falls back to indexing
+  await expect(head('Indexing')).toHaveAttribute('aria-sort', 'descending');
+});
+
+test('rates: the node table sorts by every column and filters by name like the Nodes screen', async ({ page }) => {
+  await login(page);
+  await openRates(page);
+  const table = page.getByTestId('rates-nodes');
+  const rows = page.getByTestId('rates-node-row');
+  await expect(rows).toHaveCount(12);
+  const head = (name: string) => table.getByRole('columnheader', { name });
+  await expect(head('Indexing')).toHaveAttribute('aria-sort', 'descending');
+  const names = async () => (await rows.locator('td:first-child a').allInnerTexts()).map((n) => n.trim());
+  await head('Node').getByRole('button').click();
+  await expect(head('Node')).toHaveAttribute('aria-sort', 'ascending');
+  await expect.poll(async () => JSON.stringify(await names())).toBe(JSON.stringify([...(await names())].sort()));
+  await head('Node').getByRole('button').click();
+  await expect(head('Node')).toHaveAttribute('aria-sort', 'descending');
+  await expect.poll(async () => (await names())[0]! >= (await names())[11]!).toBe(true);
+  for (const col of ['Indexing', 'Search', 'Share of indexing', 'Compared to average']) {
+    await head(col).getByRole('button').click();
+    await expect(head(col)).toHaveAttribute('aria-sort', 'descending');
+    await expect(rows).toHaveCount(12);
+  }
+  // the filter: substring (case-insensitive) and glob, with the same placeholder as the Nodes screen
+  const filter = page.getByTestId('rates-node-filter');
+  await expect(filter).toHaveAttribute('placeholder', 'Filter nodes by name');
+  const first = (await names())[0]!;
+  await filter.fill(first.slice(1, 4).toUpperCase());
+  await expect.poll(async () => (await names()).every((n) => n.toLowerCase().includes(first.slice(1, 4).toLowerCase()))).toBe(true);
+  await filter.fill(`${first}*`);
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByTestId('rates-node-count')).toContainText('1 of 12 nodes');
+  await filter.fill('zz-no-node');
+  await expect(page.getByTestId('rates-nodes-empty')).toContainText('No node matches the name filter.');
+  // the totals above do not depend on the filter
+  await expect(page.getByTestId('rates-card-indexing')).toBeVisible();
+  await filter.fill('');
+  await expect(rows).toHaveCount(12);
+});
+
+test('rates: Nodes and Indices sections have their own URLs, the last one is remembered, and a hidden one asks for nothing', async ({ page }) => {
+  await login(page);
+  const requested: string[] = [];
+  page.on('request', (r) => {
+    const u = new URL(r.url());
+    if (u.pathname.includes('/rates/indices') || u.pathname.includes('/rates/datastreams')) requested.push(u.pathname);
+  });
+  await openRates(page);
+  const nav = page.getByRole('navigation', { name: 'Rates sections' });
+  await expect(nav.getByRole('link', { name: 'Nodes' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('rates-section-nodes')).toBeVisible();
+  await expect(page.getByTestId('rates-card-indexing')).toBeVisible();
+  // the cluster totals stay above both sections, and the Indices list was never asked for
+  await refreshBtn(page).click();
+  await page.waitForTimeout(500);
+  expect(requested).toEqual([]);
+
+  await nav.getByRole('link', { name: 'Indices' }).click();
+  await expect(page).toHaveURL(new RegExp(`#/c/${CLUSTER}/ops/rates/indices$`));
+  await expect(nav.getByRole('link', { name: 'Indices' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('rates-section-indices')).toBeVisible();
+  await expect(page.getByTestId('rates-card-indexing')).toBeVisible();
+  await expect.poll(() => requested.length).toBeGreaterThan(0);
+
+  // keyboard: the links are reachable and Enter follows one
+  await nav.getByRole('link', { name: 'Nodes' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`#/c/${CLUSTER}/ops/rates/nodes$`));
+  await expect(page.getByTestId('rates-section-nodes')).toBeVisible();
+  const before = requested.length;
+  await refreshBtn(page).click();
+  await page.waitForTimeout(500);
+  expect(requested.length).toBe(before);
+
+  // remembered: the Rates link without a section opens the last one used
+  await nav.getByRole('link', { name: 'Indices' }).click();
+  await page.goto(`./#/c/${CLUSTER}/ops/hotspots`);
+  await expect(page.getByTestId('hotspots-panel')).toBeVisible();
+  await page.getByTestId('sub-rates').click();
+  await expect(page.getByTestId('rates-section-indices')).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Indices' })).toHaveAttribute('aria-current', 'page');
+  // a deep link wins over the remembered one
+  await page.goto(`./#/c/${CLUSTER}/ops/rates/nodes`);
+  await expect(page.getByTestId('rates-section-nodes')).toBeVisible();
+});
+
+test('rates: both sections fit a 320 px window without a horizontal page scroll', async ({ page }) => {
+  await login(page);
+  await page.setViewportSize({ width: 320, height: 700 });
+  for (const sub of ['nodes', 'indices']) {
+    await page.goto(`./#/c/${CLUSTER}/ops/rates/${sub}`);
+    await expect(page.getByTestId(`rates-section-${sub}`)).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Rates sections' })).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  }
 });
 
 test('hot spots: hot nodes, hot shards with candidate counts, the skew check from a row, and placement', async ({ page }) => {
@@ -209,7 +323,7 @@ test('the overview, the node list, and the index detail show the rate chips and 
 
 
   // the index detail has its own chips
-  await page.goto(`./#/c/${CLUSTER}/ops/rates`);
+  await page.goto(`./#/c/${CLUSTER}/ops/rates/indices`);
   const first = page.getByTestId('busiest-row').first().locator('td.mono a');
   await refreshUntil(page, async () => (await page.getByTestId('busiest-row').count()) > 0);
   await first.click();

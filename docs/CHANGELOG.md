@@ -2,6 +2,16 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.6.0 (unreleased)
+
+### Added
+- **Rates:** the node table and the busiest indices and data streams table sort by every column (click or keyboard, with `aria-sort`), the order is applied on the server, and the node table has a name filter (substring or `*` glob) like the Nodes screen. The screen is split into **Nodes** and **Indices** sections with their own addresses; the cluster totals stay above both, the last section used is remembered, and the hidden Indices section makes no request.
+- **ILM and Force merge advisor:** the ILM policies and indices lists and the ILM suggestions of the Force merge advisor show when the data was checked.
+
+### Fixed
+- The thread pools header reads "1 sample" instead of "1 samples".
+- Opening a top menu with the mouse no longer highlights its first entry as if it were hovered; the keyboard still moves the focus into the menu.
+
 ## 0.5.0 (2026-12-01)
 
 ### Added

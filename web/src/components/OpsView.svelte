@@ -140,7 +140,7 @@
     {:else if section === 'pressure'}
       <IndexingPressurePanel {ctx} {apiBase} onfindings={(l) => report('pressure', l)} />
     {:else if section === 'rates'}
-      <RatesPanel {ctx} {apiBase} />
+      <RatesPanel {ctx} {apiBase} {sub} />
     {:else if section === 'hotspots'}
       <HotspotsPanel {ctx} {apiBase} onfindings={(l) => report('hotspots', l)} />
     {:else if section === 'threads'}
