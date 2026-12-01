@@ -140,7 +140,7 @@ const SERVER_IDS = [
   'cluster_status', 'unassigned_shards', 'disk_watermarks', 'shards_per_node', 'shards_per_heap', 'tiny_shards', 'huge_shards',
   'zero_replicas', 'heap', 'cpu', 'master_nodes', 'versions', 'pending_tasks', 'thread_pool_rejections', 'indexing_pressure',
   'file_descriptors', 'circuit_breakers', 'read_only_blocks', 'allocation_settings', 'ilm', 'ilm_unmanaged', 'slm', 'license',
-  'total_fields_limit', 'upgrade_deprecations',
+  'total_fields_limit', 'upgrade_deprecations', 'datastream_dated_names',
 ];
 
 describe('the hint covers every check', () => {
@@ -159,6 +159,20 @@ describe('the hint covers every check', () => {
     expect(new Set(lines.map((l) => l.id)).size).toBe(SERVER_IDS.length);
     expect(lines.find((l) => l.id === 'total_fields_limit')?.why).toContain('field limit');
     expect(HINT_INTRO).toContain('never as OK');
+  });
+
+  it('explains the consequence of dated data stream names and points to the Data Streams screen', () => {
+    const dated = hintLines().find((l) => l.id === 'datastream_dated_names');
+    expect(dated?.title).toBe('Dated data stream names');
+    expect(dated?.why).toContain('backing indices, shards, mappings, and ILM state');
+    expect(dated?.why).toContain('master');
+    expect(dated?.why).toContain('forecast is only an estimate');
+    expect(dated?.why).toContain('grows without limit');
+    expect(dated?.why).toContain('ILM deletes whole streams');
+    expect(checkTitle('datastream_dated_names')).toBe('Dated data stream names');
+    expect(disabledText(['datastream_dated_names'])).toBe('Disabled by configuration: Dated data stream names');
+    expect(linkLabel({ tab: 'datastreams' })).toBe('Open Data Streams');
+    expect(linkHref('prod', { tab: 'datastreams' })).toBe('#/c/prod/datastreams');
   });
 
   it('names a disabled check by its title and keeps an unknown id as it is', () => {

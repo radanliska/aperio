@@ -102,6 +102,21 @@ pub struct BackingFacts<'a> {
     pub policy: Option<&'a str>,
 }
 
+/// What the health check reads of one data stream: its backing indices (oldest first) and how
+/// it is retained. See [`DataStreamTable::streams_matching`].
+#[derive(Debug, Clone)]
+pub struct StreamFacts<'a> {
+    pub name: &'a str,
+    pub backing: Vec<&'a str>,
+    /// `dsl`, `ilm`, or `none`.
+    pub retention_kind: &'static str,
+    /// `data_retention` of the data stream lifecycle (for example `30d`), when it has one.
+    pub retention: Option<&'a str>,
+    /// The ILM policy of the stream, when it has one.
+    pub ilm_policy: Option<&'a str>,
+    pub system: bool,
+}
+
 /// The data streams of one cluster and user, immutable (the join with the snapshot is cached
 /// inside).
 #[derive(Debug)]
@@ -336,6 +351,22 @@ impl DataStreamTable {
             .iter()
             .filter(|s| matches(&s.name))
             .flat_map(|s| s.backing.iter().map(|b| b.name.clone()))
+            .collect()
+    }
+
+    /// The streams whose name satisfies `matches`, with their backing indices and retention.
+    pub fn streams_matching(&self, matches: impl Fn(&str) -> bool) -> Vec<StreamFacts<'_>> {
+        self.streams
+            .iter()
+            .filter(|s| matches(&s.name))
+            .map(|s| StreamFacts {
+                name: &s.name,
+                backing: s.backing.iter().map(|b| b.name.as_str()).collect(),
+                retention_kind: s.retention_kind,
+                retention: s.retention.as_deref(),
+                ilm_policy: s.ilm_policy.as_deref(),
+                system: s.system,
+            })
             .collect()
     }
 

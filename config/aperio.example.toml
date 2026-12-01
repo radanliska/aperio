@@ -77,11 +77,13 @@ timeout = "60s"                 # total time of one request
 # total_fields_max_indices = 50      # the field limit check reads only the largest N indices (by document count)
 # total_fields_warning_percent = 80  # share of index.mapping.total_fields.limit
 # total_fields_critical_percent = 95
+# dated_ds_warning = 5               # data streams whose names differ only by a date (logs-app-2026.12.01): warning from this many in one group
+# dated_ds_critical = 20             # critical from this many (both at least 2, critical not below warning)
 # Checks that are not run at all (no call to Elasticsearch). Valid ids: cluster_status, unassigned_shards,
 # disk_watermarks, shards_per_node, shards_per_heap, tiny_shards, huge_shards, zero_replicas, heap, cpu,
 # master_nodes, versions, pending_tasks, thread_pool_rejections, indexing_pressure, file_descriptors,
 # circuit_breakers, read_only_blocks, allocation_settings, ilm, ilm_unmanaged, slm, license,
-# total_fields_limit, upgrade_deprecations. An unknown id stops the start.
+# total_fields_limit, upgrade_deprecations, datastream_dated_names. An unknown id stops the start.
 # disabled = ["tiny_shards"]
 
 # Thresholds of the Force merge advisor; all optional, the values shown are the defaults.

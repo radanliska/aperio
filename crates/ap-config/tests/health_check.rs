@@ -14,6 +14,20 @@ fn defaults_disable_nothing() {
     assert_eq!(cfg.health_check.total_fields_max_indices, 50);
     assert_eq!(cfg.health_check.total_fields_warning_percent, 80);
     assert_eq!(cfg.health_check.total_fields_critical_percent, 95);
+    assert_eq!(cfg.health_check.dated_ds_warning, 5);
+    assert_eq!(cfg.health_check.dated_ds_critical, 20);
+}
+
+#[test]
+fn the_dated_stream_thresholds_are_validated() {
+    assert!(parse("dated_ds_warning = 1").is_err());
+    assert!(parse("dated_ds_critical = 1\ndated_ds_warning = 2").is_err());
+    assert!(parse("dated_ds_warning = 0").is_err());
+    assert!(parse("dated_ds_warning = 10\ndated_ds_critical = 9").is_err());
+    assert!(parse("dated_ds_warning = 10\ndated_ds_critical = 10").is_ok());
+    assert!(parse("dated_ds_warning = 2\ndated_ds_critical = 3").is_ok());
+    assert!(parse("dated_ds_warning = 30").is_err());
+    assert!(parse("disabled = [\"datastream_dated_names\"]").is_ok());
 }
 
 #[test]

@@ -17,6 +17,7 @@ pub mod console;
 mod cores;
 pub mod create;
 pub mod datastreams;
+pub mod datedstreams;
 pub mod debug;
 pub mod detail;
 pub mod diff;

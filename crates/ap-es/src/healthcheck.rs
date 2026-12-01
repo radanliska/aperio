@@ -23,6 +23,8 @@ use ap_config::HealthCheckConfig;
 use serde_json::Value;
 
 use crate::client::{BasicAuth, EsClient};
+use crate::datastreams::{DataStreamTable, StreamFacts, fetch_table as fetch_streams};
+use crate::datedstreams::{self, Forecast, Group, Member, Retention, Source};
 use crate::error::EsError;
 use crate::ilm::{IlmCaches, fetch_policies};
 use crate::opsinsight::{OpsInsightCache, run_build};
@@ -84,6 +86,7 @@ pub struct Inputs<'a> {
     pub ops: &'a OpsInsightCache,
     pub relocation: &'a RelocationCache,
     pub ilm: &'a IlmCaches,
+    pub streams: &'a TtlCache<DataStreamTable>,
     pub config: &'a HealthCheckConfig,
 }
 
@@ -127,6 +130,7 @@ fn detail(columns: &[&str], rows: Vec<Vec<String>>, total: usize) -> Option<Heal
     (!rows.is_empty()).then(|| HealthCheckDetail {
         columns: columns.iter().map(|c| (*c).to_owned()).collect(),
         rows,
+        tips: None,
         total: u32::try_from(total).unwrap_or(u32::MAX),
     })
 }
@@ -287,9 +291,10 @@ async fn execute(inp: &Inputs<'_>) -> HealthCheckResponse {
         unless_off(off("slm"), check_slm(inp)),
         unless_off(off("license"), check_license(inp)),
     );
-    let (fields, deprecations) = tokio::join!(
+    let (fields, deprecations, dated) = tokio::join!(
         unless_off(off("total_fields_limit"), check_total_fields(inp)),
         unless_off(off("upgrade_deprecations"), check_deprecations(inp)),
+        unless_off(off("datastream_dated_names"), check_dated_names(inp)),
     );
 
     let mut checks = snapshot_items;
@@ -321,6 +326,7 @@ async fn execute(inp: &Inputs<'_>) -> HealthCheckResponse {
     checks.extend(license);
     checks.extend(fields);
     checks.extend(deprecations);
+    checks.extend(dated);
     checks.retain(|c| !off(&c.id));
 
     let mut counts = HealthCheckCounts::default();
@@ -2091,6 +2097,453 @@ async fn check_ilm_unmanaged(inp: &Inputs<'_>) -> HealthCheckItem {
     it
 }
 
+// ---------------------------------------------------------------- dated data stream names
+
+const DATED_ID: &str = "datastream_dated_names";
+const DATED_TITLE: &str = "Dated data stream names";
+
+/// The delete age of every ILM policy that has a delete phase (`None` for one without), by name.
+fn ilm_delete_ages(table: &crate::ilm::PolicyTable) -> HashMap<&str, Option<i64>> {
+    table
+        .rows()
+        .iter()
+        .map(|r| (r.name.as_str(), r.retention.delete_after_ms))
+        .collect()
+}
+
+/// How a stream is retained: the `data_retention` of its lifecycle, or the delete `min_age` of
+/// its ILM policy. `ages` is `None` when the policies could not be read.
+fn stream_retention(s: &StreamFacts<'_>, ages: Option<&HashMap<&str, Option<i64>>>) -> Retention {
+    match s.retention_kind {
+        "dsl" => match s.retention {
+            None => Retention::Forever,
+            Some(text) => crate::ilm::age_to_ms(text)
+                .filter(|&ms| ms > 0)
+                .map_or(Retention::Unknown, |ms| {
+                    Retention::After(ms, Source::Lifecycle)
+                }),
+        },
+        "ilm" => match (ages, s.ilm_policy) {
+            (Some(ages), Some(policy)) => match ages.get(policy) {
+                Some(Some(ms)) if *ms > 0 => Retention::After(*ms, Source::Ilm),
+                Some(_) => Retention::Forever,
+                None => Retention::Unknown,
+            },
+            _ => Retention::Unknown,
+        },
+        _ => Retention::Forever,
+    }
+}
+
+/// The exact figures of the data streams whose names carry a time token, from the snapshot.
+fn dated_members(
+    snap: &ClusterSnapshot,
+    table: &DataStreamTable,
+    ages: Option<&HashMap<&str, Option<i64>>>,
+) -> Vec<Member> {
+    let streams = table.streams_matching(|n| datedstreams::parse_token(n).is_some());
+    let wanted: rustc_hash::FxHashSet<&str> = streams
+        .iter()
+        .flat_map(|s| s.backing.iter().copied())
+        .collect();
+    let t = &snap.indices;
+    let mut at: rustc_hash::FxHashMap<&str, usize> = rustc_hash::FxHashMap::default();
+    at.reserve(wanted.len());
+    for i in 0..t.len() {
+        let name = t.name(i);
+        if wanted.contains(name) {
+            at.insert(name, i);
+        }
+    }
+    streams
+        .iter()
+        .filter(|s| !s.system)
+        .map(|s| {
+            let mut m = Member {
+                name: s.name.to_owned(),
+                first_backing_created: s
+                    .backing
+                    .first()
+                    .and_then(|n| at.get(n).and_then(|&i| t.created_of(i))),
+                first_backing_generation: s
+                    .backing
+                    .first()
+                    .and_then(|n| datedstreams::backing_generation(n)),
+                shards: 0,
+                primary_shards: 0,
+                store: 0,
+                primary_store: 0,
+                write_shards: 0,
+                write_store: 0,
+                missing_backing: 0,
+                retention: stream_retention(s, ages),
+            };
+            for (n, name) in s.backing.iter().enumerate() {
+                let Some(&i) = at.get(name) else {
+                    m.missing_backing += 1;
+                    continue;
+                };
+                let pri = u64::from(t.pri.get(i).copied().unwrap_or(0));
+                let rep = u64::from(t.rep.get(i).copied().unwrap_or(0));
+                m.primary_shards += pri;
+                m.shards += pri * (1 + rep);
+                if n + 1 == s.backing.len() {
+                    m.write_shards = pri * (1 + rep);
+                    m.write_store = t.store_of(i).unwrap_or(0);
+                }
+                m.store += t.store_of(i).unwrap_or(0);
+                m.primary_store += t.pri_store_of(i).unwrap_or(0);
+            }
+            m
+        })
+        .collect()
+}
+
+fn fmt_count(v: f64) -> String {
+    format!("{:.0}", v.round())
+}
+
+fn fmt_size_f(v: f64) -> String {
+    fmt_bytes(v.max(0.0) as u64)
+}
+
+fn fmt_rate(v: f64) -> String {
+    if v >= 10.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.2}")
+    }
+}
+
+fn fmt_days(v: f64) -> String {
+    if (v - v.round()).abs() < 0.05 {
+        format!("{:.0} d", v.round())
+    } else {
+        format!("{v:.1} d")
+    }
+}
+
+/// The forecast cell. It always says what it is.
+fn forecast_cell(g: &Group) -> String {
+    match &g.forecast {
+        Forecast::NotEnoughHistory => "not enough history".to_owned(),
+        Forecast::NoNewStreams => "no new stream in the last 7 days".to_owned(),
+        Forecast::StreamsOnly { streams, reason } => format!(
+            "forecast: +{} streams per 30 days; retention {reason}, no size forecast",
+            fmt_count(*streams)
+        ),
+        Forecast::GrowsWithoutLimit {
+            streams,
+            write_shards,
+            write_store,
+            window_shards,
+            window_store,
+            ..
+        } => format!(
+            "forecast: grows without limit, +{} streams per 30 days, ~{} shards, ~{} ({} shards and {} of that leave again with the retention)",
+            fmt_count(*streams),
+            fmt_count(write_shards + window_shards),
+            fmt_size_f(write_store + window_store),
+            fmt_count(*window_shards),
+            fmt_size_f(*window_store)
+        ),
+        Forecast::SteadyState {
+            shards,
+            store,
+            retention_days,
+            ..
+        } => format!(
+            "forecast: ~{} shards, ~{} at steady state (ILM, {} retention)",
+            fmt_count(*shards),
+            fmt_size_f(*store),
+            fmt_days(*retention_days)
+        ),
+        Forecast::Growth30 { shards, store, .. } => format!(
+            "forecast: +{} shards, +{} per 30 days (no deletion)",
+            fmt_count(*shards),
+            fmt_size_f(*store)
+        ),
+    }
+}
+
+/// The row tooltip: the exact numbers, the windows, and the inputs of the forecast.
+fn dated_tip(g: &Group) -> String {
+    let mut lines = vec![
+        format!(
+            "Name format: {}. Exact now: {} streams, {} shards ({} primary), {} on disk ({} primary).",
+            g.kind.label(),
+            g.members,
+            g.shards,
+            g.primary_shards,
+            fmt_bytes(g.store),
+            fmt_bytes(g.primary_store)
+        ),
+        format!(
+            "First stream created {}, last {}{}.",
+            datedstreams::fmt_date(g.first_created),
+            datedstreams::fmt_date(g.last_created),
+            if g.created_from_name > 0 {
+                format!(
+                    " ({} of {} creation times taken from the date in the name, because the first backing index is gone)",
+                    g.created_from_name, g.members
+                )
+            } else {
+                String::new()
+            }
+        ),
+        format!(
+            "New streams per day: {}/day over the last {} ({} created); {}/day over the last {} ({} created).",
+            fmt_rate(g.per_day7),
+            fmt_days(g.window7),
+            g.last7,
+            fmt_rate(g.per_day30),
+            fmt_days(g.window30),
+            g.last30
+        ),
+    ];
+    if g.window7 < 7.0 {
+        lines.push(format!(
+            "The group is only {} old, so the windows are shorter than 7 and 30 days.",
+            fmt_days(g.window30)
+        ));
+    }
+    let footprint = format!(
+        "{} created in the last 7 days have a median of {} shards and {}",
+        g.recent,
+        fmt_count(g.median_shards),
+        fmt_size_f(g.median_store)
+    );
+    match &g.forecast {
+        Forecast::SteadyState {
+            streams,
+            retention_days,
+            ..
+        } => {
+            lines.push(format!(
+                "Forecast (an estimate, not a measurement): {}/day x {} retention ({}) = {} streams at steady state, x the median footprint of the recent streams ({footprint}).",
+                fmt_rate(g.per_day7),
+                fmt_days(*retention_days),
+                Source::Ilm.label(),
+                fmt_count(*streams)
+            ));
+            lines.push(
+                "ILM deletes a whole data stream once its only remaining index is older than min_age (the age of a write index that never rolled over counts from its creation), so a stream that stops receiving data disappears after about that time and the count levels off. This is an estimate."
+                    .to_owned(),
+            );
+        }
+        Forecast::GrowsWithoutLimit {
+            streams,
+            write_shards,
+            write_store,
+            window_shards,
+            window_store,
+            retention_days,
+        } => {
+            lines.push(
+                "Forecast (an estimate, not a measurement): this group grows without limit. The data stream lifecycle deletes old backing indices but never the write index and never the stream itself, so every stream keeps at least its write index."
+                    .to_owned(),
+            );
+            lines.push(format!(
+                "Part 1, what stays: {}/day x 30 days = {} new streams, x the median write index of the recent streams ({} shards, {}) = {} shards, {}. This is a lower bound for streams that no longer receive data: a write index that holds data stays until the stream itself is deleted.",
+                fmt_rate(g.per_day7),
+                fmt_count(*streams),
+                fmt_count(g.median_write_shards),
+                fmt_size_f(g.median_write_store),
+                fmt_count(*write_shards),
+                fmt_size_f(*write_store)
+            ));
+            lines.push(format!(
+                "Part 2, what leaves again: the older backing indices inside the {} retention ({}): {}/day x {} x the median footprint of the recent streams without their write index ({footprint}, minus the write index), floored at 0 = {} shards, {}.",
+                fmt_days(*retention_days),
+                Source::Lifecycle.label(),
+                fmt_rate(g.per_day7),
+                fmt_days(*retention_days),
+                fmt_count(*window_shards),
+                fmt_size_f(*window_store)
+            ));
+            lines.push(
+                "The total is part 1 plus part 2; the parts do not overlap."
+                    .to_owned(),
+            );
+        }
+        Forecast::StreamsOnly { streams, reason } => lines.push(format!(
+            "Forecast (an estimate, not a measurement): the retention of the streams is {reason} (members are retained in different ways, or the ILM policies could not be read), so only the growth of the number of streams is given: {}/day x 30 days = {} more streams. No size forecast.",
+            fmt_rate(g.per_day7),
+            fmt_count(*streams)
+        )),
+        Forecast::Growth30 { streams, .. } => lines.push(format!(
+            "Forecast (an estimate, not a measurement): no retention deletes these streams, so {}/day x 30 days = {} more streams, x the median footprint of the recent streams ({footprint}).",
+            fmt_rate(g.per_day7),
+            fmt_count(*streams)
+        )),
+        Forecast::NotEnoughHistory => lines.push(format!(
+            "No forecast: it needs at least {} streams created on at least {} different days; this group has {} on {}.",
+            datedstreams::MIN_MEMBERS,
+            datedstreams::MIN_DAYS,
+            g.members,
+            plural(g.distinct_days, "day", "days")
+        )),
+        Forecast::NoNewStreams => lines.push(
+            "No forecast: no stream was created in the last 7 days, so nothing grows at the moment."
+                .to_owned(),
+        ),
+    }
+    if g.missing_backing > 0 {
+        lines.push(format!(
+            "{} backing indices are not in the index list the account may see; they are not in the sums.",
+            g.missing_backing
+        ));
+    }
+    lines.join("\n")
+}
+
+/// The verdict and the table from the analyzed groups.
+fn dated_item(groups: &[Group], streams_total: usize, cfg: &HealthCheckConfig) -> HealthCheckItem {
+    let (warning, critical) = (
+        cfg.dated_ds_warning as usize,
+        cfg.dated_ds_critical as usize,
+    );
+    let shown: Vec<&Group> = groups.iter().filter(|g| g.members >= warning).collect();
+    let worst = shown.first();
+    let status = match worst {
+        Some(g) if g.members >= critical => St::Critical,
+        Some(_) => St::Warning,
+        None => St::Ok,
+    };
+    let summary = match worst {
+        None => match groups.first() {
+            None => format!(
+                "None of the {streams_total} data streams has a name that ends in a date or time."
+            ),
+            Some(g) => format!(
+                "No group of data streams that differ only by a date has {warning} or more members; the largest, {}, has {}.",
+                g.display, g.members
+            ),
+        },
+        Some(g) => format!(
+            "{} of data streams differ only by a date in their name; the largest, {}, has {} streams (warning from {warning}, critical from {critical}).",
+            plural(shown.len(), "group", "groups"),
+            g.display,
+            g.members
+        ),
+    };
+    let mut it = mk(DATED_ID, DATED_TITLE, status, summary);
+    if status != St::Ok {
+        it.note = Some(
+            "Shards and sizes are exact for the streams that exist now. The forecast is an estimate from the streams created in the last 7 days, never a measurement; its inputs are in the tooltip of the row."
+                .to_owned(),
+        );
+        let rows: Vec<Vec<String>> = shown
+            .iter()
+            .take(DETAIL_ROWS)
+            .map(|g| {
+                vec![
+                    g.display.clone(),
+                    g.members.to_string(),
+                    format!(
+                        "{} ({}/day over {})",
+                        g.last7,
+                        fmt_rate(g.per_day7),
+                        fmt_days(g.window7)
+                    ),
+                    format!("{} ({} primary)", g.shards, g.primary_shards),
+                    format!(
+                        "{} ({} primary)",
+                        fmt_bytes(g.store),
+                        fmt_bytes(g.primary_store)
+                    ),
+                    forecast_cell(g),
+                    g.first.clone(),
+                    g.last.clone(),
+                ]
+            })
+            .collect();
+        let tips: Vec<String> = shown
+            .iter()
+            .take(DETAIL_ROWS)
+            .map(|g| dated_tip(g))
+            .collect();
+        it.detail = detail(
+            &[
+                "Group",
+                "Streams now",
+                "New in 7 days",
+                "Shards now",
+                "Size now",
+                "Forecast",
+                "First stream",
+                "Last stream",
+            ],
+            rows,
+            shown.len(),
+        );
+        if let Some(d) = it.detail.as_mut() {
+            d.tips = Some(tips);
+        }
+    }
+    it.link = link("datastreams", None);
+    it
+}
+
+async fn check_dated_names(inp: &Inputs<'_>) -> HealthCheckItem {
+    const WHAT: &str = "the data streams (_data_stream)";
+    if indices_refused(&inp.snapshot) {
+        return refused(DATED_ID, DATED_TITLE, "the index list (_cat/indices)");
+    }
+    let table = match inp
+        .streams
+        .get(inp.cluster, inp.user_key, || {
+            fetch_streams(inp.client, inp.auth)
+        })
+        .await
+    {
+        Ok(t) => t,
+        Err(e) => return not_checked(DATED_ID, DATED_TITLE, WHAT, &e),
+    };
+    if table.is_empty() {
+        return mk(
+            DATED_ID,
+            DATED_TITLE,
+            St::NotUsed,
+            "There are no data streams.",
+        );
+    }
+    // The ILM policies are only needed for a stream that is under ILM, and a failure of that
+    // call only makes the retention of those streams unknown.
+    let any_ilm = !table
+        .streams_matching(|n| datedstreams::parse_token(n).is_some())
+        .iter()
+        .all(|s| s.retention_kind != "ilm");
+    let policies = if any_ilm {
+        inp.ilm
+            .policies
+            .get(inp.cluster, inp.user_key, || {
+                fetch_policies(inp.client, inp.auth)
+            })
+            .await
+            .ok()
+    } else {
+        None
+    };
+    let (snap, cfg) = (Arc::clone(&inp.snapshot), inp.config.clone());
+    let total = table.len();
+    let built = run_build(move || {
+        let ages = policies.as_deref().map(ilm_delete_ages);
+        let members = dated_members(&snap, &table, ages.as_ref());
+        let groups = datedstreams::analyze(&members, now_ms());
+        dated_item(&groups, total, &cfg)
+    })
+    .await;
+    built.unwrap_or_else(|_| {
+        mk(
+            DATED_ID,
+            DATED_TITLE,
+            St::NotChecked,
+            "The data stream names could not be examined.",
+        )
+    })
+}
+
 // ---------------------------------------------------------------- mapping field limit
 
 /// The number of fields that count against `index.mapping.total_fields.limit` in the `mappings`
@@ -2511,6 +2964,223 @@ mod tests {
         assert!(set.contains(".ds-a-1") && set.contains(".ds-b-1"));
         assert_eq!(set.len(), 2);
         assert!(dsl_managed(&json!({})).is_empty());
+    }
+
+    // ---- dated data stream names
+
+    const DAY: i64 = 86_400_000;
+    const T0: i64 = 1_800_000_000_000;
+
+    /// `n` daily data streams `base-2026.11.NN` with one backing index each (2 primaries, 1
+    /// replica, 1000 bytes in all, 500 for the primaries), created `i + 0.5` days before `T0`.
+    fn dated_fixture(
+        base: &str,
+        n: usize,
+        lifecycle: serde_json::Value,
+    ) -> (DataStreamTable, ClusterSnapshot) {
+        let mut streams = Vec::new();
+        let mut rows = Vec::new();
+        for i in 0..n {
+            let name = format!("{base}2026.11.{:02}", i + 1);
+            let backing = format!(".ds-{name}-2026.11.{:02}-000001", i + 1);
+            let mut s = json!({"name": name, "status": "GREEN", "generation": 1,
+                "indices": [{"index_name": backing}]});
+            if !lifecycle.is_null() {
+                s["lifecycle"] = lifecycle.clone();
+            }
+            streams.push(s);
+            rows.push(
+                json!({"index": backing, "uuid": "u", "health": "green", "status": "open",
+                "pri": "2", "rep": "1", "docs.count": "10", "store.size": "1000",
+                "pri.store.size": "500",
+                "creation.date": (T0 - (i as i64 * DAY) - DAY / 2).to_string()}),
+            );
+        }
+        let table = crate::datastreams::parse_table(
+            &serde_json::to_vec(&json!({ "data_streams": streams })).unwrap(),
+            1,
+        )
+        .unwrap();
+        let snap = ClusterSnapshot::from_bodies(
+            &serde_json::to_vec(&rows).unwrap(),
+            b"[]",
+            b"[]",
+            br#"{"cluster_name":"c","status":"green"}"#,
+            false,
+            2_000,
+        )
+        .unwrap();
+        (table, snap)
+    }
+
+    fn dated_cfg(warning: u32, critical: u32) -> HealthCheckConfig {
+        HealthCheckConfig {
+            dated_ds_warning: warning,
+            dated_ds_critical: critical,
+            ..HealthCheckConfig::default()
+        }
+    }
+
+    fn dated_run(
+        table: &DataStreamTable,
+        snap: &ClusterSnapshot,
+        cfg: &HealthCheckConfig,
+    ) -> HealthCheckItem {
+        let members = dated_members(snap, table, None);
+        let groups = datedstreams::analyze(&members, T0);
+        dated_item(&groups, table.len(), cfg)
+    }
+
+    #[test]
+    fn dated_members_sum_the_backing_indices_exactly() {
+        let (table, snap) = dated_fixture("logs-d-", 6, json!(null));
+        let members = dated_members(&snap, &table, None);
+        assert_eq!(members.len(), 6);
+        for m in &members {
+            assert_eq!((m.shards, m.primary_shards), (4, 2));
+            assert_eq!((m.store, m.primary_store), (1000, 500));
+            assert_eq!(m.missing_backing, 0);
+            assert_eq!(m.first_backing_generation, Some(1));
+        }
+        let groups = datedstreams::analyze(&members, T0);
+        assert_eq!(groups.len(), 1);
+        assert_eq!((groups[0].shards, groups[0].store), (24, 6000));
+        assert_eq!(groups[0].first_created, T0 - 5 * DAY - DAY / 2);
+    }
+
+    #[test]
+    fn dated_status_follows_the_thresholds() {
+        for (n, want) in [
+            (4, St::Ok),
+            (5, St::Warning),
+            (19, St::Warning),
+            (20, St::Critical),
+            (25, St::Critical),
+        ] {
+            let (table, snap) = dated_fixture("logs-d-", n, json!(null));
+            let it = dated_run(&table, &snap, &dated_cfg(5, 20));
+            assert_eq!(it.status, want, "{n} streams");
+            assert_eq!(it.detail.is_some(), want != St::Ok);
+        }
+        // The thresholds are the configured ones.
+        let (table, snap) = dated_fixture("logs-d-", 3, json!(null));
+        assert_eq!(
+            dated_run(&table, &snap, &dated_cfg(2, 3)).status,
+            St::Critical
+        );
+        assert_eq!(
+            dated_run(&table, &snap, &dated_cfg(2, 4)).status,
+            St::Warning
+        );
+    }
+
+    #[test]
+    fn dated_table_has_one_cell_and_one_tip_per_column_and_row() {
+        let (table, snap) = dated_fixture(
+            "logs-d-",
+            12,
+            json!({"enabled": true, "data_retention": "30d"}),
+        );
+        let it = dated_run(&table, &snap, &dated_cfg(5, 20));
+        let d = it.detail.unwrap();
+        assert_eq!(d.rows.len(), 1);
+        assert_eq!(d.rows[0].len(), d.columns.len());
+        assert_eq!(d.tips.as_ref().map(Vec::len), Some(1));
+        let row = &d.rows[0];
+        assert_eq!(row[0], "logs-d-<date>");
+        assert_eq!(row[1], "12");
+        assert_eq!(row[3], "48 (24 primary)");
+        assert!(row[4].starts_with("11.7 KB"), "{}", row[4]);
+        // 7 in the last 7 days; 12 streams a day apart; the forecast is labeled and uses 30 days.
+        assert!(row[2].starts_with("7 (1.00/day over 7 d)"), "{}", row[2]);
+        assert!(
+            row[5].starts_with("forecast: grows without limit, +30 streams per 30 days"),
+            "{}",
+            row[5]
+        );
+        // The oldest stream is the one with the highest day number in this fixture.
+        assert_eq!(row[6], "logs-d-2026.11.12");
+        assert_eq!(row[7], "logs-d-2026.11.01");
+        let tip = &d.tips.unwrap()[0];
+        assert!(tip.contains("not a measurement") && tip.contains("data stream lifecycle"));
+        assert!(tip.contains("never the write index and never the stream"));
+        assert!(tip.contains("Part 1, what stays") && tip.contains("Part 2, what leaves again"));
+        assert_eq!(it.link.unwrap().tab, "datastreams");
+        assert!(it.summary.contains("logs-d-<date>"));
+    }
+
+    #[test]
+    fn dated_forecast_without_retention_and_with_little_history() {
+        let (table, snap) = dated_fixture("logs-d-", 8, json!(null));
+        let d = dated_run(&table, &snap, &dated_cfg(5, 20)).detail.unwrap();
+        assert!(d.rows[0][5].starts_with("forecast: +"), "{}", d.rows[0][5]);
+        assert!(d.rows[0][5].contains("no deletion"));
+        let (table, snap) = dated_fixture("logs-d-", 2, json!(null));
+        let d = dated_run(&table, &snap, &dated_cfg(2, 20)).detail.unwrap();
+        assert_eq!(d.rows[0][5], "not enough history");
+    }
+
+    #[test]
+    fn dated_names_outside_a_group_and_system_streams_are_left_alone() {
+        let body = json!({"data_streams": [
+            {"name": "plain", "indices": []},
+            {"name": "logs-2026-prod", "indices": []},
+            {"name": ".sys-2026.11.01", "system": true, "indices": []},
+            {"name": "ok-2026.11.01", "indices": []},
+        ]});
+        let table =
+            crate::datastreams::parse_table(&serde_json::to_vec(&body).unwrap(), 1).unwrap();
+        let snap = ClusterSnapshot::from_bodies(
+            b"[]",
+            b"[]",
+            b"[]",
+            br#"{"cluster_name":"c","status":"green"}"#,
+            false,
+            2_000,
+        )
+        .unwrap();
+        let members = dated_members(&snap, &table, None);
+        assert_eq!(
+            members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+            ["ok-2026.11.01"]
+        );
+        let it = dated_run(&table, &snap, &dated_cfg(5, 20));
+        assert_eq!(it.status, St::Ok);
+        assert!(it.detail.is_none());
+    }
+
+    #[test]
+    fn dated_retention_comes_from_the_lifecycle_or_the_ilm_delete_age() {
+        let body = json!({"data_streams": [
+            {"name": "a-2026.11.01", "lifecycle": {"enabled": true, "data_retention": "7d"}, "indices": []},
+            {"name": "b-2026.11.01", "lifecycle": {"enabled": true}, "indices": []},
+            {"name": "c-2026.11.01", "ilm_policy": "p30", "indices": []},
+            {"name": "d-2026.11.01", "ilm_policy": "keep", "indices": []},
+            {"name": "e-2026.11.01", "ilm_policy": "gone", "indices": []},
+            {"name": "f-2026.11.01", "indices": []},
+        ]});
+        let table =
+            crate::datastreams::parse_table(&serde_json::to_vec(&body).unwrap(), 1).unwrap();
+        let ages: HashMap<&str, Option<i64>> =
+            HashMap::from([("p30", Some(30 * DAY)), ("keep", None)]);
+        let facts = table.streams_matching(|_| true);
+        let of = |ages: Option<&HashMap<&str, Option<i64>>>| -> Vec<Retention> {
+            facts.iter().map(|s| stream_retention(s, ages)).collect()
+        };
+        assert_eq!(
+            of(Some(&ages)),
+            [
+                Retention::After(7 * DAY, Source::Lifecycle),
+                Retention::Forever,
+                Retention::After(30 * DAY, Source::Ilm),
+                Retention::Forever,
+                Retention::Unknown,
+                Retention::Forever,
+            ]
+        );
+        // Policies that could not be read make the ILM streams unknown, not forever.
+        assert_eq!(of(None)[2], Retention::Unknown);
+        assert_eq!(of(None)[0], Retention::After(7 * DAY, Source::Lifecycle));
     }
 
     #[test]

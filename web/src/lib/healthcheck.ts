@@ -119,6 +119,7 @@ export const CHECKS: readonly CheckInfo[] = [
   { id: 'license', title: 'License', why: 'An expired license switches paid features off, and security stops working on some license types.' },
   { id: 'total_fields_limit', title: 'Mapping field limit', why: 'An index that reaches its field limit (1000 by default) rejects every document that needs a new field, and a huge mapping slows the cluster state; only the largest indices are examined.' },
   { id: 'upgrade_deprecations', title: 'Upgrade deprecations', why: 'Critical deprecations are settings that stop working in the next major version; fix them before the upgrade, or a node or an index may refuse to start.' },
+  { id: 'datastream_dated_names', title: 'Dated data stream names', why: 'A new data stream for every day or month, instead of one stream that rolls over, adds backing indices, shards, mappings, and ILM state with every period; the cluster state grows and the master gets slower. A data stream lifecycle never deletes a stream or its write index, so such a group grows without limit; ILM deletes whole streams, so it levels off. The sizes shown are exact, the forecast is only an estimate.' },
 ];
 
 const BY_ID = new Map(CHECKS.map((c) => [c.id, c]));
@@ -221,6 +222,7 @@ const TAB_LABELS: Record<string, string> = {
   settings: 'Settings',
   relocating: 'Relocating',
   grid: 'Overview',
+  datastreams: 'Data Streams',
 };
 
 export function linkLabel(link: HealthCheckLink): string {

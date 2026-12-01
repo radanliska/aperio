@@ -329,6 +329,8 @@ pub mod health_check_defaults {
     pub const TOTAL_FIELDS_MAX_INDICES: u32 = 50;
     pub const TOTAL_FIELDS_WARNING_PERCENT: u32 = 80;
     pub const TOTAL_FIELDS_CRITICAL_PERCENT: u32 = 95;
+    pub const DATED_DS_WARNING: u32 = 5;
+    pub const DATED_DS_CRITICAL: u32 = 20;
 }
 
 /// The ids of all health checks, in the order the page lists them before sorting. A check id in
@@ -360,6 +362,7 @@ pub const HEALTH_CHECK_IDS: &[&str] = &[
     "license",
     "total_fields_limit",
     "upgrade_deprecations",
+    "datastream_dated_names",
 ];
 
 /// Thresholds of the cluster health check page (`[health_check]`). Every key is optional.
@@ -393,6 +396,10 @@ pub struct HealthCheckConfig {
     pub total_fields_max_indices: u32,
     pub total_fields_warning_percent: u32,
     pub total_fields_critical_percent: u32,
+    /// Data streams in one group whose names differ only by a time token, from which the dated
+    /// data stream check warns and turns critical.
+    pub dated_ds_warning: u32,
+    pub dated_ds_critical: u32,
     /// Ids of checks that are not run at all (see [`HEALTH_CHECK_IDS`]).
     pub disabled: Vec<String>,
 }
@@ -426,6 +433,8 @@ impl Default for HealthCheckConfig {
             total_fields_max_indices: d::TOTAL_FIELDS_MAX_INDICES,
             total_fields_warning_percent: d::TOTAL_FIELDS_WARNING_PERCENT,
             total_fields_critical_percent: d::TOTAL_FIELDS_CRITICAL_PERCENT,
+            dated_ds_warning: d::DATED_DS_WARNING,
+            dated_ds_critical: d::DATED_DS_CRITICAL,
             disabled: Vec::new(),
         }
     }
@@ -539,6 +548,18 @@ impl HealthCheckConfig {
             100,
             false,
         )?;
+        if self.dated_ds_warning < 2 || self.dated_ds_critical < 2 {
+            return Err(ConfigError::Invalid(
+                "health_check.dated_ds_warning and health_check.dated_ds_critical must be at least 2"
+                    .to_owned(),
+            ));
+        }
+        if self.dated_ds_warning > self.dated_ds_critical {
+            return Err(ConfigError::Invalid(
+                "health_check.dated_ds_warning must not be larger than health_check.dated_ds_critical"
+                    .to_owned(),
+            ));
+        }
         for id in &self.disabled {
             if !HEALTH_CHECK_IDS.contains(&id.as_str()) {
                 return Err(ConfigError::Invalid(format!(

@@ -203,7 +203,7 @@
                       </thead>
                       <tbody>
                         {#each c.detail.rows as r, i (i)}
-                          <tr>{#each r as cell, j (j)}<td>{cell}</td>{/each}</tr>
+                          <tr title={c.detail.tips?.[i] || undefined}>{#each r as cell, j (j)}<td>{cell}</td>{/each}</tr>
                         {/each}
                       </tbody>
                     </table>

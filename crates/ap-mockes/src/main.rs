@@ -140,8 +140,10 @@ async fn main() -> std::io::Result<()> {
         es_version: args.es_version.clone(),
     };
     let relocating = args.relocating;
+    let broken = args.broken;
     let cluster = tokio::task::spawn_blocking(move || {
         let mut cluster = generate(&opts);
+        ap_mockes::dated::add_dated_streams(&mut cluster, broken);
         if let Some(n) = relocating {
             settle(&mut cluster);
             seed_relocations(&mut cluster, n);

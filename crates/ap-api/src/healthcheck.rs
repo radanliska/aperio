@@ -34,6 +34,11 @@ pub struct HealthCheckLink {
 pub struct HealthCheckDetail {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    /// An optional explanation per row (same order), shown as a tooltip; empty when no row has
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tips: Option<Vec<String>>,
     /// How many offenders there are in all (the rows are only the worst ones).
     pub total: u32,
 }
