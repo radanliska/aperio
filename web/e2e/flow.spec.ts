@@ -117,7 +117,8 @@ test('a 401 anywhere returns to login and back to the same page afterwards', asy
   await context.clearCookies();
   // The click removes the button (the app switches to the login screen), which makes Playwright's
   // click() retry forever; dispatching the event avoids waiting for a "completed" click.
-  await page.getByRole('button', { name: 'Refresh now' }).dispatchEvent('click');
+  // Firefox can be quicker: a background request may already have hit the 401 and shown the login before the click.
+  await page.getByRole('button', { name: 'Refresh now' }).dispatchEvent('click', undefined, { timeout: 3_000 }).catch(() => undefined);
   await expect(page).toHaveURL(/#\/login\?next=/);
   await page.getByLabel('Username').fill(USER);
   await page.getByLabel('Password').fill(PASS);

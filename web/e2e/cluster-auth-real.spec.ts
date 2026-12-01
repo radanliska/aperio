@@ -79,7 +79,8 @@ test.describe('native Elasticsearch accounts, no LDAP', () => {
       const cookies = (await page.context().cookies()).filter((c) => c.name.startsWith('ap_t_'));
       expect(cookies).toHaveLength(1);
       expect(cookies[0]).toMatchObject({ httpOnly: true });
-      expect(cookies[0]!.path).toContain(`/api/c/${id}/`);
+      // One cookie per browser tab (ap_t_<tab id>) for the whole API root; the cluster it is good for sits inside the ciphertext.
+      expect(cookies[0]!.path).toMatch(/\/api\/$/);
 
       // The Indices tab lists real indices through the cluster's own account.
       await goToTab(page, 'Indices');
@@ -94,19 +95,34 @@ test.describe('native Elasticsearch accounts, no LDAP', () => {
     });
   }
 
-  test('the two real clusters have separate sessions: signing out of one keeps the other', async ({ page }) => {
+  test('a tab is signed in to one cluster at a time; another tab keeps its own cluster', async ({ page, context }) => {
     await page.goto('./#/c/es8-basic/grid');
     await signIn(page, USER, PASS);
     await expectData(page, /ES 8\./);
+    // The same tab opening ES 9 asks for its account, and signing in replaces the sign-in to ES 8.
     await page.goto('./#/c/es9-basic/grid');
-    await expect(form(page)).toBeVisible(); // ES 8's session does not open ES 9
+    await expect(form(page)).toBeVisible();
     await signIn(page, USER, PASS);
     await expectData(page, /ES 9\./);
-
-    await signOutButton(page).click();
-    await expect(form(page)).toBeVisible();
     await page.goto('./#/c/es8-basic/grid');
+    await expect(form(page)).toBeVisible();
+
+    // A second tab (own tab id, same cookie jar) signs in to ES 8 independently of the first one.
+    await signIn(page, USER, PASS);
     await expectData(page, /ES 8\./);
+    const other = await context.newPage();
+    await other.goto('./#/c/es9-basic/grid');
+    await expect(form(other)).toBeVisible();
+    await signIn(other, USER, PASS);
+    await expectData(other, /ES 9\./);
+    await page.reload();
+    await expectData(page, /ES 8\./);
+
+    await signOutButton(other).click();
+    await expect(form(other)).toBeVisible();
+    await page.reload();
+    await expectData(page, /ES 8\./);
+    await other.close();
   });
 
   test('es8-open (an Elasticsearch without security): opens with no prompt and shows data', async ({ page }) => {

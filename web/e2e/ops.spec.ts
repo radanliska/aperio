@@ -254,7 +254,8 @@ test('a 403 shows the missing privilege', async ({ page }) => {
   await page.getByTestId('op-close').click();
 });
 
-test('partial failures are listed and can be copied', async ({ page, context }) => {
+test('partial failures are listed and can be copied', async ({ page, context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Browser limitation: only Chromium can grant the clipboard-read permission, so the copied text cannot be read back.');
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await login(page);
   await openIndices(page);

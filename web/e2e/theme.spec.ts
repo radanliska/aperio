@@ -47,17 +47,22 @@ test.describe('server default system', () => {
 
   test('the theme is set before the first paint (no flash)', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' });
-    await page.addInitScript(() => localStorage.setItem('ap.theme', 'dark'));
-    let early: string | null = null;
-    await page.route('**/*.js', async (route) => {
-      // The init script is a blocking classic script in <head>: by the time the app module is
-      // requested, the attribute is already there.
-      if (route.request().url().includes('/assets/')) early = await theme(page);
-      await route.continue();
+    // Records every value of data-theme from the very start of the document: the init script in <head> must set
+    // 'dark' at once and nothing may ever show 'light' (reading the attribute from a route handler is racy and
+    // returned null in current browsers).
+    await page.addInitScript(() => {
+      localStorage.setItem('ap.theme', 'dark');
+      const seen: Array<string | null> = [];
+      (window as unknown as { __themes: Array<string | null> }).__themes = seen;
+      new MutationObserver((records) => {
+        for (const r of records) seen.push((r.target as Element).getAttribute('data-theme'));
+      }).observe(document, { attributes: true, subtree: true, attributeFilter: ['data-theme'] });
     });
     await page.goto('./');
     await expect(page).toHaveURL(/#\/login/);
-    expect(early).toBe('dark');
+    const seen = await page.evaluate(() => (window as unknown as { __themes: Array<string | null> }).__themes);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((v) => v === 'dark'), `data-theme values seen: ${seen.join(', ')}`).toBe(true);
   });
 
   test('the density map and the code editor follow the theme', async ({ page }) => {
