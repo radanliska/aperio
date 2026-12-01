@@ -272,26 +272,27 @@
     grid-area: badge;
     font-size: 12px;
     font-weight: 600;
-    padding: 1px 8px;
+    padding: 1px 10px;
     border-radius: 10px;
-    border: 1px solid var(--border);
+    border: 1px solid transparent;
+    letter-spacing: normal;
+    line-height: 18px;
     white-space: nowrap;
+    color: var(--st-text);
+    background: var(--st-neutral-bg);
   }
   .badge.critical {
-    color: var(--error);
-    border-color: var(--error);
+    background: var(--st-critical-bg);
   }
   .badge.warning {
-    color: var(--warn-text);
-    border-color: var(--warn);
+    background: var(--st-warning-bg);
   }
   .badge.ok {
-    color: var(--ok);
-    border-color: var(--ok);
+    background: var(--st-ok-bg);
   }
   .badge.not_checked,
   .badge.not_used {
-    color: var(--text-muted);
+    background: var(--st-neutral-bg);
   }
   .title {
     grid-area: title;

@@ -12,6 +12,12 @@
   --warn: #f08c00;
   --warn-text: #b35c00;
   --error: #d6252b;
+  /* Status bubbles (Health check): a filled bubble with black text, readable in the light theme. */
+  --st-critical-bg: #ff9b94;
+  --st-warning-bg: #ffd166;
+  --st-ok-bg: #8fd99f;
+  --st-neutral-bg: #dfe3e8;
+  --st-text: #000000;
   --row-border: #eceef1;
   --row-alt: #fafbfc;
   --row-hover: #f1f5fb;
@@ -41,6 +47,12 @@
   --warn: #fcc419;
   --warn-text: #fcc419;
   --error: #ff6b6b;
+  /* Status bubbles in the dark theme: a deeper filled bubble with white text. */
+  --st-critical-bg: #c0392b;
+  --st-warning-bg: #946200;
+  --st-ok-bg: #1f7a3a;
+  --st-neutral-bg: #3a3f47;
+  --st-text: #ffffff;
   --row-border: #262a31;
   --row-alt: #1a1d22;
   --row-hover: #232a35;
