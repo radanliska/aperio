@@ -142,7 +142,7 @@ test('quick switcher: Ctrl+K, filtering, keyboard, focus return', async ({ page 
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAttribute('aria-modal', 'true');
   await expect(input).toBeFocused();
-  await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(17);
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(21); // 20 screens and the debug mode command
   await input.fill('CREATE');
   await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(1);
   await expect(page.getByRole('listbox').getByRole('option').first()).toContainText('Create index');

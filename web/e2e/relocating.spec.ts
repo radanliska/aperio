@@ -116,7 +116,7 @@ test('the Planned sub-tab: a note, the desired-balance stats, the list, and the 
   await page.getByTestId('planned-filter').fill(to);
   await expect(page.getByTestId('planned-count')).toHaveText(new RegExp(`^\\d+ of ${PLANNED} planned moves$`));
   await page.getByTestId('planned-filter').fill('');
-  await page.getByRole('button', { name: /To/ }).first().click();
+  await page.getByRole('columnheader', { name: /To/ }).getByRole('button').click();
   await expect(page.getByRole('columnheader', { name: /To/ })).toHaveAttribute('aria-sort', 'ascending');
 
   // Panel with the planned from -> to and the explain.

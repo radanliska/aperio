@@ -29,7 +29,7 @@ test('50k indices: scrolling the whole list, refresh ticks and filtering stay wi
 
   // This test measures the polling path (timer ticks). With the event stream live the timer only
   // runs as a 60 s safety net, so the stream is blocked here; e2e/events.spec.ts covers the live path.
-  await page.route('**/api/c/*/events', (route) => route.abort());
+  await page.route('**/api/c/*/events**', (route) => route.abort());
   await login(page);
   const client = await page.context().newCDPSession(page);
   await client.send('Performance.enable');
@@ -42,7 +42,10 @@ test('50k indices: scrolling the whole list, refresh ticks and filtering stay wi
 
   // Fast refresh so several ticks happen while scrolling.
   await page.getByLabel('Refresh interval').selectOption({ label: 'Every 5 s' });
-  expect((await counts(page)).total).toBe(50_000);
+  // 50,000 synthetic indices plus the dated groups and data stream backing indices of the mock
+  const total = (await counts(page)).total;
+  expect(total).toBeGreaterThanOrEqual(50_000);
+  expect(total).toBeLessThan(50_500);
 
   // Scroll through the whole list, one animation frame at a time, 900 px per frame (~32 rows).
   const scrollStats = await scroller(page).evaluate(async (el) => {
