@@ -209,7 +209,12 @@ pub struct TasksQuery {
     pub parent: Option<String>,
     /// Exact `X-Opaque-Id`.
     pub opaque_id: Option<String>,
-    /// Rows are sorted by running time, longest first; `offset + limit` stays within 2,000.
+    /// `running` (default), `node`, `action`, `description`, `parent`, `opaque`, or `cancellable`.
+    pub sort: Option<String>,
+    /// `asc` or `desc`; defaults to descending for `running` and ascending for the others. A missing
+    /// value is last in both directions and ties are broken by task id.
+    pub dir: Option<String>,
+    /// `offset + limit` stays within 2,000.
     pub offset: Option<u32>,
     /// Defaults to 100, capped at 500.
     pub limit: Option<u32>,

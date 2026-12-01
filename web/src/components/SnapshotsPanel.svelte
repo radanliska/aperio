@@ -8,13 +8,13 @@
   import { api } from '../lib/api';
   import { followRefresh } from '../lib/autorefresh';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatDateTime, formatInt } from '../lib/format';
   import { clusterHash } from '../lib/route';
   import {
     MAX_DELETE,
     SNAPSHOT_STATES,
     formatElapsed,
-    nextSnapshotSort,
     snapshotParams,
     toggleState,
     type SnapshotListQuery,
@@ -167,12 +167,10 @@
     { key: 'duration', label: TEXT.columns.duration, sort: 'duration', width: '110px', align: 'right' },
     { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '80px', align: 'right' },
     { key: 'shards', label: TEXT.columns.shards, sort: 'shards', width: '140px', align: 'right' },
-    { key: 'actions', label: TEXT.columns.actions, width: '210px' },
+    { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '210px' },
   ];
 
-  function onsort(field: string) {
-    Object.assign(query, nextSnapshotSort(query, field));
-  }
+  const onsort = (next: SortState) => Object.assign(query, next);
 
   const selection: TableSelection<SnapshotRow> = {
     isSelected: (row) => selected.has(row.name),

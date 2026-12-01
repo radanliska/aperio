@@ -60,8 +60,8 @@ pub use grid::{grid, grid_with, shards_of};
 pub use nodeshards::{NodeShardsAnswer, node_shards};
 pub use overview::overview;
 pub use query::{
-    DEFAULT_LIMIT, MAX_LIMIT, QueryError, count_filter, etag, etag_matches, indices_window,
-    nodes_window, nodes_window_with, resolve_filter, summary,
+    DEFAULT_LIMIT, MAX_LIMIT, NodeRates, QueryError, count_filter, etag, etag_matches,
+    indices_window, nodes_window, nodes_window_rated, nodes_window_with, resolve_filter, summary,
 };
 pub use snapshot::{ClusterSnapshot, fetch_snapshot, now_ms};
 pub use sort::{IndexSort, NodeSort, SortDir};

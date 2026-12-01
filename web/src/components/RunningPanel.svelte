@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { RestoreShard } from '../api-types/RestoreShard';
   import type { RestoresResponse } from '../api-types/RestoresResponse';
   import type { SnapshotStatusResponse } from '../api-types/SnapshotStatusResponse';
   import { api } from '../lib/api';
@@ -6,8 +7,10 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
   import { formatElapsed, snapshotPercent } from '../lib/snapshots';
+  import { TableSort } from '../lib/tablesort.svelte';
   import ErrorView from './ErrorView.svelte';
   import ProgressBar from './ProgressBar.svelte';
+  import SortTh from './SortTh.svelte';
   import StateBadge from './StateBadge.svelte';
 
   const TEXT = {
@@ -38,6 +41,10 @@
 
   let snaps = $state.raw<SnapshotStatusResponse | null>(null);
   let restores = $state.raw<RestoresResponse | null>(null);
+  // One order for the shard table of every restoring index.
+  const shardSort = new TableSort({ sort: 'shard', dir: 'asc' });
+  const shardValue = (s: RestoreShard, k: string): string | number | null =>
+    k === 'shard' ? s.shard : k === 'stage' ? s.stage : k === 'node' ? s.target_node : k === 'progress' ? s.bytes_percent : s.time_ms;
   let snapError = $state<unknown>(null);
   let restoreError = $state<unknown>(null);
 
@@ -128,15 +135,15 @@
               <table aria-label={TEXT.shardTable(r.index)}>
                 <thead>
                   <tr>
-                    <th scope="col">{TEXT.shardCols.shard}</th>
-                    <th scope="col">{TEXT.shardCols.stage}</th>
-                    <th scope="col">{TEXT.shardCols.node}</th>
-                    <th scope="col">{TEXT.shardCols.progress}</th>
-                    <th scope="col">{TEXT.shardCols.time}</th>
+                    <SortTh label={TEXT.shardCols.shard} {...shardSort.col('shard', 'number')} />
+                    <SortTh label={TEXT.shardCols.stage} {...shardSort.col('stage')} />
+                    <SortTh label={TEXT.shardCols.node} {...shardSort.col('node')} />
+                    <SortTh label={TEXT.shardCols.progress} {...shardSort.col('progress', 'number')} />
+                    <SortTh label={TEXT.shardCols.time} {...shardSort.col('time', 'number')} />
                   </tr>
                 </thead>
                 <tbody>
-                  {#each r.shards as sh (sh.shard)}
+                  {#each shardSort.apply(r.shards, shardValue, (s) => String(s.shard).padStart(8, '0')) as sh (sh.shard)}
                     <tr>
                       <td>{sh.shard}</td>
                       <td>{sh.stage}</td>
@@ -232,13 +239,13 @@
     font-size: 12.5px;
     margin-top: 4px;
   }
-  th,
+  table :global(th),
   td {
     text-align: left;
     padding: 3px 8px;
     border-bottom: 1px solid var(--row-border);
   }
-  th {
+  table :global(th) {
     color: var(--text-muted);
     font-weight: 600;
   }

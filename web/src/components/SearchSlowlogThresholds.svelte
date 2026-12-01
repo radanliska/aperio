@@ -4,8 +4,10 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { clusterHash } from '../lib/route';
   import { checkThresholdIndex, thresholdOn, thresholdRows, thresholdText } from '../lib/searchanalysis';
+  import { TableSort } from '../lib/tablesort.svelte';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     title: 'Slow-log thresholds of an index',
@@ -36,6 +38,8 @@
   let controller: AbortController | null = null;
 
   const rows = $derived(data ? thresholdRows(data) : []);
+  // The keys come in the order of the slow log (warn, info, debug, trace); no column chosen keeps it.
+  const ts = new TableSort({ sort: '', dir: 'asc' });
   const allOff = $derived(data !== null && rows.every((r) => !thresholdOn(r.value)));
 
   async function load(): Promise<void> {
@@ -86,14 +90,14 @@
       <table aria-label={TEXT.table} data-testid="thresholds-table">
         <thead>
           <tr>
-            <th scope="col">{TEXT.cols.key}</th>
-            <th scope="col">{TEXT.cols.value}</th>
-            <th scope="col">{TEXT.cols.source}</th>
-            <th scope="col">{TEXT.cols.example}</th>
+            <SortTh label={TEXT.cols.key} {...ts.col('key')} />
+            <SortTh label={TEXT.cols.value} {...ts.col('value')} />
+            <SortTh label={TEXT.cols.source} {...ts.col('source')} />
+            <SortTh label={TEXT.cols.example} {...ts.col('example')} />
           </tr>
         </thead>
         <tbody>
-          {#each rows as r (r.key)}
+          {#each ts.apply(rows, (r, k) => (k === 'key' ? r.key : k === 'value' ? thresholdText(r) : k === 'source' ? (r.explicit ? TEXT.explicit : TEXT.dflt) : r.example), (r) => r.key) as r (r.key)}
             <tr data-testid="threshold-row">
               <td class="mono wrap">{r.key}</td>
               <td class="mono">{thresholdText(r)}</td>

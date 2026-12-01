@@ -265,9 +265,9 @@ describe('tasks', () => {
   });
 
   it('builds a minimal query and adds only set filters', () => {
-    expect(buildTasksQuery(initialTasksState())).toEqual({ offset: 0, limit: 100 });
+    expect(buildTasksQuery(initialTasksState())).toEqual({ offset: 0, limit: 100, sort: 'running', dir: 'desc' });
     const q = buildTasksQuery({ ...initialTasksState(), preset: 'bulk', node: ' n1 ', minSeconds: '2', opaque: 'abc' });
-    expect(q).toEqual({ offset: 0, limit: 100, preset: 'bulk', node: 'n1', min_ms: 2000, opaque_id: 'abc' });
+    expect(q).toEqual({ offset: 0, limit: 100, sort: 'running', dir: 'desc', preset: 'bulk', node: 'n1', min_ms: 2000, opaque_id: 'abc' });
   });
 
   it('detects filters besides the preset', () => {

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { SearchShapesResponse } from '../api-types/SearchShapesResponse';
+  import type { SearchShape } from '../api-types/SearchShape';
   import { api } from '../lib/api';
+  import { TableSort } from '../lib/tablesort.svelte';
   import { followRefresh } from '../lib/autorefresh';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatDateTime, formatInt } from '../lib/format';
@@ -23,10 +25,11 @@
   } from '../lib/searchanalysis';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     sampleNow: 'Sample now',
-    sortBy: 'Sort by',
+    sortBy: 'Keep the top 50 by',
     loading: 'Loading the running searches…',
     hint: 'Elasticsearch keeps no history of search queries. This page samples the searches that are running right now (from the task list) every few seconds while it is open, groups them by query shape (all literal values are replaced by ?), and keeps the shapes in the memory of the server only: nothing is written to disk or logged. Searches that finish between two samples are never seen, so short queries are underrepresented.',
     hintLabel: 'About live shapes',
@@ -50,6 +53,10 @@
   let { ctx, apiBase }: { ctx: ClusterContext; apiBase: string } = $props();
 
   let sort = $state<ShapeSortKey>('count');
+  // The server keeps the top 50 by the chosen measure; a click on a header orders the rows that were kept.
+  const ts = new TableSort({ sort: '', dir: 'asc' });
+  const shapeValue = (s: SearchShape, k: string): string | number | null =>
+    k === 'shape' ? s.id : k === 'count' ? s.count : k === 'total' ? s.total_ms : k === 'max' ? s.max_ms : k === 'indices' ? s.indices.join(',') : k === 'nodes' ? s.nodes.join(',') : k === 'clients' ? s.clients.join(',') : s.findings.length;
   let data = $state.raw<SearchShapesResponse | null>(null);
   let error = $state<unknown>(null);
   let loading = $state(false);
@@ -124,18 +131,18 @@
         <table aria-label={TEXT.table} data-testid="shapes-table">
           <thead>
             <tr>
-              <th scope="col">{TEXT.cols.shape}</th>
-              <th scope="col" class="num">{TEXT.cols.seen}</th>
-              <th scope="col" class="num">{TEXT.cols.total}</th>
-              <th scope="col" class="num">{TEXT.cols.max}</th>
-              <th scope="col">{TEXT.cols.indices}</th>
-              <th scope="col">{TEXT.cols.nodes}</th>
-              <th scope="col">{TEXT.cols.clients}</th>
-              <th scope="col" class="num">{TEXT.cols.findings}</th>
+              <SortTh label={TEXT.cols.shape} {...ts.col('shape')} />
+              <SortTh label={TEXT.cols.seen} {...ts.col('count', 'number')} />
+              <SortTh label={TEXT.cols.total} {...ts.col('total', 'number')} />
+              <SortTh label={TEXT.cols.max} {...ts.col('max', 'number')} />
+              <SortTh label={TEXT.cols.indices} {...ts.col('indices')} />
+              <SortTh label={TEXT.cols.nodes} {...ts.col('nodes')} />
+              <SortTh label={TEXT.cols.clients} {...ts.col('clients')} />
+              <SortTh label={TEXT.cols.findings} {...ts.col('findings', 'number')} />
             </tr>
           </thead>
           <tbody>
-            {#each data.shapes as s (s.id)}
+            {#each ts.apply(data.shapes, shapeValue, (s) => s.id) as s (s.id)}
               {@const isOpen = open.has(s.id)}
               {@const findings = sortQueryFindings(s.findings)}
               <tr data-testid="shape-row">

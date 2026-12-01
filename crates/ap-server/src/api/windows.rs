@@ -52,14 +52,40 @@ pub async fn nodes(
         .relocation_cache
         .watermarks(&creds.client, &creds.auth, &creds.cluster, &creds.cache_key)
         .await;
+    // The rates of the nodes are read only for `sort=indexing` or `sort=search` (the same cheap
+    // `_nodes/stats` read as Rates, shared with it); a refusal gives the name order.
+    let (rates, rates_taken_at): (Option<ap_es::NodeRates>, i64) =
+        if matches!(query.sort.as_deref(), Some("indexing" | "search")) {
+            match state
+                .ops_insight
+                .rates(&creds.client, &creds.auth, &creds.cluster, &creds.cache_key)
+                .await
+            {
+                Ok(r) => (
+                    Some(
+                        r.nodes
+                            .into_iter()
+                            .map(|n| (n.node, (n.indexing_per_s, n.search_per_s)))
+                            .collect(),
+                    ),
+                    r.taken_at,
+                ),
+                Err(_) => (None, 0),
+            }
+        } else {
+            (None, 0)
+        };
     let snapshot = load_snapshot(&state, &creds).await;
     let snapshot = snapshot?;
-    // The marks are part of the answer, so a change of the watermarks changes the tag.
-    let tag_version =
-        snapshot.version ^ ap_es::watermarks::fingerprint(&watermarks).rotate_left(21);
+    // The marks are part of the answer, so a change of the watermarks changes the tag, and so does a
+    // new sample of the rates when the order depends on them.
+    let tag_version = snapshot.version
+        ^ ap_es::watermarks::fingerprint(&watermarks).rotate_left(21)
+        ^ (rates_taken_at as u64).rotate_left(42);
     let age = super::snapshot_age(snapshot.taken_at);
     let mut response = etagged_json(&headers, &uri, tag_version, || {
-        let window = ap_es::nodes_window_with(&snapshot, &query, Some(&watermarks))?;
+        let window =
+            ap_es::nodes_window_rated(&snapshot, &query, Some(&watermarks), rates.as_ref())?;
         note_window(window.total, window.matched, window.rows.len());
         Ok(window)
     })?;

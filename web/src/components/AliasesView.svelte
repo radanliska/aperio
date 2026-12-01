@@ -10,11 +10,11 @@
     aliasParams,
     emptyForm,
     formFromInfo,
-    nextAliasSort,
     removeAction,
     type AliasListQuery,
   } from '../lib/aliases';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import { formatInt } from '../lib/format';
   import { checkIndexRow } from '../lib/indexCheck';
   import { clusterHash } from '../lib/route';
@@ -140,12 +140,10 @@
     { key: 'search_routing', label: TEXT.columns.search_routing, sort: 'search_routing', width: '120px' },
     { key: 'is_write_index', label: TEXT.columns.is_write_index, sort: 'is_write_index', width: '100px' },
     { key: 'is_hidden', label: TEXT.columns.is_hidden, sort: 'is_hidden', width: '84px' },
-    { key: 'actions', label: TEXT.columns.actions, width: '220px' },
+    { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '220px' },
   ];
 
-  function onsort(field: string) {
-    Object.assign(query, nextAliasSort(query, field));
-  }
+  const onsort = (next: SortState) => Object.assign(query, next);
 
   const matched = $derived(list.matched);
   const countText = $derived(matched === null ? ' ' : TEXT.count(matched, list.total));

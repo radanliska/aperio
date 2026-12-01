@@ -6,9 +6,11 @@
   import { emptyForm, formFromInfo, removeAction } from '../lib/aliases';
   import { access } from '../lib/access.svelte';
   import { clusterHash } from '../lib/route';
+  import { TableSort } from '../lib/tablesort.svelte';
   import AccessReason from './AccessReason.svelte';
   import AliasDialogs, { type AliasDialog } from './AliasDialogs.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     intro: (index: string) => `Aliases that point to ${index}.`,
@@ -65,6 +67,9 @@
   function write(a: AliasInfo): string {
     return a.is_write_index === null ? TEXT.none : a.is_write_index ? TEXT.yes : TEXT.no;
   }
+  const ts = new TableSort({ sort: 'alias', dir: 'asc' });
+  const rowValue = (a: AliasInfo, k: string): string =>
+    k === 'alias' ? a.alias : k === 'filter' ? (a.filter !== null ? '1' : '0') : k === 'index_routing' ? a.index_routing : k === 'search_routing' ? a.search_routing : k === 'write' ? write(a) : a.is_hidden ? '1' : '0';
 </script>
 
 <div class="panel" data-testid="index-aliases">
@@ -95,17 +100,17 @@
       <table aria-label={TEXT.table}>
         <thead>
           <tr>
-            <th>{TEXT.columns.alias}</th>
-            <th>{TEXT.columns.filter}</th>
-            <th>{TEXT.columns.index_routing}</th>
-            <th>{TEXT.columns.search_routing}</th>
-            <th>{TEXT.columns.write}<Hint text={TEXT.writeHint} label="About the write index" align="end" /></th>
-            <th>{TEXT.columns.hidden}</th>
-            <th>{TEXT.columns.actions}</th>
+            <SortTh label={TEXT.columns.alias} {...ts.col('alias')} />
+            <SortTh label={TEXT.columns.filter} {...ts.col('filter')} />
+            <SortTh label={TEXT.columns.index_routing} {...ts.col('index_routing')} />
+            <SortTh label={TEXT.columns.search_routing} {...ts.col('search_routing')} />
+            <SortTh label={TEXT.columns.write} {...ts.col('write')}><Hint text={TEXT.writeHint} label="About the write index" align="end" /></SortTh>
+            <SortTh label={TEXT.columns.hidden} {...ts.col('hidden')} />
+            <SortTh label={TEXT.columns.actions} exempt="Buttons that act on one alias, not data" />
           </tr>
         </thead>
         <tbody>
-          {#each data.aliases as a (a.alias)}
+          {#each ts.apply(data.aliases, rowValue, (a) => a.alias) as a (a.alias)}
             <tr data-testid="index-alias-row">
               <td class="mono strong">{a.alias}</td>
               <td>
@@ -182,14 +187,14 @@
     min-width: 640px;
     width: 100%;
   }
-  th,
+  table :global(th),
   td {
     text-align: left;
     padding: 5px 10px;
     border-bottom: 1px solid var(--row-border);
     white-space: nowrap;
   }
-  th {
+  table :global(th) {
     font-size: 12px;
     text-transform: uppercase;
     letter-spacing: 0.03em;

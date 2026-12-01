@@ -617,8 +617,24 @@ impl NodeTable {
                 NodeSort::Shards => perm_by_key(names, dir, |i| {
                     Some(u64::from(self.shard_count.get(i).copied().unwrap_or(0)))
                 }),
-                // Needs the watermarks (`sorted_by_watermark`); by name when asked without them.
-                NodeSort::Watermark => names.perm(dir),
+                NodeSort::Roles => by_text(|a, b| a.cmp(b), &self.roles),
+                NodeSort::Zone => {
+                    // The zones in text order give each node a rank; nodes without a zone are last.
+                    let mut zones: Vec<&str> = (0..self.len())
+                        .filter_map(|i| self.attrs.get(i, ZONE_ATTR))
+                        .collect();
+                    zones.sort_unstable();
+                    zones.dedup();
+                    perm_by_key(names, dir, |i| {
+                        self.attrs
+                            .get(i, ZONE_ATTR)
+                            .and_then(|z| zones.binary_search(&z).ok())
+                            .map(|r| r as u64)
+                    })
+                }
+                // Need the watermarks (`sorted_by_watermark`) or the rates (`sorted_by_rate`); by
+                // name when asked without them.
+                NodeSort::Watermark | NodeSort::Indexing | NodeSort::Search => names.perm(dir),
             }
         })
     }
@@ -636,6 +652,15 @@ impl NodeTable {
             let used = self.disk_used.get(i).copied().and_then(opt_u)?;
             let m = marks(total)?;
             Some(i64_key(crate::watermarks::distance_to_next(used, &m)))
+        })
+    }
+
+    /// Row ids ordered by a rate per second that `rate(node name)` gives (largest first when
+    /// `Desc`). Nodes without a rate sort last in both directions, ties by name. Not cached: the
+    /// rates come with the request.
+    pub fn sorted_by_rate(&self, dir: SortDir, rate: impl Fn(&str) -> Option<f64>) -> Box<[u32]> {
+        perm_by_key(&self.name_order, dir, |i| {
+            rate(self.names.get(i)).and_then(opt_f).map(f64_key)
         })
     }
 

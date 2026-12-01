@@ -1187,9 +1187,23 @@ pub fn validate_task_id(id: &str) -> Result<(), QueryError> {
     }
 }
 
+/// Columns of the task list a request can sort by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaskSort {
+    Running,
+    Node,
+    Action,
+    Description,
+    Parent,
+    Opaque,
+    Cancellable,
+}
+
 /// A validated task list request.
 #[derive(Debug, Clone)]
 pub struct TasksParsed {
+    sort: TaskSort,
+    desc: bool,
     preset: TaskPreset,
     node: Option<String>,
     action: Option<String>,
@@ -1213,11 +1227,29 @@ impl TasksParsed {
         if let Some(p) = &parent {
             validate_task_id(p)?;
         }
+        let sort = match q.sort.as_deref().map(str::trim) {
+            None | Some("") | Some("running") => TaskSort::Running,
+            Some("node") => TaskSort::Node,
+            Some("action") => TaskSort::Action,
+            Some("description") => TaskSort::Description,
+            Some("parent") => TaskSort::Parent,
+            Some("opaque") => TaskSort::Opaque,
+            Some("cancellable") => TaskSort::Cancellable,
+            Some(other) => {
+                return Err(bad(format!(
+                    "unknown sort field {other:?}: use running, node, action, description, parent, opaque, or cancellable"
+                )));
+            }
+        };
+        // The running time starts with the longest, text with A.
+        let desc = parse_dir(q.dir.as_deref())?.unwrap_or(sort == TaskSort::Running);
         let (offset, limit) = page(q.offset, q.limit)?;
         if offset >= MAX_TASK_ROWS {
             return Err(bad(format!("offset must be below {MAX_TASK_ROWS}")));
         }
         Ok(Self {
+            sort,
+            desc,
             preset: TaskPreset::parse(q.preset.as_deref())?,
             node: clean(&q.node, "node")?.map(|s| s.to_lowercase()),
             action: clean(&q.action, "action")?.map(|s| s.to_lowercase()),
@@ -1301,9 +1333,40 @@ pub fn build_tasks(
         })
         .collect();
     matched.sort_by(|a, b| {
-        b.running_ms
-            .cmp(&a.running_ms)
-            .then_with(|| a.id.cmp(&b.id))
+        let primary = match q.sort {
+            TaskSort::Running => cmp_opt(Some(a.running_ms), Some(b.running_ms), q.desc, u64::cmp),
+            TaskSort::Node => {
+                let o = name_of(&a.node_id).cmp(&name_of(&b.node_id));
+                if q.desc { o.reverse() } else { o }
+            }
+            TaskSort::Action => {
+                let o = a.action.cmp(&b.action);
+                if q.desc { o.reverse() } else { o }
+            }
+            TaskSort::Description => cmp_opt(
+                a.description.as_deref().filter(|d| !d.is_empty()),
+                b.description.as_deref().filter(|d| !d.is_empty()),
+                q.desc,
+                |x, y| x.cmp(y),
+            ),
+            TaskSort::Parent => cmp_opt(
+                a.parent_id.as_deref(),
+                b.parent_id.as_deref(),
+                q.desc,
+                |x, y| x.cmp(y),
+            ),
+            TaskSort::Opaque => cmp_opt(
+                a.opaque_id.as_deref(),
+                b.opaque_id.as_deref(),
+                q.desc,
+                |x, y| x.cmp(y),
+            ),
+            TaskSort::Cancellable => {
+                let o = a.cancellable.cmp(&b.cancellable);
+                if q.desc { o.reverse() } else { o }
+            }
+        };
+        primary.then_with(|| a.id.cmp(&b.id))
     });
 
     let mut by_node: HashMap<String, (u32, u64)> = HashMap::new();
@@ -1956,5 +2019,122 @@ mod tests {
     fn truncate_chars_counts_characters() {
         assert_eq!(truncate_chars("abc", 5), "abc");
         assert!(truncate_chars("abcdef", 3).chars().count() <= 4);
+    }
+
+    fn task(
+        id: &str,
+        node: &str,
+        action: &str,
+        ms: u64,
+        desc: Option<&str>,
+        parent: Option<&str>,
+        cancellable: bool,
+    ) -> TaskRaw {
+        TaskRaw {
+            id: id.to_owned(),
+            node_id: node.to_owned(),
+            action: action.to_owned(),
+            description: desc.map(str::to_owned),
+            search_description: None,
+            running_ms: ms,
+            parent_id: parent.map(str::to_owned),
+            opaque_id: None,
+            cancellable,
+        }
+    }
+
+    fn task_ids(sort: Option<&str>, dir: Option<&str>) -> Vec<String> {
+        let raw = TasksRaw {
+            rows: vec![
+                task(
+                    "n1:1",
+                    "n1",
+                    "indices:data/read/search",
+                    500,
+                    Some("b query"),
+                    None,
+                    true,
+                ),
+                task(
+                    "n2:2",
+                    "n2",
+                    "indices:data/write/bulk",
+                    9_000,
+                    None,
+                    Some("n1:1"),
+                    false,
+                ),
+                task(
+                    "n1:3",
+                    "n1",
+                    "cluster:monitor/tasks/lists",
+                    100,
+                    Some("a query"),
+                    None,
+                    true,
+                ),
+            ],
+            ..TasksRaw::default()
+        };
+        let names: HashMap<String, String> = [("n1", "zeta"), ("n2", "alpha")]
+            .into_iter()
+            .map(|(a, b)| (a.to_owned(), b.to_owned()))
+            .collect();
+        let q = TasksParsed::parse(&TasksQuery {
+            sort: sort.map(str::to_owned),
+            dir: dir.map(str::to_owned),
+            ..TasksQuery::default()
+        })
+        .unwrap();
+        build_tasks(&raw, &names, &q)
+            .rows
+            .into_iter()
+            .map(|r| r.id)
+            .collect()
+    }
+
+    #[test]
+    fn tasks_sort_by_every_column_with_missing_values_last() {
+        // Default: the longest running first.
+        assert_eq!(task_ids(None, None), ["n2:2", "n1:1", "n1:3"]);
+        assert_eq!(
+            task_ids(Some("running"), Some("asc")),
+            ["n1:3", "n1:1", "n2:2"]
+        );
+        // Text starts ascending: the node name (not the id), the action.
+        assert_eq!(task_ids(Some("node"), None), ["n2:2", "n1:1", "n1:3"]);
+        assert_eq!(
+            task_ids(Some("node"), Some("desc")),
+            ["n1:1", "n1:3", "n2:2"]
+        );
+        assert_eq!(task_ids(Some("action"), None), ["n1:3", "n1:1", "n2:2"]);
+        // A task without a description or a parent is last in both directions.
+        assert_eq!(
+            task_ids(Some("description"), None),
+            ["n1:3", "n1:1", "n2:2"]
+        );
+        assert_eq!(
+            task_ids(Some("description"), Some("desc")),
+            ["n1:1", "n1:3", "n2:2"]
+        );
+        assert_eq!(task_ids(Some("parent"), Some("desc"))[0], "n2:2");
+        assert_eq!(
+            task_ids(Some("cancellable"), Some("desc")),
+            ["n1:1", "n1:3", "n2:2"]
+        );
+    }
+
+    #[test]
+    fn task_sort_and_dir_are_validated() {
+        let parse = |sort: &str, dir: &str| {
+            TasksParsed::parse(&TasksQuery {
+                sort: Some(sort.to_owned()),
+                dir: Some(dir.to_owned()),
+                ..TasksQuery::default()
+            })
+        };
+        assert!(parse("nope", "asc").is_err());
+        assert!(parse("node", "sideways").is_err());
+        assert!(parse("opaque", "desc").is_ok());
     }
 }

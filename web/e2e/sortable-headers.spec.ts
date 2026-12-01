@@ -1,0 +1,118 @@
+import { expect, test, type Page } from '@playwright/test';
+import { CLUSTER, login } from './helpers';
+
+/**
+ * Every table is sortable by each of its columns (CONTRIBUTING.md, "Tables"). This tour opens every
+ * screen of the menu and every section, tab, and detail view of it that shows a table, and fails for
+ * a visible column header that is neither sortable (`aria-sort`) nor marked as deliberately not
+ * sortable with a reason (`data-sort-exempt`). A header may carry the marker only for an action or
+ * selection column; the check also prints the exemptions so a review sees them. The unit test
+ * `sortableHeaders.test.ts` keeps raw `<th>` out of the sources; this one checks what is rendered.
+ * Read only; the mock has ILM-managed indices, moving shards, and the usual repositories.
+ */
+const base = `./#/c/${CLUSTER}`;
+
+interface Found {
+  table: string;
+  missing: string[];
+  exempt: Array<{ header: string; reason: string }>;
+  sortable: number;
+}
+
+async function audit(page: Page): Promise<Found[]> {
+  return page.evaluate(() => {
+    const out: Found[] = [];
+    const visible = (el: Element) => el.getClientRects().length > 0;
+    // A table is a <table> or the virtual table (role="table").
+    for (const table of Array.from(document.querySelectorAll('table, [role="table"]')).filter(visible)) {
+      const heads = Array.from(table.querySelectorAll('th[scope="col"], th:not([scope]), [role="columnheader"]')).filter(visible);
+      if (heads.length === 0) continue;
+      const found: Found = { table: table.getAttribute('aria-label') ?? table.getAttribute('data-testid') ?? 'table', missing: [], exempt: [], sortable: 0 };
+      for (const h of heads) {
+        const text = (h.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
+        const reason = h.getAttribute('data-sort-exempt');
+        if (h.hasAttribute('aria-sort')) found.sortable += 1;
+        else if (reason !== null && reason.trim() !== '') found.exempt.push({ header: text, reason });
+        else found.missing.push(text || '(empty header)');
+      }
+      out.push(found);
+    }
+    return out;
+  }) as Promise<Found[]>;
+}
+
+const audited: string[] = [];
+const exemptions: string[] = [];
+
+async function check(page: Page, where: string): Promise<void> {
+  // Give the screen a moment to fetch and draw (every screen of this tour is read only and fast on the mock).
+  await page.waitForLoadState('networkidle').catch(() => undefined);
+  await page.waitForTimeout(500);
+  const tables = await audit(page);
+  for (const t of tables) {
+    expect(t.missing, `${where}: "${t.table}" has column headers that are neither sortable nor marked exempt`).toEqual([]);
+    audited.push(`${where} / ${t.table}: ${t.sortable} sortable`);
+    for (const e of t.exempt) exemptions.push(`${where} / ${t.table} / ${e.header}: ${e.reason}`);
+  }
+}
+
+async function open(page: Page, route: string, where: string, ready?: string): Promise<void> {
+  await page.goto(`${base}/${route}`);
+  if (ready) await expect(page.getByTestId(ready).first()).toBeVisible();
+  await check(page, where);
+}
+
+test('every table of every screen has sortable headers or an explicit exemption', async ({ page }) => {
+  test.setTimeout(300_000);
+  await login(page);
+  await page.goto(`${base}/grid`);
+  const indices = await (await page.request.get(`api/c/${CLUSTER}/indices?limit=5`)).json();
+  const index: string = indices.rows[0].name;
+  const nodes = await (await page.request.get(`api/c/${CLUSTER}/nodes?limit=3`)).json();
+  const node: string = nodes.rows[0].name;
+  const streams = await (await page.request.get(`api/c/${CLUSTER}/data-streams?limit=3`)).json();
+  const stream: string = streams.rows[0].name;
+
+  await open(page, 'indices', 'Indices');
+  await open(page, 'nodes', 'Nodes');
+  await open(page, `node/${encodeURIComponent(node)}`, 'Node detail');
+  await open(page, `node/${encodeURIComponent(node)}/shards`, 'Node shards');
+  for (const section of ['settings', 'mappings', 'stats', 'shards', 'aliases', 'ilm']) {
+    await open(page, `index/${encodeURIComponent(index)}/${section}`, `Index ${section}`);
+  }
+  await open(page, 'aliases', 'Aliases');
+  await open(page, 'datastreams', 'Data streams');
+  await open(page, `datastreams/${encodeURIComponent(stream)}`, 'Data stream detail');
+  await open(page, 'ilm', 'ILM policies');
+  await open(page, 'ilm/indices', 'ILM indices');
+  for (const tab of ['', 'list', 'running']) await open(page, `snapshots${tab ? `/${tab}` : ''}`, `Snapshots ${tab || 'repositories'}`);
+  await open(page, 'templates', 'Templates');
+  for (const kind of ['legacy', 'component']) {
+    await page.getByTestId(`tpl-tab-${kind}`).click();
+    await check(page, `Templates ${kind}`);
+  }
+  await open(page, 'health', 'Health check');
+  // Open every check that has a table of offenders.
+  const toggles = page.locator('button[aria-controls^="hc-"][aria-expanded="false"]');
+  while ((await toggles.count()) > 0) await toggles.first().click({ timeout: 2000 });
+  await check(page, 'Health check (details)');
+  for (const sub of ['', 'tasks', 'queue', 'pressure', 'rates/nodes', 'rates/indices', 'hotspots/nodes', 'hotspots/shards', 'hotspots/skew', 'hotspots/placement']) {
+    await open(page, `ops${sub ? `/${sub}` : ''}`, `Performance ${sub || 'pools'}`);
+  }
+  await open(page, 'relocating', 'Relocating');
+  await open(page, 'relocating/planned', 'Relocating planned');
+  for (const sub of ['', 'indices', 'inspector']) await open(page, `searchanalysis${sub ? `/${sub}` : ''}`, `Search analysis ${sub || 'shapes'}`);
+  await open(page, 'capacity', 'Capacity planner');
+  await open(page, 'cat', 'Cat');
+  await open(page, 'forcemerge', 'Force merge advisor');
+  await open(page, 'forcemerge/ilm', 'Force merge ILM');
+  await open(page, 'analysis', 'Analysis');
+  await open(page, 'console', 'REST console');
+  await open(page, 'events', 'Events');
+
+  // The tour must have seen the tables it is meant to guard.
+  expect(audited.length, audited.join('\n')).toBeGreaterThan(20);
+  console.log(`audited ${audited.length} tables; ${exemptions.length} exempt columns:\n${exemptions.join('\n')}`);
+  // Exemptions are only for action and selection columns.
+  for (const e of exemptions) expect(e, 'an exemption must name a reason').toMatch(/: .{8,}/);
+});

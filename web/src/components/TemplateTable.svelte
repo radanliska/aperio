@@ -6,8 +6,9 @@
   import { access } from '../lib/access.svelte';
   import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import { formatInt } from '../lib/format';
-  import { hiddenCount, nextTemplateSort, templateParams, type TemplateKind, type TemplateListQuery } from '../lib/templates';
+  import { hiddenCount, templateParams, type TemplateKind, type TemplateListQuery } from '../lib/templates';
   import { WindowedList } from '../lib/windowed.svelte';
   import Hint from './Hint.svelte';
   import VirtualTable, { type Column } from './VirtualTable.svelte';
@@ -158,7 +159,7 @@
         { key: 'version', label: TEXT.columns.version, sort: 'version', width: '84px', align: 'right' },
         { key: 'meta', label: TEXT.columns.meta, sort: 'has_meta', width: '72px' },
         { key: 'overlaps', label: TEXT.columns.overlaps, sort: 'overlaps', width: '110px' },
-        { key: 'actions', label: TEXT.columns.actions, width: '250px' },
+        { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '250px' },
       ];
     }
     if (kind === 'component') {
@@ -167,7 +168,7 @@
         { key: 'version', label: TEXT.columns.version, sort: 'version', width: '84px', align: 'right' },
         { key: 'meta', label: TEXT.columns.meta, sort: 'has_meta', width: '72px' },
         { key: 'used_by', label: TEXT.columns.used_by, sort: 'used_by', width: 'minmax(220px, 2fr)' },
-        { key: 'actions', label: TEXT.columns.actions, width: '250px' },
+        { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '250px' },
       ];
     }
     return [
@@ -180,9 +181,7 @@
   });
   const minWidth = $derived(kind === 'composable' ? 1100 : kind === 'component' ? 780 : 620);
 
-  function onsort(field: string) {
-    Object.assign(query, nextTemplateSort(query, field));
-  }
+  const onsort = (next: SortState) => Object.assign(query, next);
 
   const matched = $derived(list.matched);
   const countText = $derived(matched === null ? ' ' : TEXT.count(matched, list.total));

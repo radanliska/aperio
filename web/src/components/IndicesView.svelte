@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import type { IndexRow } from '../api-types/IndexRow';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
   import { clusterHash } from '../lib/route';
   import { MAX_SELECTED_NAMES } from '../lib/selection.svelte';
@@ -10,7 +11,6 @@
     copyIndexQuery,
     fetchIndexWindow,
     hasIndexFilter,
-    nextSort,
     resetIndexFilter,
     type IndexQuery,
   } from '../lib/windows';
@@ -56,12 +56,10 @@
     { key: 'docs', label: 'Docs', sort: 'docs', width: '120px', align: 'right' },
     { key: 'store', label: 'Store size', sort: 'store', width: '110px', align: 'right' },
     { key: 'created', label: 'Created', sort: 'created', width: '150px' },
-    { key: 'actions', label: 'Actions', width: '70px' },
+    { key: 'actions', label: 'Actions', exempt: 'Buttons that act on one row, not data', width: '70px' },
   ];
 
-  function onsort(field: string) {
-    Object.assign(view, nextSort(view, field));
-  }
+  const onsort = (next: SortState) => Object.assign(view, next);
 
   /** The filter as the bulk-operations API wants it. */
   const filter = $derived({

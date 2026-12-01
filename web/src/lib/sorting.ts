@@ -37,6 +37,8 @@ export function ariaSortOf(current: SortState, key: string): 'ascending' | 'desc
 
 /** Orders rows of a small, fixed table in the browser: text ignores case, a missing value (null) is always last. */
 export function sortRows<T>(rows: readonly T[], state: SortState, value: (row: T, key: string) => string | number | null | undefined, tieBreak?: (row: T) => string): T[] {
+  // No column chosen: the order the rows came in (a natural one, such as the order of a statistics table).
+  if (state.sort === '') return [...rows];
   const sign = state.dir === 'asc' ? 1 : -1;
   const out = rows.map((row, i) => ({ row, i, v: value(row, state.sort) }));
   out.sort((a, b) => {
@@ -56,4 +58,34 @@ export function sortRows<T>(rows: readonly T[], state: SortState, value: (row: T
     return a.i - b.i;
   }
   return out.map((o) => o.row);
+}
+
+const UNIT: Record<string, number> = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12, pb: 1e15, kib: 1024, mib: 1024 ** 2, gib: 1024 ** 3, tib: 1024 ** 4, pib: 1024 ** 5, ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+
+/**
+ * The number behind a text cell of a table that only has display strings (`1,234`, `45%`, `12.5 GB`,
+ * `3 d`), or null when the cell is not a number. Sizes become bytes and durations milliseconds, so
+ * `900 MB` sorts before `1.2 GB`.
+ */
+export function displayNumber(cell: string): number | null {
+  const m = /^([+-]?\d[\d,]*(?:\.\d+)?)\s*(%|[a-zA-Z]{1,3})?$/.exec(cell.trim());
+  if (!m) return null;
+  const n = Number((m[1] ?? '').replace(/,/g, ''));
+  if (!Number.isFinite(n)) return null;
+  const unit = (m[2] ?? '').toLowerCase();
+  if (unit === '' || unit === '%') return n;
+  const factor = UNIT[unit];
+  return factor === undefined ? null : n * factor;
+}
+
+/** The value a text cell sorts by: its number when it has one, else its text; null for an empty cell or a dash. */
+export function cellSortValue(cell: string | undefined): string | number | null {
+  if (cell === undefined || cell.trim() === '' || cell.trim() === '—') return null;
+  return displayNumber(cell) ?? cell.trim();
+}
+
+/** `number` when every filled cell of column `j` is a number (so the column starts descending), else `text`. */
+export function columnKind(rows: ReadonlyArray<readonly string[]>, j: number): SortKind {
+  const filled = rows.map((r) => r[j]).filter((c): c is string => c !== undefined && c.trim() !== '' && c.trim() !== '—');
+  return filled.length > 0 && filled.every((c) => displayNumber(c) !== null) ? 'number' : 'text';
 }

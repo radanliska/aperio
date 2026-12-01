@@ -17,27 +17,32 @@
     /** Why this column cannot be sorted (action columns and the like). Makes the header not sortable. */
     exempt?: string;
     class?: string;
+    /** A tooltip for the whole header cell. */
+    title?: string;
     /** Extra content after the button, for example a hint. */
     children?: Snippet;
   }
 
-  let { label, key = '', sort = '', dir = 'asc', kind = 'text', onsort, exempt, class: extra = '', children }: Props = $props();
+  let { label, key = '', sort = '', dir = 'asc', kind = 'text', onsort, exempt, class: extra = '', title, children }: Props = $props();
 
   const current = $derived({ sort, dir });
 </script>
 
 {#if exempt}
-  <th scope="col" class="{kind === 'number' ? 'num' : ''} {extra}" data-sort-exempt={exempt}>{label}{@render children?.()}</th>
+  <th scope="col" class="{kind === 'number' ? 'num' : ''} {extra}" data-sort-exempt={exempt} {title}>{label}{@render children?.()}</th>
 {:else}
-  <th scope="col" class="{kind === 'number' ? 'num' : ''} {extra}" aria-sort={ariaSortOf(current, key)}>
+  <th scope="col" class="{kind === 'number' ? 'num' : ''} {extra}" aria-sort={ariaSortOf(current, key)} {title}>
     <button type="button" class="sortbtn" data-sort-key={key} onclick={() => onsort?.(nextSortState(current, key, kind))}>
-      {label}<span class="arrow" aria-hidden="true">{sort === key ? (dir === 'asc' ? ' ▲' : ' ▼') : ''}</span>
+      {label}<span class="arrow" aria-hidden="true" data-dir={sort === key ? dir : undefined}></span>
     </button>
     {@render children?.()}
   </th>
 {/if}
 
 <style>
+  th.num {
+    text-align: right;
+  }
   .sortbtn {
     all: unset;
     cursor: pointer;
@@ -54,8 +59,15 @@
     outline-offset: 2px;
     border-radius: 2px;
   }
+  /* The arrow is drawn by CSS, so it is not part of the text of the header (copying it, or a test reading it). */
   .arrow {
     color: var(--accent);
     font-size: 10px;
+  }
+  .arrow[data-dir='asc']::after {
+    content: ' \25B2';
+  }
+  .arrow[data-dir='desc']::after {
+    content: ' \25BC';
   }
 </style>

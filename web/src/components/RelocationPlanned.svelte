@@ -2,8 +2,9 @@
   import { untrack } from 'svelte';
   import type { PlannedMove } from '../api-types/PlannedMove';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatInt } from '../lib/format';
-  import { MOVE_SIZE_UNKNOWN_HELP, moveSizeText, nextMoveSort, plannedStatsLine, type PanelTarget } from '../lib/relocating';
+  import { MOVE_SIZE_UNKNOWN_HELP, moveSizeText, plannedStatsLine, type PanelTarget } from '../lib/relocating';
   import { PlannedSource, relocatingViewFor } from '../lib/relocating.svelte';
   import Hint from './Hint.svelte';
   import PlannedTargets from './PlannedTargets.svelte';
@@ -55,7 +56,7 @@
     { key: 'bytes', label: 'Size (est.)', sort: 'bytes', width: '120px', align: 'right' },
   ];
   // The biggest copies first on the first click on the size.
-  const onsort = (field: string) => Object.assign(view, nextMoveSort(view, field, new Set(['bytes'])));
+  const onsort = (next: SortState) => Object.assign(view, next);
   const open = (move: PlannedMove) => (selected = { kind: 'planned', move });
 
   const stats = $derived(

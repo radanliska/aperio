@@ -6,9 +6,11 @@
   import type { PanelInfo } from '../lib/gridInfo';
   import { clusterHash } from '../lib/route';
   import type { ShardsCache } from '../lib/shards';
+  import { TableSort } from '../lib/tablesort.svelte';
   import AccessReason from './AccessReason.svelte';
   import HealthDot from './HealthDot.svelte';
   import RelocateDialog from './RelocateDialog.svelte';
+  import SortTh from './SortTh.svelte';
 
   interface Props {
     ctx: ClusterContext;
@@ -25,6 +27,11 @@
   let { ctx, cache, info, version, onclose, onzoom, onmoved }: Props = $props();
 
   let shards = $state.raw<ShardRow[] | null>(null);
+  // Shard number first, the primary before its replicas (the order the server sends).
+  const ts = new TableSort({ sort: 'shard', dir: 'asc' });
+  const rowValue = (s: ShardRow, k: string): string | number | null =>
+    k === 'shard' ? s.shard : k === 'state' ? s.state : k === 'docs' ? s.docs : k === 'size' ? s.store_bytes : s.node;
+  const tie = (s: ShardRow): string => `${String(s.shard).padStart(8, '0')}${s.primary ? 0 : 1}${s.node ?? ''}`;
   let error = $state<string | null>(null);
   let relocating = $state.raw<ShardRow | null>(null);
   let notice = $state('');
@@ -122,15 +129,15 @@
         <table>
           <thead>
             <tr>
-              <th>Shard</th>
-              <th>State</th>
-              <th class="num">Docs</th>
-              <th class="num">Size</th>
-              <th>Node</th>
+              <SortTh label="Shard" {...ts.col('shard', 'number')} />
+              <SortTh label="State" {...ts.col('state')} />
+              <SortTh label="Docs" {...ts.col('docs', 'number')} />
+              <SortTh label="Size" {...ts.col('size', 'number')} />
+              <SortTh label="Node" {...ts.col('node')} />
             </tr>
           </thead>
           <tbody>
-            {#each shards as s (`${s.shard}-${s.primary}-${s.node}-${s.unassigned_reason ?? ''}`)}
+            {#each ts.apply(shards, rowValue, tie) as s (`${s.shard}-${s.primary}-${s.node}-${s.unassigned_reason ?? ''}`)}
               <tr class:here={onSelectedNode(s)} data-state={stateClass(s.state)}>
                 <td class="sh">
                   {s.shard}
@@ -281,7 +288,7 @@
     border-collapse: collapse;
     font-size: 12.5px;
   }
-  th {
+  table :global(th) {
     text-align: left;
     font-size: 11px;
     text-transform: uppercase;

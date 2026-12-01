@@ -5,6 +5,8 @@
   import { followRefresh } from '../lib/autorefresh';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { formatDateTime } from '../lib/format';
+  import { cellSortValue, columnKind } from '../lib/sorting';
+  import { TableSort } from '../lib/tablesort.svelte';
   import {
     countStatuses,
     disabledText,
@@ -36,6 +38,18 @@
   } from '../lib/healthcheck';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
+
+  // One order per check for its table of offenders (the server lists the worst first; the columns re-sort that list).
+  const sorts = new Map<string, TableSort>();
+  function sortFor(id: string): TableSort {
+    let ts = sorts.get(id);
+    if (!ts) {
+      ts = new TableSort({ sort: '', dir: 'asc' });
+      sorts.set(id, ts);
+    }
+    return ts;
+  }
 
   const TEXT = {
     refresh: 'Refresh',
@@ -204,11 +218,11 @@
                   <div class="scroll">
                     <table aria-label="{TEXT.offenders}: {c.title}">
                       <thead>
-                        <tr>{#each c.detail.columns as col (col)}<th scope="col">{col}</th>{/each}</tr>
+                        <tr>{#each c.detail.columns as col, j (col)}<SortTh label={col} {...sortFor(c.id).col(String(j), columnKind(c.detail.rows, j))} />{/each}</tr>
                       </thead>
                       <tbody>
-                        {#each c.detail.rows as r, i (i)}
-                          <tr title={c.detail.tips?.[i] || undefined}>{#each r as cell, j (j)}<td>{cell}</td>{/each}</tr>
+                        {#each sortFor(c.id).apply(c.detail.rows.map((cells, i) => ({ cells, tip: c.detail?.tips?.[i] })), (r, k) => cellSortValue(r.cells[Number(k)])) as r, i (i)}
+                          <tr title={r.tip || undefined}>{#each r.cells as cell, j (j)}<td>{cell}</td>{/each}</tr>
                         {/each}
                       </tbody>
                     </table>
@@ -463,7 +477,7 @@
     border-collapse: collapse;
     min-width: 100%;
   }
-  th,
+  table :global(th),
   td {
     text-align: left;
     padding: 4px 10px 4px 0;
@@ -471,7 +485,7 @@
     vertical-align: top;
     overflow-wrap: anywhere;
   }
-  th {
+  table :global(th) {
     font-size: 12px;
     color: var(--text-muted);
     font-weight: 600;

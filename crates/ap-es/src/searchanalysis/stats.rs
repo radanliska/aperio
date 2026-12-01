@@ -118,8 +118,12 @@ pub fn parse_index_search(body: &[u8]) -> Result<IndexSearchRaw, EsError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndexSort {
     AvgMs,
+    Index,
     Queries,
+    QueryMs,
+    Fetches,
     FetchMs,
+    Scrolls,
     OpenContexts,
 }
 
@@ -127,6 +131,7 @@ pub enum IndexSort {
 #[derive(Debug, Clone)]
 pub struct IndexStatsParsed {
     pub sort: IndexSort,
+    pub desc: bool,
     pub limit: usize,
     /// Lower-cased.
     pub q: String,
@@ -136,14 +141,24 @@ impl IndexStatsParsed {
     pub fn parse(q: &SearchIndexStatsQuery) -> Result<Self, QueryError> {
         let sort = match q.sort.as_deref() {
             None | Some("") | Some("avg_ms") => IndexSort::AvgMs,
+            Some("index") => IndexSort::Index,
             Some("queries") => IndexSort::Queries,
+            Some("query_ms") => IndexSort::QueryMs,
+            Some("fetches") => IndexSort::Fetches,
             Some("fetch_ms") => IndexSort::FetchMs,
+            Some("scrolls") => IndexSort::Scrolls,
             Some("open_contexts") => IndexSort::OpenContexts,
             Some(other) => {
                 return Err(bad(format!(
-                    "unknown sort {other:?}: use avg_ms, queries, fetch_ms, or open_contexts"
+                    "unknown sort {other:?}: use avg_ms, index, queries, query_ms, fetches, fetch_ms, scrolls, or open_contexts"
                 )));
             }
+        };
+        let desc = match q.dir.as_deref().map(str::trim) {
+            None | Some("") => sort != IndexSort::Index,
+            Some("asc") => false,
+            Some("desc") => true,
+            Some(other) => return Err(bad(format!("unknown dir {other:?}: use asc or desc"))),
         };
         let text = q.q.as_deref().unwrap_or("").trim();
         if text.len() > MAX_QUERY_BYTES {
@@ -151,6 +166,7 @@ impl IndexStatsParsed {
         }
         Ok(Self {
             sort,
+            desc,
             limit: super::shapes::parse_limit(q.limit)?,
             q: text.to_lowercase(),
         })
@@ -166,17 +182,36 @@ pub fn top_indices(raw: &IndexSearchRaw, p: &IndexStatsParsed) -> (Vec<SearchInd
         .filter(|r| p.q.is_empty() || r.index.to_lowercase().contains(&p.q))
         .collect();
     let matching = len32(rows.len());
-    let key = |r: &SearchIndexRow| -> f64 {
+    // `None` is an index with no value yet (no queries, so no average): last in both directions.
+    let key = |r: &SearchIndexRow| -> Option<f64> {
         match p.sort {
-            IndexSort::AvgMs => r.avg_query_ms.unwrap_or(-1.0),
-            IndexSort::Queries => r.queries as f64,
-            IndexSort::FetchMs => r.fetch_ms as f64,
-            IndexSort::OpenContexts => r.open_contexts as f64,
+            IndexSort::AvgMs => r.avg_query_ms,
+            IndexSort::Index => None,
+            IndexSort::Queries => Some(r.queries as f64),
+            IndexSort::QueryMs => Some(r.query_ms as f64),
+            IndexSort::Fetches => Some(r.fetches as f64),
+            IndexSort::FetchMs => Some(r.fetch_ms as f64),
+            IndexSort::Scrolls => Some(r.scrolls as f64),
+            IndexSort::OpenContexts => Some(r.open_contexts as f64),
         }
     };
     rows.sort_by(|a, b| {
-        key(b)
-            .total_cmp(&key(a))
+        use std::cmp::Ordering;
+        let primary = if p.sort == IndexSort::Index {
+            let o = a.index.cmp(&b.index);
+            if p.desc { o.reverse() } else { o }
+        } else {
+            match (key(a), key(b)) {
+                (Some(x), Some(y)) => {
+                    let o = x.total_cmp(&y);
+                    if p.desc { o.reverse() } else { o }
+                }
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            }
+        };
+        primary
             .then_with(|| b.queries.cmp(&a.queries))
             .then_with(|| a.index.cmp(&b.index))
     });
@@ -289,4 +324,73 @@ pub fn parse_node_search(body: &[u8]) -> Result<NodeSearchRaw, EsError> {
     rows.sort_by(|a, b| a.node.cmp(&b.node));
     rows.truncate(MAX_NODE_ROWS);
     Ok(NodeSearchRaw { rows })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(index: &str, queries: u64, query_ms: u64, open: u64) -> SearchIndexRow {
+        SearchIndexRow {
+            index: index.to_owned(),
+            queries,
+            avg_query_ms: average_ms(query_ms, queries),
+            query_ms,
+            fetches: queries,
+            fetch_ms: query_ms / 2,
+            avg_fetch_ms: None,
+            scrolls: open,
+            scroll_ms: 0,
+            open_contexts: open,
+        }
+    }
+
+    fn order(sort: &str, dir: Option<&str>) -> Vec<String> {
+        let raw = IndexSearchRaw {
+            taken_at: 0,
+            truncated: false,
+            rows: vec![row("b", 10, 100, 3), row("a", 0, 0, 0), row("c", 40, 80, 1)],
+        };
+        let p = IndexStatsParsed::parse(&SearchIndexStatsQuery {
+            sort: Some(sort.to_owned()),
+            dir: dir.map(str::to_owned),
+            ..SearchIndexStatsQuery::default()
+        })
+        .unwrap();
+        top_indices(&raw, &p)
+            .0
+            .into_iter()
+            .map(|r| r.index)
+            .collect()
+    }
+
+    #[test]
+    fn indices_sort_by_every_column_in_both_directions() {
+        // avg: c 2 ms, b 10 ms, a has no queries (no average): last in both directions.
+        assert_eq!(order("avg_ms", None), ["b", "c", "a"]);
+        assert_eq!(order("avg_ms", Some("asc")), ["c", "b", "a"]);
+        assert_eq!(order("index", None), ["a", "b", "c"]);
+        assert_eq!(order("index", Some("desc")), ["c", "b", "a"]);
+        assert_eq!(order("queries", None), ["c", "b", "a"]);
+        assert_eq!(order("queries", Some("asc")), ["a", "b", "c"]);
+        assert_eq!(order("query_ms", None), ["b", "c", "a"]);
+        assert_eq!(order("fetches", None), ["c", "b", "a"]);
+        assert_eq!(order("fetch_ms", Some("asc")), ["a", "c", "b"]);
+        assert_eq!(order("scrolls", None), ["b", "c", "a"]);
+        assert_eq!(order("open_contexts", None), ["b", "c", "a"]);
+    }
+
+    #[test]
+    fn sort_and_dir_are_validated() {
+        let parse = |sort: &str, dir: &str| {
+            IndexStatsParsed::parse(&SearchIndexStatsQuery {
+                sort: Some(sort.to_owned()),
+                dir: Some(dir.to_owned()),
+                ..SearchIndexStatsQuery::default()
+            })
+        };
+        assert!(parse("nope", "asc").is_err());
+        assert!(parse("index", "up").is_err());
+        assert!(parse("scrolls", "desc").is_ok());
+    }
 }

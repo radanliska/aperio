@@ -7,13 +7,11 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatInt } from '../lib/format';
   import {
-    ariaSort,
     buildPoolsQuery,
     formatDuration,
     formatQueueSize,
     formatRate,
     initialPoolsState,
-    nextSort,
     PAGE_SIZES,
     normalizePageSize,
     offsetAfterRefresh,
@@ -30,6 +28,7 @@
   import { clusterHash } from '../lib/route';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     pool: 'Pool',
@@ -120,11 +119,6 @@
   function change(patch: Partial<PoolsState>): void {
     q = { ...q, offset: 0, ...patch };
     void load();
-  }
-
-  function sortBy(key: PoolSortKey): void {
-    const s = nextSort(q, key);
-    change({ sort: s.sort as PoolSortKey, dir: s.dir });
   }
 
   function setPageSize(value: string): void {
@@ -232,13 +226,10 @@
           <thead>
             <tr>
               {#each COLUMNS as c (c.key)}
-                <th scope="col" class:num={c.num} aria-sort={ariaSort(q, c.key)}>
-                  <button type="button" class="sortbtn" onclick={() => sortBy(c.key)}>
-                    {c.label}{#if q.sort === c.key}<span aria-hidden="true">{q.dir === 'asc' ? ' ▲' : ' ▼'}</span>{/if}
-                  </button>
+                <SortTh label={c.label} key={c.key} kind={c.num ? 'number' : 'text'} sort={q.sort} dir={q.dir} onsort={(n) => change({ sort: n.sort as PoolSortKey, dir: n.dir })}>
                   {#if c.key === 'approx_wait_ms'}<Hint text={TEXT.approxHint} label={TEXT.approxLabel} align="end" />{/if}
                   {#if c.key === 'rejected'}<Hint text={TEXT.rejectedHint} label={TEXT.rejectedLabel} align="end" />{/if}
-                </th>
+                </SortTh>
               {/each}
             </tr>
           </thead>

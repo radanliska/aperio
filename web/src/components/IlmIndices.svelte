@@ -5,8 +5,9 @@
   import type { IlmPolicyWindow } from '../api-types/IlmPolicyWindow';
   import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
-  import { INDEX_PHASES, emptyIndexQuery, hasIndexFilters, indexParams, nextSort, type IndexListQuery } from '../lib/ilm';
+  import { INDEX_PHASES, emptyIndexQuery, hasIndexFilters, indexParams, type IndexListQuery } from '../lib/ilm';
   import { WindowedList } from '../lib/windowed.svelte';
   import Hint from './Hint.svelte';
   import IlmIndexDrawer from './IlmIndexDrawer.svelte';
@@ -126,17 +127,15 @@
     { key: 'phase', label: TEXT.columns.phase, sort: 'phase', width: '84px' },
     { key: 'action', label: TEXT.columns.action, sort: 'action', width: '110px' },
     { key: 'step', label: TEXT.columns.step, sort: 'step', width: 'minmax(150px, 1.2fr)' },
-    { key: 'age', label: TEXT.columns.age, sort: 'age', width: '80px' },
+    { key: 'age', label: TEXT.columns.age, sort: 'age', kind: 'number', width: '80px' },
     { key: 'docs', label: TEXT.columns.docs, sort: 'docs', width: '96px', align: 'right' },
     { key: 'pri_size', label: TEXT.columns.priSize, sort: 'pri_size', width: '110px', align: 'right' },
     { key: 'size', label: TEXT.columns.size, sort: 'size', width: '100px', align: 'right' },
     { key: 'failed', label: TEXT.columns.failed, sort: 'failed', width: '92px' },
-    { key: 'reason', label: TEXT.columns.reason, width: 'minmax(200px, 2fr)' },
+    { key: 'reason', label: TEXT.columns.reason, sort: 'reason', width: 'minmax(200px, 2fr)' },
   ];
 
-  function onsort(field: string) {
-    Object.assign(query, nextSort(query, field));
-  }
+  const onsort = (next: SortState) => Object.assign(query, next);
 
   function reset() {
     Object.assign(query, emptyIndexQuery());

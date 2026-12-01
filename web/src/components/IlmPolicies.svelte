@@ -6,6 +6,7 @@
   import { access } from '../lib/access.svelte';
   import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
   import {
     EMPTY_POLICY_TEXT,
@@ -13,8 +14,6 @@
     deletePolicyWrite,
     ilmErrorText,
     ilmPolicyIndicesHash,
-    POLICY_DESC_FIRST,
-    nextSort,
     policyBodyText,
     policyParams,
     putPolicyWrite,
@@ -179,7 +178,7 @@
   ];
   const nameColumn: Column = { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(180px, 1.4fr)' };
   const phasesColumn: Column = { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)' };
-  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, width: '210px' };
+  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '210px' };
   const usageColumns: Column[] = [
     { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '100px', align: 'right' },
     { key: 'data', label: TEXT.columns.data, sort: 'data', width: '120px', align: 'right' },
@@ -222,9 +221,7 @@
     }
   });
 
-  function onsort(field: string) {
-    Object.assign(query, nextSort(query, field, POLICY_DESC_FIRST));
-  }
+  const onsort = (next: SortState) => Object.assign(query, next);
 
   const matched = $derived(list.matched);
   const countText = $derived(matched === null ? ' ' : TEXT.count(matched, list.total));
