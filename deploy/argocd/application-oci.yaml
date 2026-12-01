@@ -1,0 +1,47 @@
+# Argo CD Application that installs the packaged chart from an OCI registry (GitHub Container
+# Registry, pushed by the `chart` workflow on every version tag). The chart version equals the
+# application version. The package must be readable by Argo CD (public, or add repository
+# credentials of type "helm" with enableOCI to Argo CD). Replace the placeholders (<...>).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: aperio
+  namespace: argocd
+spec:
+  project: default
+  source:
+    # no oci:// prefix in an Application: the registry path of the chart repository plus its name
+    repoURL: ghcr.io/<owner>/charts
+    chart: aperio
+    targetRevision: 0.4.0
+    helm:
+      releaseName: aperio
+      valuesObject:
+        secret:
+          existingSecret: aperio-session
+        config:
+          auth:
+            provider: none          # every cluster asks for its own Elasticsearch account
+          clusters:
+            - id: prod
+              name: Production
+              url: https://<elasticsearch-host>:9200
+              auth: basic
+        ingress:
+          enabled: true
+          className: <ingress-class>
+          hosts:
+            - <aperio.example.com>
+          tls:
+            - secretName: aperio-tls
+              hosts:
+                - <aperio.example.com>
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: aperio
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

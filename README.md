@@ -171,6 +171,8 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 -p 127
 
 Put it behind a TLS-terminating reverse proxy (the session cookie is `Secure`). The full guide, with the proxy settings for SSE, sub-path hosting, sizing, and key rotation, is [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Build without Docker: `npm --prefix web ci && npm --prefix web run build && cargo build --release -p ap-server`.
 
+Kubernetes and Argo CD: a Helm chart is in [charts/aperio](charts/aperio/README.md) and Argo CD examples in [deploy/argocd](deploy/argocd/README.md); see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) section 12 (not yet tested in a real cluster).
+
 ### Troubleshooting: sign-in works, then every request is 401
 
 If sign-in succeeds but the following requests fail with 401 `cluster_unauthenticated` (the sign-in form then says "The browser did not keep the sign-in cookie"), the browser dropped the `Secure` cookie: Aperio is open over plain http on a name other than `localhost` or `127.0.0.1`. Open it as `http://localhost:...` (an SSH tunnel works) or put HTTPS in front (`scripts/aperio-setup.sh`, see [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)). `--insecure-cookies` does not help in Docker, because it is honored only for loopback listen addresses.

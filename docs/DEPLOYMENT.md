@@ -362,7 +362,7 @@ server {
 }
 ```
 
-Generic checklist for any proxy (Caddy, Traefik, HAProxy, cloud load balancers, Kubernetes ingress): terminate TLS; forward to `http://<app>:9000` without rewriting the path (with a sub-path, do NOT strip the prefix, the app serves under it); set `X-Forwarded-Proto`; disable response buffering; idle/read timeout above 15 s, ideally an hour; HTTP/1.1 to the upstream; websocket upgrade is not needed. For ingress-nginx the equivalents are the annotations `nginx.ingress.kubernetes.io/proxy-buffering: "off"` and `nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"` (untested here; the repository ships no Kubernetes manifests). Probes: `GET <base_path>healthz` (plain http, 200 with `{"status":"ok"}`).
+Generic checklist for any proxy (Caddy, Traefik, HAProxy, cloud load balancers, Kubernetes ingress): terminate TLS; forward to `http://<app>:9000` without rewriting the path (with a sub-path, do NOT strip the prefix, the app serves under it); set `X-Forwarded-Proto`; disable response buffering; idle/read timeout above 15 s, ideally an hour; HTTP/1.1 to the upstream; websocket upgrade is not needed. For ingress-nginx the equivalents are the annotations `nginx.ingress.kubernetes.io/proxy-buffering: "off"` and `nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"` (untested here; the Helm chart in section 12 sets the same ones in its examples). Probes: `GET <base_path>healthz` (plain http, 200 with `{"status":"ok"}`).
 
 ## 8. Sub-path hosting (`base_path`)
 
@@ -432,3 +432,23 @@ Accounts do not have to be administrators. The application runs every request as
 - Builds are not bit-reproducible until `rust-embed` gets `deterministic-timestamps` (section 2).
 - The Linux x86_64 binary and image have been run under QEMU emulation on an Apple Silicon Mac only; no native x86_64 host was available.
 - Windows is not supported and nothing was tried there; Linux arm64 and Intel Mac have no builds.
+
+## 12. Kubernetes and Argo CD
+
+The Helm chart is in `charts/aperio` (values reference: `charts/aperio/README.md`), Argo CD examples in `deploy/argocd/`. **Untested:** the chart and the examples were written without Helm, kubeconform, or a cluster at hand; the `chart` workflow runs `helm lint`, `helm template`, and kubeconform on every pull request that touches them, but nothing has been installed in a real cluster yet.
+
+What the chart does:
+
+- One Deployment (1 replica by default; each replica keeps its own snapshot cache of every cluster, so more replicas mean more load on Elasticsearch; all replicas must share the session key, which the Secret guarantees). The pod runs as uid/gid 10001 like the image, with a read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, and no service account token. Liveness and readiness probes call `GET <base_path>healthz` (section 9), which does not depend on Elasticsearch or LDAP. The termination grace period is 15 s (section 9).
+- The ConfigMap holds `aperio.toml`, rendered from the `config` values with exactly the keys of `CONFIGURATION.md`, mounted read-only at `/etc/aperio/config/`. A changed ConfigMap rolls the pods.
+- The session key is `APERIO_SESSION_KEY` from a Secret (section 5). There is no default key: use `secret.existingSecret` (required with Argo CD, whose offline rendering cannot use Helm `lookup`), or let a plain `helm install` generate one and keep it across upgrades. LDAP login is a bind as the typed user, so there is no LDAP password to store.
+- Private CAs: mount a Secret or ConfigMap with `extraCA.*` and point `ca_file` / `[[ca_bundles]]` at `/etc/aperio/ca/<file>`.
+- Optional Ingress (https is required because of the Secure cookie; add the unbuffered-SSE annotations of section 7), PodDisruptionBudget, and NetworkPolicy. There is no ServiceMonitor because Aperio exposes no Prometheus metrics.
+
+```bash
+kubectl create namespace aperio
+kubectl -n aperio create secret generic aperio-session --from-literal=session-key="$(openssl rand -base64 32)"
+helm install aperio charts/aperio -n aperio -f my-values.yaml --set secret.existingSecret=aperio-session
+```
+
+Releases: a tag `vX.Y.Z` also pushes the chart as an OCI artifact to `ghcr.io/<owner>/charts/aperio` with chart version and app version both `X.Y.Z`. The image tag defaults to the app version (`radan16/aperio:<appVersion>`). The Argo CD `Application` examples (Git source, OCI source) and the `ApplicationSet` are in `deploy/argocd/`, with notes on sealed-secrets and external-secrets in its README.
