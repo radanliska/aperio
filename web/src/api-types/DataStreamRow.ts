@@ -42,4 +42,13 @@ docs: number | null,
  * Epoch milliseconds of the newest document; only filled when `last_write=true` was asked
  * and Elasticsearch knows it.
  */
-last_write: number | null, };
+last_write: number | null, 
+/**
+ * Documents indexed per second, summed over the backing indices that have the default name
+ * (`.ds-<stream>-<date>-<generation>`); `null` while unknown, and when `rates` was not asked.
+ */
+indexing_per_s: number | null, 
+/**
+ * Search queries per second over the same indices.
+ */
+search_per_s: number | null, };

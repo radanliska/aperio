@@ -22,6 +22,7 @@ describe('dataStreamParams', () => {
       q: undefined,
       hidden: undefined,
       last_write: undefined,
+      rates: true,
     });
   });
   it('sends sort, direction, trimmed filter, and the switches that are on', () => {
@@ -34,6 +35,7 @@ describe('dataStreamParams', () => {
       q: 'logs-*',
       hidden: true,
       last_write: true,
+      rates: true,
     });
   });
 });
@@ -47,7 +49,7 @@ describe('nextDataStreamSort', () => {
   });
   it('knows the server sort keys', () => {
     expect(DATA_STREAM_SORT_FIELDS).toContain('last_write');
-    expect(DATA_STREAM_SORT_FIELDS).toHaveLength(10);
+    expect(DATA_STREAM_SORT_FIELDS).toHaveLength(12);
   });
 });
 

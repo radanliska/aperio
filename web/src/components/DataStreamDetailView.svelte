@@ -5,12 +5,14 @@
   import type { DataStreamDetail } from '../api-types/DataStreamDetail';
   import { ApiError, api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
-  import { backingGeneration, nextDataStreamSort, retentionInfo, sortBacking, type BackingSortKey } from '../lib/datastreams';
+  import { backingGeneration, retentionInfo, sortBacking, type BackingSortKey } from '../lib/datastreams';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
   import { clusterHash } from '../lib/route';
   import DataStreamAssignDialog from './DataStreamAssignDialog.svelte';
   import ErrorView from './ErrorView.svelte';
   import HealthDot from './HealthDot.svelte';
+  import RateChips from './RateChips.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     back: '← All data streams',
@@ -55,7 +57,9 @@
     controller = c;
     if (!silent) loading = true;
     try {
-      const d = await api.get<DataStreamDetail>(url, undefined, c.signal);
+      // `rates`: the rates of the stream come with the detail (one cheap shared counter read); the server
+      // leaves them out when the counters cannot be read, and the chips are then hidden.
+      const d = await api.get<DataStreamDetail>(url, { rates: true }, c.signal);
       if (c.signal.aborted) return;
       detail = d;
       error = null;
@@ -85,11 +89,6 @@
   const kind = $derived(detail ? (detail.system ? TEXT.kindSystem : detail.hidden ? TEXT.kindHidden : TEXT.kindNormal) : '');
   let backingSort = $state<{ sort: BackingSortKey | ''; dir: 'asc' | 'desc' }>({ sort: '', dir: 'asc' });
   const backing = $derived(detail ? sortBacking(detail.backing, backingSort.sort, backingSort.dir) : []);
-  function sortBy(key: BackingSortKey) {
-    backingSort = nextDataStreamSort(backingSort, key) as typeof backingSort;
-  }
-  const ariaSort = (key: BackingSortKey) =>
-    backingSort.sort === key ? (backingSort.dir === 'asc' ? 'ascending' : 'descending') : 'none';
   const HEADERS: { key: BackingSortKey; label: string; num?: boolean }[] = [
     { key: 'name', label: TEXT.columns.name },
     { key: 'generation', label: TEXT.columns.generation, num: true },
@@ -109,6 +108,7 @@
     <div class="titleline">
       <h1 class="name" title={name}>{name}</h1>
       {#if detail}<HealthDot status={detail.status} />{/if}
+      {#if detail && detail.rates_loaded}<RateChips {ctx} kind="datastream" name={detail.name} fixed={{ indexing: detail.indexing_per_s, search: detail.search_per_s }} />{/if}
       <span class="spacer"></span>
       {#if detail}
         <button type="button" onclick={() => (assigning = true)} title={TEXT.assignTitle} data-testid="ds-assign">{TEXT.assign}</button>
@@ -154,12 +154,7 @@
           <thead>
             <tr>
               {#each HEADERS as h (h.key)}
-                <th scope="col" class:num={h.num} aria-sort={ariaSort(h.key)}>
-                  <button type="button" class="sortbtn" onclick={() => sortBy(h.key)} data-testid="ds-sort-{h.key}">
-                    {h.label}
-                    <span class="arrow" aria-hidden="true">{backingSort.sort === h.key ? (backingSort.dir === 'asc' ? '▲' : '▼') : ''}</span>
-                  </button>
-                </th>
+                <SortTh label={h.label} key={h.key} kind={h.num ? 'number' : 'text'} sort={backingSort.sort} dir={backingSort.dir} onsort={(n) => (backingSort = n as typeof backingSort)} />
               {/each}
             </tr>
           </thead>
@@ -274,39 +269,17 @@
     min-width: 640px;
     width: 100%;
   }
-  th,
+  table :global(th),
   td {
     text-align: left;
     padding: 4px 10px;
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
   }
-  th {
+  table :global(th) {
     color: var(--text-muted);
     font-weight: 600;
     font-size: 12px;
-  }
-  .sortbtn {
-    all: unset;
-    cursor: pointer;
-    display: inline-flex;
-    gap: 4px;
-    align-items: center;
-    padding: 2px 0;
-  }
-  .sortbtn:hover {
-    color: var(--text);
-  }
-  .sortbtn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-    border-radius: 2px;
-  }
-  .arrow {
-    display: inline-block;
-    min-width: 1ch;
-    font-size: 9px;
-    color: var(--accent);
   }
   .num {
     text-align: right;

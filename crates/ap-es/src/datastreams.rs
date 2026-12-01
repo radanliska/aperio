@@ -25,6 +25,7 @@ use crate::client::{BasicAuth, EsClient};
 use crate::detail::path_segment;
 use crate::error::EsError;
 use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, NameMatcher, QueryError};
+use crate::rates::StreamRates;
 use crate::snapshot::{ClusterSnapshot, now_ms};
 
 /// Tables with fewer streams (and a snapshot with fewer indices) are joined and sorted inline.
@@ -475,6 +476,8 @@ enum Column {
     Policy,
     Retention,
     LastWrite,
+    Indexing,
+    Search,
 }
 
 impl Column {
@@ -490,6 +493,8 @@ impl Column {
             "policy" => Self::Policy,
             "retention" => Self::Retention,
             "last_write" => Self::LastWrite,
+            "indexing" => Self::Indexing,
+            "search" => Self::Search,
             other => return Err(bad(format!("unknown sort column {other:?}"))),
         })
     }
@@ -498,6 +503,7 @@ impl Column {
 enum Key<'a> {
     Text(Option<&'a str>),
     Num(Option<i64>),
+    Float(Option<f64>),
 }
 
 fn num(v: u64) -> Option<i64> {
@@ -544,6 +550,12 @@ fn status_rank(status: &str) -> i64 {
     }
 }
 
+/// The indexing (`which` 0) or search (1) rate of a stream, `None` when unknown or not asked for.
+fn rate_of(rates: Option<&StreamRates>, name: &str, which: usize) -> Option<f64> {
+    let (indexing, search) = rates?.get(name)?;
+    if which == 0 { indexing } else { search }
+}
+
 /// Missing values come last whatever the direction.
 fn cmp_opt<T>(x: Option<T>, y: Option<T>, f: impl Fn(&T, &T) -> Ordering, desc: bool) -> Ordering {
     match (x, y) {
@@ -561,6 +573,7 @@ fn cmp_keys(a: Key<'_>, b: Key<'_>, desc: bool) -> Ordering {
     match (a, b) {
         (Key::Text(x), Key::Text(y)) => cmp_opt(x, y, |a, b| cmp_ci(a, b), desc),
         (Key::Num(x), Key::Num(y)) => cmp_opt(x, y, |a, b| a.cmp(b), desc),
+        (Key::Float(x), Key::Float(y)) => cmp_opt(x, y, |a, b| a.total_cmp(b), desc),
         _ => Ordering::Equal,
     }
 }
@@ -569,10 +582,21 @@ impl DataStreamTable {
     /// The version of an answer: the newest of the table, the snapshot, and the last-write map,
     /// so a refresh of any of them changes it.
     pub fn version(&self, snapshot: Option<&ClusterSnapshot>, last: Option<&LastWrites>) -> u64 {
+        self.version_with(snapshot, last, None)
+    }
+
+    /// [`Self::version`] that also counts the latest sample of the rates.
+    pub fn version_with(
+        &self,
+        snapshot: Option<&ClusterSnapshot>,
+        last: Option<&LastWrites>,
+        rates: Option<&StreamRates>,
+    ) -> u64 {
         let newest = [
             Some(self.taken_at),
             snapshot.map(|s| s.taken_at),
             last.map(|l| l.taken_at),
+            rates.map(|r| r.at_ms),
         ]
         .into_iter()
         .flatten()
@@ -586,6 +610,17 @@ impl DataStreamTable {
         &self,
         snapshot: Option<&ClusterSnapshot>,
         last: Option<&LastWrites>,
+        query: &DataStreamQuery,
+    ) -> Result<DataStreamWindow, QueryError> {
+        self.window_with_rates(snapshot, last, None, query)
+    }
+
+    /// [`Self::window`] with the rates of the streams: the rows carry them and they can be sorted by.
+    pub fn window_with_rates(
+        &self,
+        snapshot: Option<&ClusterSnapshot>,
+        last: Option<&LastWrites>,
+        rates: Option<&StreamRates>,
         query: &DataStreamQuery,
     ) -> Result<DataStreamWindow, QueryError> {
         let offset = query.offset.unwrap_or(0) as usize;
@@ -645,6 +680,8 @@ impl DataStreamTable {
                     Column::Policy => Key::Text(s.ilm_policy.as_deref()),
                     Column::Retention => Key::Num(Some(retention_key(s))),
                     Column::LastWrite => Key::Num(last.and_then(|l| l.get(&s.name))),
+                    Column::Indexing => Key::Float(rate_of(rates, &s.name, 0)),
+                    Column::Search => Key::Float(rate_of(rates, &s.name, 1)),
                 }
             };
             ids.sort_by(|&a, &b| cmp_keys(key(a), key(b), desc));
@@ -670,16 +707,20 @@ impl DataStreamTable {
                     size_bytes: totals[i as usize].size,
                     docs: totals[i as usize].docs,
                     last_write: last.and_then(|l| l.get(&s.name)),
+                    indexing_per_s: rate_of(rates, &s.name, 0),
+                    search_per_s: rate_of(rates, &s.name, 1),
                 }
             })
             .collect();
         Ok(DataStreamWindow {
-            version: self.version(snapshot, last),
+            version: self.version_with(snapshot, last, rates),
             taken_at: self.taken_at,
             total: clamp(total),
             matched: clamp(matched),
             offset: clamp(offset),
             last_write_loaded: last_loaded,
+            rates_loaded: rates.is_some(),
+            rates_ready: rates.is_some_and(|r| r.ready),
             rows,
         })
     }
@@ -691,6 +732,7 @@ pub async fn data_stream_window(
     table: Arc<DataStreamTable>,
     snapshot: Option<Arc<ClusterSnapshot>>,
     last: Option<Arc<LastWrites>>,
+    rates: Option<Arc<StreamRates>>,
     query: DataStreamQuery,
 ) -> Result<DataStreamWindow, QueryError> {
     let big = table
@@ -698,14 +740,26 @@ pub async fn data_stream_window(
         .max(snapshot.as_ref().map_or(0, |s| s.indices.len()))
         > INLINE_ROWS;
     if !big {
-        return table.window(snapshot.as_deref(), last.as_deref(), &query);
+        return table.window_with_rates(
+            snapshot.as_deref(),
+            last.as_deref(),
+            rates.as_deref(),
+            &query,
+        );
     }
-    tokio::task::spawn_blocking(move || table.window(snapshot.as_deref(), last.as_deref(), &query))
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "data stream window task failed");
-            bad("internal error while reading the data streams")
-        })?
+    tokio::task::spawn_blocking(move || {
+        table.window_with_rates(
+            snapshot.as_deref(),
+            last.as_deref(),
+            rates.as_deref(),
+            &query,
+        )
+    })
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "data stream window task failed");
+        bad("internal error while reading the data streams")
+    })?
 }
 
 // ---- one data stream ----
@@ -822,6 +876,9 @@ impl DataStreamTable {
             size_bytes: totals.size,
             docs: totals.docs,
             backing,
+            rates_loaded: false,
+            indexing_per_s: None,
+            search_per_s: None,
         })
     }
 
@@ -1266,5 +1323,62 @@ mod tests {
         assert_eq!(duration_ms("soon"), None);
         assert_eq!(tier_of("data_cold,data_warm"), Some("cold".to_owned()));
         assert_eq!(tier_of(""), None);
+    }
+
+    #[test]
+    fn rates_are_carried_by_rows_and_sortable_with_unknown_last() {
+        let t = table();
+        let mut by_stream = HashMap::new();
+        by_stream.insert("logs-b".to_owned(), (Some(5.0), Some(1.0)));
+        by_stream.insert("metrics-a".to_owned(), (Some(20.0), None));
+        by_stream.insert("traces-c".to_owned(), (Some(0.0), Some(9.0)));
+        let rates = StreamRates {
+            at_ms: 5_000,
+            ready: true,
+            by_stream,
+        };
+        let names_of = |sort: &str, dir: &str| -> Vec<String> {
+            t.window_with_rates(
+                None,
+                None,
+                Some(&rates),
+                &q(|x| {
+                    x.sort = Some(sort.into());
+                    x.dir = Some(dir.into());
+                }),
+            )
+            .unwrap()
+            .rows
+            .into_iter()
+            .map(|r| r.name)
+            .collect()
+        };
+        // Streams without a rate (plain, bare) are last in both directions.
+        assert_eq!(
+            names_of("indexing", "desc"),
+            ["metrics-a", "logs-b", "traces-c", "bare", "plain"]
+        );
+        assert_eq!(
+            names_of("indexing", "asc"),
+            ["traces-c", "logs-b", "metrics-a", "bare", "plain"]
+        );
+        assert_eq!(
+            names_of("search", "desc"),
+            ["traces-c", "logs-b", "bare", "metrics-a", "plain"]
+        );
+        let w = t
+            .window_with_rates(None, None, Some(&rates), &q(|_| {}))
+            .unwrap();
+        assert!(w.rates_loaded && w.rates_ready);
+        let logs = w.rows.iter().find(|r| r.name == "logs-b").unwrap();
+        assert_eq!(
+            (logs.indexing_per_s, logs.search_per_s),
+            (Some(5.0), Some(1.0))
+        );
+        assert_eq!(t.version_with(None, None, Some(&rates)), 5_000);
+        // Without the rates the columns are empty and the flags say so.
+        let w = t.window(None, None, &q(|_| {})).unwrap();
+        assert!(!w.rates_loaded && !w.rates_ready);
+        assert!(w.rows.iter().all(|r| r.indexing_per_s.is_none()));
     }
 }
