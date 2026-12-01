@@ -57,12 +57,14 @@
     ctx: ClusterContext;
     /** An index to open in the drawer (from a link). */
     focus?: string | undefined;
+    /** A policy to filter by (from a link); the filter can be cleared as usual. */
+    policy?: string | undefined;
   }
 
-  let { ctx, focus }: Props = $props();
+  let { ctx, focus, policy }: Props = $props();
 
   const apiBase = untrack(() => ctx.apiBase);
-  let query = $state<IndexListQuery>({ ...emptyIndexQuery(), q: untrack(() => focus ?? ''), includeUnmanaged: untrack(() => focus !== undefined) });
+  let query = $state<IndexListQuery>({ ...emptyIndexQuery(), q: untrack(() => focus ?? ''), includeUnmanaged: untrack(() => focus !== undefined), policy: untrack(() => policy ?? '') });
   let truncated = $state(false);
   let rowsShown = $state(0);
   let policyNames = $state.raw<string[]>([]);

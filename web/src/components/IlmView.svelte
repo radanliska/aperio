@@ -84,8 +84,8 @@
   </nav>
 
   {#if route.tab === 'indices'}
-    {#key route.index ?? ''}
-      <IlmIndices {ctx} focus={route.index} />
+    {#key `${route.index ?? ''}|${route.policy ?? ''}`}
+      <IlmIndices {ctx} focus={route.index} policy={route.policy} />
     {/key}
   {:else}
     <IlmPolicies {ctx} />

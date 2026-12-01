@@ -14,21 +14,28 @@ import { clusterHash } from './route';
 
 export type IlmTab = 'policies' | 'indices';
 
-/** `policies` (default), `indices`, or `indices:<index>` (the index name never holds a colon). */
-export function parseIlmArg(arg: string | undefined): { tab: IlmTab; index: string | undefined } {
+/**
+ * `policies` (default), `indices`, `indices:<index>`, or `policy:<policy>` (the Indices tab filtered to one
+ * policy). An index name never holds a colon; a policy name may, so everything after the first colon is the name.
+ */
+export function parseIlmArg(arg: string | undefined): { tab: IlmTab; index: string | undefined; policy?: string | undefined } {
   if (arg === undefined || arg === '') return { tab: 'policies', index: undefined };
   const colon = arg.indexOf(':');
   const head = colon < 0 ? arg : arg.slice(0, colon);
-  if (head === 'indices') {
-    const index = colon < 0 ? '' : arg.slice(colon + 1);
-    return { tab: 'indices', index: index === '' ? undefined : index };
-  }
+  const rest = colon < 0 ? '' : arg.slice(colon + 1);
+  if (head === 'indices') return { tab: 'indices', index: rest === '' ? undefined : rest };
+  if (head === 'policy') return { tab: 'indices', index: undefined, policy: rest === '' ? undefined : rest };
   return { tab: 'policies', index: undefined };
 }
 
 export function ilmHash(cluster: string, tab: IlmTab, index?: string): string {
   if (tab === 'policies') return clusterHash(cluster, 'ilm');
   return clusterHash(cluster, 'ilm', index === undefined ? 'indices' : `indices:${index}`);
+}
+
+/** The Indices tab filtered to the indices a policy manages. */
+export function ilmPolicyIndicesHash(cluster: string, policy: string): string {
+  return clusterHash(cluster, 'ilm', `policy:${policy}`);
 }
 
 // ---- phases ----
