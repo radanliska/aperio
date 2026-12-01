@@ -15,13 +15,31 @@ describe('visibleTabs', () => {
   });
 });
 
-describe('Data inspect group', () => {
-  const group = buildNav(visibleTabs(false)).find((n) => n.kind === 'group' && n.id === 'inspect');
-  it('lists its screens alphabetically', () => {
-    expect(group?.kind === 'group' && group.tabs.map((t) => t.label)).toEqual(['Analysis', 'Capacity planner', 'Cat', 'Data Streams', 'Force merge advisor', 'Health check', 'Indices', 'Search analysis', 'Tasks and thread pools']);
+function groupTabs(id: string) {
+  const group = buildNav(visibleTabs(false)).find((n) => n.kind === 'group' && n.id === id);
+  if (group?.kind !== 'group') throw new Error(`no group ${id}`);
+  return group.tabs;
+}
+
+describe('menu groups', () => {
+  it('Data lists its screens by task and opens on Indices', () => {
+    const t = groupTabs('data');
+    expect(t.map((x) => x.label)).toEqual(['Indices', 'Data Streams', 'Aliases', 'Templates', 'ILM', 'Snapshots', 'Create index']);
+    expect(t[defaultIndex(t)]?.id).toBe('indices');
   });
-  it('opens on Indices', () => {
-    expect(group?.kind === 'group' && group.tabs[defaultIndex(group.tabs)]?.id).toBe('indices');
+  it('Monitor lists its screens and opens on Health check', () => {
+    const t = groupTabs('monitor');
+    expect(t.map((x) => x.label)).toEqual(['Health check', 'Performance', 'Search analysis', 'Relocating']);
+    expect(t[defaultIndex(t)]?.id).toBe('health');
+    expect(t.find((x) => x.label === 'Performance')?.id).toBe('ops');
+  });
+  it('Tools lists its screens and opens on Analysis', () => {
+    const t = groupTabs('tools');
+    expect(t.map((x) => x.label)).toEqual(['Analysis', 'Capacity planner', 'Force merge advisor', 'Cat']);
+    expect(t[defaultIndex(t)]?.id).toBe('analysis');
+  });
+  it('keeps the bar order', () => {
+    expect(buildNav(visibleTabs(true)).map((n) => (n.kind === 'tab' ? n.tab.id : n.id))).toEqual(['grid', 'nodes', 'data', 'monitor', 'tools', 'settings', 'console', 'events', 'diagnostics']);
   });
   it('registers the data streams screen', () => {
     expect(tabs.find((t) => t.id === 'datastreams')?.component).toBeDefined();

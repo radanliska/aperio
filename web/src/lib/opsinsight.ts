@@ -1,5 +1,5 @@
 /**
- * Pure logic of the "Tasks and thread pools" screen: finding sentences, number and duration
+ * Pure logic of the "Performance" screen (tasks and thread pools): finding sentences, number and duration
  * formatting, query building, sort rules, task id handling, sparkline geometry. No DOM and no
  * stores, so it can be unit tested on its own.
  */

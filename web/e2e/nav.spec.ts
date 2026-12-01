@@ -18,18 +18,18 @@ test('first level is flat, groups are click menus with ARIA', async ({ page }) =
   for (const name of ['Indices', 'Cat', 'Relocating', 'Analysis', 'Aliases', 'Diagnostics']) {
     await expect(nav.getByRole('link', { name, exact: true })).toHaveCount(0);
   }
-  const g = group(page, 'inspect');
+  const g = group(page, 'data');
   await expect(g).toHaveAttribute('aria-haspopup', 'menu');
   await expect(g).toHaveAttribute('aria-expanded', 'false');
   await g.hover();
   await expect(menu(page)).toHaveCount(0); // click menu, not hover
   await g.click();
   await expect(g).toHaveAttribute('aria-expanded', 'true');
-  await expect(menu(page).getByRole('menuitem')).toHaveText([/Analysis/, /Capacity planner/, /Cat/, /Data Streams/, /Indices/]);
+  await expect(menu(page).getByRole('menuitem')).toHaveText([/Indices/, /Data Streams/, /Aliases/, /Templates/, /ILM/, /Snapshots/, /Create index/]);
   // opening another group closes the first
-  await group(page, 'work').click();
+  await group(page, 'monitor').click();
   await expect(menu(page)).toHaveCount(1);
-  await expect(menu(page).getByRole('menuitem')).toHaveCount(5);
+  await expect(menu(page).getByRole('menuitem')).toHaveCount(4);
   // outside click closes
   await page.mouse.click(700, 600);
   await expect(menu(page)).toHaveCount(0);
@@ -38,43 +38,44 @@ test('first level is flat, groups are click menus with ARIA', async ({ page }) =
 test('keyboard: open, move, select, Escape returns focus, Tab closes', async ({ page }) => {
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/grid`);
-  const g = group(page, 'inspect');
+  const g = group(page, 'data');
   await g.focus();
   await page.keyboard.press('ArrowDown');
   const items = menu(page).getByRole('menuitem');
-  // the menu opens on its default entry (Indices, the last one of five), not on the first
-  await expect(items.nth(4)).toBeFocused();
+  // the menu opens on its default entry (Indices, the first of seven)
+  await expect(items.nth(0)).toBeFocused();
+  await page.keyboard.press('ArrowUp'); // wraps to the last entry
+  await expect(items.nth(6)).toBeFocused();
   await page.keyboard.press('ArrowDown'); // wraps
   await expect(items.nth(0)).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(items.nth(1)).toBeFocused();
   await page.keyboard.press('ArrowUp');
-  await page.keyboard.press('ArrowUp'); // wraps
-  await expect(items.nth(4)).toBeFocused();
+  await expect(items.nth(0)).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu(page)).toHaveCount(0);
   await expect(g).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(items.nth(4)).toBeFocused();
+  await expect(items.nth(0)).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(menu(page)).toHaveCount(0);
   await g.focus();
   await page.keyboard.press('Space');
-  await page.keyboard.press('ArrowDown'); // Indices -> wraps to Analysis
-  await page.keyboard.press('ArrowDown'); // Capacity planner
-  await page.keyboard.press('ArrowDown'); // Cat
+  await page.keyboard.press('ArrowDown'); // Indices -> Data Streams
+  await page.keyboard.press('ArrowDown'); // Aliases
+  await page.keyboard.press('ArrowDown'); // Templates
   await page.keyboard.press('Enter');
-  await hashIs(page, 'cat');
+  await hashIs(page, 'templates');
   await expect(menu(page)).toHaveCount(0);
 });
 
 test('the group of the current route is highlighted, also for detail routes', async ({ page }) => {
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/cat`);
-  await expect(group(page, 'inspect')).toHaveClass(/active/);
+  await expect(group(page, 'tools')).toHaveClass(/active/);
   await expect(page.getByTestId('nav-current')).toHaveText('Cat');
-  await expect(group(page, 'work')).not.toHaveClass(/active/);
-  await group(page, 'inspect').click();
+  await expect(group(page, 'data')).not.toHaveClass(/active/);
+  await group(page, 'tools').click();
   await expect(page.getByTestId('nav-item-cat')).toHaveAttribute('aria-current', 'page');
   await page.keyboard.press('Escape');
 
@@ -84,12 +85,12 @@ test('the group of the current route is highlighted, also for detail routes', as
   expect(name).toBeTruthy();
   await page.goto(`./${name}`);
   await hashIs(page, 'index');
-  await expect(group(page, 'inspect')).toHaveClass(/active/);
+  await expect(group(page, 'data')).toHaveClass(/active/);
   await expect(page.getByTestId('nav-current')).toHaveText('Indices');
 
   await goToTab(page, 'Relocating');
-  await expect(group(page, 'ops')).toHaveClass(/active/);
-  await expect(group(page, 'inspect')).not.toHaveClass(/active/);
+  await expect(group(page, 'monitor')).toHaveClass(/active/);
+  await expect(group(page, 'data')).not.toHaveClass(/active/);
 
   await page.goto(`./#/c/${CLUSTER}/nodes`);
   await expect(page.getByTestId('nav').getByRole('link', { name: 'Nodes', exact: true })).toHaveAttribute('aria-current', 'page');
@@ -98,9 +99,9 @@ test('the group of the current route is highlighted, also for detail routes', as
 test('entries without a screen show the placeholder', async ({ page }) => {
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/grid`);
-  // Whichever screens of the "Data work" group are still unbuilt are tagged "soon" and open the placeholder;
+  // Whichever screens of the "Data" group are still unbuilt are tagged "soon" and open the placeholder;
   // once all are built there is nothing tagged and nothing to open.
-  await group(page, 'work').click();
+  await group(page, 'data').click();
   const unbuilt = menu(page).getByRole('menuitem').filter({ has: page.locator('.tag') });
   if ((await unbuilt.count()) > 0) {
     await unbuilt.first().click();
@@ -132,8 +133,8 @@ test('quick switcher: Ctrl+K, filtering, keyboard, focus return', async ({ page 
   await input.fill('CREATE');
   await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(1);
   await expect(page.getByRole('listbox').getByRole('option').first()).toContainText('Create index');
-  await input.fill('data inspect');
-  await expect(page.getByRole('listbox').getByRole('option')).toHaveText([/Analysis/, /Capacity planner/, /Cat/, /Data Streams/, /Indices/]);
+  await input.fill('tools');
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveText([/Analysis/, /Capacity planner/, /Force merge advisor/, /Cat/]);
   await input.fill('ovw'); // subsequence
   await expect(page.getByRole('listbox').getByRole('option').first()).toContainText('Overview');
   await input.fill('zzzz');
@@ -174,7 +175,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('nav')).toBeVisible();
     const navBox = (await page.getByTestId('nav').boundingBox())!;
     expect(navBox.x + navBox.width).toBeLessThanOrEqual(400);
-    for (const id of ['inspect', 'work', 'ops']) {
+    for (const id of ['data', 'monitor', 'tools']) {
       await group(page, id).click();
       await expect(menu(page)).toBeVisible();
       const box = (await menu(page).boundingBox())!;

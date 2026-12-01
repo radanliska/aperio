@@ -114,7 +114,7 @@ export function whyText(id: string): string {
 const TAB_LABELS: Record<string, string> = {
   indices: 'Indices',
   nodes: 'Nodes',
-  ops: 'Tasks and thread pools',
+  ops: 'Performance',
   ilm: 'ILM',
   snapshots: 'Snapshots',
   settings: 'Settings',

@@ -123,13 +123,13 @@ test('the backing indices sort by a clicked header', async ({ page }) => {
   expect(await names()).toEqual(original);
 });
 
-test('the Data inspect menu opens on Indices', async ({ page }) => {
+test('the Data menu opens on Indices', async ({ page }) => {
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/grid`);
-  const g = page.getByTestId('nav-group-inspect');
+  const g = page.getByTestId('nav-group-data');
   await g.focus();
   await page.keyboard.press('ArrowDown');
   const items = page.getByRole('menu').getByRole('menuitem');
-  await expect(items).toHaveText([/Analysis/, /Capacity planner/, /Cat/, /Data Streams/, /Indices/]);
-  await expect(items.nth(4)).toBeFocused();
+  await expect(items).toHaveText([/Indices/, /Data Streams/, /Aliases/, /Templates/, /ILM/, /Snapshots/, /Create index/]);
+  await expect(items.nth(0)).toBeFocused();
 });

@@ -6,9 +6,9 @@
 
 /** The menu groups, in the order they are declared here. A tab joins one with `group: '<id>'`. */
 export const NAV_GROUPS = [
-  { id: 'inspect', label: 'Data inspect' },
-  { id: 'work', label: 'Data work' },
-  { id: 'ops', label: 'Cluster operations' },
+  { id: 'data', label: 'Data' },
+  { id: 'monitor', label: 'Monitor' },
+  { id: 'tools', label: 'Tools' },
 ] as const;
 
 export type GroupId = (typeof NAV_GROUPS)[number]['id'];
