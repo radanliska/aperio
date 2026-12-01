@@ -19,6 +19,16 @@ export function progressText(u: WorkUpdate | null, fallback: string): string {
   return u.detail ? `${u.phase}: ${u.detail}` : u.phase;
 }
 
+/**
+ * The report to show after `next`: inside the same phase the display never goes back. A restart on
+ * the server (the first of two identical requests was dropped and the second began again) reports a
+ * lower `done` for a moment; the bar keeps what it showed until the new run passes it.
+ */
+export function keepForward(shown: WorkUpdate | null, next: WorkUpdate): WorkUpdate {
+  if (shown && shown.phase === next.phase && shown.total === next.total && next.done < shown.done) return shown;
+  return next;
+}
+
 export class WorkLoad {
   /** The latest report; `null` until the server sends one (or when it answered from its cache). */
   update = $state.raw<WorkUpdate | null>(null);
@@ -55,7 +65,7 @@ export class WorkLoad {
         query,
         signal,
         onProgress: (u) => {
-          if (this.runs === mine) this.update = u;
+          if (this.runs === mine) this.update = keepForward(this.update, u);
         },
       });
     } finally {

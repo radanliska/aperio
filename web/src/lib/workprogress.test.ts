@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 import ProgressBar from '../components/ProgressBar.svelte';
-import { LineSplitter, requestWithProgress, type WorkUpdate } from './api';
-import { percentOf, progressText } from './workprogress.svelte';
+import { LineSplitter, requestWithProgress, setRequestObserver, type WorkUpdate } from './api';
+import { keepForward, percentOf, progressText } from './workprogress.svelte';
 import { percentToAngle } from './progressmark';
 
 const upd = (over: Partial<WorkUpdate>): WorkUpdate => ({ phase: 'Reading segments', done: 0, total: 10, detail: '', ...over });
@@ -36,6 +36,20 @@ describe('percentOf', () => {
     expect(progressText(upd({ detail: '37 of 120 chunks' }), 'x')).toBe('Reading segments: 37 of 120 chunks');
     expect(progressText(upd({}), 'x')).toBe('Reading segments');
     expect(progressText(null, 'Working')).toBe('Working');
+  });
+});
+
+describe('keepForward', () => {
+  it('does not go back inside a phase, but follows a new phase or a new total', () => {
+    const a = upd({ done: 16, total: 26 });
+    expect(keepForward(a, upd({ done: 14, total: 26 }))).toBe(a);
+    const b = upd({ done: 17, total: 26 });
+    expect(keepForward(a, b)).toBe(b);
+    const other = upd({ phase: 'Ranking', done: 0, total: null });
+    expect(keepForward(a, other)).toBe(other);
+    const bigger = upd({ done: 1, total: 40 });
+    expect(keepForward(a, bigger)).toBe(bigger);
+    expect(keepForward(null, b)).toBe(b);
   });
 });
 
@@ -83,6 +97,15 @@ describe('requestWithProgress', () => {
       vi.fn(async () => ndjson([{ type: 'error', status: 403, error: { kind: 'forbidden', message: 'denied', es: { status: 403, type: 'security_exception', reason: 'denied', privilege: 'monitor' } } }])),
     );
     await expect(requestWithProgress('api/c/x/y', { base: 'http://h/' })).rejects.toMatchObject({ kind: 'forbidden', status: 403, message: 'denied' });
+  });
+
+  it('tells the request observer about an error that arrives inside the stream', async () => {
+    const events: { path: string; error?: unknown }[] = [];
+    setRequestObserver((e) => events.push({ path: e.path, error: e.error }));
+    vi.stubGlobal('fetch', vi.fn(async () => ndjson([{ type: 'error', status: 403, error: { kind: 'forbidden', message: 'denied' } }])));
+    await requestWithProgress('api/c/x/healthcheck', { base: 'http://h/' }).catch(() => undefined);
+    setRequestObserver(undefined);
+    expect(events.some((e) => e.path === 'api/c/x/healthcheck' && e.error !== undefined)).toBe(true);
   });
 
   it('accepts a plain JSON answer (cached result or an older server)', async () => {

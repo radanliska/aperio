@@ -572,7 +572,10 @@ export async function requestWithProgress<T>(
   }
   if (failed) {
     const body = new Response(JSON.stringify({ error: failed.error }), { status: failed.status });
-    throw await failure(body, path, { ...opts, method: 'GET' });
+    const error = await failure(body, path, { ...opts, method: 'GET' });
+    // The refusal and sign-in guidance listens to failed requests: an error that arrives inside the stream is one.
+    observe('GET', path, opts, error);
+    throw error;
   }
   if (!result) throw new ApiError('http', 200, 'The server ended the answer without a result.');
   return result.value;
