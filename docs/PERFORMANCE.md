@@ -138,6 +138,19 @@ No endpoint was slower than 2 s cold or 300 ms at p95 warm.
 
 **Not measured:** the p95 of a rendered screen in a browser; Linux numbers; a real Elasticsearch (answers in milliseconds here, so the cold numbers are mostly the server's own work and the snapshot build); several users; the sampler cost on its own; `hotspots/skew` and `tasks` with real running tasks (the mock has few).
 
+### 2.4 Load check before 0.5.0
+
+A short run of `ap-loadtest` with the 0.5.0 release binaries against the synthetic 50,000 indices / 200 nodes mock on one laptop (10 cores), with other work running at the same time (so the latencies are pessimistic). One account per user, think time 1 to 4 s, all screens visited, ramp-up 15 to 20 s, then 30 to 60 s of steady state:
+
+| Mode | Users | Requests | Per second | p50 | p95 | Longest | Failed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `none` | 10 | 255 | 8.5 | 1.3 ms | 16 ms | 358 ms | 0 |
+| `login` | 10 | 248 | 8.3 | 2.6 ms | 109 ms | 518 ms | 0 |
+| `mix` | 25 | 1,023 | 22.7 | 1.8 ms | 70 ms | 245 ms | 0 |
+| `login` | 50 | 2,486 | 41.4 | 2.1 ms | 237 ms | 2.6 s | 0 |
+
+No request failed in any run, and the event streams ended without an error (50 users: 50 hello, 351 invalidate, 100 change messages). The server started at 11 MB of resident memory. The longest request in each run is the first snapshot build of a user. These are short runs; the 100-user, two-minute runs of the earlier measurements were not repeated.
+
 ## 3. Problems found, and fixed
 
 1. **Only 16 users of an open cluster got live updates** (fixed in this branch). The limit of 16 event streams belongs to the event hub, and a hub belongs to a cache key; a cluster in mode `none` has one key for every visitor, so the 17th browser tab of the whole server was answered `429`. The first 100-user run in mode `none` opened 22 streams and got 5,754 refusals as the clients retried. `MAX_ANONYMOUS_STREAMS` (512) now applies to the shared anonymous key; named users keep 16. People who sign in with one shared account, to a `basic` cluster or to the application, still share 16 (ARCHITECTURE 5.5); the same holds for one `login` account used by many people (the `--shared-account` run, above). Regression test: `visitors_of_an_open_cluster_do_not_share_the_sixteen_streams_of_one_user` (`crates/ap-server/tests/events.rs`).
