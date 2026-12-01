@@ -23,8 +23,18 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # svelte-check supports only TypeScript 5 and 6; it fails to load TypeScript 7.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # CI runs Node 24, so the types stay on the 24.x line.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # The proposed toolchain 1.120.0 does not exist; bump the compiler by hand.
+      - dependency-name: dtolnay/rust-toolchain
