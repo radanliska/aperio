@@ -7,19 +7,25 @@ import { CLUSTER, counts, login, waitForRows } from './helpers';
  */
 const units = (page: Page, which: 'percent' | 'absolute') => page.locator(`[data-testid="nodes-units"] [data-units="${which}"]`);
 const shot = (page: Page, name: string) => page.screenshot({ path: `e2e/screenshots/${name}.png` });
-/** Text of the n-th figure cell (heap, ram, cpu, disk) of the first loaded rows. */
-const cellTexts = (page: Page, col: number) =>
-  page.locator('.body [role="row"]').evaluateAll(
+/** Text of the named figure column (Heap, RAM, CPU, Disk) of the first loaded rows; the column is found by its header, as the columns shift with the zone and rate columns. */
+const colIndex = async (page: Page, label: string) => {
+  const heads = (await page.getByRole('columnheader').allInnerTexts()).map((t) => t.replace(/[▲▼]/g, '').trim().toLowerCase());
+  const col = heads.indexOf(label.toLowerCase());
+  expect(col, `column ${label} in ${JSON.stringify(heads)}`).toBeGreaterThan(-1);
+  return col;
+};
+const cellTexts = async (page: Page, label: string) => {
+  const col = await colIndex(page, label);
+  return page.locator('.body [role="row"]').evaluateAll(
     (rows, c) => rows.slice(0, 12).map((r) => (r.querySelectorAll('.cell')[c] as HTMLElement | undefined)?.innerText.trim() ?? ''),
     col,
   );
+};
 
-// Columns (the mock cluster has zones, so the Zone column is there): name 0, ip 1, zone 2, roles 3,
-// master 4, heap 5, ram 6, cpu 7, load 8, disk 9, version 10.
-const HEAP = 5;
-const RAM = 6;
-const CPU = 7;
-const DISK = 9;
+const HEAP = 'Heap';
+const RAM = 'RAM';
+const CPU = 'CPU';
+const DISK = 'Disk';
 
 test('percent by default, absolute figures after the switch, remembered, bars and sorting stay', async ({ page }) => {
   await login(page);
@@ -97,14 +103,14 @@ test('a figure ES did not report is an em dash in both modes, and the hint expla
   await waitForRows(page);
   await units(page, 'absolute').check();
   const row = page.locator('.body [role="row"]').first();
-  await expect(row.locator('.cell').nth(RAM)).toHaveText('—');
-  await expect(row.locator('.cell').nth(CPU)).toHaveText('—');
-  await expect(row.locator('.cell').nth(DISK)).toHaveText('—');
-  await expect(row.locator('.cell').nth(HEAP)).toHaveText('—');
+  await expect(row.locator('.cell').nth(await colIndex(page, RAM))).toHaveText('—');
+  await expect(row.locator('.cell').nth(await colIndex(page, CPU))).toHaveText('—');
+  await expect(row.locator('.cell').nth(await colIndex(page, DISK))).toHaveText('—');
+  await expect(row.locator('.cell').nth(await colIndex(page, HEAP))).toHaveText('—');
   // the second node is complete
-  await expect(page.locator('.body [role="row"]').nth(1).locator('.cell').nth(RAM)).toContainText(' / ');
+  await expect(page.locator('.body [role="row"]').nth(1).locator('.cell').nth(await colIndex(page, RAM))).toContainText(' / ');
   await units(page, 'percent').check();
-  await expect(row.locator('.cell').nth(CPU)).toContainText('%');
+  await expect(row.locator('.cell').nth(await colIndex(page, CPU))).toContainText('%');
 
   // The hint: keyboard focus shows it, Escape closes it.
   const hint = page.locator('[data-testid="nodes-units-group"] [data-testid="hint"]');

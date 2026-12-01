@@ -26,7 +26,10 @@ test('login, connect, indices (scroll, filter, sort, select), nodes, logout', as
   console.log(`time to first rows (incl. the Overview): ${Date.now() - t0} ms`);
 
   await expect(page.getByTestId('summary-strip')).toContainText('Indices');
-  expect((await counts(page)).total).toBe(50_000);
+  // 50,000 synthetic indices plus the dated groups and data stream backing indices of the mock
+  const total = (await counts(page)).total;
+  expect(total).toBeGreaterThanOrEqual(50_000);
+  expect(total).toBeLessThan(50_500);
   expect(await loadedRows(page).count()).toBeGreaterThan(10);
   expect(await page.locator('.body [role="row"]').count()).toBeLessThan(80); // virtualized
   await page.screenshot({ path: 'e2e/screenshots/indices.png' });
@@ -44,7 +47,7 @@ test('login, connect, indices (scroll, filter, sort, select), nodes, logout', as
 
   // Filter (debounced) and chips.
   await page.getByPlaceholder(/Filter by name/).fill('logs-nginx*');
-  await expect.poll(async () => (await counts(page)).matched).toBeLessThan(50_000);
+  await expect.poll(async () => (await counts(page)).matched).toBeLessThan(total);
   await waitForRows(page);
   const nginx = await counts(page);
   expect(nginx.matched).toBeGreaterThan(0);
@@ -53,7 +56,7 @@ test('login, connect, indices (scroll, filter, sort, select), nodes, logout', as
   await page.getByRole('group', { name: 'Health filter' }).getByRole('button', { name: /green/ }).click();
   await expect.poll(async () => (await counts(page)).matched).toBeLessThanOrEqual(nginx.matched);
   await page.getByRole('button', { name: 'Reset filters' }).click();
-  await expect.poll(async () => (await counts(page)).matched).toBe(50_000);
+  await expect.poll(async () => (await counts(page)).matched).toBe(total);
 
   // Sort by docs: descending first, then ascending.
   const docsHeader = page.getByRole('columnheader', { name: /Docs/ });
@@ -76,7 +79,7 @@ test('login, connect, indices (scroll, filter, sort, select), nodes, logout', as
   await boxes.nth(5).click({ modifiers: ['Shift'] });
   await expect(page.getByTestId('selection-bar')).toContainText('5 selected');
   await page.getByRole('button', { name: /Select all .* matching/ }).click();
-  await expect(page.getByTestId('selection-bar')).toContainText('All 50,000 matching indices are selected');
+  await expect(page.getByTestId('selection-bar')).toContainText(`All ${total.toLocaleString('en-US')} matching indices are selected`);
   await page.screenshot({ path: 'e2e/screenshots/indices-selected-all.png' });
   await page.getByRole('button', { name: 'Clear selection' }).click();
   await expect(page.getByTestId('selection-bar')).toContainText('No indices selected');
