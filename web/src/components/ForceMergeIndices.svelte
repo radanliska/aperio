@@ -420,7 +420,7 @@
     white-space: nowrap;
   }
   .verdict.recommended {
-    color: var(--ok);
+    color: var(--ok-text);
     border-color: var(--ok);
   }
   .verdict.optional {

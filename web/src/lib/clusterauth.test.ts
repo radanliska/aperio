@@ -5,7 +5,7 @@ import { CookieNotKeptError, clusterAuth, describeSignInError } from './clustera
 import { clusters } from './clusters.svelte';
 import { storage } from './storage';
 import { getTabCluster, getTabId, isNewborn, setTabCluster } from './tabid';
-import { resetTabLinkForTests, startTabLink, type ChannelLike } from './tabinherit';
+import { resetTabLinkForTests, setReferrerForTests, startTabLink, type ChannelLike } from './tabinherit';
 import { errorBody, json, stubApi, stubLocation } from './testkit';
 
 const LIST: ClustersResponse = {
@@ -320,6 +320,9 @@ describe('one signed-in cluster per tab', () => {
   describe('inheritance on the first cluster route of a newborn tab', () => {
     function startChannel(replies: (cluster: string | null) => unknown[]): void {
       resetTabLinkForTests();
+      // The page was opened from a link of this origin (the inheritance needs a same-origin referrer).
+      Object.assign(location, { origin: 'http://app.test' });
+      setReferrerForTests('http://app.test/');
       const listeners: ((e: { data: unknown }) => void)[] = [];
       const ch: ChannelLike = {
         postMessage: (m) => {
@@ -333,6 +336,7 @@ describe('one signed-in cluster per tab', () => {
     }
     afterEach(() => {
       resetTabLinkForTests();
+      setReferrerForTests(null);
     });
 
     it('is a newborn tab here (the id was made in this page load)', () => {
@@ -374,6 +378,14 @@ describe('one signed-in cluster per tab', () => {
         { tab: 'other-cluster-tab-0123456', cluster: c === 'prod' ? 'dev' : 'prod', last: Date.now() },
         { tab: 'stale-tab-0123456789012', cluster: c, last: Date.now() - 60_000 },
       ]);
+      const { calls } = stubApi(list, (c) => (c.path === 'api/c/prod/session' ? errorBody('cluster_unauthenticated', 'Sign in', 401) : undefined));
+      await expect(clusterAuth.enter('prod')).resolves.toBe('signin');
+      expect(calls.some((c) => c.path.endsWith('/inherit'))).toBe(false);
+    });
+
+    it('a typed address (empty referrer) never inherits, even when a tab of the cluster was just used', async () => {
+      startChannel((c) => [{ tab: 'origin-tab-id-0123456789', cluster: c, last: Date.now() }]);
+      setReferrerForTests('');
       const { calls } = stubApi(list, (c) => (c.path === 'api/c/prod/session' ? errorBody('cluster_unauthenticated', 'Sign in', 401) : undefined));
       await expect(clusterAuth.enter('prod')).resolves.toBe('signin');
       expect(calls.some((c) => c.path.endsWith('/inherit'))).toBe(false);

@@ -579,7 +579,7 @@
     background: var(--text);
   }
   .delta.frees {
-    color: var(--ok);
+    color: var(--ok-text);
   }
   .delta.needs {
     color: var(--warn-text);

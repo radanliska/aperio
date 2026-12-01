@@ -90,7 +90,7 @@
     border: 1px solid var(--border);
   }
   .state.started {
-    color: var(--ok);
+    color: var(--ok-text);
     border-color: var(--ok);
   }
   .state.initializing,

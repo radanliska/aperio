@@ -122,7 +122,8 @@
     <ErrorView error={ctx.error} onretry={() => void ctx.refreshNow()} compact />
   {/if}
 
-  <div class="content">
+  <main class="content">
+    {#if !arg && tab !== 'settings' && def}<h1 class="sr-only">{def.label}</h1>{/if}
     {#if clusterFailed && ctx.error instanceof ApiError && (ctx.error.status === 400 || ctx.error.status === 404)}
       <p class="gone">This cluster is not available. <a href="#/connect">Choose another cluster</a>.</p>
     {:else if def && Active}
@@ -132,7 +133,7 @@
     {:else if tab}
       <p class="gone">Unknown section "{tab}". <a href={clusterHash(cluster, DEFAULT_TAB)}>Go to the indices</a>.</p>
     {/if}
-  </div>
+  </main>
 {/if}
 
 <style>

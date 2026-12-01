@@ -318,7 +318,7 @@
   }
   .status.valid::before {
     content: '\2713\00a0';
-    color: var(--ok);
+    color: var(--ok-text);
     font-weight: 700;
   }
   .status.invalid {

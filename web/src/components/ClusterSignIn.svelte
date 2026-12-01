@@ -57,7 +57,7 @@
 
 <main class="signin">
   <form onsubmit={submit} aria-labelledby="signin-title" data-testid="cluster-signin" data-cluster={cluster}>
-    <h2 id="signin-title">Sign in to {name}</h2>
+    <h1 id="signin-title">Sign in to {name}</h1>
     <p class="sub">
       Enter an Elasticsearch account of this cluster. It is separate from the application login and is used only for
       this cluster.
@@ -87,6 +87,8 @@
   .signin {
     flex: 1;
     display: grid;
+    /* One column as wide as the window: with an auto column the 400 px form would widen it past a 320 px window. */
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
     padding: 24px 16px;
   }
@@ -101,7 +103,7 @@
     border: 1px solid var(--border);
     border-radius: 10px;
   }
-  h2 {
+  h1 {
     margin: 0;
     font-size: 18px;
     overflow-wrap: anywhere;

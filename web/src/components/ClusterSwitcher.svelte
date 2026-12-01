@@ -35,7 +35,8 @@
     }
     await tick();
     active = Math.max(0, shown.findIndex((c) => c.id === currentId));
-    filterInput?.focus();
+    // Safari does not focus a button on click: without a focused element inside, Escape and the arrows would never reach this widget.
+    (filterInput ?? (root?.querySelector('button.trigger') as HTMLElement | null))?.focus();
   }
 
   function close() {

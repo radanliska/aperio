@@ -759,7 +759,7 @@
     color: var(--error);
   }
   ins {
-    color: var(--ok);
+    color: var(--ok-text);
     text-decoration: none;
     font-weight: 600;
   }

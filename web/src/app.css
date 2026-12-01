@@ -6,11 +6,13 @@
   --text: #1c1e21;
   --text-muted: #5f6672;
   --border: #d9dce1;
-  --accent: #d9480f;
+  --accent: #c2410c;
+  --on-accent: #ffffff;
   --accent-soft: #fde8dc;
   --ok: #2f9e44;
+  --ok-text: #1b7332;
   --warn: #f08c00;
-  --warn-text: #b35c00;
+  --warn-text: #9a4f00;
   --error: #d6252b;
   /* Status bubbles (Health check): a filled bubble with black text, readable in the light theme. */
   --st-critical-bg: #ff9b94;
@@ -42,8 +44,10 @@
   --text-muted: #9aa2ae;
   --border: #2f343c;
   --accent: #ff8a3d;
+  --on-accent: #14161a;
   --accent-soft: #3a2a1f;
   --ok: #51cf66;
+  --ok-text: #51cf66;
   --warn: #fcc419;
   --warn-text: #fcc419;
   --error: #ff6b6b;
@@ -204,7 +208,7 @@ button:disabled {
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   padding: 6px 16px;
   font-weight: 600;
 }
@@ -257,4 +261,17 @@ input[type='checkbox'] {
 label.search {
   max-width: 100%;
   min-width: 0;
+}
+
+/* Text for screen readers only (a heading that the layout already shows by other means). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }

@@ -189,10 +189,14 @@
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
+  /* Many findings must not push the panel below the fold: the strip scrolls inside its own band. */
   .strip {
     padding: 6px 16px;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
+    max-height: 30vh;
+    overflow-y: auto;
+    flex: none;
   }
   .strip p,
   .strip ul {

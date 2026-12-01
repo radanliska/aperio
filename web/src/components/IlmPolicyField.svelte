@@ -149,7 +149,7 @@
     opacity: 0.7;
   }
   .ins {
-    color: var(--ok);
+    color: var(--ok-text);
   }
   .tag {
     font-size: 11.5px;

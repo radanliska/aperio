@@ -71,6 +71,8 @@
   .login {
     flex: 1;
     display: grid;
+    /* One column as wide as the window: with an auto column the 360 px form would widen it past a 320 px window. */
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
     padding: 24px 16px;
   }

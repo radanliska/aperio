@@ -261,7 +261,7 @@
   }
   .tab[aria-selected='true'] {
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     font-weight: 600;
   }
   .tab:focus-visible {
@@ -271,7 +271,7 @@
   .primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     font-weight: 600;
   }
   .notice {

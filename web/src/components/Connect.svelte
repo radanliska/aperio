@@ -74,7 +74,7 @@
 
 <main class="connect">
   <div class="brandline"><BrandWordmark width={220} /></div>
-  <h2>Connect to a cluster</h2>
+  <h1>Connect to a cluster</h1>
 
   {#if clusters.error}
     <ErrorView error={clusters.error} onretry={() => clusters.load()} />
@@ -88,7 +88,7 @@
     {/if}
 
     <section aria-labelledby="predefined">
-      <h3 id="predefined">Predefined clusters</h3>
+      <h2 id="predefined">Predefined clusters</h2>
       {#if data.clusters.length === 0}
         <p class="muted">No clusters are configured.</p>
       {:else}
@@ -114,7 +114,7 @@
     </section>
 
     <section aria-labelledby="manual">
-      <h3 id="manual">Connect to a URL</h3>
+      <h2 id="manual">Connect to a URL</h2>
       {#if !allowCustom}
         <p class="muted">Custom URLs are disabled by the administrator. Pick one of the predefined clusters.</p>
       {:else if signedOut}
@@ -229,7 +229,10 @@
     flex-direction: column;
     gap: 20px;
   }
-  h3 {
+  h1 {
+    font-size: 1.5em;
+  }
+  h2 {
     margin: 0 0 8px;
     font-size: 14px;
     color: var(--text-muted);

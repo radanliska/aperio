@@ -270,6 +270,7 @@
     padding: 0 6px;
     border: 1px solid var(--border);
     border-radius: 8px;
+    background: none;
     font-size: 11px;
     line-height: 16px;
     color: var(--text-muted);

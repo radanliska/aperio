@@ -8,6 +8,7 @@ import {
   isDuplicate,
   parseHello,
   parseHere,
+  openedFromOwnLink,
   pickOrigin,
   resetTabLinkForTests,
   setSignedCluster,
@@ -122,5 +123,22 @@ describe('handshake over a channel', () => {
     asker.addEventListener('message', (e) => answers.push(e.data));
     asker.postMessage({ t: 'hello', nonce: 'q', tab: 'newborn', cluster: 'prod' });
     expect(answers).toContainEqual(expect.objectContaining({ t: 'here', nonce: 'q', cluster: 'prod', last: 777 }));
+  });
+});
+
+describe('openedFromOwnLink', () => {
+  const origin = 'http://127.0.0.1:9610';
+  it('is false for an empty referrer (typed address, bookmark)', () => expect(openedFromOwnLink('', origin)).toBe(false));
+  it('is true for a referrer of this origin', () => expect(openedFromOwnLink(`${origin}/`, origin)).toBe(true));
+  it('is false for another origin', () => expect(openedFromOwnLink('https://example.com/', origin)).toBe(false));
+  it('is false for a malformed referrer', () => expect(openedFromOwnLink('not a url', origin)).toBe(false));
+});
+
+describe('pickOrigin without the heuristic', () => {
+  it('ignores a recent tab of the same cluster', () => {
+    expect(pickOrigin([here('t1', 'a', NOW)], 'me', 'a', NOW, false)).toBeNull();
+  });
+  it('still finds a duplicate', () => {
+    expect(pickOrigin([here('me', 'a', NOW - 99_999)], 'me', 'a', NOW, false)).toEqual({ tab: 'me', duplicate: true });
   });
 });

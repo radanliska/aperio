@@ -77,17 +77,53 @@ export interface Origin {
  * recent interaction wins, provided it was within the last 10 seconds; a tie goes to the newest reply
  * (the later one in the list). Null: sign in normally.
  */
-export function pickOrigin(replies: readonly Here[], myId: string, urlCluster: string | null, now: number): Origin | null {
+export function pickOrigin(
+  replies: readonly Here[],
+  myId: string,
+  urlCluster: string | null,
+  now: number,
+  /** The recent-interaction guess is allowed (the page was opened from a link of this origin). A duplicate never needs it. */
+  heuristic = true,
+): Origin | null {
   if (urlCluster === null) return null;
   const same = replies.filter((r) => r.cluster === urlCluster);
   const dup = same.find((r) => r.tab === myId);
   if (dup) return { tab: dup.tab, duplicate: true };
+  if (!heuristic) return null;
   let best: Here | null = null;
   for (const r of same) {
     if (now - r.last > INTERACTION_WINDOW_MS) continue;
     if (best === null || r.last >= best.last) best = r;
   }
   return best ? { tab: best.tab, duplicate: false } : null;
+}
+
+/**
+ * Was this page opened from a link of this very origin? The referrer is empty for a typed or pasted
+ * address and for a bookmark (such a tab must sign in), and it is this origin for a link opened in a new
+ * tab or by `window.open` (the policy is `same-origin`). Malformed or foreign: no.
+ */
+export function openedFromOwnLink(referrer: string, origin: string): boolean {
+  if (!referrer) return false;
+  try {
+    return new URL(referrer).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+let referrerOverride: string | null = null;
+
+/** True when this page load was opened from a link of this origin (the referrer of the document). */
+export function pageOpenedFromOwnLink(): boolean {
+  if (typeof location === 'undefined') return false;
+  const referrer = referrerOverride ?? (typeof document === 'undefined' ? '' : document.referrer);
+  return openedFromOwnLink(referrer, location.origin);
+}
+
+/** Test hook: pretend the document has this referrer (null: the real one). */
+export function setReferrerForTests(referrer: string | null): void {
+  referrerOverride = referrer;
 }
 
 // Responder state (every tab).

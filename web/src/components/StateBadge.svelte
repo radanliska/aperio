@@ -21,7 +21,7 @@
     white-space: nowrap;
   }
   .ok {
-    color: var(--ok);
+    color: var(--ok-text);
     border-color: color-mix(in srgb, var(--ok) 55%, var(--border));
     background: color-mix(in srgb, var(--ok) 12%, var(--surface));
   }

@@ -22,7 +22,7 @@
 
 <main class="needs" data-testid="cluster-needs-credentials">
   <div class="box" role="alert">
-    <h2>{name} requires credentials</h2>
+    <h1>{name} requires credentials</h1>
     <p>
       Elasticsearch answered 401: this cluster requires credentials, but it is
       {manual ? 'connected' : 'configured'} as "no authentication".
@@ -60,7 +60,7 @@
     border: 1px solid var(--error);
     border-radius: 10px;
   }
-  h2 {
+  h1 {
     margin: 0 0 8px;
     font-size: 18px;
     color: var(--error);

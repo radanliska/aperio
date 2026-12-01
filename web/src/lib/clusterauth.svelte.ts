@@ -30,7 +30,7 @@ import {
   shouldTryInherit,
   signInNote,
 } from './tabid';
-import { HANDSHAKE_WAIT_MS, collectReplies, isDuplicate, pickOrigin, setSignedCluster, startTabLink } from './tabinherit';
+import { HANDSHAKE_WAIT_MS, collectReplies, isDuplicate, pageOpenedFromOwnLink, pickOrigin, setSignedCluster, startTabLink } from './tabinherit';
 
 /** What the Connect form starts with after "Connect with an account". */
 export interface ConnectPrefill {
@@ -274,7 +274,7 @@ class ClusterAuth {
       from = startup.origin; // duplicated tab: the tab with the same id
     } else {
       const replies = await collectReplies(id, HANDSHAKE_WAIT_MS);
-      from = pickOrigin(replies, getTabId(), id, Date.now())?.tab ?? null;
+      from = pickOrigin(replies, getTabId(), id, Date.now(), pageOpenedFromOwnLink())?.tab ?? null;
     }
     if (from === null || signal?.aborted) return false;
     const body: ClusterInheritRequest = { from_tab: from };

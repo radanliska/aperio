@@ -331,7 +331,7 @@
     font-weight: 700;
   }
   .okay {
-    color: var(--ok);
+    color: var(--ok-text);
   }
   .phase {
     padding: 0 7px;

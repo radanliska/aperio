@@ -38,7 +38,7 @@ fn assert_security_headers(r: &Resp, what: &str) {
         "{what}"
     );
     assert_eq!(hdr(r, "x-content-type-options"), "nosniff", "{what}");
-    assert_eq!(hdr(r, "referrer-policy"), "no-referrer", "{what}");
+    assert_eq!(hdr(r, "referrer-policy"), "same-origin", "{what}");
     assert_eq!(hdr(r, "x-frame-options"), "DENY", "{what}");
     assert_eq!(hdr(r, "permissions-policy"), PERMISSIONS_POLICY, "{what}");
     assert_eq!(

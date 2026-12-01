@@ -104,6 +104,7 @@ const S_UNASSIGNED_REASON: usize = 10;
 const S_UNASSIGNED_AT: usize = 11;
 const S_UNASSIGNED_FOR: usize = 12;
 const S_UNASSIGNED_DETAILS: usize = 13;
+const S_INDEXING_TOTAL: usize = 14;
 
 pub const SHARD_COLS: &[Col] = &[
     col("index", &["i", "idx"], false),
@@ -120,6 +121,7 @@ pub const SHARD_COLS: &[Col] = &[
     col("unassigned.at", &["ua"], false),
     col("unassigned.for", &["uf"], true),
     col("unassigned.details", &["ud"], false),
+    col("indexing.index_total", &["iito"], true),
 ];
 const SHARD_DEFAULT: &[&str] = &[
     "index", "shard", "prirep", "state", "docs", "store", "dataset", "ip", "node",
@@ -515,6 +517,13 @@ fn shard_cell(c: &Cluster, s: &Shard, col: usize, p: &CatParams, out: &mut Vec<u
                 out.push(b' ');
                 out.extend_from_slice(t.name.as_bytes());
             }
+        }
+        S_INDEXING_TOTAL if assigned => {
+            // The counter of the index, spread evenly over its shard copies (the same growing
+            // numbers as `_cat/indices`, so the rate of a shard follows the rate of its index).
+            let idx = &c.indices[s.index as usize];
+            let copies = (u64::from(idx.pri) * (1 + u64::from(idx.rep))).max(1);
+            push_u64(out, index_counters(idx.uuid, uptime_ms())[0] / copies);
         }
         S_UNASSIGNED_REASON => match s.reason {
             Some(r) => out.extend_from_slice(r.as_str().as_bytes()),
