@@ -39,7 +39,7 @@ Cross-cutting in the MVP:
 
 ## 2. Navigation and cross-cutting screens
 
-Screens are grouped in the top bar (ARCHITECTURE chapter 6): Overview, Nodes, **Data** (Indices, Data Streams, Aliases, Templates, ILM, Snapshots, Create index), **Monitor** (Health check, Performance, Search analysis, Relocating), **Tools** (Analysis, Capacity planner, Force merge advisor, Cat), Settings, REST console, Events. Ctrl+K (Cmd+K) opens a quick switcher over all screens. Index detail and node detail are routes below Indices and Nodes. The cluster name in the top bar opens a cluster switcher over the configured clusters that keeps the current section when the target has it.
+Screens are grouped in the top bar (ARCHITECTURE chapter 6): Overview, Nodes, **Data** (Aliases, Create index, Data Streams, ILM, Indices, Snapshots, Templates), **Monitor** (Health check, Performance, Relocating, Search analysis), **Tools** (Analysis, Capacity planner, Cat, Force merge advisor), Settings, REST console, Events. Ctrl+K (Cmd+K) opens a quick switcher over all screens. Index detail and node detail are routes below Indices and Nodes. The cluster name in the top bar opens a cluster switcher over the configured clusters that keeps the current section when the target has it.
 
 ## 3. Implemented after the first MVP definition
 

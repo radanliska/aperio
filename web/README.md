@@ -29,7 +29,7 @@ Notes:
 
 ## Registered screens
 
-`src/lib/tabs.ts` is the only registry. Bar order and groups: Overview (`grid`), Nodes, **Data** (Indices, Data Streams, Aliases, Templates, ILM, Snapshots, Create index; opens on Indices), **Monitor** (Health check, Performance, Search analysis, Relocating; opens on Health check), **Tools** (Analysis, Capacity planner, Force merge advisor, Cat; opens on Analysis), Settings (the default entry of each group is flagged `groupDefault` in `tabs.ts`), REST console, Events, Diagnostics (`debugOnly`: listed only while debug mode is on, see `visibleTabs`); the hidden detail routes are `index` and `node`; a data stream opens at `#/c/<cluster>/datastreams/<name>`; the Capacity planner is at `#/c/<cluster>/capacity`. The Ctrl+K switcher lists the same entries.
+`src/lib/tabs.ts` is the only registry. Bar order and groups: Overview (`grid`), Nodes, **Data** (Aliases, Create index, Data Streams, ILM, Indices, Snapshots, Templates; opens on Indices), **Monitor** (Health check, Performance, Relocating, Search analysis; opens on Health check), **Tools** (Analysis, Capacity planner, Cat, Force merge advisor; opens on Analysis), Settings (the default entry of each group is flagged `groupDefault` in `tabs.ts`), REST console, Events, Diagnostics (`debugOnly`: listed only while debug mode is on, see `visibleTabs`); the hidden detail routes are `index` and `node`; a data stream opens at `#/c/<cluster>/datastreams/<name>`; the Capacity planner is at `#/c/<cluster>/capacity`. The Ctrl+K switcher lists the same entries.
 
 ## Theme
 

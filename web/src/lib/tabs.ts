@@ -46,7 +46,7 @@ export interface TabDef {
 }
 
 /**
- * The screens of a cluster view, in navigation order. To add a screen: one line here with its `group`
+ * The screens of a cluster view, in navigation order (the entries of a group are alphabetical). To add a screen: one line here with its `group`
  * (or none for a first-level tab); build a component that takes `{ ctx: ClusterContext }` and set
  * `component` on the entry (entries without one show the "coming soon" placeholder). Detail routes
  * (`index`, `node`) are `hidden` entries; they also receive the route argument as `arg`.
@@ -54,22 +54,22 @@ export interface TabDef {
 export const tabs: readonly TabDef[] = [
   { id: 'grid', label: 'Overview', component: OverviewView },
   { id: 'nodes', label: 'Nodes', component: NodesView },
-  { id: 'indices', label: 'Indices', group: 'data', component: IndicesView, groupDefault: true },
+  { id: 'aliases', label: 'Aliases', group: 'data', component: AliasesLazy },
+  { id: 'create-index', label: 'Create index', group: 'data', component: CreateIndexLazy },
   // Also the deep link of one data stream: `#/c/<cluster>/datastreams/<name>` (the route argument is the name).
   { id: 'datastreams', label: 'Data Streams', group: 'data', component: DataStreamsLazy },
-  { id: 'aliases', label: 'Aliases', group: 'data', component: AliasesLazy },
-  { id: 'templates', label: 'Templates', group: 'data', component: TemplatesLazy },
   { id: 'ilm', label: 'ILM', group: 'data', component: IlmLazy },
+  { id: 'indices', label: 'Indices', group: 'data', component: IndicesView, groupDefault: true },
   { id: 'snapshots', label: 'Snapshots', group: 'data', component: SnapshotsLazy },
-  { id: 'create-index', label: 'Create index', group: 'data', component: CreateIndexLazy },
+  { id: 'templates', label: 'Templates', group: 'data', component: TemplatesLazy },
   { id: 'health', label: 'Health check', group: 'monitor', component: HealthCheckLazy, groupDefault: true },
   { id: 'ops', label: 'Performance', group: 'monitor', component: OpsLazy },
-  { id: 'searchanalysis', label: 'Search analysis', group: 'monitor', component: SearchAnalysisLazy },
   { id: 'relocating', label: 'Relocating', group: 'monitor', component: RelocatingView },
+  { id: 'searchanalysis', label: 'Search analysis', group: 'monitor', component: SearchAnalysisLazy },
   { id: 'analysis', label: 'Analysis', group: 'tools', component: AnalysisView, groupDefault: true },
   { id: 'capacity', label: 'Capacity planner', group: 'tools', component: CapacityLazy },
-  { id: 'forcemerge', label: 'Force merge advisor', group: 'tools', component: ForceMergeLazy },
   { id: 'cat', label: 'Cat', group: 'tools', component: CatView },
+  { id: 'forcemerge', label: 'Force merge advisor', group: 'tools', component: ForceMergeLazy },
   { id: 'settings', label: 'Settings', component: ClusterSettings },
   { id: 'console', label: 'REST console', component: ConsoleLazy },
   { id: 'events', label: 'Events', component: EventsView },

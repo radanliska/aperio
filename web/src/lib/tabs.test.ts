@@ -22,20 +22,21 @@ function groupTabs(id: string) {
 }
 
 describe('menu groups', () => {
-  it('Data lists its screens by task and opens on Indices', () => {
+  it('Data lists its screens alphabetically and opens on Indices', () => {
     const t = groupTabs('data');
-    expect(t.map((x) => x.label)).toEqual(['Indices', 'Data Streams', 'Aliases', 'Templates', 'ILM', 'Snapshots', 'Create index']);
+    expect(t.map((x) => x.label)).toEqual(['Aliases', 'Create index', 'Data Streams', 'ILM', 'Indices', 'Snapshots', 'Templates']);
+    expect(defaultIndex(t)).toBe(4);
     expect(t[defaultIndex(t)]?.id).toBe('indices');
   });
-  it('Monitor lists its screens and opens on Health check', () => {
+  it('Monitor lists its screens alphabetically and opens on Health check', () => {
     const t = groupTabs('monitor');
-    expect(t.map((x) => x.label)).toEqual(['Health check', 'Performance', 'Search analysis', 'Relocating']);
+    expect(t.map((x) => x.label)).toEqual(['Health check', 'Performance', 'Relocating', 'Search analysis']);
     expect(t[defaultIndex(t)]?.id).toBe('health');
     expect(t.find((x) => x.label === 'Performance')?.id).toBe('ops');
   });
-  it('Tools lists its screens and opens on Analysis', () => {
+  it('Tools lists its screens alphabetically and opens on Analysis', () => {
     const t = groupTabs('tools');
-    expect(t.map((x) => x.label)).toEqual(['Analysis', 'Capacity planner', 'Force merge advisor', 'Cat']);
+    expect(t.map((x) => x.label)).toEqual(['Analysis', 'Capacity planner', 'Cat', 'Force merge advisor']);
     expect(t[defaultIndex(t)]?.id).toBe('analysis');
   });
   it('keeps the bar order', () => {

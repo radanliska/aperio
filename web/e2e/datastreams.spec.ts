@@ -130,6 +130,6 @@ test('the Data menu opens on Indices', async ({ page }) => {
   await g.focus();
   await page.keyboard.press('ArrowDown');
   const items = page.getByRole('menu').getByRole('menuitem');
-  await expect(items).toHaveText([/Indices/, /Data Streams/, /Aliases/, /Templates/, /ILM/, /Snapshots/, /Create index/]);
-  await expect(items.nth(0)).toBeFocused();
+  await expect(items).toHaveText([/Aliases/, /Create index/, /Data Streams/, /ILM/, /Indices/, /Snapshots/, /Templates/]);
+  await expect(items.nth(4)).toBeFocused();
 });
