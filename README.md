@@ -1,4 +1,9 @@
-# aperio
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/branding/logo-wordmark-on-dark.png">
+    <img src="docs/branding/logo-wordmark-on-light.png" alt="Aperio" width="420">
+  </picture>
+</p>
 
 **Aperio** is a web admin UI for Elasticsearch **8.x and 9.x**. It is not just a replacement for [Cerebro](https://github.com/lmenezes/cerebro), which has had no release since 2021: it has a great many features Cerebro never had, and it goes much further and much deeper into what you need to see and do on a large cluster.
 
