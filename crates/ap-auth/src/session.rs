@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
-use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
+use chacha20poly1305::aead::{Aead, Generate, KeyInit, Payload};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
 use hmac::{Hmac, Mac as _};
 use serde::{Deserialize, Serialize};
@@ -123,7 +123,7 @@ impl SessionKey {
 
     /// Generates a fresh random key from the OS RNG.
     pub fn generate() -> Self {
-        let key = XChaCha20Poly1305::generate_key(&mut OsRng);
+        let key = Key::generate();
         let mut bytes = [0u8; KEY_LEN];
         bytes.copy_from_slice(&key);
         Self(bytes)
@@ -290,7 +290,7 @@ impl std::fmt::Debug for SessionCodec {
 impl SessionCodec {
     pub fn new(key: SessionKey, idle_timeout: Duration, max_age: Duration) -> Self {
         Self {
-            cipher: XChaCha20Poly1305::new(Key::from_slice(&key.0)),
+            cipher: XChaCha20Poly1305::new(&Key::from(key.0)),
             idle_timeout,
             max_age,
         }
@@ -341,7 +341,7 @@ impl SessionCodec {
         };
         let plaintext =
             Zeroizing::new(serde_json::to_vec(&wire).map_err(|_| SessionError::Invalid)?);
-        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+        let nonce = XNonce::generate();
         let ciphertext = self
             .cipher
             .encrypt(
@@ -438,7 +438,7 @@ impl SessionCodec {
         let plaintext = Zeroizing::new(
             self.cipher
                 .decrypt(
-                    XNonce::from_slice(nonce),
+                    &XNonce::try_from(nonce).map_err(|_| invalid())?,
                     Payload {
                         msg: ciphertext,
                         aad,
@@ -855,7 +855,7 @@ mod tests {
     fn purpose_is_bound_by_associated_data() {
         // A ciphertext made with the same key but different associated data must not decode.
         let c = codec();
-        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+        let nonce = XNonce::generate();
         let wire = br#"{"u":"alice","p":"x","iat":1800000000,"last":1800000000}"#;
         let ct = c
             .cipher

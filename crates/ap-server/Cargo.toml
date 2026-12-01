@@ -14,7 +14,7 @@ mimalloc = ["dep:mimalloc"]
 [dependencies]
 async-trait = "0.1.92"
 axum = "0.8.9"
-base64 = "0.22"
+base64 = "0.23"
 clap = { version = "4.6.7", features = ["derive", "env"] }
 ap-api = { version = "0.4.0", path = "../ap-api" }
 ap-auth = { version = "0.4.0", path = "../ap-auth" }
@@ -37,7 +37,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = "2.5.8"
 zeroize = "1.9.1"
-brotli-decompressor = "5"
+brotli-decompressor = "6"
 mime_guess = "2"
 
 [dev-dependencies]
