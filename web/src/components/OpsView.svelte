@@ -290,6 +290,8 @@
     border-bottom: 1px solid var(--error);
   }
   :global(.ops .scroll) {
+    /* The scroll box is the containing block of the visually hidden texts in its cells, so they are clipped with the table. */
+    position: relative;
     overflow-x: auto;
     background: var(--surface);
     border-top: 1px solid var(--border);
