@@ -487,6 +487,14 @@ group_forcemerge() {
   stop_mock
 }
 group_forcemerge
+# README screenshots (docs/img): one mock with the unhealthy data of --broken and ILM-managed indices; writes the images only with APERIO_E2E_SCREENSHOTS=1.
+# Only when selected with --only, so a full run never rewrites the images.
+if [[ ${#ONLY[@]} -gt 0 ]]; then
+  MOCK_EXTRA="--indices 2000 --nodes 12 --ilm-managed 300 --ilm-by-age --broken" group_variant readme-screenshots-main readme-screenshots 2s \
+    APERIO_E2E_SCREENSHOTS=1 APERIO_E2E_SHOTS_SET=main APERIO_E2E_MOCK="${MOCK_URL}"
+  MOCK_EXTRA="--indices 2000 --nodes 12 --ilm-managed 300 --ilm-by-age" group_variant readme-screenshots-fm readme-screenshots 10s \
+    APERIO_E2E_SCREENSHOTS=1 APERIO_E2E_SHOTS_SET=fm APERIO_E2E_MOCK="${MOCK_URL}"
+fi
 group events 1s \
   APERIO_E2E_MOCK="${MOCK_URL}" APERIO_E2E_BACKEND="http://127.0.0.1:${SERVER_PORT}" \
   APERIO_E2E_RESTART_CMD="${WORK}/app-server.sh"

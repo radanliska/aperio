@@ -17,12 +17,32 @@ The backend is a single static Rust binary (axum, rustls, 8.4 MB on macOS arm64 
 
 | | |
 |---|---|
-| ![Overview: nodes by indices, shard squares](docs/img/overview-shards.png) | ![Overview: density map](docs/img/overview-grid.png) |
-| *Overview, "Shards" view (the default, like Cerebro): nodes down the side, a page of indices across with arrows to page, every shard a numbered square; here the red indices of the 50,000-index mock with their unassigned shards in the first row* | *Overview, "Density map" view for thousands of indices: the index x node grid on a canvas, 50,000 indices zoomed out into aggregate tiles* |
-| ![Index list](docs/img/indices.png) | ![Index settings review](docs/img/index-settings-review.png) |
-| *Indices: a virtualized, server-filtered and server-sorted list with bulk selection and operations* | *Index settings: edits are staged, shown as a diff in a review dialog, and sent only after confirmation* |
-| ![Cluster changes](docs/img/events.png) | |
-| *Events: the live list of cluster changes (new and deleted indices, joined and left nodes, relocations) over SSE; shown with one of every kind, from the e2e test with a scripted stream* |
+| ![Overview: nodes by indices with shard squares](docs/img/overview-shards.png) | ![Overview: density map by shard state](docs/img/overview-grid.png) |
+| ![Overview: density map colored by indexing rate](docs/img/overview-grid-rate.png) | ![Data, Indices list](docs/img/indices.png) |
+| ![Index settings review dialog](docs/img/index-settings-review.png) | ![Events: live list of cluster changes](docs/img/events.png) |
+| ![The Data menu in the top bar](docs/img/menu-data.png) | ![The cluster switcher dropdown](docs/img/cluster-switcher.png) |
+| ![Performance: thread pools with findings](docs/img/performance.png) | ![Performance: running tasks](docs/img/performance-tasks.png) |
+| ![Performance: hot spots](docs/img/hot-spots.png) | ![Health check with a summary bar](docs/img/health-check.png) |
+| ![Health check in the dark theme](docs/img/health-check-dark.png) | ![Force merge advisor with verdict chips](docs/img/force-merge.png) |
+| ![Search analysis: live shapes](docs/img/search-analysis.png) |  |
+
+Left to right, top to bottom:
+
+1. Overview, Shards view (the default, like Cerebro): nodes down the side, a page of indices across, every shard a numbered square.
+2. Overview, Density map: every index at once on a canvas, colored by shard state.
+3. Density map colored by indexing rate, from sampled counters, with the legend.
+4. Indices: a virtualized, server-filtered and server-sorted list with bulk operations.
+5. Index settings: edits are staged and shown as a diff before anything is sent.
+6. Events: the live list of cluster changes over SSE.
+7. Top bar: the wordmark and a group menu with its entries in alphabetical order.
+8. Cluster switcher: the configured clusters, by name, one click away.
+9. Performance, Thread pools: cards, table, and a findings strip that merges every source.
+10. Performance, Running tasks: presets, filters, totals, and a cancellable reindex.
+11. Performance, Hot spots: hot nodes by tier and write placement warnings.
+12. Health check: critical, warning, and OK checks with the summary bar and the reason for each.
+13. The same screen in the dark theme.
+14. Force merge advisor: a verdict in words for each index, with the reasons.
+15. Search analysis, Live shapes: masked query shapes with counts, times, and findings.
 
 ## Features
 
