@@ -43,6 +43,19 @@ pub struct HealthCheckDetail {
     pub total: u32,
 }
 
+/// One Elasticsearch call a check needs and what grants it. Set on a check that was refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "HealthCheckNeed.ts")]
+pub struct HealthCheckNeed {
+    /// The call, for example `GET _slm/policy`.
+    pub call: String,
+    /// What grants it with Elasticsearch security, for example `the cluster privilege "read_slm"`.
+    pub privilege: String,
+    /// The action (pattern) that a ReadonlyREST ACL block has to allow, for example
+    /// `cluster:admin/slm/get`.
+    pub action: String,
+}
+
 /// One check and its result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "HealthCheckItem.ts")]
@@ -63,6 +76,11 @@ pub struct HealthCheckItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub link: Option<HealthCheckLink>,
+    /// The calls of a check that was refused, each with the privilege and the ReadonlyREST
+    /// action that would grant it (the UI shows both variants).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub needs: Option<Vec<HealthCheckNeed>>,
 }
 
 /// How many checks ended in each status.

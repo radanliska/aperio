@@ -3,11 +3,12 @@
   // (`panel` off) or a panel that stands in for a screen that cannot (`panel` on). It names the
   // refused path, quotes Elasticsearch, and says what would grant the access.
   import type { Unavailable } from '../api-types/Unavailable';
+  import { needSentence } from '../lib/access';
   import { SOURCES, isSourceId, sourceLine } from '../lib/restricted';
 
   const TEXT = {
     said: 'Elasticsearch said:',
-    needs: 'Needs: {need}.',
+    needs: 'Needs: {sentence}',
     other: 'Everything else your account may use keeps working.',
   } as const;
 
@@ -32,7 +33,7 @@
     <span class="line">{sourceLine(refusal)}</span>
     <span class="line"><em>{TEXT.said}</em> <q>{refusal.message}</q></span>
     {#if isSourceId(refusal.source)}
-      <span class="line muted">{TEXT.needs.replace('{need}', SOURCES[refusal.source].need)}</span>
+      <span class="line muted">{TEXT.needs.replace('{sentence}', needSentence(SOURCES[refusal.source].need, SOURCES[refusal.source].ror))}</span>
     {/if}
   {/if}
   {#if panel}<span class="line muted">{TEXT.other}</span>{/if}

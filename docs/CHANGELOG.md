@@ -21,6 +21,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - **Inherit endpoint:** `POST /api/c/{c}/session/inherit` lets a tab opened from a signed-in tab take over that tab's sign-in for that one cluster, with the same absolute end of life (a different cluster, an expired, corrupt or missing origin cookie, and equal tab ids are refused). New error kind `invalid_tab_id` (400).
 
 ### Fixed
+- **Missing-permission guidance on every screen.** A refused request on any screen (overview, indices, nodes, Performance, Rates, Hot spots, Health check, Force merge, Search analysis, Capacity, Data streams, aliases, templates, ILM, snapshots, and all writes) now says what to ask the administrator for, in both variants: *Elastic with security: the privilege* and *ReadonlyREST: allow the action ...*, with a "Needs:" list for screens that make several calls. A health check that is not checked because of a refusal shows the privilege and the ReadonlyREST action of each of its calls (new `needs` on a check). The force merge, flush and refresh privilege is now named correctly (`maintenance`, clearing caches `manage`), moving an ILM step names the cluster privilege `manage_ilm`, and the restores list names the recovery privilege. A test fails when a route of the API has no privilege entry in the catalog.
 - The processor counts read from `_nodes/os` were cached per cluster only, so counts fetched under one account could be reused for another. They are now cached per cluster and account.
 
 ### Changed

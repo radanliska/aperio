@@ -16,8 +16,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ap_api::{
-    HealthCheckCounts, HealthCheckDetail, HealthCheckItem, HealthCheckLink, HealthCheckResponse,
-    HealthCheckStatus as St, NodeRow, Watermarks,
+    HealthCheckCounts, HealthCheckDetail, HealthCheckItem, HealthCheckLink, HealthCheckNeed,
+    HealthCheckResponse, HealthCheckStatus as St, NodeRow, Watermarks,
 };
 use ap_config::HealthCheckConfig;
 use serde_json::Value;
@@ -116,6 +116,7 @@ fn mk(id: &str, title: &str, status: St, summary: impl Into<String>) -> HealthCh
         note: None,
         detail: None,
         link: None,
+        needs: None,
     }
 }
 
@@ -145,11 +146,224 @@ fn level(value: f64, warning: f64, critical: f64) -> St {
     }
 }
 
+// ---------------------------------------------------------------- what each check needs
+
+/// One Elasticsearch call of a check: its label, what grants it with Elasticsearch security, and
+/// the action (pattern) a ReadonlyREST ACL block has to allow. The names were read from the
+/// refusals of Elasticsearch 9 (`action [...] is unauthorized ... granted by the ... privileges
+/// [...]`) for a user without privileges; `_cat` calls make several transport calls, so they name
+/// the verified ones or the family (`cluster:monitor/*`). The same table feeds the guidance of the
+/// other screens (ARCHITECTURE 5.25).
+struct Call {
+    call: &'static str,
+    privilege: &'static str,
+    action: &'static str,
+}
+
+const HEALTH: Call = Call {
+    call: "GET _cluster/health",
+    privilege: "the cluster privilege \"monitor\"",
+    action: "cluster:monitor/health",
+};
+const CAT_NODES: Call = Call {
+    call: "GET _cat/nodes",
+    privilege: "the cluster privilege \"monitor\"",
+    action: "cluster:monitor/*",
+};
+const CAT_SHARDS: Call = Call {
+    call: "GET _cat/shards",
+    privilege: "the cluster privilege \"monitor\" and the index privilege \"monitor\"",
+    action: "cluster:monitor/state and indices:monitor/stats",
+};
+const CAT_INDICES: Call = Call {
+    call: "GET _cat/indices",
+    privilege: "the cluster privilege \"monitor\" and the index privilege \"monitor\"",
+    action: "cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats",
+};
+const ALLOC_EXPLAIN: Call = Call {
+    call: "GET _cluster/allocation/explain",
+    privilege: "the cluster privilege \"monitor\"",
+    action: "cluster:monitor/allocation/explain",
+};
+const CLUSTER_SETTINGS: Call = Call {
+    call: "GET _cluster/settings",
+    privilege: "the cluster privilege \"monitor\"",
+    action: "cluster:monitor/settings",
+};
+const PENDING: Call = Call {
+    call: "GET _cluster/pending_tasks",
+    privilege: "the cluster privilege \"monitor\"",
+    action: "cluster:monitor/task",
+};
+const NODES_STATS: Call = Call {
+    call: "GET _nodes/stats",
+    privilege: "the cluster privilege \"monitor\"",
+    action: "cluster:monitor/nodes/stats",
+};
+const NODES_INFO: Call = Call {
+    call: "GET _nodes (thread pool sizes)",
+    privilege: "the cluster privilege \"monitor\"",
+    action: "cluster:monitor/nodes/info",
+};
+const ALL_SETTINGS: Call = Call {
+    call: "GET _all/_settings",
+    privilege: "the index privilege \"monitor\" or \"view_index_metadata\"",
+    action: "indices:monitor/settings/get",
+};
+const MAPPINGS: Call = Call {
+    call: "GET {index}/_mapping",
+    privilege: "the index privilege \"view_index_metadata\"",
+    action: "indices:admin/mappings/get",
+};
+const ILM_STATUS: Call = Call {
+    call: "GET _ilm/status",
+    privilege: "the cluster privilege \"read_ilm\"",
+    action: "cluster:admin/ilm/operation_mode/get",
+};
+const ILM_EXPLAIN: Call = Call {
+    call: "GET {index}/_ilm/explain",
+    privilege: "the index privilege \"view_index_metadata\" or \"manage_ilm\"",
+    action: "indices:admin/ilm/explain",
+};
+const ILM_POLICIES: Call = Call {
+    call: "GET _ilm/policy",
+    privilege: "the cluster privilege \"read_ilm\"",
+    action: "cluster:admin/ilm/get",
+};
+const DATA_STREAMS: Call = Call {
+    call: "GET _data_stream",
+    privilege: "the index privilege \"view_index_metadata\"",
+    action: "indices:admin/data_stream/get",
+};
+const DATA_STREAM_STATS: Call = Call {
+    call: "GET _data_stream/_stats",
+    privilege: "the index privilege \"monitor\"",
+    action: "indices:monitor/data_stream/stats",
+};
+const SNAPSHOT_REPOS: Call = Call {
+    call: "GET _snapshot",
+    privilege: "the cluster privilege \"monitor_snapshot\"",
+    action: "cluster:admin/repository/get",
+};
+const SLM_POLICIES: Call = Call {
+    call: "GET _slm/policy",
+    privilege: "the cluster privilege \"read_slm\"",
+    action: "cluster:admin/slm/get",
+};
+const SLM_STATUS: Call = Call {
+    call: "GET _slm/status",
+    privilege: "the cluster privilege \"read_slm\"",
+    action: "cluster:admin/slm/status",
+};
+const LICENSE: Call = Call {
+    call: "GET _license",
+    privilege: "the cluster privilege \"monitor\"",
+    action: "cluster:monitor/xpack/license/get",
+};
+const DEPRECATIONS: Call = Call {
+    call: "GET _migration/deprecations",
+    privilege: "the cluster privilege \"manage\"",
+    action: "cluster:admin/xpack/deprecation/info",
+};
+
+/// Check id -> the calls it makes. Every id of [`ap_config::HEALTH_CHECK_IDS`] has a row (a test
+/// keeps it so), and a check that is refused shows exactly these calls.
+const CHECK_CALLS: &[(&str, &[&Call])] = &[
+    ("cluster_status", &[&HEALTH, &CAT_INDICES]),
+    ("unassigned_shards", &[&CAT_SHARDS, &ALLOC_EXPLAIN]),
+    ("disk_watermarks", &[&CAT_NODES, &CLUSTER_SETTINGS]),
+    ("shards_per_node", &[&CAT_NODES, &CAT_SHARDS]),
+    ("shards_per_heap", &[&CAT_NODES, &CAT_SHARDS]),
+    ("tiny_shards", &[&CAT_SHARDS]),
+    ("huge_shards", &[&CAT_SHARDS]),
+    ("zero_replicas", &[&CAT_NODES, &CAT_INDICES]),
+    ("heap", &[&CAT_NODES]),
+    ("cpu", &[&CAT_NODES]),
+    ("master_nodes", &[&CAT_NODES]),
+    ("versions", &[&CAT_NODES]),
+    ("pending_tasks", &[&PENDING]),
+    ("thread_pool_rejections", &[&NODES_STATS, &NODES_INFO]),
+    ("indexing_pressure", &[&NODES_STATS]),
+    ("file_descriptors", &[&NODES_STATS]),
+    ("circuit_breakers", &[&NODES_STATS]),
+    ("read_only_blocks", &[&ALL_SETTINGS]),
+    ("allocation_settings", &[&CLUSTER_SETTINGS]),
+    ("ilm", &[&ILM_STATUS, &ILM_EXPLAIN]),
+    (
+        "ilm_unmanaged",
+        &[&CAT_INDICES, &ILM_POLICIES, &DATA_STREAMS],
+    ),
+    ("slm", &[&SNAPSHOT_REPOS, &SLM_POLICIES, &SLM_STATUS]),
+    ("license", &[&LICENSE]),
+    (
+        "total_fields_limit",
+        &[&CAT_INDICES, &MAPPINGS, &ALL_SETTINGS],
+    ),
+    ("upgrade_deprecations", &[&DEPRECATIONS]),
+    (
+        "datastream_dated_names",
+        &[
+            &CAT_INDICES,
+            &DATA_STREAMS,
+            &DATA_STREAM_STATS,
+            &ILM_POLICIES,
+        ],
+    ),
+];
+
+/// The calls of check `id` as the API's `needs`.
+fn needs_of(id: &str) -> Vec<HealthCheckNeed> {
+    CHECK_CALLS
+        .iter()
+        .find(|(check, _)| *check == id)
+        .map(|(_, calls)| {
+            calls
+                .iter()
+                .map(|c| HealthCheckNeed {
+                    call: c.call.to_owned(),
+                    privilege: c.privilege.to_owned(),
+                    action: c.action.to_owned(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The plain sentence for `needs`, for clients that do not draw the list themselves.
+fn needs_sentence(needs: &[HealthCheckNeed]) -> String {
+    let parts: Vec<String> = needs
+        .iter()
+        .map(|n| {
+            format!(
+                "{}: Elastic with security: {}. ReadonlyREST: allow the action {}.",
+                n.call, n.privilege, n.action
+            )
+        })
+        .collect();
+    format!("Needs: {}", parts.join(" "))
+}
+
+/// Marks `item` as refused: the calls of its check, with the privilege and the ReadonlyREST
+/// action of each, in `needs` and as a sentence in `note`.
+fn with_needs(mut item: HealthCheckItem) -> HealthCheckItem {
+    let needs = needs_of(&item.id);
+    if !needs.is_empty() {
+        item.note = Some(needs_sentence(&needs));
+        item.needs = Some(needs);
+    }
+    item
+}
+
 /// The check could not run: refused, or failed.
 fn not_checked(id: &str, title: &str, what: &str, error: &EsError) -> HealthCheckItem {
     let (summary, note) = match error {
         EsError::Forbidden(_) | EsError::Unauthorized(_) => {
-            (format!("No privilege to read {what}."), None)
+            return with_needs(mk(
+                id,
+                title,
+                St::NotChecked,
+                format!("No privilege to read {what}."),
+            ));
         }
         EsError::NotFound(_) => (format!("{what} is not available on this cluster."), None),
         other => (
@@ -163,12 +377,12 @@ fn not_checked(id: &str, title: &str, what: &str, error: &EsError) -> HealthChec
 }
 
 fn refused(id: &str, title: &str, what: &str) -> HealthCheckItem {
-    mk(
+    with_needs(mk(
         id,
         title,
         St::NotChecked,
         format!("No privilege to read {what}."),
-    )
+    ))
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -307,7 +521,17 @@ async fn execute(inp: &Inputs<'_>) -> HealthCheckResponse {
             Err(e) => {
                 item.note = Some(match e {
                     EsError::Forbidden(_) | EsError::Unauthorized(_) => {
-                        "The allocation explanation needs the monitor privilege.".to_owned()
+                        let needs = vec![HealthCheckNeed {
+                            call: ALLOC_EXPLAIN.call.to_owned(),
+                            privilege: ALLOC_EXPLAIN.privilege.to_owned(),
+                            action: ALLOC_EXPLAIN.action.to_owned(),
+                        }];
+                        let text = format!(
+                            "The allocation explanation was refused. {}",
+                            needs_sentence(&needs)
+                        );
+                        item.needs = Some(needs);
+                        text
                     }
                     _ => "The allocation explanation could not be read.".to_owned(),
                 });
@@ -2890,6 +3114,62 @@ fn no_deprecations(id: &str, title: &str) -> HealthCheckItem {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn every_health_check_id_has_its_calls_in_the_table() {
+        for id in ap_config::HEALTH_CHECK_IDS {
+            let calls = needs_of(id);
+            assert!(!calls.is_empty(), "no calls in CHECK_CALLS for {id}");
+            for c in calls {
+                assert!(!c.call.is_empty() && !c.privilege.is_empty() && !c.action.is_empty());
+                assert!(
+                    c.privilege.contains("privilege"),
+                    "{id}: the privilege names its kind"
+                );
+                assert!(
+                    !c.action.contains("unverified") && !c.action.contains('?'),
+                    "{id}: a made-up action is never shown"
+                );
+            }
+        }
+        for (id, _) in CHECK_CALLS {
+            assert!(
+                ap_config::HEALTH_CHECK_IDS.contains(id),
+                "{id} is not a health check id"
+            );
+        }
+    }
+
+    fn failure(status: u16) -> crate::error::EsFailure {
+        crate::error::EsFailure {
+            status,
+            kind: None,
+            reason: None,
+            privilege: None,
+        }
+    }
+
+    #[test]
+    fn a_refused_check_names_the_privilege_and_the_readonlyrest_action() {
+        let it = not_checked(
+            "slm",
+            "Snapshots and SLM",
+            "the snapshot repositories (_snapshot)",
+            &EsError::Forbidden(failure(403)),
+        );
+        assert_eq!(it.status, St::NotChecked);
+        let needs = it.needs.expect("needs");
+        assert!(needs.iter().any(|n| n.action == "cluster:admin/slm/get"
+            && n.privilege == "the cluster privilege \"read_slm\""));
+        let note = it.note.expect("note");
+        assert!(note.contains("Elastic with security: the cluster privilege \"read_slm\""));
+        assert!(note.contains("ReadonlyREST: allow the action cluster:admin/slm/get"));
+        // A failure that is not a refusal carries no guidance.
+        let other = not_checked("slm", "x", "y", &EsError::Unavailable("down".to_owned()));
+        assert!(other.needs.is_none());
+        let r = refused("heap", "Heap", "the node list (_cat/nodes)");
+        assert_eq!(r.needs.expect("needs")[0].action, "cluster:monitor/*");
+    }
 
     #[test]
     fn counts_objects_leaves_multifields_and_runtime_fields() {

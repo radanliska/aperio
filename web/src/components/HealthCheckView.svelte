@@ -20,6 +20,7 @@
     linkHref,
     linkLabel,
     loadHidden,
+    needsLines,
     MIN_REFRESH_MS,
     NOT_RUN_HINT,
     overallStatus,
@@ -194,7 +195,11 @@
               <div class="body" id="hc-{c.id}">
                 {#if whyText(c.id)}<p class="why"><strong>{TEXT.why}:</strong> {whyText(c.id)}</p>{/if}
                 {#if c.status === 'not_checked'}<p class="note">{TEXT.notRun}</p>{/if}
-                {#if c.note}<p class="note">{c.note}</p>{/if}
+                {#if c.needs && c.needs.length > 0}
+                  <p class="note needs" data-testid="health-needs-{c.id}">
+                    {#each needsLines(c.needs) as line (line)}<span class="line">{line}</span>{/each}
+                  </p>
+                {:else if c.note}<p class="note">{c.note}</p>{/if}
                 {#if c.detail}
                   <div class="scroll">
                     <table aria-label="{TEXT.offenders}: {c.title}">
@@ -211,7 +216,7 @@
                   {#if c.detail.total > c.detail.rows.length}
                     <p class="note">{TEXT.more.replace('{shown}', String(c.detail.rows.length)).replace('{total}', String(c.detail.total))}</p>
                   {/if}
-                {:else if !c.note && c.status !== 'not_checked' && !whyText(c.id)}
+                {:else if !c.note && !c.needs && c.status !== 'not_checked' && !whyText(c.id)}
                   <p class="note">{TEXT.noDetail}</p>
                 {/if}
                 {#if c.link}<p class="go"><a href={linkHref(ctx.id, c.link)}>{linkLabel(c.link)}</a></p>{/if}
@@ -439,6 +444,9 @@
     border-top: 1px solid var(--border);
   }
   .why,
+  .needs .line {
+    display: block;
+  }
   .note,
   .go {
     margin: 6px 0;

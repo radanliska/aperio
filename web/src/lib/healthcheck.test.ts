@@ -32,6 +32,7 @@ import {
   toggleHidden,
   visibleChecks,
   whyText,
+  needsLines,
 } from './healthcheck';
 
 const item = (id: string, title: string, status: HealthCheckStatus): HealthCheckItem => ({ id, title, status, summary: '' });
@@ -239,5 +240,21 @@ describe('hiding checks in the browser', () => {
     expect(loadHidden({ getItem: () => 'not json' })).toEqual([]);
     expect(loadHidden({ getItem: () => '{"a":1}' })).toEqual([]);
     expect(loadHidden({ getItem: () => '["a",3,"a","b"]' })).toEqual(['a', 'b']);
+  });
+});
+
+describe('the guidance of a refused check', () => {
+  it('shows both variants for every call', () => {
+    expect(needsLines(undefined)).toEqual([]);
+    expect(needsLines([])).toEqual([]);
+    const lines = needsLines([
+      { call: 'GET _slm/policy', privilege: 'the cluster privilege "read_slm"', action: 'cluster:admin/slm/get' },
+      { call: 'GET _slm/status', privilege: 'the cluster privilege "read_slm"', action: 'cluster:admin/slm/status' },
+    ]);
+    expect(lines[0]).toBe('Needs:');
+    expect(lines[1]).toBe(
+      'GET _slm/policy: Elastic with security: the cluster privilege "read_slm". ReadonlyREST: allow the action cluster:admin/slm/get.',
+    );
+    expect(lines).toHaveLength(3);
   });
 });

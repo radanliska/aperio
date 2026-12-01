@@ -3,6 +3,8 @@
 //! throttling, and malformed-input tables (no 5xx, no panic, nothing reaches ES).
 
 mod common;
+#[path = "support/routes.rs"]
+mod routes;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -331,35 +333,6 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/searchanalysis/profile", &["POST"]),
 ];
 
-/// `(template, methods)` pairs as found in `src/api/mod.rs`.
-fn routes_in_source() -> Vec<(String, Vec<String>)> {
-    let src = include_str!("../src/api/mod.rs");
-    let body = &src[src.find("pub fn router").expect("router fn")..];
-    let body = &body[..body.find(".fallback(").expect("fallback")];
-    let mut out = Vec::new();
-    for chunk in body.split(".route(").skip(1) {
-        let start = chunk.find('"').expect("path literal") + 1;
-        let end = start + chunk[start..].find('"').expect("path end");
-        let path = chunk[start..end].to_owned();
-        let rest = &chunk[end..];
-        let mut methods: Vec<String> = ["get", "post", "put", "delete", "patch"]
-            .iter()
-            .filter(|m| {
-                // `get(` as a call, not as the tail of an identifier such as `forget(`.
-                rest.match_indices(&format!("{m}(")).any(|(i, _)| {
-                    i == 0
-                        || !rest.as_bytes()[i - 1].is_ascii_alphanumeric()
-                            && rest.as_bytes()[i - 1] != b'_'
-                })
-            })
-            .map(|m| m.to_uppercase())
-            .collect();
-        methods.sort();
-        out.push((path, methods));
-    }
-    out
-}
-
 #[test]
 fn the_route_table_matches_the_router() {
     let mut expected: Vec<(String, Vec<String>)> = ROUTES
@@ -371,7 +344,7 @@ fn the_route_table_matches_the_router() {
         })
         .collect();
     expected.sort();
-    let mut actual = routes_in_source();
+    let mut actual = routes::routes_in_source();
     actual.sort();
     assert_eq!(
         actual, expected,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ACTIONS, classifyRequest, fill, reasonId, reasonText, refusalText, verdictKey } from './access';
+import { ACTIONS, classifyRequest, fill, needLines, needSentence, needsOf, reasonId, reasonText, refusalText, rorNoun, verdictKey } from './access';
 import { access } from './access.svelte';
 import { ApiError, api } from './api';
 import { json, stubApi } from './testkit';
@@ -47,7 +47,7 @@ describe('classifyRequest', () => {
       scopes: ['a', 'b', 'c'],
     });
     expect(w('POST', 'data-streams/logs-a/assign')?.action).toBe('datastreams.assign');
-    expect(w('GET', 'data-streams/logs-a/candidates')).toBeNull();
+    expect(w('GET', 'data-streams/logs-a/candidates')?.action).toBe('datastreams.read');
     expect(w('PUT', 'templates/composable/t1')?.action).toBe('templates.write');
     expect(w('DELETE', 'templates/legacy/t1')?.action).toBe('templates.write');
     expect(w('POST', 'ilm/start')?.action).toBe('ilm.operate');
@@ -79,12 +79,149 @@ describe('classifyRequest', () => {
     expect(w('GET', 'repositories')?.action).toBe('snapshots.read');
     expect(w('GET', 'relocations/settings')?.action).toBe('cluster.read');
     expect(w('GET', 'cat/nodes')?.action).toBe('cluster.read');
-    expect(w('GET', 'indices')).toBeNull();
-    expect(w('GET', 'summary')).toBeNull();
+    expect(w('GET', 'settings/catalog')).toBeNull();
+    expect(w('GET', 'capabilities')).toBeNull();
+    expect(w('GET', 'session')).toBeNull();
     expect(w('POST', 'console', { path: '/x' })).toBeNull();
-    expect(w('POST', 'analyze')).toBeNull();
     expect(w('POST', 'session')).toBeNull();
     expect(classifyRequest('PUT', 'api/healthz')).toBeNull();
+  });
+});
+
+describe('the read families', () => {
+  const r = (p: string, m = 'GET', body?: unknown) => classifyRequest(m, `api/c/c1/${p}`, body);
+
+  it('classifies every family of screens', () => {
+    const expected: Array<[string, string, string]> = [
+      ['summary', 'GET', 'overview.read'],
+      ['indices', 'GET', 'overview.read'],
+      ['nodes', 'GET', 'overview.read'],
+      ['grid', 'GET', 'overview.read'],
+      ['overview', 'GET', 'overview.read'],
+      ['shards', 'GET', 'overview.read'],
+      ['events', 'GET', 'overview.read'],
+      ['nodes/n1/shards', 'GET', 'overview.read'],
+      ['nodes/n1', 'GET', 'cluster.read'],
+      ['indices/logs-1', 'GET', 'index.read'],
+      ['indices/logs-1/definition', 'GET', 'index.read'],
+      ['analysis/logs-1', 'GET', 'index.read'],
+      ['aliases', 'GET', 'aliases.read'],
+      ['indices/logs-1/aliases', 'GET', 'aliases.read'],
+      ['data-streams', 'GET', 'datastreams.read'],
+      ['data-streams/ds', 'GET', 'datastreams.read'],
+      ['threadpools', 'GET', 'nodestats.read'],
+      ['indexing-pressure', 'GET', 'nodestats.read'],
+      ['tasks', 'GET', 'tasks.read'],
+      ['pending-tasks', 'GET', 'pending.read'],
+      ['hot-threads', 'GET', 'hotthreads.read'],
+      ['rates', 'GET', 'rates.read'],
+      ['rates/indices', 'GET', 'rates.read'],
+      ['rates/datastreams', 'GET', 'rates.read'],
+      ['rates/index/logs-1', 'GET', 'rates.read'],
+      ['hotspots/nodes', 'GET', 'hotspots.read'],
+      ['hotspots/shards', 'GET', 'hotspots.read'],
+      ['hotspots/skew', 'GET', 'hotspots.read'],
+      ['hotspots/placement', 'GET', 'hotspots.read'],
+      ['healthcheck', 'GET', 'healthcheck.read'],
+      ['forcemerge/advice', 'GET', 'forcemerge.read'],
+      ['forcemerge/ilm', 'GET', 'ilm.read'],
+      ['relocations', 'GET', 'relocations.read'],
+      ['relocations/planned', 'GET', 'relocations.read'],
+      ['relocations/explain', 'GET', 'cluster.read'],
+      ['restores', 'GET', 'relocations.read'],
+      ['snapshot-status', 'GET', 'snapshots.read'],
+      ['ilm/status', 'GET', 'ilm.read'],
+      ['ilm/indices', 'GET', 'ilm.explain.read'],
+      ['indices/logs-1/ilm', 'GET', 'ilm.explain.read'],
+      ['searchanalysis/shapes', 'GET', 'searchstats.read'],
+      ['searchanalysis/indices', 'GET', 'searchstats.read'],
+      ['searchanalysis/slowlog-thresholds', 'GET', 'searchstats.read'],
+      ['searchanalysis/slowlog', 'GET', 'slowlog.read'],
+      ['index-template-preview', 'GET', 'templates.simulate'],
+      ['capacity/move', 'POST', 'capacity.read'],
+      ['capacity/ilm', 'POST', 'capacity.read'],
+      ['capacity/switch', 'POST', 'capacity.read'],
+      ['template-simulate', 'POST', 'templates.simulate'],
+      ['templates/composable/t1/simulate', 'POST', 'templates.simulate'],
+      ['analyze', 'POST', 'analyze.run'],
+      ['tasks/n1:42/cancel', 'POST', 'tasks.cancel'],
+      ['searchanalysis/profile', 'POST', 'search.profile'],
+    ];
+    for (const [path, method, action] of expected) {
+      expect(r(path, method)?.action, `${method} ${path}`).toBe(action);
+    }
+    expect(r('summary')?.kind).toBe('read');
+    expect(r('capacity/move', 'POST')?.kind).toBe('read');
+    expect(r('analyze', 'POST')?.kind).toBe('write');
+  });
+
+  it('gives every action a privilege and a ReadonlyREST action, never a placeholder', () => {
+    for (const [id, info] of Object.entries(ACTIONS)) {
+      expect(info.what, id).not.toBe('');
+      expect(info.need, id).toMatch(/privilege/);
+      expect(info.ror, id).toMatch(/^(cluster|indices):/);
+      expect(info.ror + info.need, id).not.toMatch(/unverified|\?\?|TODO/i);
+      for (const p of info.parts ?? []) {
+        expect(p.call, id).not.toBe('');
+        expect(p.need, id).toMatch(/privilege/);
+        expect(p.ror, id).toMatch(/^(cluster|indices):/);
+      }
+    }
+  });
+
+  it('shows both variants in one sentence', () => {
+    expect(rorNoun('cluster:monitor/task')).toBe('action');
+    expect(rorNoun('a:b/c and d:e/f')).toBe('actions');
+    expect(needSentence('the cluster privilege "monitor"', 'cluster:monitor/task')).toBe(
+      'Elastic with security: the cluster privilege "monitor". ReadonlyREST: allow the action cluster:monitor/task.',
+    );
+    for (const action of ['pending.read', 'tasks.read', 'hotthreads.read', 'templates.simulate', 'settings.write'] as const) {
+      const text = needsOf(action);
+      expect(text).toContain('Elastic with security: ' + ACTIONS[action].need);
+      expect(text).toContain('ReadonlyREST: allow the action');
+      expect(text).toContain(ACTIONS[action].ror);
+    }
+  });
+
+  it('lists the calls of a screen that makes several', () => {
+    const lines = needLines('hotspots.read');
+    expect(lines[0]).toBe('Needs:');
+    expect(lines.length).toBe(1 + (ACTIONS['hotspots.read'].parts?.length ?? 0));
+    expect(lines.slice(1).every((l) => l.includes('Elastic with security:') && l.includes('ReadonlyREST: allow the'))).toBe(true);
+    expect(needLines('tasks.read')).toEqual([needsOf('tasks.read')]);
+  });
+
+  it('turns a refusal of any screen into the sentence with both variants', () => {
+    const refuse = (path: string, method = 'GET') =>
+      new ApiError('forbidden', 403, 'Insufficient permissions', undefined, {
+        path: `api/c/c1/${path}`,
+        method,
+        es: { status: 403, type: 'security_exception', reason: 'action [cluster:monitor/tasks/lists] is unauthorized', privilege: 'monitor,manage,all' },
+      });
+    for (const [path, id] of [
+      ['tasks', 'tasks.read'],
+      ['threadpools', 'nodestats.read'],
+      ['rates/indices', 'rates.read'],
+      ['hotspots/skew', 'hotspots.read'],
+      ['healthcheck', 'healthcheck.read'],
+      ['forcemerge/advice', 'forcemerge.read'],
+      ['searchanalysis/slowlog', 'slowlog.read'],
+    ] as const) {
+      const text = refusalText(refuse(path)) ?? '';
+      expect(text, path).toContain('ReadonlyREST: allow the action');
+      const parts = ACTIONS[id].parts;
+      if (parts) {
+        expect(text, path).toContain('Needs:');
+        for (const part of parts) {
+          expect(text, path).toContain('Elastic with security: ' + part.need);
+          expect(text, path).toContain(part.ror);
+        }
+      } else {
+        expect(text, path).toContain('Elastic with security: ' + ACTIONS[id].need);
+        expect(text, path).toContain(ACTIONS[id].ror);
+      }
+    }
+    expect(refusalText(refuse('tasks/n1:1/cancel', 'POST'))).toContain('cluster:admin/tasks/cancel');
   });
 });
 
@@ -93,7 +230,8 @@ describe('sentences', () => {
     expect(fill('a {x} b {y}', { x: '1' })).toBe('a 1 b ');
     const r = reasonText('settings.write');
     expect(r).toContain('may not change cluster settings');
-    expect(r).toContain('the cluster privilege "manage"');
+    expect(r).toContain('Elastic with security: the cluster privilege "manage"');
+    expect(r).toContain('ReadonlyREST: allow the action cluster:admin/settings/update');
     const learned = reasonText('settings.write', { status: 403, message: 'action [x] is unauthorized' });
     expect(learned).toContain('Elasticsearch refused it: action [x] is unauthorized');
     expect(reasonText('ilm.index', { status: 403, message: '' })).toContain('(403)');

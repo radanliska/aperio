@@ -6,6 +6,8 @@
 import type { HealthCheckCounts } from '../api-types/HealthCheckCounts';
 import type { HealthCheckItem } from '../api-types/HealthCheckItem';
 import type { HealthCheckLink } from '../api-types/HealthCheckLink';
+import type { HealthCheckNeed } from '../api-types/HealthCheckNeed';
+import { TEXT as ACCESS_TEXT, fill, needSentence } from './access';
 import type { HealthCheckStatus } from '../api-types/HealthCheckStatus';
 import { clusterHash } from './route';
 
@@ -244,3 +246,15 @@ export function refreshIntervalMs(refreshMs: number): number {
 
 /** Fixed texts of the screen, one place so a translation has one file to touch. */
 export const NOT_RUN_HINT = 'Not checked means the check could not run (no privilege, or the call failed). It is never a pass.';
+
+/**
+ * The guidance of a check that was refused: "Needs:" and a line per call with both variants,
+ * "Elastic with security: <privilege>. ReadonlyREST: allow the action <action>."
+ */
+export function needsLines(needs: readonly HealthCheckNeed[] | undefined): string[] {
+  if (!needs || needs.length === 0) return [];
+  return [
+    ACCESS_TEXT.needsHead,
+    ...needs.map((n) => fill(ACCESS_TEXT.needsLine, { call: n.call, sentence: needSentence(n.privilege, n.action) })),
+  ];
+}

@@ -30,6 +30,7 @@ Tests against real Elasticsearch need the Docker stacks; see `docs/DEPLOYMENT.md
 - **Language:** American English in source code, comments, documentation, commit messages, UI strings, and error messages.
 - **Security:** never log or return passwords, cookies, Authorization headers, or login bodies. The diagnostics code (`crates/ap-debug`) redacts everything it emits; keep it that way and extend its canary test when you add a data path.
 - **Performance:** when the data path changes, measure latency and memory on the 50k/200 mock and put the numbers in the pull request.
+- **Permissions:** adding a route, a screen, a button, or a health check requires adding its privilege to the catalog: an entry in `ACTIONS` (`web/src/lib/access.ts`) with the Elasticsearch privilege (`need`) and the ReadonlyREST action (`ror`), a rule in `classifyRequest`, and a row in `web/src/lib/accessRoutes.json` (a health check: a row in `CHECK_CALLS`, `crates/ap-es/src/healthcheck.rs`). `cargo test -p ap-server --test access_coverage` and `npm --prefix web test` fail when one is missing. Take the names from the refusal of a real Elasticsearch (`action [...] is unauthorized ... granted by the ... privileges [...]`), never from memory.
 - **Tests:** add tests for new behavior; keep clippy and svelte-check at zero warnings.
 - **Commits:** small, one logical change each, imperative subject line (for example "Add a zone filter to the nodes list").
 - **Dependencies:** permissive licenses only (MIT, Apache-2.0, BSD, ISC, and similar). No OpenSSL, no macOS-only APIs.
