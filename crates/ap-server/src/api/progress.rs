@@ -164,32 +164,32 @@ where
         if matches!(flow.stage, Stage::Done) {
             return None;
         }
-        loop {
-            tokio::select! {
-                biased;
-                changed = flow.rx.changed() => {
-                    if changed.is_err() {
-                        // Cannot happen while `_tracker` is held; end the stream if it does.
-                        return None;
+        // One line per step: a pending report first, then the result, or a repeat of the last
+        // report when nothing happened for a while.
+        tokio::select! {
+            biased;
+            changed = flow.rx.changed() => {
+                if changed.is_err() {
+                    // Cannot happen while `_tracker` is held; end the stream if it does.
+                    return None;
+                }
+                let bytes = progress_line(&flow.rx.borrow_and_update());
+                Some((Ok::<Bytes, Infallible>(bytes), flow))
+            }
+            result = &mut flow.work => {
+                flow.stage = Stage::Done;
+                let bytes = match result {
+                    Ok(value) => line(&ResultLine { kind: "result", result: &value }),
+                    Err(e) => {
+                        let (status, error) = e.into_parts();
+                        line(&ErrorLine { kind: "error", status: status.as_u16(), error })
                     }
-                    let bytes = progress_line(&flow.rx.borrow_and_update());
-                    return Some((Ok::<Bytes, Infallible>(bytes), flow));
-                }
-                result = &mut flow.work => {
-                    flow.stage = Stage::Done;
-                    let bytes = match result {
-                        Ok(value) => line(&ResultLine { kind: "result", result: &value }),
-                        Err(e) => {
-                            let (status, error) = e.into_parts();
-                            line(&ErrorLine { kind: "error", status: status.as_u16(), error })
-                        }
-                    };
-                    return Some((Ok(bytes), flow));
-                }
-                () = tokio::time::sleep(KEEPALIVE) => {
-                    let bytes = progress_line(&flow.rx.borrow());
-                    return Some((Ok(bytes), flow));
-                }
+                };
+                Some((Ok(bytes), flow))
+            }
+            () = tokio::time::sleep(KEEPALIVE) => {
+                let bytes = progress_line(&flow.rx.borrow());
+                Some((Ok(bytes), flow))
             }
         }
     });
