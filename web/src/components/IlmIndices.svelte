@@ -5,7 +5,7 @@
   import type { IlmPolicyWindow } from '../api-types/IlmPolicyWindow';
   import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
-  import { EM_DASH, formatBytes, formatInt } from '../lib/format';
+  import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
   import { INDEX_PHASES, emptyIndexQuery, hasIndexFilters, indexParams, nextSort, type IndexListQuery } from '../lib/ilm';
   import { WindowedList } from '../lib/windowed.svelte';
   import Hint from './Hint.svelte';
@@ -29,6 +29,7 @@
     includeHintLabel: 'About unmanaged indices',
     reset: 'Reset filters',
     refresh: 'Refresh',
+    checked: 'Checked',
     count: (matched: number, total: number) =>
       `${formatInt(matched)}${matched !== total ? ` of ${formatInt(total)}` : ''} ${total === 1 ? 'index' : 'indices'}`,
     truncated: (n: number) => `Elasticsearch returned more than ${formatInt(n)} indices. Only the first ${formatInt(n)} by name are shown; narrow the name filter.`,
@@ -67,6 +68,7 @@
   let query = $state<IndexListQuery>({ ...emptyIndexQuery(), q: untrack(() => focus ?? ''), includeUnmanaged: untrack(() => focus !== undefined), policy: untrack(() => policy ?? '') });
   let truncated = $state(false);
   let rowsShown = $state(0);
+  let takenAt = $state<number | null>(null);
   let policyNames = $state.raw<string[]>([]);
   let selected = $state<string | null>(untrack(() => focus ?? null));
 
@@ -77,6 +79,7 @@
       if (!signal.aborted) {
         truncated = w.truncated;
         rowsShown = w.total;
+        takenAt = w.taken_at;
       }
       return w;
     },
@@ -175,6 +178,7 @@
     <button type="button" onclick={() => void ctx.refreshNow()}>{TEXT.refresh}</button>
     <Hint text={TEXT.intro} label={TEXT.introLabel} />
     <span class="count" role="status" aria-live="polite" data-testid="ilm-index-count">{countText}</span>
+    {#if takenAt !== null}<span class="asof" data-testid="ilm-index-checked">{TEXT.checked} {formatDateTime(takenAt)}</span>{/if}
   </div>
 
   {#if truncated}
@@ -277,6 +281,10 @@
     margin-left: auto;
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
+  }
+  .asof {
+    color: var(--text-muted);
+    font-size: 13px;
   }
   .trunc {
     padding: 6px 16px;

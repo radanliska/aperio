@@ -64,7 +64,7 @@
     filterPool: (p: string) => `Show only the ${p} pool`,
     nodes: (n: number) => `${formatInt(n)} ${n === 1 ? 'node' : 'nodes'}`,
     hotFor: (n: string) => `Get hot threads of ${n}`,
-    sample: (n: number, s: number) => `${n} samples over ${formatDuration(s * 1000)}`,
+    sample: (n: number, s: number) => `${n} ${n === 1 ? 'sample' : 'samples'} over ${formatDuration(s * 1000)}`,
   };
 
   const COLUMNS: ReadonlyArray<{ key: PoolSortKey; label: string; num: boolean }> = [

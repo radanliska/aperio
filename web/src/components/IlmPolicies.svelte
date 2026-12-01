@@ -39,6 +39,7 @@
     searchPlaceholder: 'Filter by name (text, or a pattern with *)',
     create: 'New policy',
     refresh: 'Refresh',
+    checked: 'Checked',
     count: (matched: number, total: number) =>
       `${formatInt(matched)}${matched !== total ? ` of ${formatInt(total)}` : ''} ${total === 1 ? 'policy' : 'policies'}`,
     empty: 'This cluster has no lifecycle policies.',
@@ -105,6 +106,7 @@
   // The sizes of the Usage view are asked for only while that view is open.
   let query = $state<PolicyListQuery>({ sort: '', dir: 'asc', q: '', usage: loadPolicyView() === 'usage' });
   let usageNote = $state('');
+  let takenAt = $state<number | null>(null);
   let names = $state<ReadonlySet<string>>(new Set());
   let notice = $state('');
   let problem = $state('');
@@ -119,6 +121,7 @@
     fetchPage: async (q, offset, limit, signal) => {
       const w = await api.get<IlmPolicyWindow>(`${apiBase}/ilm/policies`, policyParams(q, offset, limit), signal);
       usageNote = q.usage ? (w.usage_note ?? '') : '';
+      if (!signal.aborted) takenAt = w.taken_at;
       return w;
     },
   });
@@ -314,6 +317,7 @@
     {/if}
     <Hint text={TEXT.intro} label={TEXT.introLabel} />
     <span class="count" role="status" aria-live="polite" data-testid="ilm-policy-count">{countText}</span>
+    {#if takenAt !== null}<span class="asof" data-testid="ilm-policy-checked">{TEXT.checked} {formatDateTime(takenAt)}</span>{/if}
   </div>
 
   {#if notice}
@@ -440,6 +444,10 @@
     margin-left: auto;
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
+  }
+  .asof {
+    color: var(--text-muted);
+    font-size: 13px;
   }
   .notice,
   .problem {
