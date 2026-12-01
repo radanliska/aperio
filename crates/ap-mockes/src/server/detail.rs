@@ -68,6 +68,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/_nodes/{node}", get(node_info))
         .route("/_nodes/{node}/{what}", get(node_what))
         .route("/_cat/{api}", get(super::cat_more::cat_other))
+        .route("/_cat/segments/{index}", get(super::cat_more::cat_segments))
 }
 
 // ---- index settings -------------------------------------------------------------------
@@ -130,7 +131,7 @@ fn effective_settings(
     map
 }
 
-fn resolve(c: &Cluster, expr: &str) -> Result<Vec<usize>, ApiError> {
+pub(super) fn resolve(c: &Cluster, expr: &str) -> Result<Vec<usize>, ApiError> {
     let mask = resolve_indices(c, expr).map_err(|n| ApiError::index_not_found(&n))?;
     Ok(mask
         .iter()
@@ -138,6 +139,22 @@ fn resolve(c: &Cluster, expr: &str) -> Result<Vec<usize>, ApiError> {
         .filter(|(_, m)| **m)
         .map(|(i, _)| i)
         .collect())
+}
+
+/// The settings an index is shown with: generated ones, explicit changes, and the read-only
+/// block that a few indices carry (see `health::read_only_blocked`).
+fn with_blocks(i: usize, mut settings: BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    if super::health::read_only_blocked(i) {
+        settings
+            .entry("index.blocks.read_only_allow_delete".to_owned())
+            .or_insert_with(|| Value::String("true".to_owned()));
+    }
+    settings
+}
+
+pub(super) fn base_settings_for(st: &AppState, i: usize, idx: &Index) -> BTreeMap<String, Value> {
+    let overrides = st.extra.overrides.lock().expect("overrides lock");
+    with_blocks(i, effective_settings(idx, overrides.get(&idx.name)))
 }
 
 async fn get_index_settings(
@@ -157,7 +174,7 @@ async fn get_index_settings(
         let mut out = serde_json::Map::new();
         for i in ids {
             let idx = &c.indices[i];
-            let settings = effective_settings(idx, overrides.get(&idx.name));
+            let settings = with_blocks(i, effective_settings(idx, overrides.get(&idx.name)));
             let mut entry = json!({"settings": render_settings(&settings, flat)});
             if want_analysis && let Some(analysis) = super::analysis::definitions(&idx.name) {
                 entry["settings"]["index"]["analysis"] = analysis;
@@ -682,7 +699,7 @@ async fn get_stats_metrics(
 
 /// Node selector of `_nodes/{selector}`: `_all`, `_local`, `_master`, names, ids, addresses.
 /// Unknown entries match nothing (as in Elasticsearch).
-fn select_nodes(c: &Cluster, selector: &str) -> Vec<usize> {
+pub(super) fn select_nodes(c: &Cluster, selector: &str) -> Vec<usize> {
     let mut out = Vec::new();
     for token in selector.split(',').map(str::trim).filter(|t| !t.is_empty()) {
         match token {
@@ -766,6 +783,7 @@ fn node_info_value(c: &Cluster, i: usize) -> Value {
             "gc_collectors": ["G1 Young Generation", "G1 Concurrent GC", "G1 Old Generation"],
             "input_arguments": ["-Xms1g", "-Xmx1g", "-XX:+UseG1GC", "-Des.path.home=/usr/share/elasticsearch"],
         },
+        "thread_pool": super::insight::thread_pool_info(i),
     })
 }
 
@@ -843,7 +861,7 @@ async fn node_what(
     let value = blocking(move || {
         let c = st.snapshot();
         let ids = select_nodes(&c, &selector);
-        let mut all = nodes_stats_value(&c, None);
+        let mut all = nodes_stats_value(&c, None, st.insight.broken());
         let keep: Vec<&str> = ids.iter().map(|&i| c.nodes[i].id.as_str()).collect();
         if let Some(nodes) = all["nodes"].as_object_mut() {
             nodes.retain(|id, _| keep.contains(&id.as_str()));
