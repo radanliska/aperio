@@ -43,6 +43,8 @@ max_inflight_per_cluster = 4
 # ttl_static_secs = 30        # aliases, templates, ILM policies, repositories, data streams
 # ttl_dynamic_secs = 5        # ILM explain tables, snapshot lists
 # max_entries = 64            # entries per cache (one per cluster and account)
+# cat_max_bytes = 268435456   # estimated bytes of all cached _cat tables (Indices/Shards/Nodes column sets); least recently used dropped first
+# cat_max_entries_per_user = 16   # _cat tables one account holds per cluster
 
 [console]                   # the REST console (one request at a time, as the signed-in user)
 max_request_bytes = 10485760    # largest request body (10 MiB)

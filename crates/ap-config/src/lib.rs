@@ -101,6 +101,17 @@ impl Config {
                 "cache.max_entries must be between 8 and 4096".into(),
             ));
         }
+        if !cache_defaults::CAT_MAX_BYTES_RANGE.contains(&self.cache.cat_max_bytes) {
+            return Err(ConfigError::Invalid(
+                "cache.cat_max_bytes must be between 16777216 (16 MiB) and 68719476736 (64 GiB)"
+                    .into(),
+            ));
+        }
+        if !(1..=32).contains(&self.cache.cat_max_entries_per_user) {
+            return Err(ConfigError::Invalid(
+                "cache.cat_max_entries_per_user must be between 1 and 32".into(),
+            ));
+        }
         self.console.validate()?;
         self.debug.validate()?;
         self.health_check.validate()?;
@@ -281,6 +292,11 @@ pub struct CacheConfig {
     pub ttl_dynamic_secs: u32,
     /// Entries one of those caches holds (one per cluster and account).
     pub max_entries: usize,
+    /// Cap on the estimated bytes of all cached `_cat` tables (the Indices, Shards, and Nodes
+    /// column sets); the least recently used is dropped first.
+    pub cat_max_bytes: u64,
+    /// Cap on the `_cat` tables one account holds per cluster.
+    pub cat_max_entries_per_user: usize,
 }
 
 /// Ranges and defaults of the cache TTLs, in one place.
@@ -288,6 +304,9 @@ pub mod cache_defaults {
     pub const TTL_STATIC_SECS: u32 = 30;
     pub const TTL_DYNAMIC_SECS: u32 = 5;
     pub const MAX_ENTRIES: usize = 64;
+    pub const CAT_MAX_BYTES: u64 = 256 * 1024 * 1024;
+    pub const CAT_MAX_ENTRIES_PER_USER: usize = 16;
+    pub const CAT_MAX_BYTES_RANGE: std::ops::RangeInclusive<u64> = (16 << 20)..=(64 << 30);
 }
 
 impl Default for CacheConfig {
@@ -298,6 +317,8 @@ impl Default for CacheConfig {
             ttl_static_secs: cache_defaults::TTL_STATIC_SECS,
             ttl_dynamic_secs: cache_defaults::TTL_DYNAMIC_SECS,
             max_entries: cache_defaults::MAX_ENTRIES,
+            cat_max_bytes: cache_defaults::CAT_MAX_BYTES,
+            cat_max_entries_per_user: cache_defaults::CAT_MAX_ENTRIES_PER_USER,
         }
     }
 }
@@ -1230,6 +1251,8 @@ ca_file = ""
             "[cache]\nrefresh_interval = \"0s\"",
             "[cache]\nrefresh_interval = \"500s\"\nmax_inflight_per_cluster = 0",
             "[cache]\nmax_inflight_per_cluster = 100000",
+            "[cache]\ncat_max_bytes = 1000",
+            "[cache]\ncat_max_entries_per_user = 0",
             "[session]\nidle_timeout = \"0s\"",
             "[session]\nmax_age = \"0m\"",
             "[session]\nmax_age = \"99999999999999999d\"",

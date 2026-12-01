@@ -210,7 +210,11 @@ impl AppState {
         let classes = ap_es::ttlcache::CacheClasses::from_config(&config.cache);
         Ok(Self {
             caches: CacheRegistry::new(CacheSettings::from_config(&config.cache)),
-            cat_cache: ap_es::cat::CatCache::default(),
+            cat_cache: ap_es::cat::CatCache::with_limits(
+                ap_es::cat::DEFAULT_TTL,
+                usize::try_from(config.cache.cat_max_bytes).unwrap_or(usize::MAX),
+                config.cache.cat_max_entries_per_user,
+            ),
             alias_cache: classes.static_cache(),
             snapshot_cache: classes.dynamic_cache(),
             repository_cache: classes.static_cache(),

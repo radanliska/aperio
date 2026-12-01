@@ -2,6 +2,11 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.6.0 (unreleased)
+
+### Changed
+- **Memory:** the cache of `_cat` tables behind the Indices, Shards, and Nodes screens is now capped by size (`cache.cat_max_bytes`, 256 MiB by default) and by tables per account (`cache.cat_max_entries_per_user`, 16 by default), least recently used first, so one user trying many column sets can no longer grow the server without bound.
+
 ## 0.5.0 (2026-12-01)
 
 ### Added
