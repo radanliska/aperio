@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ElapsedProgress from './ElapsedProgress.svelte';
   // "Switch policy": what would happen to the data of the selected indices if they got another ILM
   // policy (a stored one, or an ad-hoc edit of one). Nothing is changed in the cluster.
   import { onDestroy, untrack } from 'svelte';
@@ -38,6 +39,7 @@
     notFound: (name: string) => `No policy named ${name}.`,
     calculate: 'Calculate',
     calculating: 'Calculating…',
+    running: 'Reading the policies and index data and working out the result…',
     cancel: 'Cancel',
     cancelled: 'The calculation was cancelled.',
     asOf: (t: string) => `Numbers as of ${t}`,
@@ -207,6 +209,7 @@
     </button>
     {#if running}
       <button type="button" onclick={cancel} data-testid="cap-sw-cancel">{TEXT.cancel}</button>
+      <ElapsedProgress text={TEXT.running} label="Progress of the policy switch estimate" />
     {:else if problem}
       <span class="muted" data-testid="cap-sw-reason">{problem}</span>
     {:else if note}

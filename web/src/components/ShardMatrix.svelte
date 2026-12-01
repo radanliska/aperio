@@ -41,6 +41,7 @@
     type ShardCell,
   } from '../lib/overview';
   import { LoadWatch, loadingText } from '../lib/loadwatch.svelte';
+  import ProgressBar from './ProgressBar.svelte';
   import { OverviewStore, fetchOverview } from '../lib/overviewStore.svelte';
   import { clusterHash } from '../lib/route';
   import { ShardsCache } from '../lib/shards';
@@ -800,7 +801,10 @@
               {#if store.error}
                 The shard matrix could not be loaded.
               {:else}
-                <span role="status" data-testid="matrix-loading">{loadingText('Loading the shard matrix', watch.elapsedSec, watch.progress)}</span>
+                <span role="status" data-testid="matrix-loading">
+                  <!-- The build cannot know how long a source takes: indeterminate, never a percentage. -->
+                  <ProgressBar value={null} indeterminate variant="mark-lg" label="Progress of loading the shard matrix" text={loadingText('Loading the shard matrix', watch.elapsedSec, watch.progress)} />
+                </span>
               {/if}
             {:else}
               {summary}

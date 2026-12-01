@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ElapsedProgress from './ElapsedProgress.svelte';
   // "Move between tiers": which indices go to which tier, and what that does to the capacity of each
   // tier and how long the recoveries take. Nothing is moved: the server only reads statistics.
   import { onDestroy, untrack } from 'svelte';
@@ -251,7 +252,7 @@
     </button>
     {#if running}
       <button type="button" onclick={cancel} data-testid="cap-cancel">{TEXT.cancel}</button>
-      <span class="muted" role="status">{TEXT.running}</span>
+      <ElapsedProgress text={TEXT.running} label="Progress of the move estimate" />
     {:else if problem}
       <span class="muted" data-testid="cap-reason">{problem}</span>
     {:else if note}

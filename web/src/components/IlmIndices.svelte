@@ -9,6 +9,7 @@
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
   import { INDEX_PHASES, emptyIndexQuery, hasIndexFilters, indexParams, type IndexListQuery } from '../lib/ilm';
   import { WindowedList } from '../lib/windowed.svelte';
+  import ElapsedProgress from './ElapsedProgress.svelte';
   import Hint from './Hint.svelte';
   import IlmIndexDrawer from './IlmIndexDrawer.svelte';
   import IndexCombobox from './IndexCombobox.svelte';
@@ -176,6 +177,9 @@
     {#if filtered}<button type="button" onclick={reset} data-testid="ilm-index-reset">{TEXT.reset}</button>{/if}
     <button type="button" onclick={() => void ctx.refreshNow()}>{TEXT.refresh}</button>
     <Hint text={TEXT.intro} label={TEXT.introLabel} />
+    {#if matched === null}
+      <ElapsedProgress text="Reading the ILM state of the indices…" label="Progress of the ILM index list" />
+    {/if}
     <span class="count" role="status" aria-live="polite" data-testid="ilm-index-count">{countText}</span>
     {#if takenAt !== null}<span class="asof" data-testid="ilm-index-checked">{TEXT.checked} {formatDateTime(takenAt)}</span>{/if}
   </div>
