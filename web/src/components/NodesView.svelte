@@ -148,9 +148,9 @@
     ...(zones.length > 0 ? [{ key: 'zone', label: 'Zone', sort: 'zone', width: '90px' }] : []),
     { key: 'roles', label: 'Roles', sort: 'roles', width: '170px' },
     { key: 'master', label: 'Master', sort: 'master', width: '84px' },
-    { key: 'heap', label: 'Heap', sort: 'heap', width: absolute ? '190px' : '120px' },
-    { key: 'ram', label: 'RAM', sort: 'ram', width: absolute ? '190px' : '120px' },
-    { key: 'cpu', label: 'CPU', sort: 'cpu', width: absolute ? '200px' : '120px' },
+    { key: 'heap', label: 'Heap', sort: 'heap', kind: 'number' as const, width: absolute ? '190px' : '120px' },
+    { key: 'ram', label: 'RAM', sort: 'ram', kind: 'number' as const, width: absolute ? '190px' : '120px' },
+    { key: 'cpu', label: 'CPU', sort: 'cpu', kind: 'number' as const, width: absolute ? '200px' : '120px' },
     { key: 'load', label: 'Load', sort: 'load', width: '70px', align: 'right' },
     ...(ratesShown
       ? [
@@ -158,7 +158,7 @@
           { key: 'search', label: 'Search/s', sort: 'search', width: '84px', align: 'right' as const },
         ]
       : []),
-    { key: 'disk', label: 'Disk', sort: 'disk', width: absolute ? '210px' : '130px' },
+    { key: 'disk', label: 'Disk', sort: 'disk', kind: 'number' as const, width: absolute ? '210px' : '130px' },
     ...(watermarks?.enabled ? [{ key: 'mark', label: 'To watermark', sort: 'watermark', width: '210px' }] : []),
     { key: 'shards', label: 'Shards', sort: 'shards', width: '84px', align: 'right' },
     { key: 'version', label: 'Version', sort: 'version', width: '90px' },

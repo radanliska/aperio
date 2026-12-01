@@ -163,7 +163,7 @@
   const tableColumns: Column[] = [
     { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(180px, 2fr)' },
     { key: 'state', label: TEXT.columns.state, sort: 'state', width: '130px' },
-    { key: 'start', label: TEXT.columns.start, sort: 'start', width: '150px' },
+    { key: 'start', label: TEXT.columns.start, sort: 'start', kind: 'number', width: '150px' },
     { key: 'duration', label: TEXT.columns.duration, sort: 'duration', width: '110px', align: 'right' },
     { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '80px', align: 'right' },
     { key: 'shards', label: TEXT.columns.shards, sort: 'shards', width: '140px', align: 'right' },

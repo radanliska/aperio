@@ -383,6 +383,9 @@
 </div>
 
 <style>
+  section {
+    min-width: 0;
+  }
   .panel {
     display: flex;
     flex-direction: column;

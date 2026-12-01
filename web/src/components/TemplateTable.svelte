@@ -176,7 +176,7 @@
       { key: 'patterns', label: TEXT.columns.patterns, sort: 'index_patterns', width: 'minmax(220px, 2fr)' },
       { key: 'order', label: TEXT.columns.order, sort: 'order', width: '84px', align: 'right' },
       { key: 'version', label: TEXT.columns.version, sort: 'version', width: '84px', align: 'right' },
-      { key: 'actions', label: TEXT.columns.actions, width: '100px' },
+      { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '100px' },
     ];
   });
   const minWidth = $derived(kind === 'composable' ? 1100 : kind === 'component' ? 780 : 620);

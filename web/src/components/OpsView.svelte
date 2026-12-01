@@ -146,7 +146,7 @@
     {:else if section === 'threads'}
       <HotThreadsPanel {apiBase} initialNode={sub ?? ''} />
     {:else}
-      <ThreadPoolsPanel {ctx} {apiBase} onfindings={(l) => report('pools', l)} />
+      <ThreadPoolsPanel {ctx} {apiBase} {sub} onfindings={(l) => report('pools', l)} />
     {/if}
   </div>
 </div>

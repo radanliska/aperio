@@ -54,7 +54,6 @@ test('search and sort run on the server', async ({ page }) => {
   await expect.poll(async () => total(page)).toBe(all);
   const size = page.getByRole('columnheader', { name: /^Size$/ });
   await size.getByRole('button').click();
-  await size.getByRole('button').click();
   await expect(size).toHaveAttribute('aria-sort', 'descending');
 });
 

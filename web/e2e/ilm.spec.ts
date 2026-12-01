@@ -120,7 +120,6 @@ test('the policy table shows phase chips and usage, and is searched and sorted o
   await page.getByTestId('ilm-policy-search').fill('');
   const indices = page.getByRole('columnheader', { name: /^Indices/ });
   await indices.getByRole('button').click();
-  await indices.getByRole('button').click();
   await expect(indices).toHaveAttribute('aria-sort', 'descending');
   await expect(rows(page).first()).toContainText('ap-');
   const counts = await rows(page).getByTestId('ilm-in-use-indices').allInnerTexts();

@@ -96,8 +96,8 @@ test('every table of every screen has sortable headers or an explicit exemption'
   const toggles = page.locator('button[aria-controls^="hc-"][aria-expanded="false"]');
   while ((await toggles.count()) > 0) await toggles.first().click({ timeout: 2000 });
   await check(page, 'Health check (details)');
-  for (const sub of ['', 'tasks', 'queue', 'pressure', 'rates/nodes', 'rates/indices', 'hotspots/nodes', 'hotspots/shards', 'hotspots/skew', 'hotspots/placement']) {
-    await open(page, `ops${sub ? `/${sub}` : ''}`, `Performance ${sub || 'pools'}`);
+  for (const sub of ['pools/pools', 'pools/nodes', 'tasks', 'queue', 'pressure', 'rates/nodes', 'rates/indices', 'hotspots/nodes', 'hotspots/shards', 'hotspots/skew', 'hotspots/placement']) {
+    await open(page, `ops${sub ? `/${sub}` : ''}`, `Performance ${sub}`);
   }
   await open(page, 'relocating', 'Relocating');
   await open(page, 'relocating/planned', 'Relocating planned');

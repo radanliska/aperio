@@ -55,7 +55,7 @@
     { key: 'rep', label: 'Rep', sort: 'rep', width: '60px', align: 'right' },
     { key: 'docs', label: 'Docs', sort: 'docs', width: '120px', align: 'right' },
     { key: 'store', label: 'Store size', sort: 'store', width: '110px', align: 'right' },
-    { key: 'created', label: 'Created', sort: 'created', width: '150px' },
+    { key: 'created', label: 'Created', sort: 'created', kind: 'number', width: '150px' },
     { key: 'actions', label: 'Actions', exempt: 'Buttons that act on one row, not data', width: '70px' },
   ];
 

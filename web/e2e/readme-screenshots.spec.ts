@@ -141,7 +141,6 @@ test('performance: thread pools with findings, running tasks, hot spots', async 
   await goToTab(page, 'Performance');
   await expect(page.getByTestId('ops-view')).toBeVisible();
   await expect(page.getByTestId('pools-cards').locator('li').first()).toBeVisible();
-  await expect(page.getByTestId('pools-row').first()).toBeVisible();
   await expect(page.getByTestId('ops-findings')).toBeVisible();
   await expect(page.getByTestId('ops-findings').locator('li').first()).toBeVisible();
   await noBanner(page);

@@ -643,9 +643,10 @@ test.describe('the Monitor and Tools screens as an account with every right', ()
     await expect(page.getByTestId('pools-panel')).toBeVisible();
     // One row per node and pool: the write pool has exactly one row per node.
     await expect(page.getByTestId('pools-pool').locator('option[value="write"]')).toHaveCount(1);
-    await page.getByTestId('pools-pool').selectOption('write');
-    await expect(page.getByTestId('pools-row')).toHaveCount(nodes.length);
     await expect(page.getByTestId('pools-cards')).toContainText('write');
+    await page.getByTestId('pools-pool').selectOption('write');
+    await page.getByTestId('pools-sub-nodes').click();
+    await expect(page.getByTestId('pools-row')).toHaveCount(nodes.length);
     await expectClean(page);
 
     await page.getByTestId('sub-tasks').click();
