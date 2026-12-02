@@ -123,7 +123,7 @@
   {/if}
 
   <main class="content">
-    {#if !arg && tab !== 'settings' && def}<h1 class="sr-only">{def.label}</h1>{/if}
+    {#if (!arg || tab === 'ops') && tab !== 'settings' && def}<h1 class="sr-only">{def.label}</h1>{/if}
     {#if clusterFailed && ctx.error instanceof ApiError && (ctx.error.status === 400 || ctx.error.status === 404)}
       <p class="gone">This cluster is not available. <a href="#/connect">Choose another cluster</a>.</p>
     {:else if def && Active}

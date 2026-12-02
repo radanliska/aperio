@@ -114,7 +114,7 @@
 </script>
 
 <div class="dated" data-testid="dated-panel">
-  <h3>{TEXT.title}</h3>
+  <h2>{TEXT.title}</h2>
   <div class="bar">
     <label>
       <input type="checkbox" checked={query.onlyActive} onchange={(e) => changeQuery({ onlyActive: e.currentTarget.checked })} data-testid="dated-only-active" />
@@ -199,7 +199,7 @@
   .dated {
     margin-top: 12px;
   }
-  h3 {
+  h2 {
     margin: 0 0 6px;
     font-size: 14px;
   }
@@ -242,6 +242,7 @@
     overflow-wrap: anywhere;
   }
   table :global(th) {
+    overflow-wrap: normal; /* a header word is never broken in the middle */
     font-size: 12px;
     color: var(--text-muted);
     font-weight: 600;

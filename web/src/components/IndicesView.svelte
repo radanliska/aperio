@@ -56,7 +56,7 @@
     { key: 'docs', label: 'Docs', sort: 'docs', width: '120px', align: 'right' },
     { key: 'store', label: 'Store size', sort: 'store', width: '110px', align: 'right' },
     { key: 'created', label: 'Created', sort: 'created', kind: 'number', width: '150px' },
-    { key: 'actions', label: 'Actions', exempt: 'Buttons that act on one row, not data', width: '70px' },
+    { key: 'actions', label: 'Actions', exempt: 'Buttons that act on one row, not data', width: '86px' },
   ];
 
   const onsort = (next: SortState) => Object.assign(view, next);

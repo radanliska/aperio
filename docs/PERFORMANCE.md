@@ -138,6 +138,19 @@ No endpoint was slower than 2 s cold or 300 ms at p95 warm.
 
 **Not measured:** the p95 of a rendered screen in a browser; Linux numbers; a real Elasticsearch (answers in milliseconds here, so the cold numbers are mostly the server's own work and the snapshot build); several users; the sampler cost on its own; `hotspots/skew` and `tasks` with real running tasks (the mock has few).
 
+### 2.4 Load check before 0.5.0
+
+A short run of `ap-loadtest` with the 0.5.0 release binaries against the synthetic 50,000 indices / 200 nodes mock on one laptop (10 cores), with other work running at the same time (so the latencies are pessimistic). One account per user, think time 1 to 4 s, all screens visited, ramp-up 15 to 20 s, then 30 to 60 s of steady state:
+
+| Mode | Users | Requests | Per second | p50 | p95 | Longest | Failed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `none` | 10 | 255 | 8.5 | 1.3 ms | 16 ms | 358 ms | 0 |
+| `login` | 10 | 248 | 8.3 | 2.6 ms | 109 ms | 518 ms | 0 |
+| `mix` | 25 | 1,023 | 22.7 | 1.8 ms | 70 ms | 245 ms | 0 |
+| `login` | 50 | 2,486 | 41.4 | 2.1 ms | 237 ms | 2.6 s | 0 |
+
+No request failed in any run, and the event streams ended without an error (50 users: 50 hello, 351 invalidate, 100 change messages). The server started at 11 MB of resident memory. The longest request in each run is the first snapshot build of a user. These are short runs; the 100-user, two-minute runs of the earlier measurements were not repeated.
+
 ### 2.5 First load of the Overview (0.6.0)
 
 On a large cluster the Overview showed "Loading the shard matrix" until the first answer of `GET overview`, which waits for the cluster snapshot. What was found, measured on the synthetic 50,000-index / 329,382-shard / 200-node mock (release builds, loopback, this laptop with other work running, so absolute times are noisy):
@@ -160,19 +173,6 @@ The required sources are also queued ahead of the optional ones for the cluster'
 ### 2.6 Progress reporting (0.6.0)
 
 The progress of a slow read costs a `tokio::sync::watch` store per finished unit (a chunk of `_cat/segments` or `_cat/shards`, a check) and one serialized line per change, a few hundred bytes; with 120 chunks at most 120 lines per run, and lines are coalesced when several units finish between two writes. It reads no extra Elasticsearch data and keeps no per-index state. The cost was not measured separately (it is a store and a line per unit); the load check of the next release should include a streamed run. A request without `Accept: application/x-ndjson` runs the same code with a no-op handle. The determinate percentages are measured against the mock with `APERIO_MOCK_READ_DELAY_MS` (Playwright spec `work-progress`): the health check percentage rises in several steps, the force merge cluster-list phase and the search statistics stay indeterminate.
-
-### 2.4 Load check before 0.5.0
-
-A short run of `ap-loadtest` with the 0.5.0 release binaries against the synthetic 50,000 indices / 200 nodes mock on one laptop (10 cores), with other work running at the same time (so the latencies are pessimistic). One account per user, think time 1 to 4 s, all screens visited, ramp-up 15 to 20 s, then 30 to 60 s of steady state:
-
-| Mode | Users | Requests | Per second | p50 | p95 | Longest | Failed |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `none` | 10 | 255 | 8.5 | 1.3 ms | 16 ms | 358 ms | 0 |
-| `login` | 10 | 248 | 8.3 | 2.6 ms | 109 ms | 518 ms | 0 |
-| `mix` | 25 | 1,023 | 22.7 | 1.8 ms | 70 ms | 245 ms | 0 |
-| `login` | 50 | 2,486 | 41.4 | 2.1 ms | 237 ms | 2.6 s | 0 |
-
-No request failed in any run, and the event streams ended without an error (50 users: 50 hello, 351 invalidate, 100 change messages). The server started at 11 MB of resident memory. The longest request in each run is the first snapshot build of a user. These are short runs; the 100-user, two-minute runs of the earlier measurements were not repeated.
 
 ## 3. Problems found, and fixed
 

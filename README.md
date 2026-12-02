@@ -22,7 +22,8 @@ The backend is a single static Rust binary (axum, rustls, 8.4 MB on macOS arm64 
 | ![Index settings review dialog](docs/img/index-settings-review.png) | ![Events: live list of cluster changes](docs/img/events.png) |
 | ![The Data menu in the top bar](docs/img/menu-data.png) | ![The cluster switcher dropdown](docs/img/cluster-switcher.png) |
 | ![Performance: thread pools with findings](docs/img/performance.png) | ![Performance: running tasks](docs/img/performance-tasks.png) |
-| ![Performance: hot spots](docs/img/hot-spots.png) | ![Health check with a summary bar](docs/img/health-check.png) |
+| ![Performance: Rates, Indices section](docs/img/rates.png) | ![Performance: hot spots](docs/img/hot-spots.png) |
+| ![Health check with a summary bar](docs/img/health-check.png) | ![Health check: all dated data stream groups](docs/img/health-check-dated.png) |
 | ![Health check in the dark theme](docs/img/health-check-dark.png) | ![Force merge advisor with verdict chips](docs/img/force-merge.png) |
 | ![Search analysis: live shapes](docs/img/search-analysis.png) |  |
 
@@ -31,18 +32,20 @@ Left to right, top to bottom:
 1. Overview, Shards view (the default, like Cerebro): nodes down the side, a page of indices across, every shard a numbered square.
 2. Overview, Density map: every index at once on a canvas, colored by shard state.
 3. Density map colored by indexing rate, from sampled counters, with the legend.
-4. Indices: a virtualized, server-filtered and server-sorted list with bulk operations.
+4. Indices: a virtualized, server-filtered and server-sorted list with bulk operations; every column header sorts.
 5. Index settings: edits are staged and shown as a diff before anything is sent.
 6. Events: the live list of cluster changes over SSE.
 7. Top bar: the wordmark and a group menu with its entries in alphabetical order.
 8. Cluster switcher: the configured clusters, by name, one click away.
-9. Performance, Thread pools: cards, table, and a findings strip that merges every source.
+9. Performance, Thread pools, Pools section: cards per pool and a findings strip that merges every source (the Nodes section holds the table).
 10. Performance, Running tasks: presets, filters, totals, and a cancellable reindex.
-11. Performance, Hot spots: hot nodes by tier and write placement warnings.
-12. Health check: critical, warning, and OK checks with the summary bar and the reason for each.
-13. The same screen in the dark theme.
-14. Force merge advisor: a verdict in words for each index, with the reasons.
-15. Search analysis, Live shapes: masked query shapes with counts, times, and findings.
+11. Performance, Rates, Indices section: the busiest indices by indexing rate (Nodes is the other section), sortable by every column.
+12. Performance, Hot spots, Nodes section: hot nodes by tier and write placement warnings (Shards, Skew, and Placement are the other sections).
+13. Health check: critical, warning, and OK checks with the summary bar and the reason for each.
+14. Health check, dated data streams: every group of streams that differ only by a date, growing groups first, with forecast, filters, and a link to Data Streams.
+15. The Health check in the dark theme.
+16. Force merge advisor: a verdict in words for each index, with the reasons.
+17. Search analysis, Live shapes: masked query shapes with counts, times, and findings.
 
 ## Features
 
@@ -62,17 +65,19 @@ Defined in [docs/SCOPE.md](docs/SCOPE.md); how each one was verified is in [docs
 - **Create index:** a form with a validated name, typed settings, a mappings editor, aliases, "start from" an existing index or the template that would apply, and an "Edit as JSON" mode.
 - **Aliases:** list of all aliases (server paged and searched), add, edit, remove, a guided atomic move, and a JSON editor for several actions at once.
 - **Templates:** composable and component templates (list, view, edit, clone, create, delete, simulate); legacy templates read-only.
-- **Data Streams:** the data streams of the cluster (server paged, sorted, and searched) with the total size, documents, template, and retention (ILM policy or data stream lifecycle); hidden and system streams and the time of the last write are switched on separately; a detail with the backing indices, which link to the index detail; *Assign indices* adds existing indices to a stream (searched picker, a review of exactly which indices are added, optionally with the stream's ILM policy written to them, and a per-index result).
+- **Data Streams:** the data streams of the cluster (server paged, sorted, and searched) with the total size, documents, template, and retention (ILM policy or data stream lifecycle); hidden and system streams and the time of the last write are switched on separately; *Indexing/s* and *Search/s* columns from the sampled rates (also as chips in the detail), and a detail with the backing indices, which link to the index detail; *Assign indices* adds existing indices to a stream (searched picker, a review of exactly which indices are added, optionally with the stream's ILM policy written to them, and a per-index result).
 - **Capacity planner:** analysis only, nothing is changed in the cluster. *Move between tiers* estimates a move of indices to another data tier (selected by index, data stream, or ILM policy name as an exact name, prefix, glob, or regular expression, plus age and size): shards and primary/replica data to move, the disk of each tier before and after, indices that cannot be placed, and a rough duration based on the speed of the recoveries running now. *ILM what-if* edits a copy of a policy and shows how the data moves between the tiers (capacity freed or needed, and a steady state for the daily ingest). *Switch policy* does the same for a selection of indices (by name, data stream, or current policy) that would get a stored or ad-hoc policy.
 - **Analysis:** test an analyzer, a field, or a custom chain on a text, with the tokens, a highlighted strip, and a stage-by-stage explain.
-- **Performance** (Monitor; formerly called Tasks and thread pools): thread pools per node and pool (queue, rejections and completions per second, an approximate queue wait, skew, sparklines), running tasks with presets, filters, parent and child grouping and a confirmed *Cancel*, the master pending-task queue, indexing pressure per node, hot threads on demand, and a findings strip over all of it. A small request-driven sampler keeps recent counters in memory only while someone watches.
-- **Rates and Hot spots:** indexing and search rates for the cluster, nodes, the busiest indices and data streams, and one index (also on the Overview, node detail, and index detail); hot nodes against the tier average, hot shards among sampled candidates, shard skew of one index, and an uneven placement check.
-- **Health check:** 26 read-only checks (including indices without an ILM policy, mapping field limits, upgrade deprecations, and groups of data streams that differ only by a date) with severity, offenders, links to the screen that fixes them, a hint that explains every check, and thresholds in `[health_check]`; a check can be hidden per browser or switched off with `[health_check] disabled`; a check that is not allowed or cannot be read is shown as not checked, never as healthy.
+- **Performance** (Monitor; formerly called Tasks and thread pools): thread pools per node and pool (queue, rejections and completions per second, an approximate queue wait, skew, sparklines), running tasks with presets, filters, parent and child grouping and a confirmed *Cancel*, the master pending-task queue, indexing pressure per node, hot threads on demand, and a findings strip over all of it. The thread pools are split into **Pools** (summary cards) and **Nodes** (the table of every node and pool). A small request-driven sampler keeps recent counters in memory only while someone watches.
+- **Rates and Hot spots:** indexing and search rates for the cluster, nodes, the busiest indices and data streams, and one index (also on the Overview, node detail, and index detail). Rates has **Nodes** and **Indices** sections, sortable by every column, with a name filter for nodes. Hot spots has **Nodes** (hot nodes against the tier average), **Shards** (hot shards among sampled candidates), **Skew** (shard skew of one index), and **Placement** (an uneven placement check) sections; each has its own address and loads only when open.
+- **Health check:** 26 read-only checks (including indices without an ILM policy, mapping field limits, upgrade deprecations, and groups of data streams that differ only by a date, listed in full with paging, sorting, filters, *Copy names*, and an ignore list) with severity, offenders, links to the screen that fixes them, a hint that explains every check, and thresholds in `[health_check]`; a check can be hidden per browser or switched off with `[health_check] disabled`; a check that is not allowed or cannot be read is shown as not checked, never as healthy.
 - **Force merge advisor:** a verdict per index (recommended, optional, not useful, write index) with segments per shard, deleted share, estimated reclaimed space and transient disk need, an ILM view with policy snippets, and the action through the existing force merge flow (`[force_merge]` thresholds).
 - **Search analysis:** live query shapes from running searches (literals masked, memory only), search statistics per index and node, a profiling inspector for a pasted query, a Slow log tab that groups the slow-log documents of a configured index (`[search_analysis]`) by the same masked shape, and checks for common query anti-patterns.
 - **ILM:** status with Start and Stop, policies (list with a Retention view (the retention per tier as a bar or as columns) and a Usage view (indices, data streams, templates, and the total size of the indices that use each policy), JSON editor with a phase view, starters, delete with the in-use warning), and the lifecycle state of managed indices (with document count, primary size, and total size) with Retry, Move to step, Remove policy, and Assign policy.
 - **Snapshots:** repositories (`fs`, `s3`, any other type as JSON; verify, clean up), the snapshot list with detail, create, delete (wildcards need the exact names confirmed), and restore with a preview; running snapshots and restores.
 - **Restricted accounts:** an account with few cluster privileges, or rights on some index prefixes only, gets a partial view instead of an error: the lists show what Elasticsearch (or ReadonlyREST) lets it see, node names come from the shard list and the health from the visible indices when the cluster endpoints are refused (labeled as such), every control it may not use stays visible but disabled with the reason, a "Limited access" indicator lists what is missing and why in Elasticsearch's own words, and the app never signs the user out because of missing permissions. What each screen needs is in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (section 10.1).
+- **Every table is sortable by each of its columns** (click or keyboard, an arrow, `aria-sort`); windowed tables are ordered on the server.
+- **Honest progress on slow reads:** the Overview first load, Force merge advisor, Health check, Hot spots, Search analysis, and Capacity planner show the real phase and elapsed time, and a percentage only when the work has measurable units; the indicator is the Aperio mark filling clockwise.
 - Every screen that writes shows the exact request first and needs an explicit confirmation; Elasticsearch's own errors, including a 403 with the missing privilege, are shown as they came.
 
 **Connecting and signing in**
