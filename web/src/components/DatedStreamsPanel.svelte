@@ -242,6 +242,7 @@
     overflow-wrap: anywhere;
   }
   table :global(th) {
+    overflow-wrap: normal; /* a header word is never broken in the middle */
     font-size: 12px;
     color: var(--text-muted);
     font-weight: 600;
