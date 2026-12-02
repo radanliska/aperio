@@ -4,7 +4,7 @@ Result of the stage 6 verification, refreshed after the later extensions (per-cl
 
 Measured on 2026-10-29 (the criteria table) and 2026-11-05 to 11-06 (the later screens and the test counts of section 2) on one machine: Apple Silicon MacBook (macOS arm64), Chrome 156 (system install), everything on loopback, the synthetic cluster of `ap-mockes` (50,000 indices, 329,150 shards, 200 nodes), release builds. The e2e suite was green twice in a row on the mock specs (and once with `--real`), and the other checks ran once. Numbers from the mock say nothing about network latency or about how fast a real Elasticsearch answers (section 3).
 
-The screens and behavior added in 0.5.0 are in section 1.2, with the test files that exist for each and what is not verified.
+The screens and behavior added in 0.5.0 are in section 1.2 and those of 0.6.0 in section 1.3, with the test files that exist for each and what is not verified.
 
 Reproduce: `scripts/e2e.sh [--real]` (prints the table of section 2), `cargo test --workspace`, `npm --prefix web test`, `node scripts/bench/rss.mjs` (header of the script), `scripts/build-linux.sh`.
 
@@ -88,6 +88,27 @@ Each row names the criterion, the test files that exist in the repository, and w
 | Real stacks with ReadonlyREST | verified with exactly these pairs, each on its own single node (`docker/ror/`, `scripts/stack.sh`, `scripts/real-matrix.sh`): **Elasticsearch 8.15.1 + ReadonlyREST 1.59.0** and **Elasticsearch 9.4.8 + ReadonlyREST 1.72.0**. Per stack: every real Rust test that applies (aliases, analysis, catalog, cluster auth with `auth_check = "root"`, console, create index, filters, ILM, relocations read only and settings round trip, snapshots with an `fs` repository, stage 3 and 4, templates), the real Playwright specs (detail-real, overview-real, events 11), and the new `real-screens` spec (17 tests: Overview, Indices, Nodes, Relocating Active and Planned, Cat with recovery, Settings, Events, REST console GET and PUT/DELETE with confirmation, Aliases add/swap/remove, Templates lists and simulation, Analysis, Create index and delete, ILM policy create and delete, Snapshots: repository, snapshot, restore with rename, delete; plus the accounts `reader` and `limited`, which must see each screen render or show a clear refusal). Result: 45 passed, 0 failed, 29 skipped per stack (the skips are the tests of the other stack's port and the ones below) | `scripts/real-matrix.sh ror8 ror9` |
 | Restricted accounts: runs on each stack | the data-admin pass was run on **native ES 8.19 and ES 9.3** (`real-screens`: 21 passed, 0 failed, 2 skipped on each; the skips are the ReadonlyREST-only accounts; `real_restricted`: 6 passed per cluster, the ReadonlyREST tests skip), on **ReadonlyREST 1.59 on ES 8.15.1** (`real-screens` 20 passed, 0 failed; `real_restricted` `dataadmin` and full-access tests passed, the native ones skip) and on **ReadonlyREST 1.72 on ES 9.4.8** (`real-screens` 20 passed, 0 failed; `real_restricted` passed); the mock group `restricted` 14 passed; `cluster-auth` 16 passed. After the ReadonlyREST runs the native dev stack was brought back (ES 8 green with 1 node, ES 9 green with 8 nodes) and every account, role, index and repository created for the runs was removed again | `scripts/real-matrix.sh ror8 ror9`, `scripts/e2e.sh --real --only real-screens`, `cargo test -p ap-server --test real_restricted` |
 | Docker image | built, started with `--read-only --cap-drop ALL --user 10001:10001`, `/healthz` answers, `docker stop` in 0.1 s with exit code 0 (under amd64 emulation) | `scripts/build-linux.sh` |
+
+### 1.3 Screens and behavior added in 0.6.0
+
+What was checked for 0.6.0, by the test files that exist in the repository. Everything ran in Chrome against the mock; the visual result was judged by eye. The suite totals of section 2 describe an earlier state and were not recounted here.
+
+| Feature | Criterion | Verified by |
+|---|---|---|
+| Rates sections | Nodes and Indices sections with their own addresses, the totals above both, the last section remembered, the hidden section makes no request; both tables sort on the server by every column; node name filter (substring or `*` glob) | `web/e2e/rates-hotspots.spec.ts`, `web/e2e/sortable-headers.spec.ts`; `web/src/lib/rates.test.ts`, `route.test.ts`; `crates/ap-es/src/rates.rs` unit tests |
+| Hot spots and thread pools sections | Hot spots: Nodes, Shards, Skew, Placement; Performance, Thread pools: Pools and Nodes; own addresses, remembered, only the open section loads | `web/e2e/rates-hotspots.spec.ts`, `web/e2e/performance.spec.ts`; `web/src/lib/subtabs.ts` and `route.test.ts` |
+| Data Streams rates | Indexing/s and Search/s columns (sortable) and chips in the detail; hidden when the counters cannot be read | `web/e2e/datastreams.spec.ts`; `crates/ap-server/tests/datastreams.rs` |
+| Every table sortable | one shared header with `aria-sort`; windowed tables sort on the server; the only unsortable columns are buttons and checkboxes, with a stated reason | `web/e2e/sortable-headers.spec.ts`, `web/src/lib/sortableHeaders.test.ts` (fails for an unsortable header), `sorting.test.ts` |
+| Dated data streams check | all groups in server-paged lists, growing groups first, severity from growing groups only, filters, Copy names, link to Data Streams with `?q=`, browser ignore and `[health_check] dated_ds_ignore` | `web/e2e/healthcheck.spec.ts` (group "all dated data stream groups"), `web/src/lib/datedstreams.test.ts`, `crates/ap-server/tests/healthcheck_dated.rs` |
+| `_cat` cache cap | `cache.cat_max_bytes` and `cache.cat_max_entries_per_user`, least recently used first | `crates/ap-es/tests/cat_cache.rs`; `crates/ap-config/src/lib.rs` tests |
+| Real progress | named phase and percentage only for measurable work, the Aperio mark as the indicator, NDJSON on `Accept: application/x-ndjson`, progress never goes back inside a phase, closing the page stops the work; Overview first load shows seconds and stage (`snapshot/progress`) | `web/e2e/work-progress.spec.ts`, `web/e2e/load-progress.spec.ts`, `web/src/lib/workprogress.test.ts`, `loadwatch.test.ts`; `crates/ap-server/tests/work_progress.rs`, `snapshot_progress.rs` |
+| Diagnostics `snapshot_build` | per-source download and parse time, rows, bytes, and the dominating source | `web/e2e/diagnostics.spec.ts`, `crates/ap-debug/src/summary.rs` tests; PERFORMANCE 2.5 |
+| Smaller changes | "Checked" time on ILM and Force merge; menu click keeps focus on the group button; "1 sample" | `web/e2e/menu-groups.spec.ts`, `ilm.spec.ts`, `forcemerge.spec.ts` |
+| Test scripts and chart | `scripts/test-all-stacks.sh` runs the real specs and Rust tests on each stack in turn; the Helm chart was installed in a local kind cluster | the script itself (DEPLOYMENT section 3.2.1); `charts/aperio` |
+
+**Real-stack and suite numbers for 0.6.0:** to be filled by the release step.
+
+**Not verified:** the progress indicator against a real slow cluster (only the mock with `APERIO_MOCK_READ_DELAY_MS`); the dated streams list against a real cluster with thousands of dated groups; the Helm chart on clusters other than kind, and Argo CD.
 
 ## 3. What is not verified
 
