@@ -38,7 +38,11 @@
     await tick();
     const m = menus[id];
     if (m && m.getBoundingClientRect().right > window.innerWidth - 4) alignEnd = true;
-    if (!moveFocus) return;
+    if (!moveFocus) {
+      // Safari does not focus a button on click: do it, so Escape and the arrow keys work the same everywhere.
+      buttons[id]?.focus();
+      return;
+    }
     const list = items(id);
     const group = nav.find((n) => n.kind === 'group' && n.id === id);
     const first = group && group.kind === 'group' ? defaultIndex(group.tabs) : 0;

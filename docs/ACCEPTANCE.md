@@ -106,7 +106,28 @@ What was checked for 0.6.0, by the test files that exist in the repository. Ever
 | Smaller changes | "Checked" time on ILM and Force merge; menu click keeps focus on the group button; "1 sample" | `web/e2e/menu-groups.spec.ts`, `ilm.spec.ts`, `forcemerge.spec.ts` |
 | Test scripts and chart | `scripts/test-all-stacks.sh` runs the real specs and Rust tests on each stack in turn; the Helm chart was installed in a local kind cluster | the script itself (DEPLOYMENT section 3.2.1); `charts/aperio` |
 
-**Real-stack and suite numbers for 0.6.0:** to be filled by the release step.
+**Real-stack and suite numbers for 0.6.0.** `scripts/test-all-stacks.sh`, one stack at a time (e2e passed / failed / skipped, then the real Rust tests of `ap-server`):
+
+| Stack | Real e2e | Real Rust tests |
+|---|---|---|
+| Elasticsearch 8.19 and 9.3 with X-Pack security (`native`) | 97 / 0 / 7 | 15 / 0 / 0 |
+| Elasticsearch 8.15.1 with ReadonlyREST 1.59.0 (`ror8`) | 50 / 0 / 5 | 15 / 0 / 0 |
+| Elasticsearch 9.4.8 with ReadonlyREST 1.72.0 (`ror9`) | 50 / 0 / 5 | 15 / 0 / 0 |
+
+The 10-node ReadonlyREST variants were not run. After the stack runs, one last change was made to the menu (the group button takes the focus itself on a mouse click, because Safari does not); the full real-screens spec was run again on `ror9` (26 / 0 / 1), the menu specs ran in Chrome, Firefox, and WebKit, and the other stacks were not run again for that change.
+
+The rest: workspace tests 1,577 passed, 0 failed; web unit tests 1,169 passed; the full mock suite (Chrome, 50,000-index mock) all green; a representative set of specs (menu, overview, data streams, Rates and Hot spots, health check, sortable headers, progress, Performance) in Firefox and WebKit, where the clipboard test is skipped because the permission names are Chromium-only; the accessibility scan of section 5.2 with 0 violations; `cargo audit` and `npm audit`. Load run on the 50,000-index / 200-node mock, 60 s steady state per run, no failed request and no stream problem:
+
+| Mode | Users | Requests per s | p50 ms | p95 ms | p99 ms | Server RSS peak MB | CPU % |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| none | 1 | 1.1 | 6.3 | 225 | 227 | 199 | 2 |
+| none | 10 | 8.7 | 2.8 | 22.5 | 234 | 358 | 5 |
+| none | 50 | 43.4 | 1.7 | 12.5 | 164 | 562 | 12 |
+| login | 1 | 1.1 | 5.6 | 222 | 224 | 207 | 2 |
+| login | 10 | 8.7 | 2.3 | 48 | 241 | 877 | 20 |
+| login | 50 | 42.0 | 2.0 | 187 | 1,850 | 2,178 | 138 |
+
+With one account per user the server keeps one snapshot per user, so 50 users in mode `login` hold about 2 GB; the cache cap of the `_cat` tables does not limit those snapshots.
 
 **Not verified:** the progress indicator against a real slow cluster (only the mock with `APERIO_MOCK_READ_DELAY_MS`); the dated streams list against a real cluster with thousands of dated groups; the Helm chart on clusters other than kind, and Argo CD.
 

@@ -252,7 +252,8 @@ test.describe('default mock', () => {
       }
     });
 
-    test('Copy names puts one pattern per group on the clipboard', async ({ page, context }) => {
+    test('Copy names puts one pattern per group on the clipboard', async ({ page, context, browserName }) => {
+      test.skip(browserName !== 'chromium', 'reading the clipboard needs the Chromium permission names');
       await context.grantPermissions(['clipboard-read', 'clipboard-write']);
       await openHealth(page);
       await panel(page).getByTestId('dated-hide-resolved').check();
