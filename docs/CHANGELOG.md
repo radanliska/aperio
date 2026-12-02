@@ -23,6 +23,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 
 ### Fixed
 - The thread pools header reads "1 sample" instead of "1 samples".
+- **Accessibility (axe, 132 scans, 0 violations after the fixes):** every Performance section keeps its screen heading, the scrolling findings band of Performance can be focused with the keyboard, the Hot spots status chips and the children button of Running tasks no longer inherit the red badge fill (an empty write queue was drawn as a red label), the headings of the dated streams list and the task summaries follow the heading order, header words of the dated groups and force merge tables are no longer broken in the middle, and the *Actions* header of Indices is no longer cut off.
 - Opening a top menu with the mouse no longer highlights its first entry as if it were hovered; the keyboard still moves the focus into the menu.
 
 ## 0.5.0 (2026-12-01)

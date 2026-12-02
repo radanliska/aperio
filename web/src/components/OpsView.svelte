@@ -117,7 +117,9 @@
     {/each}
   </nav>
 
-  <section class="strip" aria-label={TEXT.findings} data-testid="ops-findings">
+  <!-- The band scrolls when there are many findings, so a keyboard user must be able to focus it to scroll. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <section class="strip" aria-label={TEXT.findings} tabindex="0" data-testid="ops-findings">
     {#if findings.length === 0}
       <p class="quiet">{NO_FINDINGS}</p>
     {:else}
@@ -190,6 +192,10 @@
     outline-offset: 2px;
   }
   /* Many findings must not push the panel below the fold: the strip scrolls inside its own band. */
+  .strip:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
   .strip {
     padding: 6px 16px;
     border-bottom: 1px solid var(--border);

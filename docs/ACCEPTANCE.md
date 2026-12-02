@@ -158,7 +158,9 @@ None of these is a failed criterion; they are the limits of what was run.
 | 5 Cluster changes | events reach the UI within one refresh interval | done | `events.spec.ts`: a deleted index is visible 803 ms after the change with a 1 s server interval (the test bound is 4.5 s), the index list updates in 1,297 ms by invalidation without polling; replay, reconnect, 429 at 16 streams, and a server restart pass; `events.rs` against the mock and `real_stage3.rs` on ES 8 and 9 |
 | 6 Finishing | all acceptance criteria are met or explicitly marked as unmet | done: none unmet, the limits are in section 3 | this document; `scripts/e2e.sh`; `scripts/build-linux.sh`; `DEPLOYMENT.md`; `ARCHITECTURE.md` chapter 8 |
 
-## 5. Accessibility check (axe), 0.5.0
+## 5. Accessibility check (axe)
+
+### 5.1 0.5.0
 
 **What was scanned.** axe-core (through `@axe-core/playwright`, installed in a scratch folder outside the repository, so no dependency was added) with the rules tagged `wcag2a`, `wcag2aa`, `wcag21aa`, and `best-practice`, in Chrome. 23 pages: the login screen, Connect, the cluster sign-in form (a cluster in mode `basic`), and the 20 screens of the menu (signed in, against the mock with 5,000 indices and 30 nodes). Each page in the light and the dark theme, at 1366 px and at 320 px width: 92 scans. The pages were scanned once the screen had settled, in their default state.
 
@@ -188,3 +190,22 @@ A second run after the first fixes showed two more findings that the first had h
 - Only the default state of each page was scanned. Open dialogs, drawers, menus, the Ctrl+K palette, error banners, and the states reached by typing were not.
 - The canvas shard grid has a text alternative only as far as the surrounding table and detail views give it; axe cannot judge a canvas.
 - Chrome only for axe. Contrast was computed by axe from the rendered colors; the status colors drawn on canvases are not covered.
+
+### 5.2 0.6.0
+
+**What was scanned.** The same method as 5.1 (axe-core through `@axe-core/playwright` in a scratch folder outside the repository, tags `wcag2a`, `wcag2aa`, `wcag21aa`, `best-practice`, Chrome, signed in against the mock with 5,000 indices and 30 nodes, default state of each page). 33 pages: the login screen, Connect, the cluster sign-in form, the 20 menu screens, the new sections and sub-tabs (Performance: Thread pools Pools and Nodes, Rates Nodes and Indices, Hot spots Nodes, Shards, Skew, and Placement, Running tasks), and the Overview first load of a slow mock while the progress indicator is shown (`role="progressbar"` present at the scan). Each in the light and the dark theme at 1366 px and 320 px: **132 scans**.
+
+**First run.** No critical and no minor violation; 65 findings in 132 scans:
+
+| Impact | Rule | Pages |
+|---|---|---|
+| moderate | `page-has-heading-one` | every Performance section with a path of its own (the visually hidden h1 was omitted whenever the route had a second segment) |
+| serious | `scrollable-region-focusable` | the findings band of Performance (scrolls inside its own box, could not take keyboard focus) |
+| serious | `color-contrast` | the status chips of Hot spots (the global red badge fill showed through: white or dark text on red, an "empty" write queue drawn as a red label) and the *N children* button of Running tasks (dark theme) |
+| moderate | `heading-order` | the dated streams list of the Health check (h3 under the h1) and the by node and by action summaries of Running tasks |
+
+**Fixed.** The Performance sections keep the h1; the findings band is focusable (with a visible focus ring); the Hot spots chips and the children button are outlined chips with no red fill; the section headings of the dated streams list and of the task summaries are h2. Word breaks inside header cells of the dated groups and force merge tables and the clipped *Actions* header of Indices were fixed in the same pass (visual, not axe findings).
+
+**Result after the fixes.** 0 violations of every impact level in all 132 scans (critical 0, serious 0, moderate 0, minor 0). `npm --prefix web run check`: 0 errors, 0 warnings. `npm --prefix web test`: 1,169 tests pass. Chrome specs that pass after the changes: `performance`, `rates-hotspots`, `healthcheck`, `forcemerge`, `sortable-headers`, `nav`, `ui-polish`, `menu-groups`.
+
+**What remains.** The same limits as 5.1: no screen reader or keyboard-only test by a person, default states only (no dialogs, menus, palette, or states reached by typing), canvases not judged by axe, Chrome only. The progress indicator was scanned in its indeterminate form only; the determinate form (a percentage) was not scanned.

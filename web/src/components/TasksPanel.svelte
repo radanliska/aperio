@@ -230,7 +230,7 @@
 
     <div class="sums">
       <div>
-        <h3>{TEXT.byNode}</h3>
+        <h2>{TEXT.byNode}</h2>
         <ul>
           {#each data.by_node as n (n.node)}
             <li><button type="button" class="linkbtn" title={TEXT.filterNode(n.node)} onclick={() => change({ node: n.node })}>{n.node}</button> {formatInt(n.tasks)} <span class="muted">({TEXT.maxRun} {formatDuration(n.max_running_ms)})</span></li>
@@ -238,7 +238,7 @@
         </ul>
       </div>
       <div>
-        <h3>{TEXT.byAction}</h3>
+        <h2>{TEXT.byAction}</h2>
         <ul>
           {#each data.by_action as a (a.action)}
             <li><button type="button" class="linkbtn mono" title={TEXT.filterAction(a.action)} onclick={() => change({ action: a.action })}>{a.action}</button> {formatInt(a.tasks)} <span class="muted">({TEXT.maxRun} {formatDuration(a.max_running_ms)})</span></li>
@@ -354,7 +354,7 @@
     gap: 8px 24px;
     padding: 4px 16px 8px;
   }
-  .sums h3 {
+  .sums h2 {
     margin: 0 0 2px;
     font-size: 13px;
     color: var(--text-muted);
@@ -377,6 +377,10 @@
     font-size: 12px;
   }
   .badge {
+    /* The global .badge is a filled red label; this is a plain chip button. */
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
     margin-left: 6px;
     padding: 0 8px;
     font-size: 12px;

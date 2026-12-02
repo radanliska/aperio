@@ -638,6 +638,9 @@
     padding: 0 7px;
     border-radius: 9px;
     border: 1px solid var(--border);
+    /* The global .badge is a filled red label; these are outlined status chips, so neither its fill nor its white text applies. */
+    background: transparent;
+    color: var(--text-muted);
     font-size: 12px;
     line-height: 18px;
     white-space: nowrap;
