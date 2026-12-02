@@ -683,6 +683,7 @@ test.describe('the Monitor and Tools screens as an account with every right', ()
     await page.getByTestId('sub-hotspots').click();
     await expect(page.getByTestId('hotspots-panel')).toBeVisible();
     await expect(page.getByTestId('hotnodes-row').first()).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('hotspots-sub-shards').click();
     await expect(page.getByTestId('hotshards-table').or(page.getByTestId('hotshards-empty')).or(page.getByTestId('hotshards-wait'))).toBeVisible();
     await expectClean(page);
     expectHealthy(w);
