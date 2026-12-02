@@ -6,6 +6,7 @@
   import { access } from '../lib/access.svelte';
   import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
   import {
     EMPTY_POLICY_TEXT,
@@ -13,8 +14,6 @@
     deletePolicyWrite,
     ilmErrorText,
     ilmPolicyIndicesHash,
-    POLICY_DESC_FIRST,
-    nextSort,
     policyBodyText,
     policyParams,
     putPolicyWrite,
@@ -39,6 +38,7 @@
     searchPlaceholder: 'Filter by name (text, or a pattern with *)',
     create: 'New policy',
     refresh: 'Refresh',
+    checked: 'Checked',
     count: (matched: number, total: number) =>
       `${formatInt(matched)}${matched !== total ? ` of ${formatInt(total)}` : ''} ${total === 1 ? 'policy' : 'policies'}`,
     empty: 'This cluster has no lifecycle policies.',
@@ -105,6 +105,7 @@
   // The sizes of the Usage view are asked for only while that view is open.
   let query = $state<PolicyListQuery>({ sort: '', dir: 'asc', q: '', usage: loadPolicyView() === 'usage' });
   let usageNote = $state('');
+  let takenAt = $state<number | null>(null);
   let names = $state<ReadonlySet<string>>(new Set());
   let notice = $state('');
   let problem = $state('');
@@ -119,6 +120,7 @@
     fetchPage: async (q, offset, limit, signal) => {
       const w = await api.get<IlmPolicyWindow>(`${apiBase}/ilm/policies`, policyParams(q, offset, limit), signal);
       usageNote = q.usage ? (w.usage_note ?? '') : '';
+      if (!signal.aborted) takenAt = w.taken_at;
       return w;
     },
   });
@@ -176,7 +178,7 @@
   ];
   const nameColumn: Column = { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(180px, 1.4fr)' };
   const phasesColumn: Column = { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)' };
-  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, width: '210px' };
+  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '210px' };
   const usageColumns: Column[] = [
     { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '100px', align: 'right' },
     { key: 'data', label: TEXT.columns.data, sort: 'data', width: '120px', align: 'right' },
@@ -219,9 +221,7 @@
     }
   });
 
-  function onsort(field: string) {
-    Object.assign(query, nextSort(query, field, POLICY_DESC_FIRST));
-  }
+  const onsort = (next: SortState) => Object.assign(query, next);
 
   const matched = $derived(list.matched);
   const countText = $derived(matched === null ? ' ' : TEXT.count(matched, list.total));
@@ -314,6 +314,7 @@
     {/if}
     <Hint text={TEXT.intro} label={TEXT.introLabel} />
     <span class="count" role="status" aria-live="polite" data-testid="ilm-policy-count">{countText}</span>
+    {#if takenAt !== null}<span class="asof" data-testid="ilm-policy-checked">{TEXT.checked} {formatDateTime(takenAt)}</span>{/if}
   </div>
 
   {#if notice}
@@ -440,6 +441,10 @@
     margin-left: auto;
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
+  }
+  .asof {
+    color: var(--text-muted);
+    font-size: 13px;
   }
   .notice,
   .problem {

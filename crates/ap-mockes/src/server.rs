@@ -363,6 +363,37 @@ async fn product_header_layer(req: Request, next: Next) -> Response {
     resp
 }
 
+/// Artificial latency for reads, from `APERIO_MOCK_READ_DELAY_MS`: a comma-separated list of
+/// `TEXT=MS` (for example `_cat/shards=800,_cat/indices=200`); a request whose path contains
+/// `TEXT` waits `MS` milliseconds before it is handled. Unset: no delay.
+fn read_delays() -> &'static [(String, u64)] {
+    static DELAYS: std::sync::OnceLock<Vec<(String, u64)>> = std::sync::OnceLock::new();
+    DELAYS.get_or_init(|| {
+        std::env::var("APERIO_MOCK_READ_DELAY_MS")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|part| {
+                let (text, ms) = part.split_once('=')?;
+                Some((text.trim().to_owned(), ms.trim().parse().ok()?))
+            })
+            .collect()
+    })
+}
+
+async fn read_delay_layer(req: Request, next: Next) -> Response {
+    if req.method() == axum::http::Method::GET {
+        let path = req.uri().path();
+        let wait = read_delays()
+            .iter()
+            .find(|(text, _)| path.contains(text.as_str()))
+            .map(|(_, ms)| *ms);
+        if let Some(ms) = wait {
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        }
+    }
+    next.run(req).await
+}
+
 /// Logs method, path, status and latency. Headers (Authorization) are never logged.
 async fn log_layer(State(st): Shared, req: Request, next: Next) -> Response {
     let start = Instant::now();
@@ -449,6 +480,7 @@ pub fn app(state: Arc<AppState>) -> Router {
             Arc::clone(&state),
             auth_layer,
         ))
+        .layer(middleware::from_fn(read_delay_layer))
         .layer(CompressionLayer::new())
         .layer(middleware::from_fn(product_header_layer))
         .layer(middleware::from_fn_with_state(

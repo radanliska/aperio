@@ -9,6 +9,7 @@
   import { access } from '../lib/access.svelte';
   import { api } from '../lib/api';
   import { formatInt } from '../lib/format';
+  import { TableSort } from '../lib/tablesort.svelte';
   import {
     emptyRestoreDraft,
     parseMetadata,
@@ -24,6 +25,7 @@
   import EsRequestView from './EsRequestView.svelte';
   import Hint from './Hint.svelte';
   import JsonEditor from './JsonEditor.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     title: (snapshot: string) => `Restore ${snapshot}`,
@@ -147,6 +149,11 @@
     }
   }
 
+  const ts = new TableSort({ sort: 'source', dir: 'asc' });
+  const STATE_RANK = { warn: 0, replace: 1, free: 2, unknown: 3 } as const;
+  const rowValue = (r: { source: string; target: string | null; exists: boolean; open: boolean }, k: string): string | number =>
+    k === 'source' ? r.source : k === 'target' ? (r.target ?? '') : STATE_RANK[cellState(r)];
+
   function cellState(r: { exists: boolean; open: boolean; target: string | null }): 'warn' | 'replace' | 'free' | 'unknown' {
     if (r.target === null) return 'unknown';
     return r.open ? 'warn' : r.exists ? 'replace' : 'free';
@@ -209,10 +216,14 @@
               <div class="tablewrap">
                 <table aria-label={TEXT.table} data-testid="restore-table">
                   <thead>
-                    <tr><th scope="col">{TEXT.columns.source}</th><th scope="col">{TEXT.columns.target}</th><th scope="col">{TEXT.columns.state}</th></tr>
+                    <tr>
+                      <SortTh label={TEXT.columns.source} {...ts.col('source')} />
+                      <SortTh label={TEXT.columns.target} {...ts.col('target')} />
+                      <SortTh label={TEXT.columns.state} {...ts.col('state')} />
+                    </tr>
                   </thead>
                   <tbody>
-                    {#each preview.rows as r (r.source)}
+                    {#each ts.apply(preview.rows, rowValue, (r) => r.source) as r (r.source)}
                       {@const s = cellState(r)}
                       <tr class:warn={s === 'warn'} data-testid="restore-row" data-state={s}>
                         <td class="mono">{r.source}</td>
@@ -322,14 +333,14 @@
     border-collapse: collapse;
     font-size: 12.5px;
   }
-  th,
+  table :global(th),
   td {
     text-align: left;
     padding: 3px 8px;
     border-bottom: 1px solid var(--row-border);
     vertical-align: top;
   }
-  th {
+  table :global(th) {
     position: sticky;
     top: 0;
     background: var(--surface-2);

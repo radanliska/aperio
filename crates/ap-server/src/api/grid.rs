@@ -1,8 +1,9 @@
-//! `GET /c/{c}/grid`, `GET /c/{c}/overview`, and `GET /c/{c}/shards` (ARCHITECTURE 5.2, 5.12, 5.14).
+//! `GET /c/{c}/grid`, `GET /c/{c}/overview`, `GET /c/{c}/shards`, and
+//! `GET /c/{c}/snapshot/progress` (ARCHITECTURE 5.2, 5.12, 5.14).
 
 use std::sync::Arc;
 
-use ap_api::{GridQuery, OverviewQuery, ShardsQuery};
+use ap_api::{GridQuery, OverviewQuery, ShardsQuery, SnapshotProgress};
 use ap_es::gridrate::Freshness;
 use ap_es::{ClusterSnapshot, etag, etag_matches};
 use axum::extract::State;
@@ -169,4 +170,28 @@ pub(super) fn note_compute(started: Option<std::time::Instant>, body_bytes: usiz
         );
         ap_debug::note("body_bytes", body_bytes as u64);
     }
+}
+
+/// What the snapshot build of the calling account is doing (the loading text of the first load).
+/// Reads memory only: it never starts a build and makes no Elasticsearch call.
+pub async fn snapshot_progress(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+) -> Response {
+    let cache = state
+        .caches
+        .get_or_create(&creds.cluster, &creds.cache_key, &creds.client);
+    let view = cache.progress();
+    let owned = |names: Vec<&'static str>| names.into_iter().map(str::to_owned).collect();
+    let body = SnapshotProgress {
+        phase: view.phase.map(|p| p.as_str().to_owned()),
+        elapsed_ms: u64::try_from(view.elapsed.as_millis()).unwrap_or(u64::MAX),
+        done: owned(view.done),
+        pending: owned(view.pending),
+    };
+    let mut response = axum::Json(body).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }

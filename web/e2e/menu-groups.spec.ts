@@ -65,7 +65,7 @@ test('the bar: Overview, Nodes, Data, Monitor, Tools, Settings, REST console, Ev
 });
 
 for (const g of GROUPS) {
-  test(`the ${g.label} menu: members in alphabetical order, the default entry focused on open`, async ({ page }) => {
+  test(`the ${g.label} menu: members in alphabetical order, the default entry focused when opened by the keyboard`, async ({ page }) => {
     await login(page);
     await page.goto(`./#/c/${CLUSTER}/grid`);
     await page.getByTestId(`nav-group-${g.id}`).click();
@@ -75,8 +75,8 @@ for (const g of GROUPS) {
     expect(shown).toEqual(expected);
     const sorted = [...shown].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
     expect(shown).toEqual(sorted);
-    await expect(page.getByTestId(`nav-item-${g.default}`)).toBeFocused();
-    // The same by the keyboard, from the button.
+    // A mouse click keeps the focus on the button (no entry looks hovered); the keyboard moves it into the menu.
+    await expect(page.getByTestId(`nav-group-${g.id}`)).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(menu(page)).toHaveCount(0);
     await expect(page.getByTestId(`nav-group-${g.id}`)).toBeFocused();

@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { HealthCheckResponse } from '../api-types/HealthCheckResponse';
   import { api } from '../lib/api';
+  import { WorkLoad } from '../lib/workprogress.svelte';
   import { followRefresh } from '../lib/autorefresh';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { formatDateTime } from '../lib/format';
+  import { cellSortValue, columnKind } from '../lib/sorting';
+  import { TableSort } from '../lib/tablesort.svelte';
   import {
     countStatuses,
     disabledText,
@@ -34,8 +37,23 @@
     whyText,
     type StatusFilter,
   } from '../lib/healthcheck';
+  import { DATED_CHECK_ID } from '../lib/datedstreams';
+  import DatedStreamsPanel from './DatedStreamsPanel.svelte';
   import ErrorView from './ErrorView.svelte';
+  import LoadProgress from './LoadProgress.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
+
+  // One order per check for its table of offenders (the server lists the worst first; the columns re-sort that list).
+  const sorts = new Map<string, TableSort>();
+  function sortFor(id: string): TableSort {
+    let ts = sorts.get(id);
+    if (!ts) {
+      ts = new TableSort({ sort: '', dir: 'asc' });
+      sorts.set(id, ts);
+    }
+    return ts;
+  }
 
   const TEXT = {
     refresh: 'Refresh',
@@ -69,6 +87,8 @@
   let hidden = $state<string[]>(loadHidden());
   let first = true;
   let controller: AbortController | null = null;
+  const work = new WorkLoad();
+  onDestroy(() => work.stop());
 
   async function load(): Promise<void> {
     controller?.abort();
@@ -76,7 +96,7 @@
     controller = mine;
     loading = true;
     try {
-      const r = await api.get<HealthCheckResponse>(`${apiBase}/healthcheck`, undefined, mine.signal);
+      const r = await work.run<HealthCheckResponse>(`${apiBase}/healthcheck`, undefined, mine.signal);
       if (controller !== mine) return;
       data = r;
       error = null;
@@ -141,7 +161,7 @@
   {#if error && !data}
     <ErrorView {error} onretry={() => void load()} />
   {:else if !data}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <LoadProgress load={work} label="Progress of the health check" fallback={TEXT.loading} />
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
 
@@ -200,15 +220,17 @@
                     {#each needsLines(c.needs) as line (line)}<span class="line">{line}</span>{/each}
                   </p>
                 {:else if c.note}<p class="note">{c.note}</p>{/if}
-                {#if c.detail}
+                {#if c.detail && c.id === DATED_CHECK_ID}
+                  <DatedStreamsPanel {ctx} />
+                {:else if c.detail}
                   <div class="scroll">
                     <table aria-label="{TEXT.offenders}: {c.title}">
                       <thead>
-                        <tr>{#each c.detail.columns as col (col)}<th scope="col">{col}</th>{/each}</tr>
+                        <tr>{#each c.detail.columns as col, j (col)}<SortTh label={col} {...sortFor(c.id).col(String(j), columnKind(c.detail.rows, j))} />{/each}</tr>
                       </thead>
                       <tbody>
-                        {#each c.detail.rows as r, i (i)}
-                          <tr title={c.detail.tips?.[i] || undefined}>{#each r as cell, j (j)}<td>{cell}</td>{/each}</tr>
+                        {#each sortFor(c.id).apply(c.detail.rows.map((cells, i) => ({ cells, tip: c.detail?.tips?.[i] })), (r, k) => cellSortValue(r.cells[Number(k)])) as r, i (i)}
+                          <tr title={r.tip || undefined}>{#each r.cells as cell, j (j)}<td>{cell}</td>{/each}</tr>
                         {/each}
                       </tbody>
                     </table>
@@ -463,7 +485,7 @@
     border-collapse: collapse;
     min-width: 100%;
   }
-  th,
+  table :global(th),
   td {
     text-align: left;
     padding: 4px 10px 4px 0;
@@ -471,7 +493,7 @@
     vertical-align: top;
     overflow-wrap: anywhere;
   }
-  th {
+  table :global(th) {
     font-size: 12px;
     color: var(--text-muted);
     font-weight: 600;

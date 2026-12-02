@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ElapsedProgress from './ElapsedProgress.svelte';
   // "Switch policy": what would happen to the data of the selected indices if they got another ILM
   // policy (a stored one, or an ad-hoc edit of one). Nothing is changed in the cluster.
   import { onDestroy, untrack } from 'svelte';
@@ -8,10 +9,12 @@
   import { ILM_EDIT_PHASES, MATCH_KINDS, buildSwitchRequest, phasesToForm, type SwitchForm } from '../lib/capacity';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { formatBytes, formatDateTime, formatInt } from '../lib/format';
+  import { TableSort } from '../lib/tablesort.svelte';
   import CapacityNameRow from './CapacityNameRow.svelte';
   import CapacityPhaseInputs from './CapacityPhaseInputs.svelte';
   import CapacityTierTable from './CapacityTierTable.svelte';
   import ErrorView from './ErrorView.svelte';
+  import SortTh from './SortTh.svelte';
   import Hint from './Hint.svelte';
 
   const TEXT = {
@@ -36,6 +39,7 @@
     notFound: (name: string) => `No policy named ${name}.`,
     calculate: 'Calculate',
     calculating: 'Calculating…',
+    running: 'Reading the policies and index data and working out the result…',
     cancel: 'Cancel',
     cancelled: 'The calculation was cancelled.',
     asOf: (t: string) => `Numbers as of ${t}`,
@@ -143,6 +147,8 @@
     loadController?.abort();
   });
 
+  const policySort = new TableSort({ sort: 'bytes', dir: 'desc' });
+  const POLICY_KEYS = ['policy', 'indices', 'bytes'] as const;
   const asOf = $derived(result ? formatDateTime(result.taken_at) : '');
 </script>
 
@@ -203,6 +209,7 @@
     </button>
     {#if running}
       <button type="button" onclick={cancel} data-testid="cap-sw-cancel">{TEXT.cancel}</button>
+      <ElapsedProgress text={TEXT.running} label="Progress of the policy switch estimate" />
     {:else if problem}
       <span class="muted" data-testid="cap-sw-reason">{problem}</span>
     {:else if note}
@@ -254,10 +261,10 @@
       <div class="wrap">
         <table data-testid="cap-sw-policies">
           <thead>
-            <tr>{#each TEXT.cols as c, i (c)}<th class:num={i > 0}>{c}</th>{/each}</tr>
+            <tr>{#each TEXT.cols as c, i (c)}<SortTh label={c} {...policySort.col(POLICY_KEYS[i]!, i > 0 ? 'number' : 'text')} />{/each}</tr>
           </thead>
           <tbody>
-            {#each r.by_policy as s (s.policy)}
+            {#each policySort.apply(r.by_policy, (s, k) => (k === 'policy' ? s.policy : k === 'indices' ? s.indices : s.bytes), (s) => s.policy) as s (s.policy)}
               <tr>
                 <td>{s.policy === '(none)' ? TEXT.noPolicy : s.policy}</td>
                 <td class="num">{formatInt(s.indices)}</td>
@@ -394,14 +401,14 @@
     width: 100%;
     max-width: 600px;
   }
-  th,
+  table :global(th),
   td {
     text-align: left;
     padding: 5px 10px;
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
   }
-  th {
+  table :global(th) {
     color: var(--text-muted);
     font-weight: 600;
     font-size: 12px;

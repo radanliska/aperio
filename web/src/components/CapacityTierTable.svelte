@@ -4,6 +4,8 @@
   import type { CapacityIlmTier } from '../api-types/CapacityIlmTier';
   import { deltaClass, formatDays, formatDelta, tierLabel } from '../lib/capacity';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
+  import { TableSort } from '../lib/tablesort.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     ingest: 'Daily ingest',
@@ -19,7 +21,11 @@
   let { tiers, dailyIngest, prefix }: { tiers: CapacityIlmTier[]; dailyIngest: number | null; prefix: string } = $props();
 
   const tierOrder = ['hot', 'warm', 'cold', 'frozen', 'delete'];
-  const rows = $derived([...tiers].sort((a, b) => tierOrder.indexOf(a.tier) - tierOrder.indexOf(b.tier)));
+  const ts = new TableSort({ sort: 'tier', dir: 'asc' });
+  const KEYS = ['tier', 'indices', 'data', 'change', 'days', 'steady'] as const;
+  const value = (t: CapacityIlmTier, k: string): number | null =>
+    k === 'tier' ? tierOrder.indexOf(t.tier) : k === 'indices' ? t.indices_after : k === 'data' ? t.bytes_after : k === 'change' ? t.delta : k === 'days' ? t.days_after : t.tier === 'delete' ? null : t.steady_after;
+  const rows = $derived(ts.apply(tiers, value, (t) => String(tierOrder.indexOf(t.tier))));
   const arrow = (a: string, b: string) => `${a} → ${b}`;
   const bytesOrDash = (n: number | null) => (n === null ? EM_DASH : formatBytes(n));
 </script>
@@ -33,7 +39,7 @@
   <table data-testid={`${prefix}-tier-table`}>
     <thead>
       <tr>
-        {#each TEXT.cols as c, i (c)}<th class:num={i > 0} title={i === 3 ? TEXT.changeTitle : i === 5 ? TEXT.ingestTitle : undefined}>{c}</th>{/each}
+        {#each TEXT.cols as c, i (c)}<SortTh label={c} {...ts.col(KEYS[i]!, i > 0 ? 'number' : 'text')} title={i === 3 ? TEXT.changeTitle : i === 5 ? TEXT.ingestTitle : undefined} />{/each}
       </tr>
     </thead>
     <tbody>
@@ -71,14 +77,14 @@
     width: 100%;
     min-width: 760px;
   }
-  th,
+  table :global(th),
   td {
     text-align: left;
     padding: 5px 10px;
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
   }
-  th {
+  table :global(th) {
     color: var(--text-muted);
     font-weight: 600;
     font-size: 12px;

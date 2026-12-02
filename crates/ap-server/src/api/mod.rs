@@ -39,6 +39,7 @@ pub mod ilm;
 pub mod node_detail;
 pub mod ops;
 pub mod opsinsight;
+pub mod progress;
 pub mod relocating;
 pub mod searchanalysis;
 pub mod settings;
@@ -77,6 +78,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/c/{c}/nodes", get(windows::nodes))
         .route("/c/{c}/grid", get(grid::grid))
         .route("/c/{c}/overview", get(grid::overview))
+        .route("/c/{c}/snapshot/progress", get(grid::snapshot_progress))
         .route("/c/{c}/shards", get(grid::shards))
         .route(
             "/c/{c}/shards/relocate",
@@ -112,6 +114,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             put(detail::put_settings).layer(DefaultBodyLimit::max(SETTINGS_BODY_LIMIT)),
         )
         .route("/c/{c}/healthcheck", get(healthcheck::health_check))
+        .route(
+            "/c/{c}/healthcheck/dated-streams",
+            get(healthcheck::dated_streams),
+        )
         .route("/c/{c}/forcemerge/advice", get(forcemerge::advice))
         .route("/c/{c}/forcemerge/ilm", get(forcemerge::ilm))
         .route("/c/{c}/threadpools", get(opsinsight::thread_pools))

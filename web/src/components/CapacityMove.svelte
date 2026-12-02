@@ -1,8 +1,11 @@
 <script lang="ts">
+  import ElapsedProgress from './ElapsedProgress.svelte';
   // "Move between tiers": which indices go to which tier, and what that does to the capacity of each
   // tier and how long the recoveries take. Nothing is moved: the server only reads statistics.
   import { onDestroy, untrack } from 'svelte';
+  import type { CapacityIndex } from '../api-types/CapacityIndex';
   import type { CapacityMoveResult } from '../api-types/CapacityMoveResult';
+  import type { CapacityTier } from '../api-types/CapacityTier';
   import { ApiError, api } from '../lib/api';
   import {
     TIER_NAMES,
@@ -22,9 +25,11 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
   import { clusterHash } from '../lib/route';
+  import { TableSort } from '../lib/tablesort.svelte';
   import CapacityNameRow from './CapacityNameRow.svelte';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     target: 'Target tier',
@@ -154,6 +159,15 @@
 
   onDestroy(() => controller?.abort());
 
+  const TIER_ORDER = ['hot', 'warm', 'cold', 'frozen'];
+  const TIER_KEYS = ['tier', 'nodes', 'shared', 'disk', 'used', 'change', 'pct'] as const;
+  const TOP_KEYS = ['name', 'total', 'primary', 'moving', 'tier', 'age'] as const;
+  const tierSort = new TableSort({ sort: 'tier', dir: 'asc' });
+  const topSort = new TableSort({ sort: 'total', dir: 'desc' });
+  const tierValue = (t: CapacityTier, k: string): number =>
+    k === 'tier' ? TIER_ORDER.indexOf(t.tier) : k === 'nodes' ? t.nodes : k === 'shared' ? t.shared_nodes : k === 'disk' ? t.disk_total : k === 'used' ? t.used_after : k === 'change' ? t.delta : t.used_pct_after;
+  const topValue = (i: CapacityIndex, k: string): string | number | null =>
+    k === 'name' ? i.name : k === 'total' ? i.total_bytes : k === 'primary' ? i.primary_bytes : k === 'moving' ? i.shards_moving : k === 'tier' ? TIER_ORDER.indexOf(i.tier) : i.age_days;
   const asOf = $derived(result ? formatDateTime(result.taken_at) : '');
 </script>
 
@@ -238,7 +252,7 @@
     </button>
     {#if running}
       <button type="button" onclick={cancel} data-testid="cap-cancel">{TEXT.cancel}</button>
-      <span class="muted" role="status">{TEXT.running}</span>
+      <ElapsedProgress text={TEXT.running} label="Progress of the move estimate" />
     {:else if problem}
       <span class="muted" data-testid="cap-reason">{problem}</span>
     {:else if note}
@@ -312,12 +326,12 @@
           <thead>
             <tr>
               {#each TEXT.tierCols as c, i (c)}
-                <th class:num={i > 0 && i !== 4} title={i === 2 ? TEXT.sharedTitle : i === 5 ? TEXT.freedHint : undefined}>{c}</th>
+                <SortTh label={c} {...tierSort.col(TIER_KEYS[i]!, i > 0 && i !== 4 ? 'number' : 'text')} title={i === 2 ? TEXT.sharedTitle : i === 5 ? TEXT.freedHint : undefined} />
               {/each}
             </tr>
           </thead>
           <tbody>
-            {#each r.tiers as t (t.tier)}
+            {#each tierSort.apply(r.tiers, tierValue, (t) => t.tier) as t (t.tier)}
               <tr data-testid={`cap-tier-${t.tier}`}>
                 <td><strong>{tierLabel(t.tier)}</strong></td>
                 <td class="num">{formatInt(t.nodes)}</td>
@@ -388,11 +402,11 @@
         <table data-testid="cap-top-table">
           <thead>
             <tr>
-              {#each TEXT.topCols as c, i (c)}<th class:num={i === 1 || i === 2 || i === 3 || i === 5}>{c}</th>{/each}
+              {#each TEXT.topCols as c, i (c)}<SortTh label={c} {...topSort.col(TOP_KEYS[i]!, i === 1 || i === 2 || i === 3 || i === 5 ? 'number' : 'text')} />{/each}
             </tr>
           </thead>
           <tbody>
-            {#each r.top as i (i.name)}
+            {#each topSort.apply(r.top, topValue, (i) => i.name) as i (i.name)}
               <tr>
                 <td><a class="mono" href={clusterHash(ctx.id, 'index', i.name)} title={TEXT.openIndex(i.name)} data-testid="cap-index-link">{i.name}</a></td>
                 <td class="num" title={TEXT.exact(i.total_bytes)}>{formatBytes(i.total_bytes)}</td>
@@ -528,14 +542,14 @@
     width: 100%;
     min-width: 720px;
   }
-  th,
+  table :global(th),
   td {
     text-align: left;
     padding: 5px 10px;
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
   }
-  th {
+  table :global(th) {
     color: var(--text-muted);
     font-weight: 600;
     font-size: 12px;

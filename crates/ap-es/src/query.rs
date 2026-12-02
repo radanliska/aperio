@@ -522,12 +522,26 @@ pub fn nodes_window(s: &ClusterSnapshot, q: &WindowQuery) -> Result<NodeWindow, 
     nodes_window_with(s, q, None)
 }
 
+/// The indexing and search rate per second of each node, by node name (from Rates).
+pub type NodeRates = std::collections::HashMap<String, (Option<f64>, Option<f64>)>;
+
 /// [`nodes_window`] with the cluster's disk watermarks: rows carry `disk_marks`, the window
 /// carries the watermarks, and `sort=watermark` orders by the distance to the next mark.
 pub fn nodes_window_with(
     s: &ClusterSnapshot,
     q: &WindowQuery,
     watermarks: Option<&ap_api::Watermarks>,
+) -> Result<NodeWindow, QueryError> {
+    nodes_window_rated(s, q, watermarks, None)
+}
+
+/// [`nodes_window_with`] that can also order by the rates of the nodes: `sort=indexing` and
+/// `sort=search` use `rates`, and fall back to the name order when it is `None`.
+pub fn nodes_window_rated(
+    s: &ClusterSnapshot,
+    q: &WindowQuery,
+    watermarks: Option<&ap_api::Watermarks>,
+    rates: Option<&NodeRates>,
 ) -> Result<NodeWindow, QueryError> {
     let field = NodeSort::parse(q.sort.as_deref())?;
     let paging = Paging::new(q)?;
@@ -536,11 +550,22 @@ pub fn nodes_window_with(
     let attrs = AttrFilter::parse(q.attr.as_deref())?;
 
     let by_mark;
-    let perm: &[u32] = match (field, watermarks) {
-        (NodeSort::Watermark, Some(w)) => {
+    let perm: &[u32] = match (field, watermarks, rates) {
+        (NodeSort::Watermark, Some(w), _) => {
             by_mark = s
                 .nodes
                 .sorted_by_watermark(paging.dir, |total| crate::watermarks::marks_for(w, total));
+            &by_mark
+        }
+        (NodeSort::Indexing | NodeSort::Search, _, Some(rates)) => {
+            by_mark = s.nodes.sorted_by_rate(paging.dir, |name| {
+                let (indexing, search) = rates.get(name).copied()?;
+                if field == NodeSort::Indexing {
+                    indexing
+                } else {
+                    search
+                }
+            });
             &by_mark
         }
         _ => s.nodes.sorted(field, paging.dir),
@@ -798,6 +823,46 @@ mod tests {
         assert_eq!(sorted("disk", "desc"), ["n1", "N2", "n3"]);
         assert_eq!(sorted("version", "asc"), ["n3", "N2", "n1"]);
         assert_eq!(sorted("version", "desc"), ["n1", "N2", "n3"]);
+    }
+
+    #[test]
+    fn nodes_sort_by_rates_zone_and_roles() {
+        let s = snapshot();
+        let window = |field: &str, dir: &str, rates: Option<&NodeRates>| -> Vec<String> {
+            nodes_window_rated(
+                &s,
+                &WindowQuery {
+                    sort: Some(field.into()),
+                    dir: Some(dir.into()),
+                    ..q()
+                },
+                None,
+                rates,
+            )
+            .expect("window")
+            .rows
+            .into_iter()
+            .map(|r| r.name)
+            .collect()
+        };
+        let mut rates = NodeRates::new();
+        rates.insert("n1".into(), (Some(5.0), Some(0.5)));
+        rates.insert("N2".into(), (Some(20.0), None));
+        // n3 has no rate at all: last in both directions.
+        assert_eq!(window("indexing", "desc", Some(&rates)), ["N2", "n1", "n3"]);
+        assert_eq!(window("indexing", "asc", Some(&rates)), ["n1", "N2", "n3"]);
+        assert_eq!(window("search", "desc", Some(&rates)), ["n1", "N2", "n3"]);
+        assert_eq!(window("search", "asc", Some(&rates)), ["n1", "N2", "n3"]);
+        // Without the rates (not readable) the order is by name.
+        assert_eq!(window("indexing", "asc", None), ["n1", "N2", "n3"]);
+        // Roles and zone are plain columns of the snapshot: every node is returned in some order.
+        for field in ["roles", "zone"] {
+            for dir in ["asc", "desc"] {
+                let mut names = window(field, dir, None);
+                names.sort();
+                assert_eq!(names, ["N2", "n1", "n3"], "{field} {dir}");
+            }
+        }
     }
 
     #[test]

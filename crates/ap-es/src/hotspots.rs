@@ -40,6 +40,7 @@ use crate::rates::{ActiveIndices, lenient_u64};
 use crate::sampling::{MIN_RATE_ELAPSED_MS, Stamped, rate_between};
 use crate::snapshot::{ClusterSnapshot, now_ms};
 use crate::tables::{NONE_ID, role};
+use crate::workprogress::Progress;
 
 // ---------------------------------------------------------------- constants
 
@@ -514,10 +515,13 @@ async fn fetch_chunk(
 
 /// Reads the shards of the candidates: no request at all without candidates, else one request
 /// per path chunk, a few at a time.
+///
+/// Progress: one unit per chunk of names, weighted by the indices the chunk covers.
 pub async fn fetch_shard_sample(
     client: &EsClient,
     auth: &BasicAuth,
     candidates: Candidates,
+    progress: &Progress,
 ) -> Result<Stamped<ShardSample>, EsError> {
     // Chunk the names, remembering which names went into which path (for the retry).
     let mut chunks: Vec<(String, Vec<String>)> = Vec::new();
@@ -534,6 +538,14 @@ pub async fn fetch_shard_sample(
         at = end;
     }
     let mut rows: Vec<ShardRaw> = Vec::new();
+    if !chunks.is_empty() {
+        progress.phase(
+            "Reading shards",
+            candidates.names.len() as u64,
+            chunks.len() as u64,
+            "chunks",
+        );
+    }
     let mut pending = chunks.into_iter();
     let mut set = tokio::task::JoinSet::new();
     loop {
@@ -541,12 +553,16 @@ pub async fn fetch_shard_sample(
             && let Some((path, names)) = pending.next()
         {
             let (client, auth) = (client.clone(), auth.clone());
-            set.spawn(async move { fetch_chunk(&client, &auth, path, names).await });
+            let weight = names.len() as u64;
+            set.spawn(async move { (weight, fetch_chunk(&client, &auth, path, names).await) });
         }
         let Some(joined) = set.join_next().await else {
             break;
         };
-        match joined {
+        match joined.map(|(weight, rows)| {
+            progress.tick(weight);
+            rows
+        }) {
             Ok(Ok(mut r)) => rows.append(&mut r),
             Ok(Err(e)) => {
                 set.abort_all();
@@ -1087,6 +1103,7 @@ impl OpsInsightCache {
     }
 
     /// The top shards of the candidate indices.
+    #[allow(clippy::too_many_arguments)]
     pub async fn hot_shards(
         &self,
         client: &EsClient,
@@ -1095,7 +1112,9 @@ impl OpsInsightCache {
         user_key: &str,
         q: HotShardsParsed,
         lists: CandidateLists,
+        progress: &Progress,
     ) -> Result<HotShardsResponse, EsError> {
+        progress.indeterminate("Finding the indices that are being written to");
         let changed = self
             .active_indices(client, auth, cluster, user_key)
             .await
@@ -1109,9 +1128,10 @@ impl OpsInsightCache {
         let cur = self
             .shard_samples
             .get(cluster, user_key, || {
-                fetch_shard_sample(client, auth, selected)
+                fetch_shard_sample(client, auth, selected, progress)
             })
             .await?;
+        progress.indeterminate("Ranking the shards");
         let pair = self.shard_pairs.advance(cluster, user_key, "shards", cur);
         run_build(move || build_hot_shards(pair.base.as_deref(), &pair.cur, &q)).await
     }

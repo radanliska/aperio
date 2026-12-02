@@ -10,7 +10,6 @@
     CAT_ACTIVE_ONLY_DEFAULT,
     clearLegacyCatActiveOnly,
     loadLastCatApi,
-    nextCatSort,
     pickCatApi,
     saveLastCatApi,
     type CatQuery,
@@ -19,6 +18,7 @@
   } from '../lib/cat';
   import { CatSource, catViewFor } from '../lib/cat.svelte';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import { formatInt } from '../lib/format';
   import ErrorView from './ErrorView.svelte';
   import VirtualTable, { type Column } from './VirtualTable.svelte';
@@ -108,10 +108,7 @@
   const tableColumns = $derived<Column[]>(defs.map((d) => ({ ...d })));
   const minWidth = $derived(Math.max(catMinWidth(source.widths), 300));
 
-  function onsort(field: string) {
-    const col = columnByName.get(field);
-    if (col) Object.assign(view, nextCatSort(view, col));
-  }
+  const onsort = (next: SortState) => Object.assign(view, next);
 
   const matched = $derived(list.matched);
   const countText = $derived(

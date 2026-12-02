@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { ProfileNode } from '../api-types/ProfileNode';
   import { allBranchKeys, breakdownText, flattenTree, formatNs, sharePercent } from '../lib/searchanalysis';
+  import { TableSort } from '../lib/tablesort.svelte';
+  import SortTh from './SortTh.svelte';
 
   let { nodes, total, id, label }: { nodes: readonly ProfileNode[]; total: number; id: string; label: string } = $props();
 
@@ -21,7 +23,18 @@
     expanded = new Set(allBranchKeys(nodes, id));
   });
 
-  const rows = $derived(flattenTree(nodes, expanded, id));
+  // A click on a header orders the children of every node by that column; the tree itself stays as it is.
+  const ts = new TableSort({ sort: '', dir: 'asc' });
+  const nodeValue = (n: ProfileNode, k: string): string | number | null =>
+    k === 'node' ? n.type : k === 'time' || k === 'share' ? n.time_ns : breakdownText(n);
+  const rows = $derived(
+    flattenTree(nodes, expanded, id, (siblings) =>
+      ts.apply(
+        siblings.map((_, i) => i),
+        (i, k) => nodeValue(siblings[i]!, k),
+      ),
+    ),
+  );
 
   function toggle(key: string): void {
     const full = id + key;
@@ -47,10 +60,10 @@
     <table aria-label={label}>
       <thead>
         <tr>
-          <th scope="col">{TEXT.cols.node}</th>
-          <th scope="col" class="num">{TEXT.cols.time}</th>
-          <th scope="col" class="num">{TEXT.cols.share}</th>
-          <th scope="col">{TEXT.cols.breakdown}</th>
+          <SortTh label={TEXT.cols.node} {...ts.col('node')} />
+          <SortTh label={TEXT.cols.time} {...ts.col('time', 'number')} />
+          <SortTh label={TEXT.cols.share} {...ts.col('share', 'number')} />
+          <SortTh label={TEXT.cols.breakdown} {...ts.col('breakdown')} />
         </tr>
       </thead>
       <tbody>

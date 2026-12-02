@@ -477,6 +477,110 @@ export async function requestStream(path: string, opts: RequestOptions & { accep
   return res;
 }
 
+/** What a long read reports while it runs (`application/x-ndjson` lines of type `progress`). */
+export interface WorkUpdate {
+  /** The phase, for example `Reading segments`. */
+  phase: string;
+  /** Work done in the phase. */
+  done: number;
+  /** The work of the phase; `null` when it is one call of unknowable duration (no percentage). */
+  total: number | null;
+  /** The units behind the numbers, for example `37 of 120 chunks`; empty when there are none. */
+  detail: string;
+}
+
+function asUpdate(v: unknown): WorkUpdate | undefined {
+  if (!isRecord(v) || typeof v['phase'] !== 'string') return undefined;
+  const done = typeof v['done'] === 'number' && Number.isFinite(v['done']) ? Math.max(0, v['done']) : 0;
+  const total = typeof v['total'] === 'number' && Number.isFinite(v['total']) ? Math.max(0, v['total']) : null;
+  return { phase: v['phase'], done: total === null ? done : Math.min(done, total), total, detail: typeof v['detail'] === 'string' ? v['detail'] : '' };
+}
+
+/** Splits an NDJSON body into complete lines as the chunks arrive. */
+export class LineSplitter {
+  private buffer = '';
+  push(text: string): string[] {
+    this.buffer += text;
+    const parts = this.buffer.split('\n');
+    this.buffer = parts.pop() ?? '';
+    return parts.map((p) => p.trim()).filter((p) => p !== '');
+  }
+  end(): string[] {
+    const rest = this.buffer.trim();
+    this.buffer = '';
+    return rest === '' ? [] : [rest];
+  }
+}
+
+/**
+ * A GET that streams its progress: the server answers `application/x-ndjson` with lines
+ * `{"type":"progress",phase,done,total,detail}` and a last `{"type":"result","result":...}` (or
+ * `{"type":"error","status":...,"error":...}`, turned into the same `ApiError` a plain request
+ * would have thrown). A server that answers plain JSON (a cached result, an older server) works
+ * too: the result is returned and `onProgress` is not called. Aborting stops the read and, with it,
+ * the work on the server.
+ */
+export async function requestWithProgress<T>(
+  path: string,
+  opts: RequestOptions & { onProgress?: (u: WorkUpdate) => void } = {},
+): Promise<T> {
+  const res = await requestStream(path, { ...opts, method: 'GET' });
+  const type = res.headers.get('content-type') ?? '';
+  if (!type.includes('ndjson')) {
+    if (res.status === 204) return undefined as T;
+    return (await res.json()) as T;
+  }
+  let result: { value: T } | undefined;
+  let failed: { status: number; error: unknown } | undefined;
+  const handle = (line: string): void => {
+    let ev: unknown;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (!isRecord(ev)) return;
+    if (ev['type'] === 'progress') {
+      const u = asUpdate(ev);
+      if (u) opts.onProgress?.(u);
+    } else if (ev['type'] === 'result') {
+      result = { value: ev['result'] as T };
+    } else if (ev['type'] === 'error') {
+      failed = { status: typeof ev['status'] === 'number' ? ev['status'] : 500, error: ev['error'] };
+    }
+  };
+  const lines = new LineSplitter();
+  try {
+    if (!res.body) {
+      lines.push(await res.text()).forEach(handle);
+    } else {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        lines.push(decoder.decode(value, { stream: true })).forEach(handle);
+      }
+      lines.push(decoder.decode()).forEach(handle);
+    }
+    lines.end().forEach(handle);
+  } catch (e) {
+    if (opts.signal?.aborted || (e instanceof DOMException && e.name === 'AbortError')) {
+      throw e instanceof DOMException ? e : new DOMException('The request was aborted.', 'AbortError');
+    }
+    throw new ApiError('network', 0, 'The connection broke while the server was working.');
+  }
+  if (failed) {
+    const body = new Response(JSON.stringify({ error: failed.error }), { status: failed.status });
+    const error = await failure(body, path, { ...opts, method: 'GET' });
+    // The refusal and sign-in guidance listens to failed requests: an error that arrives inside the stream is one.
+    observe('GET', path, opts, error);
+    throw error;
+  }
+  if (!result) throw new ApiError('http', 200, 'The server ended the answer without a result.');
+  return result.value;
+}
+
 export const api = {
   get: <T>(path: string, query?: RequestOptions['query'], signal?: AbortSignal) =>
     request<T>(path, { query, signal }),

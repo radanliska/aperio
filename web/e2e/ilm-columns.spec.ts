@@ -44,6 +44,9 @@ test('the index table has documents, primary size, and total size, sortable by t
   ] as const;
   for (const c of cases) {
     const header = page.getByRole('columnheader', { name: c.header });
+    // A number column starts with the largest value, then flips, then flips back.
+    await header.getByRole('button').click();
+    await expect(header).toHaveAttribute('aria-sort', 'descending');
     await header.getByRole('button').click();
     await expect(header).toHaveAttribute('aria-sort', 'ascending');
     await header.getByRole('button').click();
@@ -117,7 +120,6 @@ test('the tier view has Hot, Warm, Cold, Frozen, and Delete after as sortable co
   // Each column sorts by its numbers, both ways.
   for (const [label, tier] of [['Warm', 'warm'], ['Delete after', 'delete']] as const) {
     const header = page.getByRole('columnheader', { name: new RegExp(`^${label}`) });
-    await header.getByRole('button').click();
     await header.getByRole('button').click();
     await expect(header).toHaveAttribute('aria-sort', 'descending');
     const res = await page.request.get(api(`ilm/policies?limit=500&sort=${tier}&dir=desc`));

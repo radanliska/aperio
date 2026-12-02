@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -31,6 +31,10 @@ pub const DEFAULT_TTL: Duration = Duration::from_secs(5);
 const IDLE_AFTER: Duration = Duration::from_secs(30);
 /// Cached tables at most (the least recently used one is evicted).
 const MAX_ENTRIES: usize = 32;
+/// Default cap on the estimated bytes of all cached tables (`cache.cat_max_bytes`).
+pub const DEFAULT_MAX_BYTES: usize = 256 * 1024 * 1024;
+/// Default cap on the entries one account holds (`cache.cat_max_entries_per_user`).
+pub const DEFAULT_MAX_PER_USER: usize = 16;
 /// A failed fetch is answered from memory for this long, so waiting callers share it.
 const ERROR_TTL: Duration = Duration::from_secs(1);
 /// Tables with fewer rows are searched and sorted inline.
@@ -130,6 +134,30 @@ pub struct CatTable {
 }
 
 type OrderKey = (String, bool, String);
+
+impl CatTable {
+    /// Estimated heap bytes held by this table: the cell bytes, the offsets, the column names,
+    /// and the cached sort permutation. Used to cap the cache by memory, so it counts capacity
+    /// (what is really allocated), not length.
+    pub fn byte_size(&self) -> usize {
+        let order = self
+            .order
+            .try_lock()
+            .ok()
+            .and_then(|o| o.as_ref().map(|(_, perm)| perm.capacity() * 4))
+            .unwrap_or(0);
+        std::mem::size_of::<Self>()
+            + self.data.capacity()
+            + self.ends.capacity() * std::mem::size_of::<u32>()
+            + self.numeric.capacity()
+            + self
+                .columns
+                .iter()
+                .map(|c| c.capacity() + std::mem::size_of::<String>())
+                .sum::<usize>()
+            + order
+    }
+}
 
 impl fmt::Debug for CatTable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -655,6 +683,8 @@ struct State {
 struct Entry {
     state: tokio::sync::Mutex<State>,
     last_used_ms: AtomicU64,
+    /// Estimated size of the cached table (0 while there is none).
+    bytes: AtomicUsize,
 }
 
 /// (cluster, user, api, `h`, `active_only` requested as true).
@@ -664,6 +694,8 @@ type Key = (String, String, String, String, bool);
 /// arrive while a fetch is running wait for it and share its result.
 pub struct CatCache {
     ttl: Duration,
+    max_bytes: usize,
+    max_per_user: usize,
     epoch: Instant,
     entries: Mutex<HashMap<Key, Arc<Entry>>>,
 }
@@ -676,8 +708,17 @@ impl Default for CatCache {
 
 impl CatCache {
     pub fn new(ttl: Duration) -> Self {
+        Self::with_limits(ttl, DEFAULT_MAX_BYTES, DEFAULT_MAX_PER_USER)
+    }
+
+    /// A cache that holds at most `max_bytes` of tables in total (estimated by
+    /// [`CatTable::byte_size`]) and at most `max_per_user` entries per cluster and account; the
+    /// least recently used entries are dropped first when a fetch pushes it over.
+    pub fn with_limits(ttl: Duration, max_bytes: usize, max_per_user: usize) -> Self {
         Self {
             ttl,
+            max_bytes,
+            max_per_user: max_per_user.max(1),
             epoch: Instant::now(),
             entries: Mutex::new(HashMap::new()),
         }
@@ -727,10 +768,11 @@ impl CatCache {
             let now = self.now_ms();
             let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             Self::evict(&mut map, now);
-            let entry = map.entry(key).or_insert_with(|| {
+            let entry = map.entry(key.clone()).or_insert_with(|| {
                 Arc::new(Entry {
                     state: tokio::sync::Mutex::new(State::default()),
                     last_used_ms: AtomicU64::new(now),
+                    bytes: AtomicUsize::new(0),
                 })
             });
             entry.last_used_ms.store(now, Ordering::Relaxed);
@@ -758,15 +800,58 @@ impl CatCache {
                 let table = Arc::new(table);
                 state.table = Some((Arc::clone(&table), Instant::now()));
                 state.error = None;
+                entry.bytes.store(table.byte_size(), Ordering::Relaxed);
+                self.enforce_limits(&key, &entry);
                 Ok(table)
             }
             Err(error) => {
                 // Never serve another user's or an old table after a refusal.
                 state.table = None;
+                entry.bytes.store(0, Ordering::Relaxed);
                 state.error = Some((error.clone(), Instant::now()));
                 Err(error)
             }
         }
+    }
+
+    /// Brings the cache back under its caps after `key` stored a table: first the entries of
+    /// that account (cluster and user), then the total bytes, least recently used first. The
+    /// entry just stored is dropped last (only when it alone is over the byte cap, in which
+    /// case the caller still gets its table but it is not kept). Readers that still hold a
+    /// dropped table keep it until they are done.
+    fn enforce_limits(&self, key: &Key, own: &Arc<Entry>) {
+        let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let same_user = |k: &Key| k.0 == key.0 && k.1 == key.1;
+        let oldest = |map: &HashMap<Key, Arc<Entry>>, user_only: bool| {
+            map.iter()
+                .filter(|(k, e)| !Arc::ptr_eq(e, own) && (!user_only || same_user(k)))
+                .min_by_key(|(_, e)| e.last_used_ms.load(Ordering::Relaxed))
+                .map(|(k, _)| k.clone())
+        };
+        while map.keys().filter(|k| same_user(k)).count() > self.max_per_user {
+            match oldest(&map, true) {
+                Some(k) => map.remove(&k),
+                None => break,
+            };
+        }
+        let total = |map: &HashMap<Key, Arc<Entry>>| -> usize {
+            map.values().map(|e| e.bytes.load(Ordering::Relaxed)).sum()
+        };
+        while total(&map) > self.max_bytes {
+            match oldest(&map, false) {
+                Some(k) => map.remove(&k),
+                None => {
+                    map.remove(key);
+                    break;
+                }
+            };
+        }
+    }
+
+    /// Estimated bytes of all cached tables (what the byte cap is checked against).
+    pub fn bytes(&self) -> usize {
+        let map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        map.values().map(|e| e.bytes.load(Ordering::Relaxed)).sum()
     }
 
     fn evict(map: &mut HashMap<Key, Arc<Entry>>, now_ms: u64) {

@@ -95,6 +95,8 @@ pub struct AppState {
     pub relocation_cache: ap_es::relocating::RelocationCache,
     /// Thread pools, tasks, master queue, indexing pressure, and their sample rings of the Tasks and thread pools page.
     pub ops_insight: ap_es::opsinsight::OpsInsightCache,
+    /// The trackers of the slow reads in flight, for the NDJSON progress of identical concurrent requests.
+    pub progress: ap_es::workprogress::Registry,
     /// The finished runs of the health check, one per (cluster, user), 15 seconds.
     pub health_check: ap_es::healthcheck::HealthCheckCache,
     /// The advice of the force merge advisor, 10 seconds per (cluster, user, query).
@@ -210,7 +212,11 @@ impl AppState {
         let classes = ap_es::ttlcache::CacheClasses::from_config(&config.cache);
         Ok(Self {
             caches: CacheRegistry::new(CacheSettings::from_config(&config.cache)),
-            cat_cache: ap_es::cat::CatCache::default(),
+            cat_cache: ap_es::cat::CatCache::with_limits(
+                ap_es::cat::DEFAULT_TTL,
+                usize::try_from(config.cache.cat_max_bytes).unwrap_or(usize::MAX),
+                config.cache.cat_max_entries_per_user,
+            ),
             alias_cache: classes.static_cache(),
             snapshot_cache: classes.dynamic_cache(),
             repository_cache: classes.static_cache(),
@@ -222,6 +228,7 @@ impl AppState {
             ),
             relocation_cache: ap_es::relocating::RelocationCache::default(),
             ops_insight: ap_es::opsinsight::OpsInsightCache::default(),
+            progress: ap_es::workprogress::Registry::default(),
             health_check: ap_es::healthcheck::HealthCheckCache::default(),
             force_merge: ap_es::forcemerge::ForceMergeCache::default(),
             capability_cache: ap_es::capabilities::CapabilityCache::default(),

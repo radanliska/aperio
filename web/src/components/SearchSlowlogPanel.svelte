@@ -1,7 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import type { SearchShape } from '../api-types/SearchShape';
   import type { SlowlogResponse } from '../api-types/SlowlogResponse';
   import { api } from '../lib/api';
+  import { TableSort } from '../lib/tablesort.svelte';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatDateTime, formatInt } from '../lib/format';
   import { formatDuration } from '../lib/opsinsight';
@@ -26,11 +28,12 @@
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
   import SearchSlowlogThresholds from './SearchSlowlogThresholds.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     refresh: 'Refresh',
     window: 'Window',
-    sortBy: 'Sort by',
+    sortBy: 'Keep the top shapes by',
     loading: 'Reading the slow log…',
     hint: 'Slow-log documents that Filebeat or Elastic Agent shipped into the configured index are read (the most recent 1,000 of the window, only the few fields Aperio needs), grouped by query shape with all literal values replaced by ?, and kept in the memory of the server only for this request. Nothing is written to disk or logged. Which searches are slow enough to be logged depends on the index slow-log thresholds, shown below.',
     hintLabel: 'About the slow log',
@@ -57,6 +60,10 @@
 
   let hours = $state(DEFAULT_SLOWLOG_HOURS);
   let sort = $state<ShapeSortKey>('count');
+  // The server keeps the top shapes by the chosen measure; a click on a header orders the rows that were kept.
+  const ts = new TableSort({ sort: '', dir: 'asc' });
+  const shapeValue = (s: SearchShape, k: string): string | number | null =>
+    k === 'shape' ? s.id : k === 'count' ? s.count : k === 'total' ? s.total_ms : k === 'avg' ? (s.count > 0 ? s.total_ms / s.count : null) : k === 'max' ? s.max_ms : k === 'indices' ? s.indices.join(',') : k === 'nodes' ? s.nodes.join(',') : s.findings.length;
   let data = $state.raw<SlowlogResponse | null>(null);
   let error = $state<unknown>(null);
   let loading = $state(false);
@@ -158,18 +165,18 @@
           <table aria-label={TEXT.table} data-testid="slowlog-table">
             <thead>
               <tr>
-                <th scope="col">{TEXT.cols.shape}</th>
-                <th scope="col" class="num">{TEXT.cols.seen}</th>
-                <th scope="col" class="num">{TEXT.cols.total}</th>
-                <th scope="col" class="num">{TEXT.cols.avg}</th>
-                <th scope="col" class="num">{TEXT.cols.max}</th>
-                <th scope="col">{TEXT.cols.indices}</th>
-                <th scope="col">{TEXT.cols.nodes}</th>
-                <th scope="col" class="num">{TEXT.cols.findings}</th>
+                <SortTh label={TEXT.cols.shape} {...ts.col('shape')} />
+                <SortTh label={TEXT.cols.seen} {...ts.col('count', 'number')} />
+                <SortTh label={TEXT.cols.total} {...ts.col('total', 'number')} />
+                <SortTh label={TEXT.cols.avg} {...ts.col('avg', 'number')} />
+                <SortTh label={TEXT.cols.max} {...ts.col('max', 'number')} />
+                <SortTh label={TEXT.cols.indices} {...ts.col('indices')} />
+                <SortTh label={TEXT.cols.nodes} {...ts.col('nodes')} />
+                <SortTh label={TEXT.cols.findings} {...ts.col('findings', 'number')} />
               </tr>
             </thead>
             <tbody>
-              {#each data.shapes as s (s.id)}
+              {#each ts.apply(data.shapes, shapeValue, (s) => s.id) as s (s.id)}
                 {@const isOpen = open.has(s.id)}
                 {@const findings = sortQueryFindings(s.findings)}
                 <tr data-testid="slowlog-row">

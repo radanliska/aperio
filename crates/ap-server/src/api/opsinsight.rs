@@ -9,8 +9,8 @@ use ap_api::{
     CancelTaskResponse, DataStreamRatesResponse, HotNodesResponse, HotShardsQuery,
     HotShardsResponse, HotThreadsQuery, HotThreadsResponse, IndexRateResponse, IndexRatesQuery,
     IndexRatesResponse, IndexingPressureResponse, PendingTasksQuery, PendingTasksResponse,
-    PlacementResponse, RatesResponse, SkewQuery, SkewResponse, TasksQuery, TasksResponse,
-    ThreadPoolsQuery, ThreadPoolsResponse,
+    PlacementResponse, RatesQuery, RatesResponse, SkewQuery, SkewResponse, TasksQuery,
+    TasksResponse, ThreadPoolsQuery, ThreadPoolsResponse,
 };
 use ap_es::aliases::fetch_table as fetch_aliases;
 use ap_es::datastreams::fetch_table as fetch_data_streams;
@@ -21,7 +21,7 @@ use ap_es::opsinsight::{
     TasksParsed, ThreadPoolsParsed, cancel_task, fetch_hot_threads, parse_pending_limit,
     validate_task_id,
 };
-use ap_es::rates::IndexRatesParsed;
+use ap_es::rates::{IndexRatesParsed, RatesParsed};
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderValue, header};
@@ -30,6 +30,7 @@ use serde::Serialize;
 
 use super::detail::{ApiPath, es_context};
 use super::load_snapshot;
+use super::progress::{self, Streaming};
 use crate::cluster_auth::ClusterCreds;
 use crate::error::ApiErr;
 use crate::extract::ApiQuery;
@@ -142,15 +143,18 @@ pub async fn hot_threads(
     Ok(private_json(body))
 }
 
-/// `GET /c/{c}/rates`: cluster totals with a short history and one row per node.
+/// `GET /c/{c}/rates?sort=&dir=&q=`: cluster totals with a short history and one row per node
+/// (filtered by name and ordered as asked).
 pub async fn rates(
     State(state): State<Arc<AppState>>,
     creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<RatesQuery>,
 ) -> Result<Response, ApiErr> {
+    let parsed = RatesParsed::parse(&query)?;
     let (client, auth) = es_context(&creds)?;
     let body: RatesResponse = state
         .ops_insight
-        .rates(&client, &auth, &creds.cluster, &creds.cache_key)
+        .rates_ordered(&client, &auth, &creds.cluster, &creds.cache_key, parsed)
         .await?;
     Ok(private_json(body))
 }
@@ -176,7 +180,7 @@ pub async fn data_stream_rates(
     creds: ClusterCreds,
     ApiQuery(query): ApiQuery<IndexRatesQuery>,
 ) -> Result<Response, ApiErr> {
-    let parsed = IndexRatesParsed::parse(&query)?;
+    let parsed = IndexRatesParsed::parse_data_streams(&query)?;
     let (client, auth) = es_context(&creds)?;
     let body: DataStreamRatesResponse = state
         .ops_insight
@@ -222,41 +226,50 @@ pub async fn hotspot_nodes(
 pub async fn hotspot_shards(
     State(state): State<Arc<AppState>>,
     creds: ClusterCreds,
+    streaming: Streaming,
     ApiQuery(query): ApiQuery<HotShardsQuery>,
 ) -> Result<Response, ApiErr> {
     let parsed = HotShardsParsed::parse(&query)?;
     let (client, auth) = es_context(&creds)?;
-    // Best effort: a source that cannot be read is reported as unavailable in the answer.
-    let (streams, aliases) = tokio::join!(
-        state
-            .data_stream_cache
-            .get(&creds.cluster, &creds.cache_key, || {
-                fetch_data_streams(&client, &auth)
-            }),
-        state
-            .alias_cache
-            .get(&creds.cluster, &creds.cache_key, || fetch_aliases(
-                &client, &auth
-            )),
-    );
-    let lists = CandidateLists {
-        data_stream_write: streams
-            .ok()
-            .map(|t| t.newest_backing().into_iter().map(str::to_owned).collect()),
-        alias_write: aliases.ok().map(|t| t.write_indices()),
-    };
-    let body: HotShardsResponse = state
-        .ops_insight
-        .hot_shards(
-            &client,
-            &auth,
-            &creds.cluster,
-            &creds.cache_key,
-            parsed,
-            lists,
-        )
-        .await?;
-    Ok(private_json(body))
+    let key = streaming.key(&creds.cluster, &creds.cache_key, "hotspots/shards");
+    let task_state = Arc::clone(&state);
+    progress::respond(&state, &streaming, key, move |progress| async move {
+        let state = task_state;
+        // Best effort: a source that cannot be read is reported as unavailable in the answer.
+        progress.indeterminate("Reading the data stream and alias lists");
+        let (streams, aliases) = tokio::join!(
+            state
+                .data_stream_cache
+                .get(&creds.cluster, &creds.cache_key, || {
+                    fetch_data_streams(&client, &auth)
+                }),
+            state
+                .alias_cache
+                .get(&creds.cluster, &creds.cache_key, || fetch_aliases(
+                    &client, &auth
+                )),
+        );
+        let lists = CandidateLists {
+            data_stream_write: streams
+                .ok()
+                .map(|t| t.newest_backing().into_iter().map(str::to_owned).collect()),
+            alias_write: aliases.ok().map(|t| t.write_indices()),
+        };
+        let body: HotShardsResponse = state
+            .ops_insight
+            .hot_shards(
+                &client,
+                &auth,
+                &creds.cluster,
+                &creds.cache_key,
+                parsed,
+                lists,
+                &progress,
+            )
+            .await?;
+        Ok(body)
+    })
+    .await
 }
 
 /// `GET /c/{c}/hotspots/skew?index=`: docs and size per primary shard of one index, from one

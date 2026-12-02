@@ -116,6 +116,12 @@
   },
   {
    "method": "GET",
+   "path": "/c/{c}/snapshot/progress",
+   "access": [],
+   "none": "reads the state of the server's own snapshot build from memory: it makes no Elasticsearch call"
+  },
+  {
+   "method": "GET",
    "path": "/c/{c}/shards",
    "access": [
     "overview.read"
@@ -627,6 +633,13 @@
    "path": "/c/{c}/healthcheck",
    "access": [
     "healthcheck.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/healthcheck/dated-streams",
+   "access": [
+    "healthcheck.dated"
    ]
   },
   {

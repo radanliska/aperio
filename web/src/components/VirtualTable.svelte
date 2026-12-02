@@ -1,9 +1,15 @@
 <script lang="ts" module>
+  import type { SortKind } from '../lib/sorting';
+
   export interface Column {
     key: string;
     label: string;
-    /** Server sort field; omit for columns that cannot be sorted. */
+    /** Server sort field. A column without one must say why with `exempt` (an action column, a button). */
     sort?: string;
+    /** Why this column cannot be sorted; the header then carries `data-sort-exempt`. */
+    exempt?: string;
+    /** How the column starts when first sorted: text ascending, numbers descending. Right-aligned columns are numbers by default. */
+    kind?: SortKind;
     /** CSS grid track, e.g. `90px` or `minmax(240px, 1fr)`. */
     width: string;
     align?: 'right';
@@ -24,6 +30,7 @@
 </script>
 
 <script lang="ts" generics="Row, Q">
+  import { nextSortState, type SortDir, type SortState } from '../lib/sorting';
   import { createVirtualizer } from '@tanstack/svelte-virtual';
   import type { Snippet } from 'svelte';
   import { untrack } from 'svelte';
@@ -34,8 +41,9 @@
     list: WindowedList<Row, Q>;
     columns: Column[];
     sort: string;
-    dir: 'asc' | 'desc';
-    onsort: (field: string) => void;
+    dir: SortDir;
+    /** Called with the sort a click on a header asks for (the same column flips, a new one starts as its kind says). */
+    onsort: (next: SortState) => void;
     cell: Snippet<[Row, Column]>;
     label: string;
     minWidth?: number;
@@ -110,7 +118,7 @@
     <div class="inner" role="table" aria-label={label} aria-rowcount={count + 1} style:min-width="{minWidth}px">
       <div class="header row-grid" role="row" style:height="{HEADER_HEIGHT}px">
         {#if selection}
-          <div class="cell check" role="columnheader">
+          <div class="cell check" role="columnheader" data-sort-exempt="The selection checkboxes, not data">
             <input
               type="checkbox"
               bind:this={headerCheckbox}
@@ -124,9 +132,9 @@
           </div>
         {/if}
         {#each columns as c (c.key)}
-          <div class="cell" class:right={c.align === 'right'} role="columnheader" aria-sort={ariaSort(c)}>
+          <div class="cell" class:right={c.align === 'right'} role="columnheader" aria-sort={ariaSort(c)} data-sort-exempt={c.sort ? undefined : c.exempt}>
             {#if c.sort}
-              <button type="button" class="sortbtn" onclick={() => onsort(c.sort!)}>
+              <button type="button" class="sortbtn" data-sort-key={c.sort} onclick={() => onsort(nextSortState({ sort, dir }, c.sort!, c.kind ?? (c.align === 'right' ? 'number' : 'text')))}>
                 {c.label}
                 <span class="arrow" aria-hidden="true">{c.sort === sort ? (dir === 'asc' ? '▲' : '▼') : ''}</span>
               </button>

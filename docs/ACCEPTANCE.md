@@ -4,7 +4,7 @@ Result of the stage 6 verification, refreshed after the later extensions (per-cl
 
 Measured on 2026-10-29 (the criteria table) and 2026-11-05 to 11-06 (the later screens and the test counts of section 2) on one machine: Apple Silicon MacBook (macOS arm64), Chrome 156 (system install), everything on loopback, the synthetic cluster of `ap-mockes` (50,000 indices, 329,150 shards, 200 nodes), release builds. The e2e suite was green twice in a row on the mock specs (and once with `--real`), and the other checks ran once. Numbers from the mock say nothing about network latency or about how fast a real Elasticsearch answers (section 3).
 
-The screens and behavior added in 0.5.0 are in section 1.2, with the test files that exist for each and what is not verified.
+The screens and behavior added in 0.5.0 are in section 1.2 and those of 0.6.0 in section 1.3, with the test files that exist for each and what is not verified.
 
 Reproduce: `scripts/e2e.sh [--real]` (prints the table of section 2), `cargo test --workspace`, `npm --prefix web test`, `node scripts/bench/rss.mjs` (header of the script), `scripts/build-linux.sh`.
 
@@ -64,7 +64,7 @@ Each row names the criterion, the test files that exist in the repository, and w
 | Rates | indexing and search rates for the cluster, nodes, busiest indices and data streams, one index; also on Overview, node detail, index detail | e2e spec: `web/e2e/rates-hotspots.spec.ts` (totals, node bars and link, indexing/search toggle, name filter, data streams, rate chips on Overview, node list and index detail); `crates/ap-es/src/rates.rs` (5 unit tests); `web/src/lib/rates.test.ts`. Measured: `rates` 0.3 ms warm p50, `rates/indices?limit=100` 7.6 ms warm (76 ms cold, the first sort of 50,000 rates) | rates against a real cluster whose counters reset (node restarts); only a short run of the sampler |
 | Hot spots | hot nodes against the tier average, hot shards among sampled candidates, skew of one index, placement check, with findings | e2e spec: `web/e2e/rates-hotspots.spec.ts` (same file, the hot spots test); `web/src/lib/hotspots.test.ts`; `crates/ap-mockes/tests/insight.rs`. Measured: `hotspots/nodes` 1.5 ms warm (233 ms cold, includes the snapshot build), `hotspots/placement` 11.5 ms warm p50 (the slowest warm endpoint, 12.4 ms p95) | `ap-es/src/hotspots.rs` has no unit test of its own; the skew check with real running load; hot shards are sampled candidates, not all shards, by design |
 | Health check (Monitor): 26 read-only checks, hint, hide per browser, `[health_check] disabled`, not-checked state | a check that is refused or cannot be read is shown as not checked, never as healthy; thresholds are validated; an unknown id in `disabled` stops the start | Rust: 18 unit tests in `crates/ap-es/src/healthcheck.rs` (one asserts every check id is in the privilege table), `crates/ap-config/tests/health_check.rs`; `web/src/lib/healthcheck.test.ts`. Measured: 334 to 337 ms on a fresh server at 50,000 indices (240 ms of it is the snapshot build, so the 26 checks add about 95 ms), 65 ms with a snapshot, cached 15 s; the ILM group is the most expensive (+110 ms) | **spec pending**: no Playwright spec for this screen exists (`ls web/e2e` shows none), so the screen was exercised through its unit tests and the menu smoke tour (`menu-groups.spec.ts`, which opens every screen and fails on a console error or a failed request) only; the checks against a real cluster with real problems (unassigned shards with reasons, a license near its end, deprecations of a real upgrade) |
-| Dated data streams check (`datastream_dated_names`) | groups of streams that differ only by a date in the name are found, with exact shards and size now and a labeled forecast; thresholds `dated_ds_warning` and `dated_ds_critical` | `crates/ap-config/tests/health_check.rs` (defaults 5 and 20, validation), the unit tests of `ap-es/src/healthcheck.rs`, `crates/ap-mockes/tests/datastreams.rs`, `web/src/lib/healthcheck.test.ts`. Cost: part of the ILM group (+110 ms with `ilm` and `ilm_unmanaged`) | **spec pending**; the forecast is an estimate and was not compared with the growth of a real cluster |
+| Dated data streams check (`datastream_dated_names`) | groups of streams that differ only by a date in the name are found, with exact shards and size now and a labeled forecast; thresholds `dated_ds_warning` and `dated_ds_critical` | `crates/ap-config/tests/health_check.rs` (defaults 5 and 20, validation), the unit tests of `ap-es/src/healthcheck.rs`, `crates/ap-mockes/tests/datastreams.rs`, `web/src/lib/healthcheck.test.ts`, `web/src/lib/datedstreams.test.ts`, `crates/ap-server/tests/healthcheck_dated.rs`, `web/e2e/healthcheck.spec.ts` (all groups, filters, sorting, copy, ignore). Cost: part of the ILM group (+110 ms with `ilm` and `ilm_unmanaged`) | **spec pending**; the forecast is an estimate and was not compared with the growth of a real cluster |
 | Force merge advisor (Tools) | a verdict per index (recommended, optional, not useful, write index), segments, deleted share, reclaimed space and transient disk need, an ILM view with snippets, the action through the existing force merge flow | Rust: 4 unit tests in `crates/ap-es/src/forcemerge.rs`; `web/src/lib/forcemerge.test.ts`. Measured: `forcemerge/advice?limit=50` 54 ms cold, 0.2 ms warm (cached 10 s), 25 KB; `forcemerge/ilm` 11 ms cold | **spec pending**: no Playwright spec; the estimates of reclaimed space and disk need were not compared with a real force merge; the thresholds of `[force_merge]` are defaults, not tuned on real data |
 | Search analysis (Monitor): shapes, index stats, inspector, slow log | live shapes mask literals and live in memory only; the inspector profiles a pasted query and refuses a body with a writing script; the slow-log tab groups documents of the configured index by the same masked shape and shows the threshold helper | e2e spec: `web/e2e/search-analysis.spec.ts` (four sub-tabs, shapes and sort, index stats, inspector including the refusal and invalid JSON, the slow log without and with a source, the thresholds helper, no console error); `crates/ap-config/tests/search_analysis.rs`; `web/src/lib/searchanalysis.test.ts`. Measured: `searchanalysis/shapes` 0.2 ms warm, `searchanalysis/indices?limit=50` 2.4 ms warm (the table is rebuilt once per sample, 111 ms max), `slowlog` 0.2 ms | the slow log against Filebeat or Elastic Agent documents of a real cluster (the spec uses a fixture); real query load for the shapes; the profiling cost of a heavy real query |
 | Cluster switcher | the cluster name opens a list of names only (no URLs, no extra request per cluster), the current section is kept when the target has it, a detail route falls back to its list, a filter box appears from eight clusters | e2e spec: `web/e2e/switcher.spec.ts` (mouse and keyboard, section kept, detail fallback, "All clusters", filter box, 320 px width); `web/src/lib/switcher.test.ts` | browsers other than Chrome; touch use |
@@ -88,6 +88,48 @@ Each row names the criterion, the test files that exist in the repository, and w
 | Real stacks with ReadonlyREST | verified with exactly these pairs, each on its own single node (`docker/ror/`, `scripts/stack.sh`, `scripts/real-matrix.sh`): **Elasticsearch 8.15.1 + ReadonlyREST 1.59.0** and **Elasticsearch 9.4.8 + ReadonlyREST 1.72.0**. Per stack: every real Rust test that applies (aliases, analysis, catalog, cluster auth with `auth_check = "root"`, console, create index, filters, ILM, relocations read only and settings round trip, snapshots with an `fs` repository, stage 3 and 4, templates), the real Playwright specs (detail-real, overview-real, events 11), and the new `real-screens` spec (17 tests: Overview, Indices, Nodes, Relocating Active and Planned, Cat with recovery, Settings, Events, REST console GET and PUT/DELETE with confirmation, Aliases add/swap/remove, Templates lists and simulation, Analysis, Create index and delete, ILM policy create and delete, Snapshots: repository, snapshot, restore with rename, delete; plus the accounts `reader` and `limited`, which must see each screen render or show a clear refusal). Result: 45 passed, 0 failed, 29 skipped per stack (the skips are the tests of the other stack's port and the ones below) | `scripts/real-matrix.sh ror8 ror9` |
 | Restricted accounts: runs on each stack | the data-admin pass was run on **native ES 8.19 and ES 9.3** (`real-screens`: 21 passed, 0 failed, 2 skipped on each; the skips are the ReadonlyREST-only accounts; `real_restricted`: 6 passed per cluster, the ReadonlyREST tests skip), on **ReadonlyREST 1.59 on ES 8.15.1** (`real-screens` 20 passed, 0 failed; `real_restricted` `dataadmin` and full-access tests passed, the native ones skip) and on **ReadonlyREST 1.72 on ES 9.4.8** (`real-screens` 20 passed, 0 failed; `real_restricted` passed); the mock group `restricted` 14 passed; `cluster-auth` 16 passed. After the ReadonlyREST runs the native dev stack was brought back (ES 8 green with 1 node, ES 9 green with 8 nodes) and every account, role, index and repository created for the runs was removed again | `scripts/real-matrix.sh ror8 ror9`, `scripts/e2e.sh --real --only real-screens`, `cargo test -p ap-server --test real_restricted` |
 | Docker image | built, started with `--read-only --cap-drop ALL --user 10001:10001`, `/healthz` answers, `docker stop` in 0.1 s with exit code 0 (under amd64 emulation) | `scripts/build-linux.sh` |
+
+### 1.3 Screens and behavior added in 0.6.0
+
+What was checked for 0.6.0, by the test files that exist in the repository. Everything ran in Chrome against the mock; the visual result was judged by eye. The suite totals of section 2 describe an earlier state and were not recounted here.
+
+| Feature | Criterion | Verified by |
+|---|---|---|
+| Rates sections | Nodes and Indices sections with their own addresses, the totals above both, the last section remembered, the hidden section makes no request; both tables sort on the server by every column; node name filter (substring or `*` glob) | `web/e2e/rates-hotspots.spec.ts`, `web/e2e/sortable-headers.spec.ts`; `web/src/lib/rates.test.ts`, `route.test.ts`; `crates/ap-es/src/rates.rs` unit tests |
+| Hot spots and thread pools sections | Hot spots: Nodes, Shards, Skew, Placement; Performance, Thread pools: Pools and Nodes; own addresses, remembered, only the open section loads | `web/e2e/rates-hotspots.spec.ts`, `web/e2e/performance.spec.ts`; `web/src/lib/subtabs.ts` and `route.test.ts` |
+| Data Streams rates | Indexing/s and Search/s columns (sortable) and chips in the detail; hidden when the counters cannot be read | `web/e2e/datastreams.spec.ts`; `crates/ap-server/tests/datastreams.rs` |
+| Every table sortable | one shared header with `aria-sort`; windowed tables sort on the server; the only unsortable columns are buttons and checkboxes, with a stated reason | `web/e2e/sortable-headers.spec.ts`, `web/src/lib/sortableHeaders.test.ts` (fails for an unsortable header), `sorting.test.ts` |
+| Dated data streams check | all groups in server-paged lists, growing groups first, severity from growing groups only, filters, Copy names, link to Data Streams with `?q=`, browser ignore and `[health_check] dated_ds_ignore` | `web/e2e/healthcheck.spec.ts` (group "all dated data stream groups"), `web/src/lib/datedstreams.test.ts`, `crates/ap-server/tests/healthcheck_dated.rs` |
+| `_cat` cache cap | `cache.cat_max_bytes` and `cache.cat_max_entries_per_user`, least recently used first | `crates/ap-es/tests/cat_cache.rs`; `crates/ap-config/src/lib.rs` tests |
+| Real progress | named phase and percentage only for measurable work, the Aperio mark as the indicator, NDJSON on `Accept: application/x-ndjson`, progress never goes back inside a phase, closing the page stops the work; Overview first load shows seconds and stage (`snapshot/progress`) | `web/e2e/work-progress.spec.ts`, `web/e2e/load-progress.spec.ts`, `web/src/lib/workprogress.test.ts`, `loadwatch.test.ts`; `crates/ap-server/tests/work_progress.rs`, `snapshot_progress.rs` |
+| Diagnostics `snapshot_build` | per-source download and parse time, rows, bytes, and the dominating source | `web/e2e/diagnostics.spec.ts`, `crates/ap-debug/src/summary.rs` tests; PERFORMANCE 2.5 |
+| Smaller changes | "Checked" time on ILM and Force merge; menu click keeps focus on the group button; "1 sample" | `web/e2e/menu-groups.spec.ts`, `ilm.spec.ts`, `forcemerge.spec.ts` |
+| Test scripts and chart | `scripts/test-all-stacks.sh` runs the real specs and Rust tests on each stack in turn; the Helm chart was installed in a local kind cluster | the script itself (DEPLOYMENT section 3.2.1); `charts/aperio` |
+
+**Real-stack and suite numbers for 0.6.0.** `scripts/test-all-stacks.sh`, one stack at a time (e2e passed / failed / skipped, then the real Rust tests of `ap-server`):
+
+| Stack | Real e2e | Real Rust tests |
+|---|---|---|
+| Elasticsearch 8.19 and 9.3 with X-Pack security (`native`) | 97 / 0 / 7 | 15 / 0 / 0 |
+| Elasticsearch 8.15.1 with ReadonlyREST 1.59.0 (`ror8`) | 50 / 0 / 5 | 15 / 0 / 0 |
+| Elasticsearch 9.4.8 with ReadonlyREST 1.72.0 (`ror9`) | 50 / 0 / 5 | 15 / 0 / 0 |
+
+The 10-node ReadonlyREST variants were not run. After the stack runs, one last change was made to the menu (the group button takes the focus itself on a mouse click, because Safari does not); the full real-screens spec was run again on `ror9` (26 / 0 / 1), the menu specs ran in Chrome, Firefox, and WebKit, and the other stacks were not run again for that change.
+
+The rest: workspace tests 1,577 passed, 0 failed; web unit tests 1,169 passed; the full mock suite (Chrome, 50,000-index mock) all green; a representative set of specs (menu, overview, data streams, Rates and Hot spots, health check, sortable headers, progress, Performance) in Firefox and WebKit, where the clipboard test is skipped because the permission names are Chromium-only; the accessibility scan of section 5.2 with 0 violations; `cargo audit` and `npm audit`. Load run on the 50,000-index / 200-node mock, 60 s steady state per run, no failed request and no stream problem:
+
+| Mode | Users | Requests per s | p50 ms | p95 ms | p99 ms | Server RSS peak MB | CPU % |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| none | 1 | 1.1 | 6.3 | 225 | 227 | 199 | 2 |
+| none | 10 | 8.7 | 2.8 | 22.5 | 234 | 358 | 5 |
+| none | 50 | 43.4 | 1.7 | 12.5 | 164 | 562 | 12 |
+| login | 1 | 1.1 | 5.6 | 222 | 224 | 207 | 2 |
+| login | 10 | 8.7 | 2.3 | 48 | 241 | 877 | 20 |
+| login | 50 | 42.0 | 2.0 | 187 | 1,850 | 2,178 | 138 |
+
+With one account per user the server keeps one snapshot per user, so 50 users in mode `login` hold about 2 GB; the cache cap of the `_cat` tables does not limit those snapshots.
+
+**Not verified:** the progress indicator against a real slow cluster (only the mock with `APERIO_MOCK_READ_DELAY_MS`); the dated streams list against a real cluster with thousands of dated groups; the Helm chart on clusters other than kind, and Argo CD.
 
 ## 3. What is not verified
 
@@ -137,7 +179,9 @@ None of these is a failed criterion; they are the limits of what was run.
 | 5 Cluster changes | events reach the UI within one refresh interval | done | `events.spec.ts`: a deleted index is visible 803 ms after the change with a 1 s server interval (the test bound is 4.5 s), the index list updates in 1,297 ms by invalidation without polling; replay, reconnect, 429 at 16 streams, and a server restart pass; `events.rs` against the mock and `real_stage3.rs` on ES 8 and 9 |
 | 6 Finishing | all acceptance criteria are met or explicitly marked as unmet | done: none unmet, the limits are in section 3 | this document; `scripts/e2e.sh`; `scripts/build-linux.sh`; `DEPLOYMENT.md`; `ARCHITECTURE.md` chapter 8 |
 
-## 5. Accessibility check (axe), 0.5.0
+## 5. Accessibility check (axe)
+
+### 5.1 0.5.0
 
 **What was scanned.** axe-core (through `@axe-core/playwright`, installed in a scratch folder outside the repository, so no dependency was added) with the rules tagged `wcag2a`, `wcag2aa`, `wcag21aa`, and `best-practice`, in Chrome. 23 pages: the login screen, Connect, the cluster sign-in form (a cluster in mode `basic`), and the 20 screens of the menu (signed in, against the mock with 5,000 indices and 30 nodes). Each page in the light and the dark theme, at 1366 px and at 320 px width: 92 scans. The pages were scanned once the screen had settled, in their default state.
 
@@ -167,3 +211,22 @@ A second run after the first fixes showed two more findings that the first had h
 - Only the default state of each page was scanned. Open dialogs, drawers, menus, the Ctrl+K palette, error banners, and the states reached by typing were not.
 - The canvas shard grid has a text alternative only as far as the surrounding table and detail views give it; axe cannot judge a canvas.
 - Chrome only for axe. Contrast was computed by axe from the rendered colors; the status colors drawn on canvases are not covered.
+
+### 5.2 0.6.0
+
+**What was scanned.** The same method as 5.1 (axe-core through `@axe-core/playwright` in a scratch folder outside the repository, tags `wcag2a`, `wcag2aa`, `wcag21aa`, `best-practice`, Chrome, signed in against the mock with 5,000 indices and 30 nodes, default state of each page). 33 pages: the login screen, Connect, the cluster sign-in form, the 20 menu screens, the new sections and sub-tabs (Performance: Thread pools Pools and Nodes, Rates Nodes and Indices, Hot spots Nodes, Shards, Skew, and Placement, Running tasks), and the Overview first load of a slow mock while the progress indicator is shown (`role="progressbar"` present at the scan). Each in the light and the dark theme at 1366 px and 320 px: **132 scans**.
+
+**First run.** No critical and no minor violation; 65 findings in 132 scans:
+
+| Impact | Rule | Pages |
+|---|---|---|
+| moderate | `page-has-heading-one` | every Performance section with a path of its own (the visually hidden h1 was omitted whenever the route had a second segment) |
+| serious | `scrollable-region-focusable` | the findings band of Performance (scrolls inside its own box, could not take keyboard focus) |
+| serious | `color-contrast` | the status chips of Hot spots (the global red badge fill showed through: white or dark text on red, an "empty" write queue drawn as a red label) and the *N children* button of Running tasks (dark theme) |
+| moderate | `heading-order` | the dated streams list of the Health check (h3 under the h1) and the by node and by action summaries of Running tasks |
+
+**Fixed.** The Performance sections keep the h1; the findings band is focusable (with a visible focus ring); the Hot spots chips and the children button are outlined chips with no red fill; the section headings of the dated streams list and of the task summaries are h2. Word breaks inside header cells of the dated groups and force merge tables and the clipped *Actions* header of Indices were fixed in the same pass (visual, not axe findings).
+
+**Result after the fixes.** 0 violations of every impact level in all 132 scans (critical 0, serious 0, moderate 0, minor 0). `npm --prefix web run check`: 0 errors, 0 warnings. `npm --prefix web test`: 1,169 tests pass. Chrome specs that pass after the changes: `performance`, `rates-hotspots`, `healthcheck`, `forcemerge`, `sortable-headers`, `nav`, `ui-polish`, `menu-groups`.
+
+**What remains.** The same limits as 5.1: no screen reader or keyboard-only test by a person, default states only (no dialogs, menus, palette, or states reached by typing), canvases not judged by axe, Chrome only. The progress indicator was scanned in its indeterminate form only; the determinate form (a percentage) was not scanned.

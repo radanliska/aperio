@@ -10,12 +10,13 @@ use std::sync::Arc;
 
 use ap_api::{
     DataStreamAssignRequest, DataStreamAssignResponse, DataStreamCandidatesQuery, DataStreamDetail,
-    DataStreamQuery,
+    DataStreamDetailQuery, DataStreamQuery,
 };
 use ap_es::datastreams::{
     LastWrites, data_stream_detail, data_stream_window, fetch_last_writes, fetch_table,
 };
 use ap_es::dsassign::{candidates, plan_assign, run_assign};
+use ap_es::rates::StreamRates;
 use ap_es::{etag, etag_matches};
 use axum::Json;
 use axum::extract::State;
@@ -48,6 +49,28 @@ async fn last_writes(state: &AppState, creds: &ClusterCreds) -> Option<Arc<LastW
     }
 }
 
+/// The rate of every data stream, or `None` when the counters cannot be read (a restricted account,
+/// a timeout): the columns are then hidden, the list itself is never affected.
+async fn stream_rates(
+    state: &AppState,
+    creds: &ClusterCreds,
+    client: &ap_es::client::EsClient,
+    auth: &ap_es::client::BasicAuth,
+) -> Option<Arc<StreamRates>> {
+    match state
+        .ops_insight
+        .stream_rates(client, auth, &creds.cluster, &creds.cache_key)
+        .await
+    {
+        Ok(rates) => Some(Arc::new(rates)),
+        Err(error) => {
+            tracing::debug!(error = %error, "data stream rates unavailable");
+            ap_debug::note("ds_rates_failed", 1);
+            None
+        }
+    }
+}
+
 pub async fn list(
     State(state): State<Arc<AppState>>,
     creds: ClusterCreds,
@@ -57,9 +80,10 @@ pub async fn list(
 ) -> Result<Response, ApiErr> {
     let (client, auth) = es_context(&creds)?;
     let want_last = query.last_write.unwrap_or(false);
-    // The three sources are independent; the snapshot is optional (without it the sizes are
-    // null), the table is not.
-    let (table, snapshot, last) = tokio::join!(
+    let want_rates = query.rates.unwrap_or(false);
+    // The sources are independent; the snapshot, the last writes, and the rates are optional
+    // (without them the columns are empty), the table is not.
+    let (table, snapshot, last, rates) = tokio::join!(
         state
             .data_stream_cache
             .get_swr(&creds.cluster, &creds.cache_key, {
@@ -74,12 +98,19 @@ pub async fn list(
                 None
             }
         },
+        async {
+            if want_rates {
+                stream_rates(&state, &creds, &client, &auth).await
+            } else {
+                None
+            }
+        },
     );
     let table = table?;
     let (table, age) = (table.value, table.age);
     let snapshot = snapshot.ok();
     let last = last.filter(|_| want_last);
-    let version = table.version(snapshot.as_deref(), last.as_deref());
+    let version = table.version_with(snapshot.as_deref(), last.as_deref(), rates.as_deref());
     let tag = etag(
         version,
         &format!("{}?{}", uri.path(), uri.query().unwrap_or("")),
@@ -92,7 +123,7 @@ pub async fn list(
     let mut response = if not_modified {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        let window = data_stream_window(table, snapshot, last, query).await?;
+        let window = data_stream_window(table, snapshot, last, rates, query).await?;
         ap_debug::note("total", u64::from(window.total));
         ap_debug::note("matched", u64::from(window.matched));
         ap_debug::note("rows", window.rows.len() as u64);
@@ -114,22 +145,38 @@ pub async fn detail(
     State(state): State<Arc<AppState>>,
     creds: ClusterCreds,
     ApiPath((_cluster, name)): ApiPath<(String, String)>,
+    ApiQuery(query): ApiQuery<DataStreamDetailQuery>,
 ) -> Result<Json<DataStreamDetail>, ApiErr> {
     let (client, auth) = es_context(&creds)?;
-    let (table, snapshot) = tokio::join!(
+    let want_rates = query.rates.unwrap_or(false);
+    let (table, snapshot, rates) = tokio::join!(
         state
             .data_stream_cache
             .get(&creds.cluster, &creds.cache_key, || fetch_table(
                 &client, &auth
             )),
         load_snapshot(&state, &creds),
+        async {
+            if want_rates {
+                stream_rates(&state, &creds, &client, &auth).await
+            } else {
+                None
+            }
+        },
     );
     let table = table?;
     let snapshot = snapshot.ok();
-    data_stream_detail(&client, &auth, &table, snapshot.as_deref(), &name)
+    let mut detail = data_stream_detail(&client, &auth, &table, snapshot.as_deref(), &name)
         .await
-        .map(Json)
-        .ok_or_else(|| ApiErr::not_found(format!("no data stream named {name:?}")))
+        .ok_or_else(|| ApiErr::not_found(format!("no data stream named {name:?}")))?;
+    if let Some(rates) = rates {
+        detail.rates_loaded = true;
+        if let Some((indexing, search)) = rates.get(&name) {
+            detail.indexing_per_s = indexing;
+            detail.search_per_s = search;
+        }
+    }
+    Ok(Json(detail))
 }
 
 /// Body limit of the assign request: 100 index names of at most 255 bytes, plus the envelope.

@@ -9,8 +9,8 @@ publish.workspace = true
 async-trait = "0.1.92"
 base64 = "0.23"
 chacha20poly1305 = "0.11"
-ap-config = { version = "0.5.0", path = "../ap-config" }
-ap-debug = { version = "0.5.0", path = "../ap-debug" }
+ap-config = { version = "0.6.0", path = "../ap-config" }
+ap-debug = { version = "0.6.0", path = "../ap-debug" }
 hmac = "0.13.0"
 ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

@@ -15,7 +15,7 @@ Nothing is pushed anywhere by the scripts; section 3.5 shows how to publish the 
 
 ```bash
 colima start                 # macOS only, once per boot
-scripts/build-linux.sh        # or: scripts/build-linux.sh registry.example.com/aperio:0.5.0
+scripts/build-linux.sh        # or: scripts/build-linux.sh registry.example.com/aperio:0.6.0
 ```
 
 The whole build runs inside Docker (BuildKit); nothing is installed on the host. `docker/Dockerfile` has four stages:
@@ -168,6 +168,8 @@ scripts/stack.sh status
 scripts/real-matrix.sh ror8 ror9 [ror8m ror9m] [native]   # the whole real test set per stack, one result table; ends with no ES container running
 ```
 
+`scripts/test-all-stacks.sh [--full] [--dry-run] [stack ...]` is the short pre-release gate: for `native`, `ror8`, `ror9` (plus `ror8m`, `ror9m` with `--full`, or the stacks named as arguments) it switches with `scripts/stack.sh`, waits until the stack is healthy, runs the real Playwright specs (`detail-real`, `overview-real`, `events`, `cluster-auth-real`, `real-screens`, with `scripts/e2e.sh --real --skip-build`, so build once before) and the real Rust tests (`cargo test -p ap-server --tests real_ -- --test-threads=1`), and prints one table of passed / failed / skipped per stack and suite. It never runs two stacks at once, stops at the first failure without switching again, and leaves the last stack it started running (it restores nothing). `--dry-run` prints the plan only. Logs are in `target/test-all-stacks/<stack>/`.
+
 `scripts/real-matrix.sh` runs, per stack, the real Rust tests (`APERIO_REAL_STACK` is set for the messages) and the real Playwright specs (`scripts/e2e.sh --real`, including `real-screens`, which visits every screen), and prints rows = tests, columns = stacks. A test that needs something the stack does not have (several nodes or tiers, the `_security` API, an LDAP realm, the 1,000 `demo-*` indices) prints `SKIPPED: <reason>` and is shown as SKIP.
 
 ### 3.2.2 Multi-node ReadonlyREST stacks (two zones)
@@ -245,8 +247,8 @@ PrivateTmp=true
 ### 3.5 Publishing the image and handing it to a colleague
 
 ```bash
-scripts/build-linux.sh registry.example.com/team/aperio:0.5.0     # builds and tags the image
-docker push registry.example.com/team/aperio:0.5.0                # after `docker login registry.example.com`
+scripts/build-linux.sh registry.example.com/team/aperio:0.6.0     # builds and tags the image
+docker push registry.example.com/team/aperio:0.6.0                # after `docker login registry.example.com`
 ```
 
 A colleague then needs Docker, a config file, and a session key. A minimal `aperio.toml` for one cluster whose users type their own Elasticsearch account (no LDAP):
@@ -273,12 +275,12 @@ auth = "basic"
 ```
 
 ```bash
-docker pull registry.example.com/team/aperio:0.5.0
+docker pull registry.example.com/team/aperio:0.6.0
 openssl rand -base64 32 > session_key
 docker run -d --name aperio --restart unless-stopped --read-only --cap-drop ALL --user 10001:10001 \
   -p 127.0.0.1:9000:9000 --stop-timeout 15 \
   -v "$PWD/aperio.toml:/etc/aperio/aperio.toml:ro" -v "$PWD/session_key:/run/secrets/session_key:ro" \
-  registry.example.com/team/aperio:0.5.0
+  registry.example.com/team/aperio:0.6.0
 # open http://localhost:9000 and sign in to the cluster with your Elasticsearch account
 ```
 

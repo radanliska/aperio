@@ -123,6 +123,7 @@ describe('the read families', () => {
       ['hotspots/skew', 'GET', 'hotspots.read'],
       ['hotspots/placement', 'GET', 'hotspots.read'],
       ['healthcheck', 'GET', 'healthcheck.read'],
+      ['healthcheck/dated-streams', 'GET', 'healthcheck.dated'],
       ['forcemerge/advice', 'GET', 'forcemerge.read'],
       ['forcemerge/ilm', 'GET', 'ilm.read'],
       ['relocations', 'GET', 'relocations.read'],

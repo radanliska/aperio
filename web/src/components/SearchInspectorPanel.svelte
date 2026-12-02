@@ -4,6 +4,7 @@
   import { api } from '../lib/api';
   import { formatInt } from '../lib/format';
   import { formatDuration } from '../lib/opsinsight';
+  import { TableSort } from '../lib/tablesort.svelte';
   import {
     EXAMPLE_QUERY,
     buildProfileRequest,
@@ -20,6 +21,7 @@
   import Hint from './Hint.svelte';
   import JsonEditor from './JsonEditor.svelte';
   import ProfileTree from './ProfileTree.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     indices: 'Indices to search',
@@ -57,6 +59,8 @@
   let problem = $state('');
   let error = $state<unknown>(null);
   let result = $state.raw<ProfileResponse | null>(null);
+  const shardSort = new TableSort({ sort: 'time', dir: 'desc' });
+  const nodeSort = new TableSort({ sort: 'time', dir: 'desc' });
   let controller: AbortController | null = null;
 
   const gate = $derived(access.gate('search.profile'));
@@ -147,13 +151,13 @@
         <table aria-label={TEXT.slowShards} data-testid="inspector-slow-shards">
           <thead>
             <tr>
-              <th scope="col">{TEXT.cols.shard}</th>
-              <th scope="col" class="num">{TEXT.cols.time}</th>
-              <th scope="col" class="num">{TEXT.cols.share}</th>
+              <SortTh label={TEXT.cols.shard} {...shardSort.col('shard')} />
+              <SortTh label={TEXT.cols.time} {...shardSort.col('time', 'number')} />
+              <SortTh label={TEXT.cols.share} {...shardSort.col('share', 'number')} />
             </tr>
           </thead>
           <tbody>
-            {#each result.slowest_shards as s, i (i)}
+            {#each shardSort.apply(result.slowest_shards, (s, k) => (k === 'shard' ? shardLabel(s) : s.time_ns)) as s, i (i)}
               <tr>
                 <td class="wrap mono">{shardLabel(s)}</td>
                 <td class="num">{formatNs(s.time_ns)}</td>
@@ -169,13 +173,13 @@
         <table aria-label={TEXT.slowNodes} data-testid="inspector-slow-nodes">
           <thead>
             <tr>
-              <th scope="col">{TEXT.cols.node}</th>
-              <th scope="col" class="num">{TEXT.cols.time}</th>
-              <th scope="col" class="num">{TEXT.cols.shards}</th>
+              <SortTh label={TEXT.cols.node} {...nodeSort.col('node')} />
+              <SortTh label={TEXT.cols.time} {...nodeSort.col('time', 'number')} />
+              <SortTh label={TEXT.cols.shards} {...nodeSort.col('shards', 'number')} />
             </tr>
           </thead>
           <tbody>
-            {#each result.slowest_nodes as n (n.node)}
+            {#each nodeSort.apply(result.slowest_nodes, (n, k) => (k === 'node' ? n.node : k === 'time' ? n.time_ns : n.shards), (n) => n.node) as n (n.node)}
               <tr>
                 <td class="wrap">{n.node}</td>
                 <td class="num">{formatNs(n.time_ns)}</td>

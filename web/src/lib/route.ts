@@ -4,7 +4,7 @@ export type Route =
   | { name: 'login'; next: string | undefined }
   | { name: 'connect' }
   | { name: 'diagnostics' }
-  | { name: 'cluster'; cluster: string; tab: string; arg?: string; sub?: string }
+  | { name: 'cluster'; cluster: string; tab: string; arg?: string; sub?: string; q?: string }
   | { name: 'notfound'; hash: string };
 
 /** A `next` target is only ever an in-app hash route, never the login page itself. */
@@ -38,6 +38,9 @@ export function parseHash(hash: string): Route {
       };
       if (segments.length >= 4) route.arg = decodeURIComponent(segments[3] ?? '');
       if (segments.length === 5) route.sub = decodeURIComponent(segments[4] ?? '');
+      // `?q=<text>` prefills the filter of a list (`#/c/<cluster>/datastreams?q=logs-app-*`).
+      const q = new URLSearchParams(queryPart).get('q');
+      if (q) route.q = q;
       return route;
     } catch {
       return { name: 'notfound', hash };
@@ -46,7 +49,12 @@ export function parseHash(hash: string): Route {
   return { name: 'notfound', hash };
 }
 
-export function clusterHash(cluster: string, tab?: string, arg?: string, sub?: string): string {
+export function clusterHash(cluster: string, tab?: string, arg?: string, sub?: string, q?: string): string {
+  const hash = clusterPath(cluster, tab, arg, sub);
+  return q ? `${hash}?q=${encodeURIComponent(q)}` : hash;
+}
+
+function clusterPath(cluster: string, tab?: string, arg?: string, sub?: string): string {
   const base = `#/c/${encodeURIComponent(cluster)}`;
   if (!tab) return base;
   const withTab = `${base}/${encodeURIComponent(tab)}`;

@@ -10,6 +10,7 @@
   import { followRefresh } from '../lib/autorefresh';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatInt } from '../lib/format';
+  import type { SortState } from '../lib/sorting';
   import {
     TASK_PRESETS,
     buildTasksQuery,
@@ -35,6 +36,7 @@
   import ErrorView from './ErrorView.svelte';
   import EsRequestView from './EsRequestView.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     presets: 'Task presets',
@@ -126,6 +128,10 @@
   function change(patch: Partial<TasksState>): void {
     q = { ...q, offset: 0, ...patch };
     void load();
+  }
+
+  function sortBy(next: SortState): void {
+    change({ sort: next.sort, dir: next.dir });
   }
 
   function setPageSize(value: string): void {
@@ -224,7 +230,7 @@
 
     <div class="sums">
       <div>
-        <h3>{TEXT.byNode}</h3>
+        <h2>{TEXT.byNode}</h2>
         <ul>
           {#each data.by_node as n (n.node)}
             <li><button type="button" class="linkbtn" title={TEXT.filterNode(n.node)} onclick={() => change({ node: n.node })}>{n.node}</button> {formatInt(n.tasks)} <span class="muted">({TEXT.maxRun} {formatDuration(n.max_running_ms)})</span></li>
@@ -232,7 +238,7 @@
         </ul>
       </div>
       <div>
-        <h3>{TEXT.byAction}</h3>
+        <h2>{TEXT.byAction}</h2>
         <ul>
           {#each data.by_action as a (a.action)}
             <li><button type="button" class="linkbtn mono" title={TEXT.filterAction(a.action)} onclick={() => change({ action: a.action })}>{a.action}</button> {formatInt(a.tasks)} <span class="muted">({TEXT.maxRun} {formatDuration(a.max_running_ms)})</span></li>
@@ -248,14 +254,14 @@
         <table aria-label={TEXT.table} data-testid="tasks-table">
           <thead>
             <tr>
-              <th scope="col">{TEXT.cols.node}</th>
-              <th scope="col">{TEXT.cols.action}</th>
-              <th scope="col">{TEXT.cols.description}</th>
-              <th scope="col" class="num">{TEXT.cols.running}</th>
-              <th scope="col">{TEXT.cols.parent}</th>
-              <th scope="col">{TEXT.cols.opaque}</th>
-              <th scope="col">{TEXT.cols.cancellable}</th>
-              <th scope="col">{TEXT.cols.actions}</th>
+              <SortTh label={TEXT.cols.node} key="node" sort={q.sort} dir={q.dir} onsort={sortBy} />
+              <SortTh label={TEXT.cols.action} key="action" sort={q.sort} dir={q.dir} onsort={sortBy} />
+              <SortTh label={TEXT.cols.description} key="description" sort={q.sort} dir={q.dir} onsort={sortBy} />
+              <SortTh label={TEXT.cols.running} key="running" kind="number" sort={q.sort} dir={q.dir} onsort={sortBy} />
+              <SortTh label={TEXT.cols.parent} key="parent" sort={q.sort} dir={q.dir} onsort={sortBy} />
+              <SortTh label={TEXT.cols.opaque} key="opaque" sort={q.sort} dir={q.dir} onsort={sortBy} />
+              <SortTh label={TEXT.cols.cancellable} key="cancellable" sort={q.sort} dir={q.dir} onsort={sortBy} />
+              <SortTh label={TEXT.cols.actions} exempt="Buttons that cancel one task, not data" />
             </tr>
           </thead>
           <tbody>
@@ -348,7 +354,7 @@
     gap: 8px 24px;
     padding: 4px 16px 8px;
   }
-  .sums h3 {
+  .sums h2 {
     margin: 0 0 2px;
     font-size: 13px;
     color: var(--text-muted);
@@ -371,6 +377,10 @@
     font-size: 12px;
   }
   .badge {
+    /* The global .badge is a filled red label; this is a plain chip button. */
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
     margin-left: 6px;
     padding: 0 8px;
     font-size: 12px;

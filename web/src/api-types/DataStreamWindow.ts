@@ -20,4 +20,12 @@ matched: number, offset: number,
 /**
  * True when `last_write` was requested and the column is filled.
  */
-last_write_loaded: boolean, rows: Array<DataStreamRow>, };
+last_write_loaded: boolean, 
+/**
+ * True when `rates` was requested and the counters could be read; false hides the columns.
+ */
+rates_loaded: boolean, 
+/**
+ * False until two samples of the counters exist (the rates are then all `null`).
+ */
+rates_ready: boolean, rows: Array<DataStreamRow>, };

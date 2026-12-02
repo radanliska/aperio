@@ -7,13 +7,11 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatInt } from '../lib/format';
   import {
-    ariaSort,
     buildPoolsQuery,
     formatDuration,
     formatQueueSize,
     formatRate,
     initialPoolsState,
-    nextSort,
     PAGE_SIZES,
     normalizePageSize,
     offsetAfterRefresh,
@@ -28,8 +26,11 @@
     type PoolsState,
   } from '../lib/opsinsight';
   import { clusterHash } from '../lib/route';
+  import { loadSub, resolveSub, saveSub } from '../lib/subtabs';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
+  import SubTabs from './SubTabs.svelte';
 
   const TEXT = {
     pool: 'Pool',
@@ -64,7 +65,10 @@
     filterPool: (p: string) => `Show only the ${p} pool`,
     nodes: (n: number) => `${formatInt(n)} ${n === 1 ? 'node' : 'nodes'}`,
     hotFor: (n: string) => `Get hot threads of ${n}`,
-    sample: (n: number, s: number) => `${n} samples over ${formatDuration(s * 1000)}`,
+    sections: 'Thread pool sections',
+    subPools: 'Pools',
+    subNodes: 'Nodes',
+    sample: (n: number, s: number) => `${n} ${n === 1 ? 'sample' : 'samples'} over ${formatDuration(s * 1000)}`,
   };
 
   const COLUMNS: ReadonlyArray<{ key: PoolSortKey; label: string; num: boolean }> = [
@@ -82,7 +86,23 @@
     { key: 'approx_wait_ms', label: 'Approx. wait', num: true },
   ];
 
-  let { ctx, apiBase, onfindings }: { ctx: ClusterContext; apiBase: string; onfindings: (l: OpsFinding[]) => void } = $props();
+  let { ctx, apiBase, sub, onfindings }: { ctx: ClusterContext; apiBase: string; sub?: string; onfindings: (l: OpsFinding[]) => void } = $props();
+
+  // ---- sections: the summaries of the pools, and the table of every node and pool; the route names one
+  // (`#/c/<id>/ops/pools/nodes`), else the one used last. One request serves both.
+  const SUBS = ['pools', 'nodes'] as const;
+  type PoolsSub = (typeof SUBS)[number];
+  const SUB_KEY = 'ap.poolsSub';
+  let remembered = $state<string | null>(loadSub(SUB_KEY));
+  const section = $derived<PoolsSub>(resolveSub(SUBS, sub, remembered, 'pools'));
+  const subLinks = $derived(SUBS.map((id) => ({ id, label: id === 'pools' ? TEXT.subPools : TEXT.subNodes, href: clusterHash(ctx.id, 'ops', 'pools', id) })));
+  function pickSub(id: string): void {
+    remembered = id;
+    saveSub(SUB_KEY, id);
+  }
+  $effect(() => {
+    if (sub && (SUBS as readonly string[]).includes(sub)) pickSub(sub);
+  });
 
   let q = $state<PoolsState>(initialPoolsState());
   let nodeText = $state('');
@@ -120,11 +140,6 @@
   function change(patch: Partial<PoolsState>): void {
     q = { ...q, offset: 0, ...patch };
     void load();
-  }
-
-  function sortBy(key: PoolSortKey): void {
-    const s = nextSort(q, key);
-    change({ sort: s.sort as PoolSortKey, dir: s.dir });
   }
 
   function setPageSize(value: string): void {
@@ -184,12 +199,14 @@
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
 
+    <SubTabs label={TEXT.sections} tabs={subLinks} current={section} testid="pools-sub" onpick={pickSub} />
+    {#if section === 'pools'}
     <ul class="cards" aria-label={TEXT.summaries} data-testid="pools-cards">
       {#each data.pools as p (p.pool)}
         {@const sp = sparkline(p.history, 120, 28)}
         <li class="card">
           <div class="head">
-            <button type="button" class="linkbtn mono" title={TEXT.filterPool(p.pool)} onclick={() => change({ pool: p.pool })}>{p.pool}</button>
+            <button type="button" class="linkbtn mono" title={TEXT.filterPool(p.pool)} onclick={() => { change({ pool: p.pool }); location.hash = clusterHash(ctx.id, 'ops', 'pools', 'nodes'); }}>{p.pool}</button>
             <span class="muted">{TEXT.nodes(p.nodes)}</span>
           </div>
           <dl>
@@ -223,7 +240,7 @@
         </li>
       {/each}
     </ul>
-
+    {:else}
     {#if data.rows.length === 0}
       <p class="state" data-testid="pools-empty">{TEXT.empty}</p>
     {:else}
@@ -232,13 +249,10 @@
           <thead>
             <tr>
               {#each COLUMNS as c (c.key)}
-                <th scope="col" class:num={c.num} aria-sort={ariaSort(q, c.key)}>
-                  <button type="button" class="sortbtn" onclick={() => sortBy(c.key)}>
-                    {c.label}{#if q.sort === c.key}<span aria-hidden="true">{q.dir === 'asc' ? ' ▲' : ' ▼'}</span>{/if}
-                  </button>
+                <SortTh label={c.label} key={c.key} kind={c.num ? 'number' : 'text'} sort={q.sort} dir={q.dir} onsort={(n) => change({ sort: n.sort as PoolSortKey, dir: n.dir })}>
                   {#if c.key === 'approx_wait_ms'}<Hint text={TEXT.approxHint} label={TEXT.approxLabel} align="end" />{/if}
                   {#if c.key === 'rejected'}<Hint text={TEXT.rejectedHint} label={TEXT.rejectedLabel} align="end" />{/if}
-                </th>
+                </SortTh>
               {/each}
             </tr>
           </thead>
@@ -275,6 +289,7 @@
           </select>
         </label>
       </div>
+    {/if}
     {/if}
   {/if}
 </div>

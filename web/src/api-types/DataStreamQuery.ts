@@ -10,7 +10,8 @@ export type DataStreamQuery = { offset: number | null,
 limit: number | null, 
 /**
  * `name` (default), `status`, `generation`, `indices`, `size`, `docs`, `template`, `policy`,
- * `retention`, or `last_write`; unknown is a 400.
+ * `retention`, `last_write`, `indexing`, or `search` (the last two need `rates=true`; a stream
+ * whose rate is unknown sorts last); unknown is a 400.
  */
 sort: string | null, 
 /**
@@ -30,4 +31,9 @@ hidden: boolean | null,
  * Also fetch the time of the last write (needs `_data_stream/_stats`, which can be slow on
  * big clusters). Default false.
  */
-last_write: boolean | null, };
+last_write: boolean | null, 
+/**
+ * Also read the indexing and search rate of each stream (one cheap `_cat/indices` call, shared
+ * with Rates). Default false. A cluster that refuses it just leaves the columns empty.
+ */
+rates: boolean | null, };

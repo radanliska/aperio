@@ -505,6 +505,8 @@ pub fn config_view(state: &AppState) -> Value {
             "ttl_static_secs": c.cache.ttl_static_secs,
             "ttl_dynamic_secs": c.cache.ttl_dynamic_secs,
             "max_entries": c.cache.max_entries,
+            "cat_max_bytes": c.cache.cat_max_bytes,
+            "cat_max_entries_per_user": c.cache.cat_max_entries_per_user,
         },
         "console": {
             "max_request_bytes": c.console.max_request_bytes,

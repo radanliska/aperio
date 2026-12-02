@@ -16,6 +16,12 @@
 //!   (ILM deletes whole streams: a steady state).
 //! * `backfill-dated-<yyyyMMdd>`: 6 streams of earlier days created within the last half hour,
 //!   nothing deletes them: too little history to forecast.
+//! * `quiet-dated-<yyyyMMdd>`: 7 daily streams whose newest was created 10 days ago, nothing deletes
+//!   them: no longer growing, but not resolved yet.
+//! * `resolved-dated-<yyyy.MM.dd>`: 10 daily streams created 40 to 49 days ago, nothing deletes
+//!   them: a resolved group, only left to clean up.
+//! * `legacy-dated-<yyyy.MM.dd>`: 6 daily streams created 60 to 65 days ago (also resolved), for
+//!   the ignore rules (`legacy-dated-`).
 //! * with `--broken`, `audit-dated-<yyyy.MM.dd>`: 90 daily streams, nothing deletes them.
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -43,6 +49,9 @@ pub fn demo_retention(stream: &str) -> Option<DemoRetention> {
     } else if stream.starts_with("metrics-dated-")
         || stream.starts_with("audit-dated-")
         || stream.starts_with("backfill-dated-")
+        || stream.starts_with("quiet-dated-")
+        || stream.starts_with("resolved-dated-")
+        || stream.starts_with("legacy-dated-")
     {
         Some(DemoRetention::Nothing)
     } else if stream.starts_with("traces-dated-") {
@@ -142,6 +151,25 @@ fn plans(now: i64, broken: bool) -> Vec<Plan> {
             docs_base: 150_000,
         });
     }
+    // Groups that stopped growing: 10 days ago, 40 days ago, 60 days ago.
+    for (name, count, newest_days, compact) in [
+        ("quiet-dated-", 7, 10, true),
+        ("resolved-dated-", 10, 40, false),
+        ("legacy-dated-", 6, 60, false),
+    ] {
+        for k in 0..count {
+            let created = now - (newest_days + k) * DAY_MS - DAY_MS / 3;
+            let day = date_dots(day_of(created));
+            out.push(Plan {
+                generation: 1,
+                stream: format!("{name}{}", if compact { day.replace('.', "") } else { day }),
+                created_ms: created,
+                pri: 1,
+                rep: 1,
+                docs_base: 200_000,
+            });
+        }
+    }
     if broken {
         for k in 0..90 {
             let created = now - k * DAY_MS - DAY_MS / 4;
@@ -224,7 +252,7 @@ mod tests {
         let mut c = small();
         let before = c.indices.len();
         add_dated_streams(&mut c, false);
-        assert_eq!(c.indices.len(), before + 30 + 30 + 8 + 12 + 6);
+        assert_eq!(c.indices.len(), before + 30 + 30 + 8 + 12 + 6 + 7 + 10 + 6);
         let mut streams = std::collections::BTreeSet::new();
         for idx in &c.indices[before..] {
             let (stream, generation) = split_backing_name(&idx.name).expect(&idx.name);
@@ -242,7 +270,7 @@ mod tests {
             );
             streams.insert(stream.to_owned());
         }
-        assert_eq!(streams.len(), 62);
+        assert_eq!(streams.len(), 62 + 7 + 10 + 6);
         // Shards are appended in index order.
         assert!(c.shards.windows(2).all(|w| w[0].index <= w[1].index));
     }

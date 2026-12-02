@@ -170,3 +170,88 @@ async fn active_only_is_a_separate_cache_entry() {
     assert!(matches!(err, EsError::Config(_)), "{err:?}");
     assert_eq!(mock.hits("/_cat/nodes"), 0);
 }
+
+#[tokio::test]
+async fn byte_cap_evicts_the_least_recently_used_table() {
+    let mock = start_mock(300, 6, None).await;
+    let client = mock.client();
+    let auth = any_auth();
+    // Learn the sizes of the three tables, then allow the last two (and a little more).
+    let h = ["index,shard", "index,shard,state", "index,shard,node"];
+    let probe = CatCache::new(Duration::from_secs(60));
+    let mut sizes = Vec::new();
+    for h in h {
+        let t = probe
+            .get(&client, &auth, "c", "u", "shards", Some(h))
+            .await
+            .unwrap();
+        sizes.push(t.byte_size());
+    }
+    assert!(sizes[0] > 1000, "{sizes:?}");
+    assert_eq!(probe.bytes(), sizes.iter().sum::<usize>(), "accounting");
+
+    let cache = CatCache::with_limits(Duration::from_secs(60), sizes[1] + sizes[2] + 10, 16);
+    for h in h {
+        cache
+            .get(&client, &auth, "c", "u", "shards", Some(h))
+            .await
+            .unwrap();
+    }
+    // The third table pushed the total over the cap: the first (least recently used) is gone.
+    assert_eq!(cache.len(), 2);
+    let before = mock.hits("/_cat/shards");
+    cache
+        .get(&client, &auth, "c", "u", "shards", Some(h[2]))
+        .await
+        .unwrap();
+    assert_eq!(mock.hits("/_cat/shards"), before, "the newest stays cached");
+    cache
+        .get(&client, &auth, "c", "u", "shards", Some(h[0]))
+        .await
+        .unwrap();
+    assert_eq!(
+        mock.hits("/_cat/shards"),
+        before + 1,
+        "the oldest was dropped"
+    );
+}
+
+#[tokio::test]
+async fn a_table_over_the_cap_is_served_but_not_kept() {
+    let mock = start_mock(300, 6, None).await;
+    let client = mock.client();
+    let auth = any_auth();
+    let cache = CatCache::with_limits(Duration::from_secs(60), 100, 16);
+    let table = cache
+        .get(&client, &auth, "c", "u", "nodes", None)
+        .await
+        .unwrap();
+    assert_eq!(table.len(), 6);
+    assert_eq!((cache.len(), cache.bytes()), (0, 0));
+}
+
+#[tokio::test]
+async fn entries_per_user_are_capped_without_touching_other_users() {
+    let mock = start_mock(100, 3, None).await;
+    let client = mock.client();
+    let auth = any_auth();
+    let cache = CatCache::with_limits(Duration::from_secs(60), usize::MAX, 2);
+    cache
+        .get(&client, &auth, "c", "other", "nodes", None)
+        .await
+        .unwrap();
+    for h in ["name", "name,ip", "name,ip,role"] {
+        cache
+            .get(&client, &auth, "c", "u", "nodes", Some(h))
+            .await
+            .unwrap();
+    }
+    // Two of the three of `u` stay, plus the other user's entry.
+    assert_eq!(cache.len(), 3);
+    let before = mock.hits("/_cat/nodes");
+    cache
+        .get(&client, &auth, "c", "other", "nodes", None)
+        .await
+        .unwrap();
+    assert_eq!(mock.hits("/_cat/nodes"), before);
+}

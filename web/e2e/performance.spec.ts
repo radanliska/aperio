@@ -56,6 +56,11 @@ test.describe('default mock with --broken', () => {
     await expect(cards.first()).toContainText('queue');
     await expect(cards.first()).toContainText('rejected/s');
 
+    // The table of every node and pool is its own section, one click away; the cards are the summaries.
+    await expect(page.getByTestId('pools-table')).toHaveCount(0);
+    await page.getByTestId('pools-sub-nodes').click();
+    await expect(page).toHaveURL(new RegExp(`#/c/${CLUSTER}/ops/pools/nodes$`));
+    await expect(cards).toHaveCount(0);
     const rows = page.getByTestId('pools-row');
     await expect(rows.first()).toBeVisible();
     const total = await page.getByTestId('pager-range').innerText();
@@ -91,10 +96,12 @@ test.describe('default mock with --broken', () => {
     await expect(page.getByTestId('pager-range')).not.toHaveText(`1–50 of ${totalRows}`);
     await expect.poll(async () => new Set(await rows.locator('td.mono').allInnerTexts()).size).toBe(1);
     expect(await rows.locator('td.mono').first().innerText()).toBe('write');
-    // a card name filters as well
+    // a card name filters as well, and opens the table
     await page.getByTestId('pools-pool').selectOption('');
     await expect(page.getByTestId('pager-range')).toHaveText(`1–50 of ${totalRows}`);
+    await page.getByTestId('pools-sub-pools').click();
     await page.getByTestId('pools-cards').getByRole('button', { name: 'search', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/c/${CLUSTER}/ops/pools/nodes$`));
     await expect(page.getByTestId('pools-pool')).toHaveValue('search');
     await expect.poll(async () => new Set(await rows.locator('td.mono').allInnerTexts()).size).toBe(1);
 
@@ -103,8 +110,36 @@ test.describe('default mock with --broken', () => {
     await expect(page.getByTestId('pools-empty')).toBeVisible();
   });
 
+  test('thread pool sections have their own addresses, the last one is remembered, and both fit a 320 px window', async ({ page }) => {
+    await openPerformance(page);
+    const sections = page.getByRole('navigation', { name: 'Thread pool sections' });
+    await expect(sections.getByRole('link')).toHaveText(['Pools', 'Nodes']);
+    await expect(sections.getByRole('link', { name: 'Pools' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('pools-cards')).toBeVisible();
+    await sections.getByRole('link', { name: 'Nodes' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`#/c/${CLUSTER}/ops/pools/nodes$`));
+    await expect(sections.getByRole('link', { name: 'Nodes' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('pools-table')).toBeVisible();
+    // remembered: leave and come back through the plain link
+    await page.getByTestId('sub-tasks').click();
+    await page.getByTestId('sub-pools').click();
+    await expect(page.getByTestId('pools-table')).toBeVisible();
+    // a deep link wins over the remembered one
+    await page.goto(`./#/c/${CLUSTER}/ops/pools/pools`);
+    await expect(page.getByTestId('pools-cards')).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 700 });
+    for (const sub of ['pools', 'nodes']) {
+      await page.goto(`./#/c/${CLUSTER}/ops/pools/${sub}`);
+      await expect(page.getByTestId(sub === 'pools' ? 'pools-cards' : 'pools-table')).toBeVisible();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(0);
+    }
+  });
+
   test('thread pool rates are dashes at first and numbers after more refreshes; the node name opens hot threads', async ({ page }) => {
     await openPerformance(page);
+    await page.getByTestId('pools-sub-nodes').click();
     const rows = page.getByTestId('pools-row');
     await expect(rows.first()).toBeVisible();
     // the "completed per second" column is the 10th cell

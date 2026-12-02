@@ -141,7 +141,6 @@ test('performance: thread pools with findings, running tasks, hot spots', async 
   await goToTab(page, 'Performance');
   await expect(page.getByTestId('ops-view')).toBeVisible();
   await expect(page.getByTestId('pools-cards').locator('li').first()).toBeVisible();
-  await expect(page.getByTestId('pools-row').first()).toBeVisible();
   await expect(page.getByTestId('ops-findings')).toBeVisible();
   await expect(page.getByTestId('ops-findings').locator('li').first()).toBeVisible();
   await noBanner(page);
@@ -155,11 +154,7 @@ test('performance: thread pools with findings, running tasks, hot spots', async 
 
   await page.getByTestId('sub-hotspots').click();
   await expect(page.getByTestId('hotspots-panel')).toBeVisible();
-  const shardRows = page.getByTestId('hotshards-row');
-  await refreshUntil(
-    page,
-    async () => (await page.getByTestId('hotnodes-wait').count()) === 0 && (await page.getByTestId('hotshards-wait').count()) === 0 && (await shardRows.count()) > 0,
-  );
+  await refreshUntil(page, async () => (await page.getByTestId('hotnodes-wait').count()) === 0 && (await page.getByTestId('hotnodes-row').count()) > 0);
   await expect(page.getByTestId('hotnodes-row').first()).toBeVisible();
   await noBanner(page);
   await shot(page, 'hot-spots');
@@ -178,6 +173,32 @@ test('health check, light and dark', async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await noBanner(page);
   await shot(page, 'health-check-dark');
+});
+
+test('rates: the Nodes and Indices sections', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/ops/rates`);
+  await expect(page.getByTestId('rates-panel')).toBeVisible();
+  const nodeRows = page.getByTestId('rates-node-row');
+  await refreshUntil(page, async () => (await page.getByTestId('rates-wait-note').count()) === 0 && (await nodeRows.count()) > 0);
+  await page.getByTestId('rates-sub-indices').click();
+  const busiest = page.getByTestId('busiest-row');
+  await refreshUntil(page, async () => (await page.getByTestId('busiest-waiting').count()) === 0 && (await busiest.count()) > 0);
+  await noBanner(page);
+  await shot(page, 'rates');
+});
+
+test('health check: the dated data stream groups', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await goToTab(page, 'Health check');
+  const check = page.getByTestId('health-check-datastream_dated_names');
+  await expect(check).toBeVisible();
+  const panel = check.getByTestId('dated-panel');
+  await expect(panel.getByTestId('dated-row').first()).toBeVisible();
+  await noBanner(page);
+  // bring the group list under the sticky bars, so the picture is a plain viewport like the others
+  await panel.getByText('All groups').scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, -20));
+  await shot(page, 'health-check-dated');
 });
 
 test('force merge advisor', async ({ page }) => {

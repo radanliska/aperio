@@ -14,6 +14,7 @@ import type { SlowlogThresholdsResponse } from '../api-types/SlowlogThresholdsRe
 import { EM_DASH, formatInt } from './format';
 import { lintJson } from './jsonlint';
 import { formatDuration } from './opsinsight';
+import type { SortDir } from './sorting';
 
 export type Query = Record<string, string | number>;
 
@@ -165,26 +166,22 @@ export function shapesRefreshMs(refreshMs: number): number {
 
 // ---------------------------------------------------------------- index stats
 
-export type IndexSortKey = 'avg_ms' | 'queries' | 'fetch_ms' | 'open_contexts';
-export const INDEX_SORTS: ReadonlyArray<{ id: IndexSortKey; label: string }> = [
-  { id: 'avg_ms', label: 'Average query time' },
-  { id: 'queries', label: 'Queries' },
-  { id: 'fetch_ms', label: 'Fetch time' },
-  { id: 'open_contexts', label: 'Open contexts' },
-];
+/** The server sort keys of the index table: one per column. */
+export type IndexSortKey = 'index' | 'avg_ms' | 'queries' | 'query_ms' | 'fetches' | 'fetch_ms' | 'scrolls' | 'open_contexts';
 
 export interface IndexStatsState {
   sort: IndexSortKey;
+  dir: SortDir;
   q: string;
   limit: number;
 }
 
 export function initialIndexStatsState(): IndexStatsState {
-  return { sort: 'avg_ms', q: '', limit: 25 };
+  return { sort: 'avg_ms', dir: 'desc', q: '', limit: 25 };
 }
 
 export function buildIndexStatsQuery(s: IndexStatsState): Query {
-  const out: Query = { sort: s.sort, limit: Math.max(1, Math.min(MAX_LIMIT, Math.floor(s.limit))) };
+  const out: Query = { sort: s.sort, dir: s.dir, limit: Math.max(1, Math.min(MAX_LIMIT, Math.floor(s.limit))) };
   if (s.q.trim()) out['q'] = s.q.trim();
   return out;
 }
@@ -281,10 +278,17 @@ export interface TreeRow {
 }
 
 /** The rows of a profile tree in display order; a node's children follow it while it is expanded. */
-export function flattenTree(roots: readonly ProfileNode[], expanded: ReadonlySet<string>, prefix = ''): TreeRow[] {
+export function flattenTree(
+  roots: readonly ProfileNode[],
+  expanded: ReadonlySet<string>,
+  prefix = '',
+  /** Orders the children of one parent: the positions of `nodes` in the order to show (keys keep the original positions). */
+  order?: (nodes: readonly ProfileNode[]) => number[],
+): TreeRow[] {
   const out: TreeRow[] = [];
   const walk = (nodes: readonly ProfileNode[], depth: number, base: string): void => {
-    nodes.forEach((node, i) => {
+    (order ? order(nodes) : nodes.map((_, i) => i)).forEach((i) => {
+      const node = nodes[i]!;
       const key = base === '' ? String(i) : `${base}.${i}`;
       const hasChildren = node.children.length > 0;
       const open = hasChildren && expanded.has(prefix + key);

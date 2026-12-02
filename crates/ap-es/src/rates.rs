@@ -24,7 +24,8 @@ use std::time::Duration;
 
 use ap_api::{
     DataStreamRateRow, DataStreamRatesResponse, IndexRateResponse, IndexRateRow, IndexRatesQuery,
-    IndexRatesResponse, IndexRatesTotals, NodeRateRow, RatesPoint, RatesResponse, RatesTotals,
+    IndexRatesResponse, IndexRatesTotals, NodeRateRow, RatesPoint, RatesQuery, RatesResponse,
+    RatesTotals,
 };
 use serde::{Deserialize, Deserializer};
 
@@ -35,9 +36,10 @@ use crate::opsinsight::{
     HISTORY_POINTS, OpsInsightCache, RATE_WINDOW_MS, bad, fetch_parse, json_err, len32, run_build,
     sum_opt,
 };
-use crate::query::QueryError;
+use crate::query::{NameMatcher, QueryError};
 use crate::sampling::{MIN_RATE_ELAPSED_MS, Ring, Stamped, rate_between};
 use crate::snapshot::now_ms;
+use crate::sort::SortDir;
 
 pub const RATES_TTL: Duration = Duration::from_secs(2);
 pub const INDEX_COUNTERS_TTL: Duration = Duration::from_secs(2);
@@ -199,8 +201,88 @@ pub fn share_and_deviation(
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NodeSort {
+    Name,
+    Indexing,
+    Search,
+    Share,
+    Deviation,
+}
+
+/// A validated request of the node rows: order and name filter.
+pub struct RatesParsed {
+    sort: NodeSort,
+    dir: SortDir,
+    matcher: NameMatcher,
+}
+
+impl RatesParsed {
+    pub fn parse(q: &RatesQuery) -> Result<Self, QueryError> {
+        let sort = match q.sort.as_deref().map(str::trim) {
+            None | Some("") | Some("indexing") => NodeSort::Indexing,
+            Some("name") => NodeSort::Name,
+            Some("search") => NodeSort::Search,
+            Some("share") => NodeSort::Share,
+            Some("deviation") => NodeSort::Deviation,
+            Some(other) => {
+                return Err(bad(format!(
+                    "unknown sort {other:?}: use name, indexing, search, share, or deviation"
+                )));
+            }
+        };
+        let dir = parse_dir(q.dir.as_deref(), sort == NodeSort::Name)?;
+        let text = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if text.is_some_and(|s| s.len() > MAX_QUERY_BYTES) {
+            return Err(bad("q is longer than 255 bytes"));
+        }
+        Ok(Self {
+            sort,
+            dir,
+            matcher: NameMatcher::new(text),
+        })
+    }
+}
+
+impl Default for RatesParsed {
+    /// Busiest indexing node first, no filter.
+    fn default() -> Self {
+        Self {
+            sort: NodeSort::Indexing,
+            dir: SortDir::Desc,
+            matcher: NameMatcher::Any,
+        }
+    }
+}
+
+/// `dir`, defaulting to ascending for text columns and descending for numbers.
+fn parse_dir(dir: Option<&str>, text_column: bool) -> Result<SortDir, QueryError> {
+    match dir.map(str::trim) {
+        None | Some("") => Ok(if text_column {
+            SortDir::Asc
+        } else {
+            SortDir::Desc
+        }),
+        other => SortDir::parse(other),
+    }
+}
+
+/// Larger first (or smaller first for `Asc`), a missing value always last.
+fn cmp_opt(a: Option<f64>, b: Option<f64>, dir: SortDir) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (Some(a), Some(b)) => match dir {
+            SortDir::Asc => a.total_cmp(&b),
+            SortDir::Desc => b.total_cmp(&a),
+        },
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
 /// Builds the node and cluster answer from the latest raw stats and the ring. Pure.
-pub fn build_rates(raw: &RatesRaw, ring: &Ring) -> RatesResponse {
+pub fn build_rates(raw: &RatesRaw, ring: &Ring, q: &RatesParsed) -> RatesResponse {
     let rate = |id: &str, metric: &str| ring.counter_rate(&node_key(id, metric), RATE_WINDOW_MS);
     struct Row {
         node: String,
@@ -245,8 +327,30 @@ pub fn build_rates(raw: &RatesRaw, ring: &Ring) -> RatesResponse {
             }
         })
         .collect();
+    let nodes_total = len32(nodes.len());
+    if !q.matcher.is_any() {
+        nodes.retain(|n| q.matcher.matches(&n.node.to_lowercase()));
+    }
     nodes.sort_by(|a, b| {
-        cmp_rate_desc(a.indexing_per_s, b.indexing_per_s).then_with(|| a.node.cmp(&b.node))
+        let primary = match q.sort {
+            NodeSort::Name => {
+                let o = a.node.cmp(&b.node);
+                if q.dir == SortDir::Desc {
+                    o.reverse()
+                } else {
+                    o
+                }
+            }
+            NodeSort::Indexing => cmp_opt(a.indexing_per_s, b.indexing_per_s, q.dir),
+            NodeSort::Search => cmp_opt(a.search_per_s, b.search_per_s, q.dir),
+            NodeSort::Share => cmp_opt(a.indexing_share_percent, b.indexing_share_percent, q.dir),
+            NodeSort::Deviation => cmp_opt(
+                a.indexing_deviation_percent,
+                b.indexing_deviation_percent,
+                q.dir,
+            ),
+        };
+        primary.then_with(|| a.node.cmp(&b.node))
     });
 
     let times = ring.times(HISTORY_POINTS);
@@ -273,17 +377,7 @@ pub fn build_rates(raw: &RatesRaw, ring: &Ring) -> RatesResponse {
         totals,
         history,
         nodes,
-    }
-}
-
-/// Larger first, a missing value last.
-fn cmp_rate_desc(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    match (a, b) {
-        (Some(a), Some(b)) => b.total_cmp(&a),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
+        nodes_total,
     }
 }
 
@@ -373,28 +467,50 @@ pub fn parse_index_counters(body: &[u8]) -> Result<Stamped<IndexCounters>, EsErr
 pub enum RateSort {
     Indexing,
     Search,
+    Name,
+    Docs,
+    Size,
+    /// Data streams only: the number of backing indices.
+    Backing,
 }
 
 /// A validated request of the busiest indices or data streams.
 #[derive(Debug, Clone)]
 pub struct IndexRatesParsed {
     sort: RateSort,
+    dir: SortDir,
     limit: usize,
     /// Lower-cased: index and data stream names are lower-case in Elasticsearch.
     q: Option<String>,
 }
 
 impl IndexRatesParsed {
+    /// The query of the busiest indices.
     pub fn parse(q: &IndexRatesQuery) -> Result<Self, QueryError> {
-        let sort = match q.sort.as_deref() {
-            None | Some("indexing") => RateSort::Indexing,
+        Self::parse_for(q, false)
+    }
+
+    /// The query of the busiest data streams (`backing` is a sort key too).
+    pub fn parse_data_streams(q: &IndexRatesQuery) -> Result<Self, QueryError> {
+        Self::parse_for(q, true)
+    }
+
+    fn parse_for(q: &IndexRatesQuery, data_streams: bool) -> Result<Self, QueryError> {
+        let sort = match q.sort.as_deref().map(str::trim) {
+            None | Some("") | Some("indexing") => RateSort::Indexing,
             Some("search") => RateSort::Search,
+            Some("name") => RateSort::Name,
+            Some("docs") => RateSort::Docs,
+            Some("size") => RateSort::Size,
+            Some("backing") if data_streams => RateSort::Backing,
             Some(other) => {
                 return Err(bad(format!(
-                    "unknown sort {other:?}: use indexing or search"
+                    "unknown sort {other:?}: use name, indexing, search, docs, size{}",
+                    if data_streams { ", or backing" } else { "" }
                 )));
             }
         };
+        let dir = parse_dir(q.dir.as_deref(), sort == RateSort::Name)?;
         let limit = q.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
         if limit == 0 {
             return Err(bad("limit must be at least 1"));
@@ -405,6 +521,7 @@ impl IndexRatesParsed {
         }
         Ok(Self {
             sort,
+            dir,
             limit: limit as usize,
             q: text.map(str::to_lowercase),
         })
@@ -414,7 +531,32 @@ impl IndexRatesParsed {
         match self.sort {
             RateSort::Indexing => "indexing",
             RateSort::Search => "search",
+            RateSort::Name => "name",
+            RateSort::Docs => "docs",
+            RateSort::Size => "size",
+            RateSort::Backing => "backing",
         }
+    }
+
+    /// Without a name filter only rows that are doing something are listed: the ones with a
+    /// rate above zero in the sorted metric, or in either metric when the sort is not a rate.
+    fn is_active(&self, indexing: Option<f64>, search: Option<f64>) -> bool {
+        let above = |v: Option<f64>| v.is_some_and(|v| v > 0.0);
+        match self.sort {
+            RateSort::Indexing => above(indexing),
+            RateSort::Search => above(search),
+            _ => above(indexing) || above(search),
+        }
+    }
+
+    /// Orders `items` and keeps the first `limit`, see [`order_rows`].
+    fn order<T>(
+        &self,
+        items: &mut Vec<T>,
+        num: impl Fn(&T, RateSort) -> Option<f64>,
+        name: impl Fn(&T) -> &str,
+    ) {
+        order_rows(items, self.limit, self.sort, self.dir, num, name);
     }
 }
 
@@ -474,21 +616,25 @@ fn diff_counters<'a>(
     }
 }
 
-fn sort_value(r: &Rated<'_>, sort: RateSort) -> Option<f64> {
-    match sort {
-        RateSort::Indexing => r.indexing,
-        RateSort::Search => r.search,
-    }
-}
-
-/// Keeps the best `limit` of `items` by `key` (larger first, missing last, then by name).
-fn top_n<T>(
+/// Orders `items` by `sort` in `dir` and keeps the first `limit`: a missing value is last in
+/// both directions, ties go by name (ascending), so a page never shuffles between refreshes.
+fn order_rows<T>(
     items: &mut Vec<T>,
     limit: usize,
-    key: impl Fn(&T) -> Option<f64>,
+    sort: RateSort,
+    dir: SortDir,
+    num: impl Fn(&T, RateSort) -> Option<f64>,
     name: impl Fn(&T) -> &str,
 ) {
-    let order = |a: &T, b: &T| cmp_rate_desc(key(a), key(b)).then_with(|| name(a).cmp(name(b)));
+    let order = |a: &T, b: &T| {
+        let primary = if sort == RateSort::Name {
+            let o = name(a).cmp(name(b));
+            if dir == SortDir::Desc { o.reverse() } else { o }
+        } else {
+            cmp_opt(num(a, sort), num(b, sort), dir)
+        };
+        primary.then_with(|| name(a).cmp(name(b)))
+    };
     if items.len() > limit {
         items.select_nth_unstable_by(limit, order);
         items.truncate(limit);
@@ -534,16 +680,21 @@ pub fn build_index_rates(
             .filter(|r| match &q.q {
                 Some(text) => cur.value.rows[r.row].name.contains(text.as_str()),
                 // Without a name filter only indices that are doing something are interesting.
-                None => sort_value(r, q.sort).is_some_and(|v| v > 0.0),
+                None => q.is_active(r.indexing, r.search),
             })
             .copied()
             .collect();
     }
     let count = len32(matching.len());
-    top_n(
+    q.order(
         &mut matching,
-        q.limit,
-        |r| sort_value(r, q.sort),
+        |r, sort| match sort {
+            RateSort::Indexing => r.indexing,
+            RateSort::Search => r.search,
+            RateSort::Docs => cur.value.rows[r.row].docs.map(|v| v as f64),
+            RateSort::Size => cur.value.rows[r.row].size.map(|v| v as f64),
+            RateSort::Name | RateSort::Backing => None,
+        },
         |r| r.name,
     );
     IndexRatesResponse {
@@ -576,39 +727,41 @@ pub fn data_stream_of(index: &str) -> Option<&str> {
     (date_ok && !stream.is_empty()).then_some(stream)
 }
 
-/// The busiest data streams: sums over the backing indices. Pure.
-pub fn build_data_stream_rates(
-    base: Option<&Stamped<IndexCounters>>,
-    cur: &Stamped<IndexCounters>,
-    q: &IndexRatesParsed,
-) -> DataStreamRatesResponse {
-    struct Sum {
-        backing: u32,
-        indexing: Option<f64>,
-        search: Option<f64>,
-        docs: Option<u64>,
-        size: Option<u64>,
+/// Sums of the default-named backing indices of one data stream.
+struct StreamSum {
+    backing: u32,
+    indexing: Option<f64>,
+    search: Option<f64>,
+    docs: Option<u64>,
+    size: Option<u64>,
+}
+
+fn add(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a + b),
+        (a, b) => a.or(b),
     }
-    fn add(a: Option<f64>, b: Option<f64>) -> Option<f64> {
-        match (a, b) {
-            (Some(a), Some(b)) => Some(a + b),
-            (a, b) => a.or(b),
-        }
+}
+
+fn add_u(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.saturating_add(b)),
+        (a, b) => a.or(b),
     }
-    fn add_u(a: Option<u64>, b: Option<u64>) -> Option<u64> {
-        match (a, b) {
-            (Some(a), Some(b)) => Some(a.saturating_add(b)),
-            (a, b) => a.or(b),
-        }
-    }
-    let diff = diff_counters(base, cur);
-    let mut by_stream: HashMap<&str, Sum> = HashMap::new();
+}
+
+/// Groups the rated indices of the latest sample by data stream (default backing index names only).
+fn sum_by_stream<'a>(
+    diff: &Diff<'a>,
+    cur: &'a Stamped<IndexCounters>,
+) -> HashMap<&'a str, StreamSum> {
+    let mut by_stream: HashMap<&str, StreamSum> = HashMap::new();
     for r in &diff.rated {
         let row = &cur.value.rows[r.row];
         let Some(stream) = data_stream_of(&row.name) else {
             continue;
         };
-        let s = by_stream.entry(stream).or_insert(Sum {
+        let s = by_stream.entry(stream).or_insert(StreamSum {
             backing: 0,
             indexing: None,
             search: None,
@@ -621,17 +774,62 @@ pub fn build_data_stream_rates(
         s.docs = add_u(s.docs, row.docs);
         s.size = add_u(s.size, row.size);
     }
+    by_stream
+}
+
+/// The indexing and search rate of every data stream, by name: the source of the rate columns of
+/// the data stream list and of the chips of its detail. Built from the same counter pair as the
+/// busiest list of Rates (5.32).
+#[derive(Debug, Clone, Default)]
+pub struct StreamRates {
+    /// Epoch milliseconds of the latest sample (part of the version of an answer that uses it).
+    pub at_ms: i64,
+    /// False until two samples at least a second apart exist: every rate is then unknown.
+    pub ready: bool,
+    pub by_stream: HashMap<String, (Option<f64>, Option<f64>)>,
+}
+
+impl StreamRates {
+    /// The indexing and search rate of one stream (`None` for a stream with no backing index
+    /// of the default name).
+    pub fn get(&self, name: &str) -> Option<(Option<f64>, Option<f64>)> {
+        self.by_stream.get(name).copied()
+    }
+}
+
+/// Rates of all data streams. Pure.
+pub fn build_stream_rates(
+    base: Option<&Stamped<IndexCounters>>,
+    cur: &Stamped<IndexCounters>,
+) -> StreamRates {
+    let diff = diff_counters(base, cur);
+    let ready = diff.window_s.is_some();
+    let by_stream = sum_by_stream(&diff, cur)
+        .into_iter()
+        .map(|(name, s)| (name.to_owned(), (s.indexing, s.search)))
+        .collect();
+    StreamRates {
+        at_ms: cur.at_ms,
+        ready,
+        by_stream,
+    }
+}
+
+/// The busiest data streams: sums over the backing indices. Pure.
+pub fn build_data_stream_rates(
+    base: Option<&Stamped<IndexCounters>>,
+    cur: &Stamped<IndexCounters>,
+    q: &IndexRatesParsed,
+) -> DataStreamRatesResponse {
+    let diff = diff_counters(base, cur);
+    let by_stream = sum_by_stream(&diff, cur);
     let mut rows: Vec<DataStreamRateRow> = Vec::new();
     if diff.window_s.is_some() {
         rows = by_stream
             .into_iter()
             .filter(|(name, s)| match &q.q {
                 Some(text) => name.contains(text.as_str()),
-                None => match q.sort {
-                    RateSort::Indexing => s.indexing,
-                    RateSort::Search => s.search,
-                }
-                .is_some_and(|v| v > 0.0),
+                None => q.is_active(s.indexing, s.search),
             })
             .map(|(name, s)| DataStreamRateRow {
                 data_stream: name.to_owned(),
@@ -644,12 +842,15 @@ pub fn build_data_stream_rates(
             .collect();
     }
     let matching = len32(rows.len());
-    top_n(
+    q.order(
         &mut rows,
-        q.limit,
-        |r| match q.sort {
+        |r, sort| match sort {
             RateSort::Indexing => r.indexing_per_s,
             RateSort::Search => r.search_per_s,
+            RateSort::Docs => r.docs.map(|v| v as f64),
+            RateSort::Size => r.size_bytes.map(|v| v as f64),
+            RateSort::Backing => Some(f64::from(r.backing_indices)),
+            RateSort::Name => None,
         },
         |r| r.data_stream.as_str(),
     );
@@ -760,6 +961,19 @@ impl OpsInsightCache {
         cluster: &str,
         user_key: &str,
     ) -> Result<RatesResponse, EsError> {
+        self.rates_ordered(client, auth, cluster, user_key, RatesParsed::default())
+            .await
+    }
+
+    /// [`Self::rates`] with the node rows filtered and ordered as asked.
+    pub async fn rates_ordered(
+        &self,
+        client: &EsClient,
+        auth: &BasicAuth,
+        cluster: &str,
+        user_key: &str,
+        q: RatesParsed,
+    ) -> Result<RatesResponse, EsError> {
         let raw = self
             .rates
             .get(cluster, user_key, || {
@@ -771,7 +985,7 @@ impl OpsInsightCache {
             .record(cluster, user_key, SERIES_RATES, raw.taken_at, || {
                 node_sample(&raw)
             });
-        run_build(move || ring.read(|ring| build_rates(&raw, ring))).await
+        run_build(move || ring.read(|ring| build_rates(&raw, ring, &q))).await
     }
 
     /// The counters of all indices (single-flight, 2 s) paired with the reference sample.
@@ -829,6 +1043,18 @@ impl OpsInsightCache {
     ) -> Result<IndexRatesResponse, EsError> {
         let pair = self.index_pair(client, auth, cluster, user_key).await?;
         run_build(move || build_index_rates(pair.base.as_deref(), &pair.cur, &q)).await
+    }
+
+    /// The rate of every data stream by name (the same shared counters as the busiest list).
+    pub async fn stream_rates(
+        &self,
+        client: &EsClient,
+        auth: &BasicAuth,
+        cluster: &str,
+        user_key: &str,
+    ) -> Result<StreamRates, EsError> {
+        let pair = self.index_pair(client, auth, cluster, user_key).await?;
+        run_build(move || build_stream_rates(pair.base.as_deref(), &pair.cur)).await
     }
 
     /// The busiest data streams (sums over backing indices of the same counters).
@@ -910,16 +1136,10 @@ mod tests {
         assert_eq!(metric_group(&node_key("n", "zzz")), None);
     }
 
-    #[test]
-    fn cmp_rate_desc_puts_missing_last() {
-        let mut v = vec![None, Some(1.0), Some(5.0), None, Some(3.0)];
-        v.sort_by(|a, b| cmp_rate_desc(*a, *b));
-        assert_eq!(v, [Some(5.0), Some(3.0), Some(1.0), None, None]);
-    }
-
     fn query(f: impl FnOnce(&mut IndexRatesQuery)) -> Result<IndexRatesParsed, QueryError> {
         let mut q = IndexRatesQuery {
             sort: None,
+            dir: None,
             limit: None,
             q: None,
         };
@@ -952,5 +1172,303 @@ mod tests {
         assert!(query(|q| q.q = Some("   ".into())).unwrap().q.is_none());
         assert!(query(|q| q.q = Some("a".repeat(256))).is_err());
         assert!(query(|q| q.q = Some("a".repeat(255))).is_ok());
+    }
+
+    // ---- node rows and busiest lists: ordering, filter, validation
+
+    fn node_raw(id: &str, name: &str, index: u64, query: u64) -> NodeRateRaw {
+        NodeRateRaw {
+            node_id: id.to_owned(),
+            node: name.to_owned(),
+            index_total: Some(index),
+            delete_total: Some(0),
+            query_total: Some(query),
+            fetch_total: Some(0),
+            get_total: Some(0),
+        }
+    }
+
+    /// Four nodes sampled 10 s apart: indexing/s 1, 4, 4, 0 and search/s 8, 0, 2, 5.
+    fn node_fixture() -> (RatesRaw, Ring) {
+        let mut ring = Ring::default();
+        let mut last = RatesRaw::default();
+        for (t, k) in [(0_i64, 1_u64), (10_000, 2)] {
+            let raw = RatesRaw {
+                taken_at: t,
+                nodes: vec![
+                    node_raw("a", "Hot-1", 10 * k, 80 * k),
+                    node_raw("b", "hot-2", 40 * k, 0),
+                    node_raw("c", "warm-1", 40 * k, 20 * k),
+                    node_raw("d", "cold-1", 0, 50 * k),
+                ],
+            };
+            ring.push(t, node_sample(&raw));
+            last = raw;
+        }
+        (last, ring)
+    }
+
+    fn node_query(sort: Option<&str>, dir: Option<&str>, q: Option<&str>) -> RatesParsed {
+        RatesParsed::parse(&RatesQuery {
+            sort: sort.map(str::to_owned),
+            dir: dir.map(str::to_owned),
+            q: q.map(str::to_owned),
+        })
+        .unwrap()
+    }
+
+    fn node_names(q: &RatesParsed) -> Vec<String> {
+        let (raw, ring) = node_fixture();
+        build_rates(&raw, &ring, q)
+            .nodes
+            .into_iter()
+            .map(|n| n.node)
+            .collect()
+    }
+
+    #[test]
+    fn node_rows_sort_by_every_key_with_name_ties() {
+        // Default: indexing descending, ties by name.
+        assert_eq!(
+            node_names(&RatesParsed::default()),
+            ["hot-2", "warm-1", "Hot-1", "cold-1"]
+        );
+        assert_eq!(
+            node_names(&node_query(Some("indexing"), Some("asc"), None)),
+            ["cold-1", "Hot-1", "hot-2", "warm-1"]
+        );
+        // Names ascend by default, in plain byte order.
+        assert_eq!(
+            node_names(&node_query(Some("name"), None, None)),
+            ["Hot-1", "cold-1", "hot-2", "warm-1"]
+        );
+        assert_eq!(
+            node_names(&node_query(Some("name"), Some("desc"), None)),
+            ["warm-1", "hot-2", "cold-1", "Hot-1"]
+        );
+        assert_eq!(
+            node_names(&node_query(Some("search"), None, None)),
+            ["Hot-1", "cold-1", "warm-1", "hot-2"]
+        );
+        assert_eq!(
+            node_names(&node_query(Some("share"), Some("asc"), None)),
+            ["cold-1", "Hot-1", "hot-2", "warm-1"]
+        );
+        assert_eq!(
+            node_names(&node_query(Some("deviation"), None, None)),
+            ["hot-2", "warm-1", "Hot-1", "cold-1"]
+        );
+    }
+
+    #[test]
+    fn node_filter_is_substring_or_glob_and_keeps_totals() {
+        assert_eq!(
+            node_names(&node_query(None, None, Some("HOT"))),
+            ["hot-2", "Hot-1"]
+        );
+        assert_eq!(
+            node_names(&node_query(None, None, Some("*-1"))),
+            ["warm-1", "Hot-1", "cold-1"]
+        );
+        assert_eq!(
+            node_names(&node_query(None, None, Some("warm*"))),
+            ["warm-1"]
+        );
+        assert!(node_names(&node_query(None, None, Some("nope"))).is_empty());
+        let (raw, ring) = node_fixture();
+        let all = build_rates(&raw, &ring, &RatesParsed::default());
+        let some = build_rates(&raw, &ring, &node_query(None, None, Some("warm")));
+        assert_eq!(some.nodes.len(), 1);
+        assert_eq!(some.nodes_total, 4);
+        assert_eq!(some.totals.indexing_per_s, all.totals.indexing_per_s);
+    }
+
+    #[test]
+    fn node_query_validation() {
+        let bad_query = |sort: Option<&str>, dir: Option<&str>| {
+            RatesParsed::parse(&RatesQuery {
+                sort: sort.map(str::to_owned),
+                dir: dir.map(str::to_owned),
+                q: None,
+            })
+            .is_err()
+        };
+        assert!(bad_query(Some("nope"), None));
+        assert!(bad_query(None, Some("sideways")));
+        assert!(!bad_query(Some("share"), Some("DESC")));
+        assert!(
+            RatesParsed::parse(&RatesQuery {
+                q: Some("a".repeat(256)),
+                ..RatesQuery::default()
+            })
+            .is_err()
+        );
+    }
+
+    fn counters(rows: &[(&str, u64, u64, u64, u64)]) -> IndexCounters {
+        IndexCounters {
+            rows: rows
+                .iter()
+                .map(|(n, i, s, d, z)| IndexRow {
+                    name: (*n).to_owned(),
+                    indexing: Some(*i),
+                    search: Some(*s),
+                    docs: Some(*d),
+                    size: Some(*z),
+                })
+                .collect(),
+            truncated: false,
+        }
+    }
+
+    /// Ten seconds apart: b indexes 5/s, c indexes 5/s and searches 1/s, a searches 3/s, d is idle.
+    fn index_fixture() -> (Stamped<IndexCounters>, Stamped<IndexCounters>) {
+        let base = Stamped {
+            at_ms: 0,
+            value: counters(&[
+                ("a", 0, 0, 10, 100),
+                ("b", 0, 0, 20, 50),
+                ("c", 0, 0, 5, 900),
+                ("d", 0, 0, 7, 10),
+            ]),
+        };
+        let cur = Stamped {
+            at_ms: 10_000,
+            value: counters(&[
+                ("a", 0, 30, 10, 100),
+                ("b", 50, 0, 20, 50),
+                ("c", 50, 10, 5, 900),
+                ("d", 0, 0, 7, 10),
+            ]),
+        };
+        (base, cur)
+    }
+
+    fn index_rows(sort: &str, dir: Option<&str>, limit: Option<u32>) -> Vec<String> {
+        let (base, cur) = index_fixture();
+        let parsed = IndexRatesParsed::parse(&IndexRatesQuery {
+            sort: Some(sort.to_owned()),
+            dir: dir.map(str::to_owned),
+            limit,
+            q: None,
+        })
+        .unwrap();
+        build_index_rates(Some(&base), &cur, &parsed)
+            .rows
+            .into_iter()
+            .map(|r| r.index)
+            .collect()
+    }
+
+    #[test]
+    fn busiest_indices_sort_by_every_column() {
+        // The listed rows are the ones with a rate in the sorted metric (either metric for a
+        // column that is not a rate); ties go by name.
+        assert_eq!(index_rows("indexing", None, None), ["b", "c"]);
+        assert_eq!(index_rows("indexing", Some("asc"), None), ["b", "c"]);
+        assert_eq!(index_rows("search", None, None), ["a", "c"]);
+        assert_eq!(index_rows("search", Some("asc"), None), ["c", "a"]);
+        assert_eq!(index_rows("name", None, None), ["a", "b", "c"]);
+        assert_eq!(index_rows("name", Some("desc"), None), ["c", "b", "a"]);
+        assert_eq!(index_rows("docs", None, None), ["b", "a", "c"]);
+        assert_eq!(index_rows("docs", Some("asc"), None), ["c", "a", "b"]);
+        assert_eq!(index_rows("size", None, None), ["c", "a", "b"]);
+        // The cap keeps the best rows of the chosen order.
+        assert_eq!(index_rows("size", None, Some(2)), ["c", "a"]);
+        assert_eq!(index_rows("size", Some("asc"), Some(1)), ["b"]);
+    }
+
+    #[test]
+    fn busiest_query_validation() {
+        let parse = |sort: &str, dir: Option<&str>, streams: bool| {
+            let q = IndexRatesQuery {
+                sort: Some(sort.to_owned()),
+                dir: dir.map(str::to_owned),
+                ..IndexRatesQuery::default()
+            };
+            if streams {
+                IndexRatesParsed::parse_data_streams(&q)
+            } else {
+                IndexRatesParsed::parse(&q)
+            }
+        };
+        assert!(parse("backing", None, false).is_err());
+        assert!(parse("backing", None, true).is_ok());
+        assert!(parse("name", Some("up"), false).is_err());
+        assert!(parse("shards", None, true).is_err());
+        assert_eq!(parse("name", None, false).unwrap().dir, SortDir::Asc);
+        assert_eq!(parse("docs", None, false).unwrap().dir, SortDir::Desc);
+    }
+
+    #[test]
+    fn busiest_data_streams_sort_by_backing_indices() {
+        let base = Stamped {
+            at_ms: 0,
+            value: counters(&[
+                (".ds-big-2024.05.01-000001", 0, 0, 1, 1),
+                (".ds-big-2024.05.02-000002", 0, 0, 1, 1),
+                (".ds-big-2024.05.03-000003", 0, 0, 1, 1),
+                (".ds-small-2024.05.01-000001", 0, 0, 1, 1),
+            ]),
+        };
+        let cur = Stamped {
+            at_ms: 10_000,
+            value: counters(&[
+                (".ds-big-2024.05.01-000001", 10, 0, 100, 5),
+                (".ds-big-2024.05.02-000002", 10, 0, 100, 5),
+                (".ds-big-2024.05.03-000003", 10, 0, 100, 5),
+                (".ds-small-2024.05.01-000001", 90, 0, 500, 1),
+            ]),
+        };
+        let names = |sort: &str, dir: &str| -> Vec<String> {
+            let parsed = IndexRatesParsed::parse_data_streams(&IndexRatesQuery {
+                sort: Some(sort.to_owned()),
+                dir: Some(dir.to_owned()),
+                ..IndexRatesQuery::default()
+            })
+            .unwrap();
+            build_data_stream_rates(Some(&base), &cur, &parsed)
+                .rows
+                .into_iter()
+                .map(|r| r.data_stream)
+                .collect()
+        };
+        assert_eq!(names("backing", "desc"), ["big", "small"]);
+        assert_eq!(names("backing", "asc"), ["small", "big"]);
+        assert_eq!(names("indexing", "desc"), ["small", "big"]);
+        assert_eq!(names("docs", "desc"), ["small", "big"]);
+        assert_eq!(names("size", "desc"), ["big", "small"]);
+        assert_eq!(names("name", "desc"), ["small", "big"]);
+    }
+
+    #[test]
+    fn stream_rates_sum_default_named_backing_indices_only() {
+        let base = Stamped {
+            at_ms: 0,
+            value: counters(&[
+                (".ds-big-2024.05.01-000001", 0, 0, 1, 1),
+                (".ds-big-2024.05.02-000002", 0, 0, 1, 1),
+                ("restored-big-copy", 0, 0, 1, 1),
+            ]),
+        };
+        let cur = Stamped {
+            at_ms: 10_000,
+            value: counters(&[
+                (".ds-big-2024.05.01-000001", 10, 20, 1, 1),
+                (".ds-big-2024.05.02-000002", 30, 0, 1, 1),
+                ("restored-big-copy", 500, 500, 1, 1),
+            ]),
+        };
+        let r = build_stream_rates(Some(&base), &cur);
+        assert!(r.ready);
+        assert_eq!(r.at_ms, 10_000);
+        assert_eq!(r.get("big"), Some((Some(4.0), Some(2.0))));
+        // The renamed index is not attributed to any stream.
+        assert_eq!(r.by_stream.len(), 1);
+        assert_eq!(r.get("missing"), None);
+        // One sample only: the stream is known, its rates are not.
+        let first = build_stream_rates(None, &cur);
+        assert!(!first.ready);
+        assert_eq!(first.get("big"), Some((None, None)));
     }
 }

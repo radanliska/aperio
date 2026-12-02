@@ -33,6 +33,7 @@ use crate::snapshot::{ClusterSnapshot, now_ms};
 use crate::tables::{HEALTH_NONE, Health, NONE_ID, NULL_U64, ShardState, role};
 use crate::ttlcache::TtlCache;
 use crate::watermarks::marks_for;
+use crate::workprogress::Progress;
 
 /// How long a finished run is reused.
 pub const TTL: Duration = Duration::from_secs(15);
@@ -88,6 +89,8 @@ pub struct Inputs<'a> {
     pub ilm: &'a IlmCaches,
     pub streams: &'a TtlCache<DataStreamTable>,
     pub config: &'a HealthCheckConfig,
+    /// Where a run reports its progress (does nothing unless the caller asked for it).
+    pub progress: Progress,
 }
 
 impl HealthCheckCache {
@@ -467,16 +470,29 @@ fn replica_relevant(name: &str) -> bool {
 // ---------------------------------------------------------------- run
 
 /// Runs `check` unless its id is switched off in the configuration (then no call is made).
-async fn unless_off<F>(off: bool, check: F) -> Option<HealthCheckItem>
+/// Runs a check unless it is turned off; a finished check counts as one unit of progress.
+async fn unless_off<F>(progress: &Progress, off: bool, check: F) -> Option<HealthCheckItem>
 where
     F: std::future::Future<Output = HealthCheckItem>,
 {
-    if off { None } else { Some(check.await) }
+    if off {
+        return None;
+    }
+    let item = check.await;
+    progress.tick(1);
+    Some(item)
 }
 
 async fn execute(inp: &Inputs<'_>) -> HealthCheckResponse {
     let off = |id: &str| inp.config.disabled.iter().any(|d| d == id);
     let unassigned = inp.snapshot.shards.counts.unassigned;
+    // One unit per check that is on: every finished check counts, so the bar grows as they land.
+    let enabled = ap_config::HEALTH_CHECK_IDS
+        .iter()
+        .filter(|id| !off(id))
+        .count() as u64;
+    let progress = &inp.progress;
+    progress.phase("Running the checks", enabled, enabled, "checks");
     let (snapshot_items, explain, pending, rejections, pressure, node_stats) = tokio::join!(
         snapshot_checks(inp, !off("disk_watermarks")),
         async {
@@ -486,29 +502,45 @@ async fn execute(inp: &Inputs<'_>) -> HealthCheckResponse {
                 None
             }
         },
-        unless_off(off("pending_tasks"), check_pending(inp)),
-        unless_off(off("thread_pool_rejections"), check_rejections(inp)),
-        unless_off(off("indexing_pressure"), check_pressure(inp)),
+        unless_off(progress, off("pending_tasks"), check_pending(inp)),
+        unless_off(
+            progress,
+            off("thread_pool_rejections"),
+            check_rejections(inp)
+        ),
+        unless_off(progress, off("indexing_pressure"), check_pressure(inp)),
         async {
             if off("file_descriptors") && off("circuit_breakers") {
                 Vec::new()
             } else {
-                check_node_stats(inp).await
+                let items = check_node_stats(inp).await;
+                for _ in &items {
+                    progress.tick(1);
+                }
+                items
             }
         },
     );
     let (read_only, settings, ilm, ilm_unmanaged, slm, license) = tokio::join!(
-        unless_off(off("read_only_blocks"), check_read_only(inp)),
-        unless_off(off("allocation_settings"), check_settings(inp)),
-        unless_off(off("ilm"), check_ilm(inp)),
-        unless_off(off("ilm_unmanaged"), check_ilm_unmanaged(inp)),
-        unless_off(off("slm"), check_slm(inp)),
-        unless_off(off("license"), check_license(inp)),
+        unless_off(progress, off("read_only_blocks"), check_read_only(inp)),
+        unless_off(progress, off("allocation_settings"), check_settings(inp)),
+        unless_off(progress, off("ilm"), check_ilm(inp)),
+        unless_off(progress, off("ilm_unmanaged"), check_ilm_unmanaged(inp)),
+        unless_off(progress, off("slm"), check_slm(inp)),
+        unless_off(progress, off("license"), check_license(inp)),
     );
     let (fields, deprecations, dated) = tokio::join!(
-        unless_off(off("total_fields_limit"), check_total_fields(inp)),
-        unless_off(off("upgrade_deprecations"), check_deprecations(inp)),
-        unless_off(off("datastream_dated_names"), check_dated_names(inp)),
+        unless_off(progress, off("total_fields_limit"), check_total_fields(inp)),
+        unless_off(
+            progress,
+            off("upgrade_deprecations"),
+            check_deprecations(inp)
+        ),
+        unless_off(
+            progress,
+            off("datastream_dated_names"),
+            check_dated_names(inp)
+        ),
     );
 
     let mut checks = snapshot_items;
@@ -563,6 +595,7 @@ async fn execute(inp: &Inputs<'_>) -> HealthCheckResponse {
             St::NotUsed => counts.not_used += 1,
         }
     }
+    progress.finish();
     HealthCheckResponse {
         taken_at: now_ms(),
         counts,
@@ -593,7 +626,8 @@ async fn snapshot_checks(inp: &Inputs<'_>, with_disk: bool) -> Vec<HealthCheckIt
     };
     let snap = Arc::clone(&inp.snapshot);
     let cfg = inp.config.clone();
-    run_build(move || snapshot_items(&snap, &cfg, marks.as_deref()))
+    let progress = inp.progress.clone();
+    run_build(move || snapshot_items(&snap, &cfg, marks.as_deref(), &progress))
         .await
         .unwrap_or_else(|_| {
             vec![mk(
@@ -611,20 +645,27 @@ fn snapshot_items(
     snap: &ClusterSnapshot,
     cfg: &HealthCheckConfig,
     marks: Option<&Watermarks>,
+    progress: &Progress,
 ) -> Vec<HealthCheckItem> {
-    let mut out = vec![check_cluster_status(snap), check_unassigned(snap)];
+    let mut out = Vec::new();
+    let mut add = |item: HealthCheckItem| {
+        out.push(item);
+        progress.tick(1);
+    };
+    add(check_cluster_status(snap));
+    add(check_unassigned(snap));
     if let Some(marks) = marks {
-        out.push(check_disk(snap, marks));
+        add(check_disk(snap, marks));
     }
-    out.push(check_shards_per_node(snap, cfg));
-    out.push(check_shards_per_heap(snap, cfg));
-    out.push(check_tiny_shards(snap, cfg));
-    out.push(check_huge_shards(snap, cfg));
-    out.push(check_zero_replicas(snap));
-    out.push(check_heap(snap, cfg));
-    out.push(check_cpu(snap, cfg));
-    out.push(check_masters(snap));
-    out.push(check_versions(snap));
+    add(check_shards_per_node(snap, cfg));
+    add(check_shards_per_heap(snap, cfg));
+    add(check_tiny_shards(snap, cfg));
+    add(check_huge_shards(snap, cfg));
+    add(check_zero_replicas(snap));
+    add(check_heap(snap, cfg));
+    add(check_cpu(snap, cfg));
+    add(check_masters(snap));
+    add(check_versions(snap));
     out
 }
 
@@ -2621,40 +2662,64 @@ fn dated_tip(g: &Group) -> String {
     lines.join("\n")
 }
 
-/// The verdict and the table from the analyzed groups.
+/// The verdict and the table from the analyzed groups. The severity comes from the groups that
+/// are still growing; the others (no new stream in 7 days) are only counted as old streams to
+/// clean up. Groups the configuration ignores are not looked at.
 fn dated_item(groups: &[Group], streams_total: usize, cfg: &HealthCheckConfig) -> HealthCheckItem {
     let (warning, critical) = (
         cfg.dated_ds_warning as usize,
         cfg.dated_ds_critical as usize,
     );
-    let shown: Vec<&Group> = groups.iter().filter(|g| g.members >= warning).collect();
-    let worst = shown.first();
+    let kept: Vec<&Group> = groups
+        .iter()
+        .filter(|g| !datedstreams::is_ignored(&g.base, &cfg.dated_ds_ignore))
+        .collect();
+    let shown: Vec<&Group> = kept
+        .iter()
+        .copied()
+        .filter(|g| g.members >= warning)
+        .collect();
+    let active: Vec<&Group> = shown.iter().copied().filter(|g| g.is_active()).collect();
+    let old: Vec<&Group> = shown.iter().copied().filter(|g| !g.is_active()).collect();
+    let old_streams: usize = old.iter().map(|g| g.members).sum();
+    let worst = active.iter().copied().max_by_key(|g| g.members);
     let status = match worst {
         Some(g) if g.members >= critical => St::Critical,
         Some(_) => St::Warning,
         None => St::Ok,
     };
-    let summary = match worst {
-        None => match groups.first() {
+    let mut summary = match worst {
+        None => match kept.iter().copied().max_by_key(|g| g.members) {
             None => format!(
                 "None of the {streams_total} data streams has a name that ends in a date or time."
             ),
-            Some(g) => format!(
+            Some(g) if old.is_empty() => format!(
                 "No group of data streams that differ only by a date has {warning} or more members; the largest, {}, has {}.",
                 g.display, g.members
             ),
+            Some(_) => {
+                "No group of data streams that differ only by a date is still growing.".to_owned()
+            }
         },
         Some(g) => format!(
-            "{} of data streams differ only by a date in their name; the largest, {}, has {} streams (warning from {warning}, critical from {critical}).",
-            plural(shown.len(), "group", "groups"),
+            "{} of data streams that are still growing differ only by a date in their name; the largest, {}, has {} streams (warning from {warning}, critical from {critical}).",
+            plural(active.len(), "group", "groups"),
             g.display,
             g.members
         ),
     };
+    if !old.is_empty() {
+        summary.push_str(&format!(
+            " {} to clean up in {} that no longer {}.",
+            plural(old_streams, "old stream", "old streams"),
+            plural(old.len(), "group", "groups"),
+            if old.len() == 1 { "grows" } else { "grow" }
+        ));
+    }
     let mut it = mk(DATED_ID, DATED_TITLE, status, summary);
-    if status != St::Ok {
+    if !shown.is_empty() {
         it.note = Some(
-            "Shards and sizes are exact for the streams that exist now. The forecast is an estimate from the streams created in the last 7 days, never a measurement; its inputs are in the tooltip of the row."
+            "Shards and sizes are exact for the streams that exist now. The forecast is an estimate from the streams created in the last 7 days, never a measurement; its inputs are in the tooltip of the row. Groups that still grow come first; the severity counts only them."
                 .to_owned(),
         );
         let rows: Vec<Vec<String>> = shown
@@ -2709,28 +2774,27 @@ fn dated_item(groups: &[Group], streams_total: usize, cfg: &HealthCheckConfig) -
     it
 }
 
-async fn check_dated_names(inp: &Inputs<'_>) -> HealthCheckItem {
-    const WHAT: &str = "the data streams (_data_stream)";
+/// What the dated stream check and its page endpoint read.
+enum DatedLoad {
+    /// The index list was refused.
+    Refused,
+    NoStreams,
+    /// The groups (default order) and the number of data streams.
+    Groups(Vec<Group>, usize),
+}
+
+async fn load_dated_groups(inp: &Inputs<'_>) -> Result<DatedLoad, EsError> {
     if indices_refused(&inp.snapshot) {
-        return refused(DATED_ID, DATED_TITLE, "the index list (_cat/indices)");
+        return Ok(DatedLoad::Refused);
     }
-    let table = match inp
+    let table = inp
         .streams
         .get(inp.cluster, inp.user_key, || {
             fetch_streams(inp.client, inp.auth)
         })
-        .await
-    {
-        Ok(t) => t,
-        Err(e) => return not_checked(DATED_ID, DATED_TITLE, WHAT, &e),
-    };
+        .await?;
     if table.is_empty() {
-        return mk(
-            DATED_ID,
-            DATED_TITLE,
-            St::NotUsed,
-            "There are no data streams.",
-        );
+        return Ok(DatedLoad::NoStreams);
     }
     // The ILM policies are only needed for a stream that is under ILM, and a failure of that
     // call only makes the retention of those streams unknown.
@@ -2749,23 +2813,139 @@ async fn check_dated_names(inp: &Inputs<'_>) -> HealthCheckItem {
     } else {
         None
     };
-    let (snap, cfg) = (Arc::clone(&inp.snapshot), inp.config.clone());
+    let snap = Arc::clone(&inp.snapshot);
     let total = table.len();
-    let built = run_build(move || {
+    run_build(move || {
         let ages = policies.as_deref().map(ilm_delete_ages);
         let members = dated_members(&snap, &table, ages.as_ref());
-        let groups = datedstreams::analyze(&members, now_ms());
-        dated_item(&groups, total, &cfg)
+        DatedLoad::Groups(datedstreams::analyze(&members, now_ms()), total)
     })
-    .await;
-    built.unwrap_or_else(|_| {
-        mk(
+    .await
+}
+
+async fn check_dated_names(inp: &Inputs<'_>) -> HealthCheckItem {
+    const WHAT: &str = "the data streams (_data_stream)";
+    match load_dated_groups(inp).await {
+        Ok(DatedLoad::Refused) => refused(DATED_ID, DATED_TITLE, "the index list (_cat/indices)"),
+        Ok(DatedLoad::NoStreams) => mk(
             DATED_ID,
             DATED_TITLE,
-            St::NotChecked,
-            "The data stream names could not be examined.",
-        )
-    })
+            St::NotUsed,
+            "There are no data streams.",
+        ),
+        Ok(DatedLoad::Groups(groups, total)) => {
+            let cfg = inp.config.clone();
+            run_build(move || dated_item(&groups, total, &cfg))
+                .await
+                .unwrap_or_else(|_| {
+                    mk(
+                        DATED_ID,
+                        DATED_TITLE,
+                        St::NotChecked,
+                        "The data stream names could not be examined.",
+                    )
+                })
+        }
+        Err(e) => not_checked(DATED_ID, DATED_TITLE, WHAT, &e),
+    }
+}
+
+/// Default and largest window of the dated stream groups endpoint.
+pub const DATED_PAGE_DEFAULT: usize = 25;
+pub const DATED_PAGE_MAX: usize = 200;
+
+/// The row of one group on the page of all dated stream groups.
+fn dated_row(g: &Group) -> ap_api::DatedStreamGroup {
+    ap_api::DatedStreamGroup {
+        display: g.display.clone(),
+        base: g.base.clone(),
+        members: u32::try_from(g.members).unwrap_or(u32::MAX),
+        new7: u32::try_from(g.last7).unwrap_or(u32::MAX),
+        per_day7: g.per_day7,
+        window7: g.window7,
+        new30: u32::try_from(g.last30).unwrap_or(u32::MAX),
+        shards: g.shards,
+        primary_shards: g.primary_shards,
+        store: g.store,
+        primary_store: g.primary_store,
+        forecast: forecast_cell(g),
+        first: g.first.clone(),
+        last: g.last.clone(),
+        active: g.is_active(),
+        resolved: g.is_resolved(),
+        tip: dated_tip(g),
+    }
+}
+
+/// The window of the filtered, sorted groups for one request (pure part of the endpoint).
+fn dated_page_of(
+    groups: Vec<Group>,
+    prefixes: &[String],
+    q: &ap_api::DatedStreamsQuery,
+    taken_at: i64,
+) -> ap_api::DatedStreamsPage {
+    let before = groups.len();
+    let groups: Vec<Group> = groups
+        .into_iter()
+        .filter(|g| !datedstreams::is_ignored(&g.base, prefixes))
+        .collect();
+    let ignored = before - groups.len();
+    let active = groups.iter().filter(|g| g.is_active()).count();
+    let filter = datedstreams::Filter {
+        only_active: q.only_active.unwrap_or(false),
+        hide_resolved: q.hide_resolved.unwrap_or(false),
+    };
+    let offset = q.offset.unwrap_or(0) as usize;
+    let limit = (q.limit.unwrap_or(DATED_PAGE_DEFAULT as u32) as usize).clamp(1, DATED_PAGE_MAX);
+    let desc = q.dir.as_deref() == Some("desc");
+    let sort = q
+        .sort
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|s| (s, desc));
+    let (window, matched) = datedstreams::page(&groups, filter, sort, offset, limit, forecast_cell);
+    let names = q.names.unwrap_or(false).then(|| {
+        let (all, _) = datedstreams::page(&groups, filter, sort, 0, usize::MAX, forecast_cell);
+        all.iter().map(|g| format!("{}*", g.base)).collect()
+    });
+    let u = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    ap_api::DatedStreamsPage {
+        taken_at,
+        offset: u(offset),
+        matched: u(matched),
+        active: u(active),
+        inactive: u(groups.len() - active),
+        ignored: u(ignored),
+        groups: window.into_iter().map(dated_row).collect(),
+        names,
+    }
+}
+
+/// `GET /c/{c}/healthcheck/dated-streams`: a window of ALL groups of dated data streams, the
+/// ones that still grow first, with the filters of the screen. The configured ignore prefixes and
+/// the ones of the caller are applied first. `Ok(None)` when the index list was refused.
+pub async fn dated_streams_page(
+    inp: &Inputs<'_>,
+    q: &ap_api::DatedStreamsQuery,
+) -> Result<Option<ap_api::DatedStreamsPage>, EsError> {
+    let groups = match load_dated_groups(inp).await? {
+        DatedLoad::Refused => return Ok(None),
+        DatedLoad::NoStreams => Vec::new(),
+        DatedLoad::Groups(groups, _) => groups,
+    };
+    let mut prefixes = inp.config.dated_ds_ignore.clone();
+    if let Some(extra) = q.ignore.as_deref() {
+        prefixes.extend(
+            extra
+                .split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned),
+        );
+    }
+    let q = q.clone();
+    let page = run_build(move || dated_page_of(groups, &prefixes, &q, now_ms())).await?;
+    Ok(Some(page))
 }
 
 // ---------------------------------------------------------------- mapping field limit
@@ -3352,6 +3532,123 @@ mod tests {
             dated_run(&table, &snap, &dated_cfg(2, 4)).status,
             St::Warning
         );
+    }
+
+    /// The members of `n` streams `base-...`, all `shift_days` older than the fixture makes them.
+    fn dated_members_shifted(base: &str, n: usize, shift_days: i64) -> Vec<Member> {
+        let (table, snap) = dated_fixture(base, n, json!(null));
+        let mut members = dated_members(&snap, &table, None);
+        for m in &mut members {
+            m.first_backing_created = m.first_backing_created.map(|c| c - shift_days * DAY);
+        }
+        members
+    }
+
+    fn dated_run_members(members: &[Member], cfg: &HealthCheckConfig) -> HealthCheckItem {
+        let groups = datedstreams::analyze(members, T0);
+        dated_item(&groups, members.len(), cfg)
+    }
+
+    #[test]
+    fn dated_inactive_groups_never_set_the_severity() {
+        let old = dated_members_shifted("logs-old-", 25, 60);
+        let it = dated_run_members(&old, &dated_cfg(5, 20));
+        assert_eq!(it.status, St::Ok);
+        assert!(
+            it.summary.contains("25 old streams to clean up"),
+            "{}",
+            it.summary
+        );
+        assert!(it.summary.contains("still growing"), "{}", it.summary);
+        assert!(it.detail.is_some(), "the old group is still listed");
+
+        let mut both = dated_members_shifted("logs-new-", 6, 0);
+        both.extend(old);
+        let it = dated_run_members(&both, &dated_cfg(5, 20));
+        assert_eq!(
+            it.status,
+            St::Warning,
+            "the 25 old streams do not make it critical"
+        );
+        assert!(
+            it.summary
+                .contains("1 group of data streams that are still growing")
+        );
+        assert!(it.summary.contains("25 old streams to clean up in 1 group"));
+        let d = it.detail.unwrap();
+        assert_eq!(d.rows[0][0], "logs-new-<date>", "growing groups come first");
+        assert_eq!(d.rows[1][0], "logs-old-<date>");
+    }
+
+    #[test]
+    fn dated_ignored_prefixes_are_not_reported() {
+        let mut members = dated_members_shifted("logs-legacy-", 25, 0);
+        members.extend(dated_members_shifted("logs-keep-", 6, 0));
+        let mut cfg = dated_cfg(5, 20);
+        assert_eq!(dated_run_members(&members, &cfg).status, St::Critical);
+        cfg.dated_ds_ignore = vec!["logs-legacy-".to_owned()];
+        let it = dated_run_members(&members, &cfg);
+        assert_eq!(it.status, St::Warning);
+        let d = it.detail.unwrap();
+        assert_eq!(d.rows.len(), 1);
+        assert_eq!(d.rows[0][0], "logs-keep-<date>");
+        cfg.dated_ds_ignore.push("logs-".to_owned());
+        assert_eq!(dated_run_members(&members, &cfg).status, St::Ok);
+    }
+
+    #[test]
+    fn dated_page_filters_pages_sorts_and_ignores() {
+        let mut members = dated_members_shifted("a-grow-", 6, 0);
+        members.extend(dated_members_shifted("b-grow-", 3, 0));
+        members.extend(dated_members_shifted("c-quiet-", 8, 15));
+        members.extend(dated_members_shifted("d-gone-", 9, 90));
+        let groups = datedstreams::analyze(&members, T0);
+        let q = ap_api::DatedStreamsQuery::default();
+        let page = dated_page_of(groups.clone(), &[], &q, 7);
+        assert_eq!(page.taken_at, 7);
+        assert_eq!(
+            (page.matched, page.active, page.inactive, page.ignored),
+            (4, 2, 2, 0)
+        );
+        let order: Vec<&str> = page.groups.iter().map(|g| g.base.as_str()).collect();
+        assert_eq!(order, ["b-grow-", "a-grow-", "d-gone-", "c-quiet-"]);
+        assert!(page.names.is_none());
+        assert!(page.groups[0].active && !page.groups[0].resolved);
+        assert!(page.groups[2].resolved && !page.groups[2].active);
+        assert!(!page.groups[3].resolved && !page.groups[3].active);
+
+        let q = ap_api::DatedStreamsQuery {
+            only_active: Some(true),
+            names: Some(true),
+            limit: Some(1),
+            ..Default::default()
+        };
+        let page = dated_page_of(groups.clone(), &[], &q, 0);
+        assert_eq!((page.matched, page.groups.len()), (2, 1));
+        assert_eq!(
+            page.names.as_deref(),
+            Some(&["b-grow-*".to_owned(), "a-grow-*".to_owned()][..])
+        );
+
+        let q = ap_api::DatedStreamsQuery {
+            hide_resolved: Some(true),
+            offset: Some(2),
+            ..Default::default()
+        };
+        let page = dated_page_of(groups.clone(), &[], &q, 0);
+        assert_eq!((page.matched, page.offset), (3, 2));
+        assert_eq!(page.groups.len(), 1);
+        assert_eq!(page.groups[0].base, "c-quiet-");
+
+        let q = ap_api::DatedStreamsQuery {
+            sort: Some("members".to_owned()),
+            dir: Some("desc".to_owned()),
+            ..Default::default()
+        };
+        let page = dated_page_of(groups.clone(), &["b-".to_owned()], &q, 0);
+        assert_eq!((page.matched, page.ignored, page.active), (3, 1, 1));
+        let order: Vec<&str> = page.groups.iter().map(|g| g.base.as_str()).collect();
+        assert_eq!(order, ["d-gone-", "c-quiet-", "a-grow-"]);
     }
 
     #[test]

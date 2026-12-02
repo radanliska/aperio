@@ -4,7 +4,10 @@ import { EM_DASH } from './format';
 import {
   BUSIEST_LIMIT,
   buildBusiestQuery,
+  buildNodesQuery,
   busiestPath,
+  initialNodeRatesState,
+  resolveRatesSub,
   compactCount,
   deviationWord,
   formatDeleteRate,
@@ -105,10 +108,21 @@ describe('notes', () => {
   });
 });
 
+describe('node rows and sections', () => {
+  it('builds the node query and leaves an empty filter out', () => {
+    expect(buildNodesQuery(initialNodeRatesState())).toEqual({ sort: 'indexing', dir: 'desc' });
+    expect(buildNodesQuery({ sort: 'name', dir: 'asc', q: ' hot-* ' })).toEqual({ sort: 'name', dir: 'asc', q: 'hot-*' });
+    expect(resolveRatesSub(undefined, null)).toBe('nodes');
+    expect(resolveRatesSub('indices', 'nodes')).toBe('indices');
+    expect(resolveRatesSub(undefined, 'indices')).toBe('indices');
+  });
+});
+
 describe('query building', () => {
   it('leaves an empty name filter out', () => {
-    expect(buildBusiestQuery(initialBusiestState())).toEqual({ sort: 'indexing', limit: BUSIEST_LIMIT });
-    expect(buildBusiestQuery({ scope: 'indices', sort: 'search', q: '  logs-* ' })).toEqual({ sort: 'search', limit: BUSIEST_LIMIT, q: 'logs-*' });
+    expect(buildBusiestQuery(initialBusiestState())).toEqual({ sort: 'indexing', dir: 'desc', limit: BUSIEST_LIMIT });
+    expect(buildBusiestQuery({ scope: 'indices', sort: 'search', dir: 'asc', q: '  logs-* ' })).toEqual({ sort: 'search', dir: 'asc', limit: BUSIEST_LIMIT, q: 'logs-*' });
+    expect(buildBusiestQuery({ scope: 'datastreams', sort: 'name', dir: 'asc', q: '' })).toEqual({ sort: 'name', dir: 'asc', limit: BUSIEST_LIMIT });
   });
 
   it('builds routes', () => {

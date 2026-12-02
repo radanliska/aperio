@@ -9,11 +9,13 @@
   import { EM_DASH, formatBytes, formatDateTime, formatInt, formatLoad } from '../lib/format';
   import { NODE_SECTIONS, nodeSectionHashSub, nodeSectionOf } from '../lib/nodeShards';
   import { clusterHash } from '../lib/route';
+  import { TableSort } from '../lib/tablesort.svelte';
   import { formatCompact, formatDuration, ratioPercent, sectionError } from '../lib/units';
   import ErrorView from './ErrorView.svelte';
   import Gauge from './Gauge.svelte';
   import NodeShards from './NodeShards.svelte';
   import RateChips from './RateChips.svelte';
+  import SortTh from './SortTh.svelte';
 
   let { ctx, arg, sub }: { ctx: ClusterContext; arg?: string; sub?: string } = $props();
 
@@ -86,6 +88,8 @@
     queue: pools.reduce((n, [, p]) => n + (p.queue ?? 0), 0),
     rejected: pools.reduce((n, [, p]) => n + (p.rejected ?? 0), 0),
   });
+  const poolSort = new TableSort({ sort: 'pool', dir: 'asc' });
+  const gcSort = new TableSort({ sort: 'collector', dir: 'asc' });
   const collectors = $derived(Object.entries(stats?.jvm?.gc?.collectors ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
   const breakers = $derived(Object.entries(stats?.breakers ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
   const attributes = $derived(Object.entries(info?.attributes ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -189,12 +193,16 @@
               <table>
                 <thead>
                   <tr>
-                    <th scope="col">Pool</th><th scope="col" class="num">Threads</th><th scope="col" class="num">Active</th>
-                    <th scope="col" class="num">Queue</th><th scope="col" class="num">Rejected</th><th scope="col" class="num">Completed</th>
+                    <SortTh label="Pool" {...poolSort.col('pool')} />
+                    <SortTh label="Threads" {...poolSort.col('threads', 'number')} />
+                    <SortTh label="Active" {...poolSort.col('active', 'number')} />
+                    <SortTh label="Queue" {...poolSort.col('queue', 'number')} />
+                    <SortTh label="Rejected" {...poolSort.col('rejected', 'number')} />
+                    <SortTh label="Completed" {...poolSort.col('completed', 'number')} />
                   </tr>
                 </thead>
                 <tbody>
-                  {#each pools as [pool, p] (pool)}
+                  {#each poolSort.apply(pools, (e, k) => (k === 'pool' ? e[0] : (e[1][k as 'threads' | 'active' | 'queue' | 'rejected' | 'completed'] ?? null)), (e) => e[0]) as [pool, p] (pool)}
                     <tr>
                       <th scope="row" class="mono">{pool}</th>
                       <td class="num">{n(p.threads)}</td>
@@ -214,10 +222,15 @@
             <p class="muted small">JVM uptime {formatDuration(stats.jvm?.uptime_in_millis)}</p>
             <table>
               <thead>
-                <tr><th scope="col">Collector</th><th scope="col" class="num">Runs</th><th scope="col" class="num">Total time</th><th scope="col" class="num">Average</th></tr>
+                <tr>
+                  <SortTh label="Collector" {...gcSort.col('collector')} />
+                  <SortTh label="Runs" {...gcSort.col('runs', 'number')} />
+                  <SortTh label="Total time" {...gcSort.col('total', 'number')} />
+                  <SortTh label="Average" {...gcSort.col('average', 'number')} />
+                </tr>
               </thead>
               <tbody>
-                {#each collectors as [cname, g] (cname)}
+                {#each gcSort.apply(collectors, (e, k) => (k === 'collector' ? e[0] : k === 'runs' ? e[1].collection_count : k === 'total' ? e[1].collection_time_in_millis : e[1].collection_count && e[1].collection_time_in_millis !== null ? e[1].collection_time_in_millis / e[1].collection_count : null), (e) => e[0]) as [cname, g] (cname)}
                   <tr>
                     <th scope="row">{cname}</th>
                     <td class="num">{n(g.collection_count)}</td>
@@ -458,14 +471,14 @@
     width: 100%;
     border-collapse: collapse;
   }
-  th,
+  table :global(th),
   td {
     padding: 3px 8px;
     text-align: left;
     font-weight: normal;
     border-bottom: 1px solid var(--row-border);
   }
-  thead th {
+  table :global(thead th) {
     font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.03em;

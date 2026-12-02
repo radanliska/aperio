@@ -54,7 +54,6 @@ test('search and sort run on the server', async ({ page }) => {
   await expect.poll(async () => total(page)).toBe(all);
   const size = page.getByRole('columnheader', { name: /^Size$/ });
   await size.getByRole('button').click();
-  await size.getByRole('button').click();
   await expect(size).toHaveAttribute('aria-sort', 'descending');
 });
 
@@ -108,18 +107,23 @@ test('the backing indices sort by a clicked header', async ({ page }) => {
   const original = await names();
   const nameHeader = backing.getByRole('columnheader', { name: /^Index/ });
   await expect(nameHeader).toHaveAttribute('aria-sort', 'none');
-  await page.getByTestId('ds-sort-name').click();
+  await nameHeader.getByRole('button').click();
   await expect(nameHeader).toHaveAttribute('aria-sort', 'ascending');
   const asc = await names();
   expect(asc).toEqual([...original].sort((a, b) => a.localeCompare(b, 'en')));
-  await page.getByTestId('ds-sort-name').click();
+  await nameHeader.getByRole('button').click();
   await expect(nameHeader).toHaveAttribute('aria-sort', 'descending');
   expect(await names()).toEqual([...asc].reverse());
   // Sorting only reorders; the write index keeps its marker.
   await expect(page.getByTestId('ds-write-index')).toHaveCount(1);
-  await page.getByTestId('ds-sort-generation').click();
-  await expect(backing.getByRole('columnheader', { name: /^Gen\./ })).toHaveAttribute('aria-sort', 'ascending');
+  // A number column starts with the largest value: the newest generation first.
+  const genHeader = backing.getByRole('columnheader', { name: /^Gen\./ });
+  await genHeader.getByRole('button').click();
+  await expect(genHeader).toHaveAttribute('aria-sort', 'descending');
   await expect(nameHeader).toHaveAttribute('aria-sort', 'none');
+  expect(await names()).toEqual([...original].reverse());
+  await genHeader.getByRole('button').click();
+  await expect(genHeader).toHaveAttribute('aria-sort', 'ascending');
   expect(await names()).toEqual(original);
 });
 
@@ -132,4 +136,57 @@ test('the Data menu opens on Indices', async ({ page }) => {
   const items = page.getByRole('menu').getByRole('menuitem');
   await expect(items).toHaveText([/Aliases/, /Create index/, /Data Streams/, /ILM/, /Indices/, /Snapshots/, /Templates/]);
   await expect(items.nth(4)).toBeFocused();
+});
+
+test('the rate columns and the detail chips come from the shared counters and sort on the server', async ({ page }) => {
+  await open(page);
+  const endpoint = `api/c/${CLUSTER}/data-streams`;
+  // The rate columns appear once the server could read the counters; a dash stands for "not known yet".
+  for (const name of ['Indexing\\/s', 'Search\\/s']) {
+    await expect(page.getByRole('columnheader', { name: new RegExp(`^${name}$`) })).toBeVisible();
+  }
+  // Refresh until a second sample exists and a rate is shown.
+  const cell = page.getByTestId('ds-indexing').first();
+  await expect
+    .poll(
+      async () => {
+        const text = (await cell.innerText()).trim();
+        if (text !== '—') return true;
+        await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+        await page.waitForTimeout(1500);
+        return false;
+      },
+      { timeout: 60_000, intervals: [200] },
+    )
+    .toBe(true);
+  // The order is made by the server: rates in the asked direction, streams without a rate last.
+  for (const sort of ['indexing', 'search'] as const) {
+    for (const dir of ['desc', 'asc']) {
+      const res = await page.request.get(`${endpoint}?rates=true&sort=${sort}&dir=${dir}&limit=100`);
+      expect(res.ok()).toBe(true);
+      const body = await res.json();
+      expect(body.rates_loaded).toBe(true);
+      const values = (body.rows as Array<{ indexing_per_s: number | null; search_per_s: number | null }>).map((r) => (sort === 'indexing' ? r.indexing_per_s : r.search_per_s));
+      const known = values.filter((v): v is number => v !== null);
+      expect(values.slice(0, known.length).every((v) => v !== null), `${sort} ${dir}: unknown rates are last`).toBe(true);
+      expect(known).toEqual([...known].sort((a, b) => (dir === 'desc' ? b - a : a - b)));
+    }
+  }
+  // A click on a header sorts, with aria-sort; the keyboard works too.
+  const head = page.getByRole('columnheader', { name: /^Search\/s$/ });
+  await head.getByRole('button').click();
+  await expect(head).toHaveAttribute('aria-sort', 'descending');
+  await head.getByRole('button').click();
+  await expect(head).toHaveAttribute('aria-sort', 'ascending');
+  // Without `rates=true` the answer carries no rate and says so (the columns are then hidden).
+  const plain = await (await page.request.get(`${endpoint}?limit=5`)).json();
+  expect(plain.rates_loaded).toBe(false);
+  expect(plain.rows.every((r: { indexing_per_s: number | null }) => r.indexing_per_s === null)).toBe(true);
+  // The detail header has the chips of the stream, like the index detail.
+  await page.getByTestId('ds-open').first().click();
+  await expect(page.getByTestId('ds-detail')).toBeVisible();
+  const chips = page.getByTestId('rate-chips-datastream');
+  await expect(chips).toBeVisible();
+  await expect(chips).toContainText('Indexing');
+  await expect(chips).toContainText('Search');
 });

@@ -1,14 +1,17 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { IndexingPressureResponse } from '../api-types/IndexingPressureResponse';
+  import type { IndexingPressureRow } from '../api-types/IndexingPressureRow';
   import type { OpsFinding } from '../api-types/OpsFinding';
   import { api } from '../lib/api';
   import { followRefresh } from '../lib/autorefresh';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
   import { barWidth, formatPct, formatRate, pressureLevel } from '../lib/opsinsight';
+  import { TableSort } from '../lib/tablesort.svelte';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
+  import SortTh from './SortTh.svelte';
 
   const TEXT = {
     refresh: 'Refresh',
@@ -31,6 +34,9 @@
   let error = $state<unknown>(null);
   let loading = $state(false);
   let controller: AbortController | null = null;
+  const ts = new TableSort({ sort: 'memory', dir: 'desc' });
+  const rowValue = (r: IndexingPressureRow, k: string): string | number | null =>
+    k === 'node' ? r.node : k === 'memory' ? r.combined_percent : k === 'coordinating' ? r.coordinating_bytes : k === 'primary' ? r.primary_bytes : k === 'replica' ? r.replica_bytes : k === 'rejections' ? r.coordinating_rejections + r.primary_rejections + r.replica_rejections : r.rejections_per_s;
 
   async function load(): Promise<void> {
     controller?.abort();
@@ -80,17 +86,17 @@
       <table aria-label={TEXT.table} data-testid="pressure-table">
         <thead>
           <tr>
-            <th scope="col">{TEXT.cols.node}</th>
-            <th scope="col">{TEXT.cols.memory}</th>
-            <th scope="col" class="num">{TEXT.cols.coordinating}</th>
-            <th scope="col" class="num">{TEXT.cols.primary}</th>
-            <th scope="col" class="num">{TEXT.cols.replica}</th>
-            <th scope="col" class="num">{TEXT.cols.rejections}</th>
-            <th scope="col" class="num">{TEXT.cols.perS}</th>
+            <SortTh label={TEXT.cols.node} {...ts.col('node')} />
+            <SortTh label={TEXT.cols.memory} {...ts.col('memory', 'number')} />
+            <SortTh label={TEXT.cols.coordinating} {...ts.col('coordinating', 'number')} />
+            <SortTh label={TEXT.cols.primary} {...ts.col('primary', 'number')} />
+            <SortTh label={TEXT.cols.replica} {...ts.col('replica', 'number')} />
+            <SortTh label={TEXT.cols.rejections} {...ts.col('rejections', 'number')} />
+            <SortTh label={TEXT.cols.perS} {...ts.col('per_s', 'number')} />
           </tr>
         </thead>
         <tbody>
-          {#each data.rows as r (r.node)}
+          {#each ts.apply(data.rows, rowValue, (r) => r.node) as r (r.node)}
             {@const lvl = pressureLevel(r.combined_percent)}
             {@const rej = r.coordinating_rejections + r.primary_rejections + r.replica_rejections}
             <tr data-testid="pressure-row">

@@ -6,6 +6,7 @@
   import { nodeRateCell, nodeRateMap, nodeRateTitle, type NodeRateMap } from '../lib/nodeRates';
   import { formatBareRate } from '../lib/rates';
   import type { ClusterContext } from '../lib/cluster.svelte';
+  import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatInt, formatLoad, roleLabel } from '../lib/format';
   import { resetRoleSelection } from '../lib/nodeRoleFilter';
   import { loadKnownZones, resetZoneSelection } from '../lib/nodeZones';
@@ -20,7 +21,6 @@
     copyNodeQuery,
     fetchNodeWindow,
     hasNodeFilter,
-    nextSort,
     resetNodeFilter,
     type NodeQuery,
   } from '../lib/windows';
@@ -145,20 +145,20 @@
   const columns = $derived<Column[]>([
     { key: 'name', label: 'Name', sort: 'name', width: 'minmax(200px, 1fr)' },
     { key: 'ip', label: 'IP', sort: 'ip', width: '130px' },
-    ...(zones.length > 0 ? [{ key: 'zone', label: 'Zone', width: '90px' }] : []),
-    { key: 'roles', label: 'Roles', width: '170px' },
+    ...(zones.length > 0 ? [{ key: 'zone', label: 'Zone', sort: 'zone', width: '90px' }] : []),
+    { key: 'roles', label: 'Roles', sort: 'roles', width: '170px' },
     { key: 'master', label: 'Master', sort: 'master', width: '84px' },
-    { key: 'heap', label: 'Heap', sort: 'heap', width: absolute ? '190px' : '120px' },
-    { key: 'ram', label: 'RAM', sort: 'ram', width: absolute ? '190px' : '120px' },
-    { key: 'cpu', label: 'CPU', sort: 'cpu', width: absolute ? '200px' : '120px' },
+    { key: 'heap', label: 'Heap', sort: 'heap', kind: 'number' as const, width: absolute ? '190px' : '120px' },
+    { key: 'ram', label: 'RAM', sort: 'ram', kind: 'number' as const, width: absolute ? '190px' : '120px' },
+    { key: 'cpu', label: 'CPU', sort: 'cpu', kind: 'number' as const, width: absolute ? '200px' : '120px' },
     { key: 'load', label: 'Load', sort: 'load', width: '70px', align: 'right' },
     ...(ratesShown
       ? [
-          { key: 'indexing', label: 'Indexing/s', width: '150px' },
-          { key: 'search', label: 'Search/s', width: '84px', align: 'right' as const },
+          { key: 'indexing', label: 'Indexing/s', sort: 'indexing', kind: 'number' as const, width: '150px' },
+          { key: 'search', label: 'Search/s', sort: 'search', width: '84px', align: 'right' as const },
         ]
       : []),
-    { key: 'disk', label: 'Disk', sort: 'disk', width: absolute ? '210px' : '130px' },
+    { key: 'disk', label: 'Disk', sort: 'disk', kind: 'number' as const, width: absolute ? '210px' : '130px' },
     ...(watermarks?.enabled ? [{ key: 'mark', label: 'To watermark', sort: 'watermark', width: '210px' }] : []),
     { key: 'shards', label: 'Shards', sort: 'shards', width: '84px', align: 'right' },
     { key: 'version', label: 'Version', sort: 'version', width: '90px' },
@@ -168,7 +168,7 @@
   const nodes = $derived(nodesView(ctx.summary?.limits));
   const namesOnly = $derived(nodes.kind === 'names');
 
-  const onsort = (field: string) => Object.assign(view, nextSort(view, field));
+  const onsort = (next: SortState) => Object.assign(view, next);
   const matched = $derived(list.matched);
   const countText = $derived(
     matched === null

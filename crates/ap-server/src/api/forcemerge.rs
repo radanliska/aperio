@@ -7,6 +7,7 @@ use std::sync::Arc;
 use ap_api::ForceMergeQuery;
 use ap_es::forcemerge::{Inputs, ParsedQuery, Sources, add_pile_up_findings, build_ilm};
 use ap_es::snapshot::now_ms;
+use ap_es::workprogress::Progress;
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderValue, header};
@@ -15,6 +16,7 @@ use serde::Serialize;
 
 use super::detail::es_context;
 use super::load_snapshot;
+use super::progress::{self, Shared, Streaming};
 use crate::cluster_auth::ClusterCreds;
 use crate::error::ApiErr;
 use crate::extract::ApiQuery;
@@ -35,33 +37,42 @@ fn private_json<T: Serialize>(body: T) -> Response {
 pub async fn advice(
     State(state): State<Arc<AppState>>,
     creds: ClusterCreds,
+    streaming: Streaming,
     ApiQuery(query): ApiQuery<ForceMergeQuery>,
 ) -> Result<Response, ApiErr> {
     let parsed = ParsedQuery::parse(&query)?;
     let (client, auth) = es_context(&creds)?;
-    let snapshot = load_snapshot(&state, &creds).await?;
-    let body = state
-        .force_merge
-        .advice(
-            Inputs {
-                client: &client,
-                auth: &auth,
-                cluster: &creds.cluster,
-                user_key: &creds.cache_key,
-                snapshot,
-                sources: Sources {
-                    streams: &state.data_stream_cache,
-                    aliases: &state.alias_cache,
-                    ilm: &state.ilm_cache,
-                    ops: &state.ops_insight,
-                    relocation: &state.relocation_cache,
+    let key = streaming.key(&creds.cluster, &creds.cache_key, "forcemerge/advice");
+    let task_state = Arc::clone(&state);
+    progress::respond(&state, &streaming, key, move |progress| async move {
+        let state = task_state;
+        progress.indeterminate("Reading the cluster snapshot");
+        let snapshot = load_snapshot(&state, &creds).await?;
+        let body = state
+            .force_merge
+            .advice(
+                Inputs {
+                    client: &client,
+                    auth: &auth,
+                    cluster: &creds.cluster,
+                    user_key: &creds.cache_key,
+                    snapshot,
+                    sources: Sources {
+                        streams: &state.data_stream_cache,
+                        aliases: &state.alias_cache,
+                        ilm: &state.ilm_cache,
+                        ops: &state.ops_insight,
+                        relocation: &state.relocation_cache,
+                    },
+                    config: &state.config.force_merge,
+                    progress,
                 },
-                config: &state.config.force_merge,
-            },
-            &parsed,
-        )
-        .await?;
-    Ok(private_json(&*body))
+                &parsed,
+            )
+            .await?;
+        Ok(Shared(body))
+    })
+    .await
 }
 
 /// `GET /c/{c}/forcemerge/ilm`: policies with a forcemerge action and what is wrong with them,
@@ -98,6 +109,7 @@ pub async fn ilm(
                     relocation: &state.relocation_cache,
                 },
                 config: &state.config.force_merge,
+                progress: Progress::none(),
             })
             .await
             .ok(),

@@ -387,6 +387,10 @@ group cat-recovery 10s
 # Cluster settings editor (backlog item 5): a small mock is enough (it lists about 900 settings regardless).
 MOCK_EXTRA="--indices 300 --nodes 12" group cluster-settings 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group cluster-settings-perf 10s
+# First load of the Overview on a slow cluster: the mock holds back `_cat/shards` for 4 s.
+APERIO_MOCK_READ_DELAY_MS="_cat/shards=4000" MOCK_EXTRA="--indices 300 --nodes 12" group load-progress 10s
+# Honest progress of the slow reads: the health check runs its checks in groups (each held back a little), the force merge advisor waits on the ILM explain, the search statistics on the node statistics.
+APERIO_MOCK_READ_DELAY_MS="_cluster/pending_tasks=700,_license=700,_migration/deprecations=700,_ilm/explain=2500,_nodes/stats/indices/search=1800" MOCK_EXTRA="--indices 300 --nodes 12" group work-progress 10s
 # The Relocating tab: the mock has shards moving (progress advances with the clock) and planned moves.
 MOCK_EXTRA="--relocating 300 --planned 400" group relocating 10s
 MOCK_EXTRA="--relocating 3000 --planned 4000" group relocating-perf 10s
@@ -459,7 +463,7 @@ group_healthcheck() {
   start_mock healthcheck
   write_mock_config 10s
   sed "s/^listen = .*/listen = \"127.0.0.1:${port2}\"/" "${WORK}/mock.toml" > "${WORK}/mock-hc-disabled.toml"
-  printf '\n[health_check]\ndisabled = ["tiny_shards", "cpu"]\n' >> "${WORK}/mock-hc-disabled.toml"
+  printf '\n[health_check]\ndisabled = ["tiny_shards", "cpu"]\ndated_ds_ignore = ["legacy-dated-"]\n' >> "${WORK}/mock-hc-disabled.toml"
   start_server "${WORK}/mock.toml" "${SERVER_PORT}" app
   start_server "${WORK}/mock-hc-disabled.toml" "${port2}" hc-disabled
   run_spec healthcheck healthcheck.spec.ts APERIO_E2E_URL="${SERVER_URL}" APERIO_E2E_DISABLED_URL="http://127.0.0.1:${port2}/"
@@ -670,6 +674,8 @@ group_tab_sessions
 # Branding (favicons, wordmark) and the menu groups with the tour of every screen: read-only, a small mock is enough.
 MOCK_EXTRA="--indices 300 --nodes 12" group branding 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group menu-groups 10s
+# Every table of every screen has sortable headers or an explicit exemption (needs ILM-managed indices and moving shards for those tables).
+MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --relocating 50 --planned 60" group sortable-headers 10s
 
 # ---------------------------------------------------------------- accounts with partial rights (ARCHITECTURE 5.24, 5.25)
 # Four small mocks model the accounts of the restricted.spec.ts clusters (the first three see only the
