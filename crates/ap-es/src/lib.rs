@@ -50,6 +50,7 @@ pub mod tables;
 pub mod templates;
 pub mod ttlcache;
 pub mod watermarks;
+pub mod workprogress;
 
 pub use cache::{CacheRegistry, CacheSettings, ClusterCache, SnapshotSource, SweepStats};
 pub use client::{

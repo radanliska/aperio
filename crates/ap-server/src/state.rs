@@ -95,6 +95,8 @@ pub struct AppState {
     pub relocation_cache: ap_es::relocating::RelocationCache,
     /// Thread pools, tasks, master queue, indexing pressure, and their sample rings of the Tasks and thread pools page.
     pub ops_insight: ap_es::opsinsight::OpsInsightCache,
+    /// The trackers of the slow reads in flight, for the NDJSON progress of identical concurrent requests.
+    pub progress: ap_es::workprogress::Registry,
     /// The finished runs of the health check, one per (cluster, user), 15 seconds.
     pub health_check: ap_es::healthcheck::HealthCheckCache,
     /// The advice of the force merge advisor, 10 seconds per (cluster, user, query).
@@ -226,6 +228,7 @@ impl AppState {
             ),
             relocation_cache: ap_es::relocating::RelocationCache::default(),
             ops_insight: ap_es::opsinsight::OpsInsightCache::default(),
+            progress: ap_es::workprogress::Registry::default(),
             health_check: ap_es::healthcheck::HealthCheckCache::default(),
             force_merge: ap_es::forcemerge::ForceMergeCache::default(),
             capability_cache: ap_es::capabilities::CapabilityCache::default(),

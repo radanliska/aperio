@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ElapsedProgress from './ElapsedProgress.svelte';
   // "ILM what-if": an edited copy of a stored policy (nothing is saved) and what it would do to the
   // data of the indices that the policy manages, tier by tier.
   import { onDestroy, untrack } from 'svelte';
@@ -32,6 +33,7 @@
     notFound: (name: string) => `No policy named ${name}.`,
     calculate: 'Calculate',
     calculating: 'Calculating…',
+    running: 'Reading the policies and index data and working out the result…',
     cancel: 'Cancel',
     cancelled: 'The calculation was cancelled.',
     asOf: (t: string) => `Numbers as of ${t}`,
@@ -169,6 +171,7 @@
     </button>
     {#if running}
       <button type="button" onclick={cancel} data-testid="cap-ilm-cancel">{TEXT.cancel}</button>
+      <ElapsedProgress text={TEXT.running} label="Progress of the ILM what-if" />
     {:else if problem}
       <span class="muted" data-testid="cap-ilm-reason">{problem}</span>
     {:else if note}

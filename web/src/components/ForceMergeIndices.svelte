@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { ForceMergeResponse } from '../api-types/ForceMergeResponse';
   import type { ForceMergeRow } from '../api-types/ForceMergeRow';
   import { access } from '../lib/access.svelte';
   import { checkableNames, firstWhenAllDenied, opActionId } from '../lib/accessSelection';
   import { api } from '../lib/api';
+  import { WorkLoad } from '../lib/workprogress.svelte';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { formatBytes, formatDateTime, formatInt } from '../lib/format';
   import {
@@ -35,6 +36,7 @@
   import { TableSort } from '../lib/tablesort.svelte';
   import AccessReason from './AccessReason.svelte';
   import ErrorView from './ErrorView.svelte';
+  import LoadProgress from './LoadProgress.svelte';
   import Hint from './Hint.svelte';
   import OpFlow from './OpFlow.svelte';
   import SortTh from './SortTh.svelte';
@@ -81,6 +83,8 @@
   let q = $state('');
   let offset = $state(0);
   let controller: AbortController | null = null;
+  const work = new WorkLoad();
+  onDestroy(() => work.stop());
   let reloadTick = $state(0);
 
   async function load(v: { verdict: VerdictFilter; q: string; offset: number }): Promise<void> {
@@ -89,7 +93,7 @@
     controller = mine;
     loading = true;
     try {
-      const r = await api.get<ForceMergeResponse>(`${apiBase}/forcemerge/advice`, buildQuery(v), mine.signal);
+      const r = await work.run<ForceMergeResponse>(`${apiBase}/forcemerge/advice`, buildQuery(v), mine.signal);
       if (controller !== mine) return;
       data = r;
       error = null;
@@ -179,7 +183,7 @@
   {#if error && !data}
     <ErrorView {error} onretry={() => (reloadTick += 1)} />
   {:else if !data}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <LoadProgress load={work} label="Progress of the force merge advice" fallback={TEXT.loading} />
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => (reloadTick += 1)} />{/if}
 

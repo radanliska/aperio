@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { HotNodesResponse } from '../api-types/HotNodesResponse';
   import type { HotShardsResponse } from '../api-types/HotShardsResponse';
   import type { OpsFinding } from '../api-types/OpsFinding';
   import type { PlacementResponse } from '../api-types/PlacementResponse';
   import type { SkewResponse } from '../api-types/SkewResponse';
   import { api } from '../lib/api';
+  import { WorkLoad } from '../lib/workprogress.svelte';
   import { followRefresh } from '../lib/autorefresh';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
@@ -37,6 +38,7 @@
   import { sortRows, type SortState } from '../lib/sorting';
   import { loadSub, resolveSub, saveSub } from '../lib/subtabs';
   import ErrorView from './ErrorView.svelte';
+  import LoadProgress from './LoadProgress.svelte';
   import Hint from './Hint.svelte';
   import SortTh from './SortTh.svelte';
   import SubTabs from './SubTabs.svelte';
@@ -138,13 +140,15 @@
   let shards = $state.raw<HotShardsResponse | null>(null);
   let shardsError = $state<unknown>(null);
   let shardsController: AbortController | null = null;
+  const shardsWork = new WorkLoad();
+  onDestroy(() => shardsWork.stop());
 
   async function loadShards(): Promise<void> {
     shardsController?.abort();
     const mine = new AbortController();
     shardsController = mine;
     try {
-      const r = await api.get<HotShardsResponse>(`${apiBase}/hotspots/shards`, buildShardsQuery(primary, limit), mine.signal);
+      const r = await shardsWork.run<HotShardsResponse>(`${apiBase}/hotspots/shards`, buildShardsQuery(primary, limit), mine.signal);
       if (shardsController !== mine) return;
       shards = r;
       shardsError = null;
@@ -389,7 +393,7 @@
   {#if shardsError && !shards}
     <ErrorView error={shardsError} onretry={() => void loadShards()} />
   {:else if !shards}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <LoadProgress load={shardsWork} label="Progress of the hot shards" fallback={TEXT.loading} />
   {:else}
     {#if shardsError}<ErrorView error={shardsError} compact onretry={() => void loadShards()} />{/if}
     <p class="note" data-testid="hotshards-coverage">{coverageText(shards.candidates, shards.candidates_capped, shards.max_candidates)}</p>

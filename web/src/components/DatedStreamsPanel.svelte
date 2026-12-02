@@ -11,14 +11,12 @@
     DATED_TEXT as TEXT,
     addIgnored,
     countsText,
-    datedAriaSort,
     datedParams,
     emptyDatedQuery,
     groupState,
     loadIgnored,
     namesText,
     newCell,
-    nextDatedSort,
     openInDataStreamsHref,
     pageBounds,
     prevOffset,
@@ -29,6 +27,7 @@
   } from '../lib/datedstreams';
   import { formatBytes } from '../lib/format';
   import ErrorView from './ErrorView.svelte';
+  import SortTh from './SortTh.svelte';
 
   const COLUMNS: { key: string; label: string; num?: boolean }[] = [
     { key: 'group', label: 'Group' },
@@ -86,10 +85,6 @@
   function changeQuery(change: Partial<DatedQuery>): void {
     Object.assign(query, change);
     offset = 0;
-  }
-
-  function sortBy(key: string): void {
-    changeQuery(nextDatedSort(query, key));
   }
 
   function ignore(base: string): void {
@@ -160,14 +155,10 @@
           <thead>
             <tr>
               {#each COLUMNS as c (c.key)}
-                <th scope="col" class:num={c.num} aria-sort={datedAriaSort(query, c.key)}>
-                  <button type="button" class="sortbtn" onclick={() => sortBy(c.key)} data-testid="dated-sort-{c.key}">
-                    {c.label}<span class="arrow" aria-hidden="true">{query.sort === c.key ? (query.dir === 'asc' ? ' ▲' : ' ▼') : ''}</span>
-                  </button>
-                </th>
+                <SortTh label={c.label} key={c.key} kind={c.num ? 'number' : 'text'} sort={query.sort} dir={query.dir} onsort={(n) => changeQuery(n)} />
               {/each}
               <!-- Not sortable: these are the buttons of the row, not data. -->
-              <th scope="col"><span class="sr">Actions</span></th>
+              <SortTh label="Actions" exempt="the buttons of the row, not data" />
             </tr>
           </thead>
           <tbody>
@@ -242,7 +233,7 @@
     border-collapse: collapse;
     min-width: 100%;
   }
-  th,
+  table :global(th),
   td {
     text-align: left;
     padding: 4px 10px 4px 0;
@@ -250,7 +241,7 @@
     vertical-align: top;
     overflow-wrap: anywhere;
   }
-  th {
+  table :global(th) {
     font-size: 12px;
     color: var(--text-muted);
     font-weight: 600;
@@ -279,39 +270,10 @@
     padding: 1px 8px;
     font-size: 12px;
   }
-  .sortbtn {
-    all: unset;
-    cursor: pointer;
-    display: inline-flex;
-    gap: 4px;
-    align-items: center;
-    padding: 2px 0;
-  }
-  .sortbtn:hover {
-    color: var(--text);
-  }
-  .sortbtn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-    border-radius: 2px;
-  }
-  .arrow {
-    display: inline-block;
-    min-width: 1ch;
-    font-size: 9px;
-    color: var(--accent);
-  }
   .pager {
     display: flex;
     align-items: center;
     gap: 12px;
     margin-top: 8px;
-  }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
 </style>

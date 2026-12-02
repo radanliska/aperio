@@ -231,23 +231,23 @@ test.describe('default mock', () => {
       await expect(panel(page).getByTestId('dated-range')).toHaveText('Groups 1 to 6 of 6');
     });
 
+    const sortBtn = (page: Page, key: string) => panel(page).locator(`button[data-sort-key="${key}"]`);
     test('every column sorts on the server, both ways, and says so in aria-sort', async ({ page }) => {
       await openHealth(page);
-      const head = (key: string) => panel(page).locator('th', { has: page.getByTestId(`dated-sort-${key}`) });
-      await panel(page).getByTestId('dated-sort-group').click();
+      const head = (key: string) => panel(page).locator('th', { has: page.locator(`button[data-sort-key="${key}"]`) });
+      await sortBtn(page, 'group').click();
       await expect(head('group')).toHaveAttribute('aria-sort', 'ascending');
       await expect(rows(page).first()).toContainText('backfill-dated-<date>');
-      await panel(page).getByTestId('dated-sort-group').click();
+      await sortBtn(page, 'group').click();
       await expect(head('group')).toHaveAttribute('aria-sort', 'descending');
       await expect(rows(page).first()).toContainText('traces-dated-<date>');
-      await panel(page).getByTestId('dated-sort-members').click();
-      await panel(page).getByTestId('dated-sort-members').click();
+      await sortBtn(page, 'members').click();
       await expect(head('members')).toHaveAttribute('aria-sort', 'descending');
       await expect(head('group')).toHaveAttribute('aria-sort', 'none');
       await expect(rows(page).first()).toContainText('logs-dated-<date>');
       for (const key of ['new', 'shards', 'size', 'forecast', 'first', 'last']) {
-        await panel(page).getByTestId(`dated-sort-${key}`).click();
-        await expect(head(key)).toHaveAttribute('aria-sort', 'ascending');
+        await sortBtn(page, key).click();
+        await expect(head(key)).toHaveAttribute('aria-sort', key === 'shards' || key === 'size' ? 'descending' : 'ascending');
         await expect(rows(page)).toHaveCount(8);
       }
     });

@@ -30,6 +30,7 @@ use serde::Serialize;
 
 use super::detail::{ApiPath, es_context};
 use super::load_snapshot;
+use super::progress::{self, Streaming};
 use crate::cluster_auth::ClusterCreds;
 use crate::error::ApiErr;
 use crate::extract::ApiQuery;
@@ -225,41 +226,50 @@ pub async fn hotspot_nodes(
 pub async fn hotspot_shards(
     State(state): State<Arc<AppState>>,
     creds: ClusterCreds,
+    streaming: Streaming,
     ApiQuery(query): ApiQuery<HotShardsQuery>,
 ) -> Result<Response, ApiErr> {
     let parsed = HotShardsParsed::parse(&query)?;
     let (client, auth) = es_context(&creds)?;
-    // Best effort: a source that cannot be read is reported as unavailable in the answer.
-    let (streams, aliases) = tokio::join!(
-        state
-            .data_stream_cache
-            .get(&creds.cluster, &creds.cache_key, || {
-                fetch_data_streams(&client, &auth)
-            }),
-        state
-            .alias_cache
-            .get(&creds.cluster, &creds.cache_key, || fetch_aliases(
-                &client, &auth
-            )),
-    );
-    let lists = CandidateLists {
-        data_stream_write: streams
-            .ok()
-            .map(|t| t.newest_backing().into_iter().map(str::to_owned).collect()),
-        alias_write: aliases.ok().map(|t| t.write_indices()),
-    };
-    let body: HotShardsResponse = state
-        .ops_insight
-        .hot_shards(
-            &client,
-            &auth,
-            &creds.cluster,
-            &creds.cache_key,
-            parsed,
-            lists,
-        )
-        .await?;
-    Ok(private_json(body))
+    let key = streaming.key(&creds.cluster, &creds.cache_key, "hotspots/shards");
+    let task_state = Arc::clone(&state);
+    progress::respond(&state, &streaming, key, move |progress| async move {
+        let state = task_state;
+        // Best effort: a source that cannot be read is reported as unavailable in the answer.
+        progress.indeterminate("Reading the data stream and alias lists");
+        let (streams, aliases) = tokio::join!(
+            state
+                .data_stream_cache
+                .get(&creds.cluster, &creds.cache_key, || {
+                    fetch_data_streams(&client, &auth)
+                }),
+            state
+                .alias_cache
+                .get(&creds.cluster, &creds.cache_key, || fetch_aliases(
+                    &client, &auth
+                )),
+        );
+        let lists = CandidateLists {
+            data_stream_write: streams
+                .ok()
+                .map(|t| t.newest_backing().into_iter().map(str::to_owned).collect()),
+            alias_write: aliases.ok().map(|t| t.write_indices()),
+        };
+        let body: HotShardsResponse = state
+            .ops_insight
+            .hot_shards(
+                &client,
+                &auth,
+                &creds.cluster,
+                &creds.cache_key,
+                parsed,
+                lists,
+                &progress,
+            )
+            .await?;
+        Ok(body)
+    })
+    .await
 }
 
 /// `GET /c/{c}/hotspots/skew?index=`: docs and size per primary shard of one index, from one

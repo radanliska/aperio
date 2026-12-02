@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { SearchIndexStatsResponse } from '../api-types/SearchIndexStatsResponse';
   import { api } from '../lib/api';
+  import { WorkLoad } from '../lib/workprogress.svelte';
   import { followRefresh } from '../lib/autorefresh';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { formatBytes, formatInt } from '../lib/format';
@@ -20,6 +21,7 @@
     type IndexStatsState,
   } from '../lib/searchanalysis';
   import ErrorView from './ErrorView.svelte';
+  import LoadProgress from './LoadProgress.svelte';
   import Hint from './Hint.svelte';
   import SortTh from './SortTh.svelte';
 
@@ -56,6 +58,8 @@
   let error = $state<unknown>(null);
   let loading = $state(false);
   let controller: AbortController | null = null;
+  const work = new WorkLoad();
+  onDestroy(() => work.stop());
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   async function load(): Promise<void> {
@@ -64,7 +68,7 @@
     controller = mine;
     loading = true;
     try {
-      const r = await api.get<SearchIndexStatsResponse>(`${apiBase}/searchanalysis/indices`, buildIndexStatsQuery(q), mine.signal);
+      const r = await work.run<SearchIndexStatsResponse>(`${apiBase}/searchanalysis/indices`, buildIndexStatsQuery(q), mine.signal);
       if (controller !== mine) return;
       data = r;
       error = null;
@@ -113,7 +117,7 @@
   {#if error && !data}
     <ErrorView {error} onretry={() => void load()} />
   {:else if !data}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <LoadProgress load={work} label="Progress of the search statistics" fallback={TEXT.loading} />
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
     {#if data.truncated}<p class="note">{TEXT.truncated}</p>{/if}
