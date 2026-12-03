@@ -105,6 +105,7 @@ What was checked for 0.6.0, by the test files that exist in the repository. Ever
 | Diagnostics `snapshot_build` | per-source download and parse time, rows, bytes, and the dominating source | `web/e2e/diagnostics.spec.ts`, `crates/ap-debug/src/summary.rs` tests; PERFORMANCE 2.5 |
 | Smaller changes | "Checked" time on ILM and Force merge; menu click keeps focus on the group button; "1 sample" | `web/e2e/menu-groups.spec.ts`, `ilm.spec.ts`, `forcemerge.spec.ts` |
 | Test scripts and chart | `scripts/test-all-stacks.sh` runs the real specs and Rust tests on each stack in turn; the Helm chart was installed in a local kind cluster | the script itself (DEPLOYMENT section 3.2.1); `charts/aperio` |
+| Argo CD and Harbor delivery (not part of 0.6.0 code) | chart and image pushed to a Harbor with a private CA, Argo CD syncs the packaged chart to Synced and Healthy, the pod pulls the image from the private project, `/healthz` and `/api/clusters` answer through the Ingress; failure symptoms (missing pull secret, wrong robot password, missing or untrusted CA, missing session Secret, chart and image under one repository name) and the exact error texts; the CA recipes (`openssl` commands, extraction from `s_client`, SAN and IP SAN, `argocd` CLI forms) were each run | `deploy/argocd/README.md` (section "What was verified" lists the tool versions: kind 0.33.0 with Kubernetes 1.37.0, Argo CD and CLI 3.6.4, Harbor 2.15.4, ingress-nginx 1.13.3, Helm 4.3.2); `docs/DEPLOYMENT.md` section 12 |
 
 **Real-stack and suite numbers for 0.6.0.** `scripts/test-all-stacks.sh`, one stack at a time (e2e passed / failed / skipped, then the real Rust tests of `ap-server`):
 
@@ -129,7 +130,7 @@ The rest: workspace tests 1,577 passed, 0 failed; web unit tests 1,169 passed; t
 
 With one account per user the server keeps one snapshot per user, so 50 users in mode `login` hold about 2 GB; the cache cap of the `_cat` tables does not limit those snapshots.
 
-**Not verified:** the progress indicator against a real slow cluster (only the mock with `APERIO_MOCK_READ_DELAY_MS`); the dated streams list against a real cluster with thousands of dated groups; the Helm chart on clusters other than kind, and Argo CD.
+**Not verified:** the progress indicator against a real slow cluster (only the mock with `APERIO_MOCK_READ_DELAY_MS`); the dated streams list against a real cluster with thousands of dated groups; the Helm chart on clusters other than kind. For the Argo CD and Harbor procedure: a corporate Harbor or Argo CD, other ingress controllers and container runtimes than ingress-nginx and containerd, Linux x86_64 hosts (the test ran on arm64 with the amd64 image emulated, and with the Harbor registry container replaced by `registry:2.8.3`), the `harbor.yml` installer, a public CA, a live event stream through the Ingress, and the Git, ghcr and ApplicationSet examples.
 
 ## 3. What is not verified
 
