@@ -117,7 +117,10 @@ The backend is a single static Rust binary (axum, rustls, 8.4 MB on macOS arm64 
 | ![Performance: Rates, Indices section](docs/img/rates.png) | ![Performance: hot spots](docs/img/hot-spots.png) |
 | ![Health check with a summary bar](docs/img/health-check.png) | ![Health check: all dated data stream groups](docs/img/health-check-dated.png) |
 | ![Health check in the dark theme](docs/img/health-check-dark.png) | ![Force merge advisor with verdict chips](docs/img/force-merge.png) |
-| ![Search analysis: live shapes](docs/img/search-analysis.png) |  |
+| ![Search analysis: live shapes](docs/img/search-analysis.png) | ![Relocating: shards moving now and the throttling limits](docs/img/relocating.png) |
+| ![ILM: policies with phases and retention](docs/img/ilm-policies.png) | ![Capacity planner: the ILM what-if](docs/img/ilm-what-if.png) |
+| ![Snapshots of a repository](docs/img/snapshots.png) | ![Data Streams list](docs/img/data-streams.png) |
+| ![Node detail](docs/img/node-detail.png) | ![Cluster settings filtered to shard allocation](docs/img/cluster-settings.png) |
 
 Left to right, top to bottom:
 
@@ -138,6 +141,13 @@ Left to right, top to bottom:
 15. The Health check in the dark theme.
 16. Force merge advisor: a verdict in words for each index, with the reasons.
 17. Search analysis, Live shapes: masked query shapes with counts, times, and findings.
+18. Relocating: shards moving now with progress and time left, moves per node, and the throttling limits.
+19. ILM: every policy with its phases and retention, and the ILM status.
+20. Capacity planner, ILM what-if: change the phase ages of a policy and see the data per tier before and after (analysis only).
+21. Snapshots: the snapshots of a repository with state, duration, and failed shards (the Repositories and Running tabs are next to it).
+22. Data Streams: backing indices, size, template, and retention (ILM policy or data stream lifecycle).
+23. Node detail: heap, CPU, load, disk, thread pools with rejections, garbage collection, and circuit breakers.
+24. Cluster settings: every setting with its default and source; dynamic ones are edited through a reviewed change.
 
 ## Features
 
