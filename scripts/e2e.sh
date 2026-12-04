@@ -499,6 +499,11 @@ if [[ ${#ONLY[@]} -gt 0 ]]; then
   MOCK_EXTRA="--indices 2000 --nodes 12 --ilm-managed 300 --ilm-by-age" group_variant readme-screenshots-fm readme-screenshots 10s \
     APERIO_E2E_SCREENSHOTS=1 APERIO_E2E_SHOTS_SET=fm APERIO_E2E_MOCK="${MOCK_URL}"
 fi
+# Landing page screenshots (docs/img): tiered nodes, ILM-managed indices, shards moving and planned to move; same rule as above.
+if [[ ${#ONLY[@]} -gt 0 ]]; then
+  MOCK_EXTRA="--indices 2000 --nodes 12 --ilm-managed 300 --ilm-by-age --relocating 40 --planned 60" group site-screenshots 2s \
+    APERIO_E2E_SCREENSHOTS=1
+fi
 group events 1s \
   APERIO_E2E_MOCK="${MOCK_URL}" APERIO_E2E_BACKEND="http://127.0.0.1:${SERVER_PORT}" \
   APERIO_E2E_RESTART_CMD="${WORK}/app-server.sh"
