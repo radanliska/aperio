@@ -5,15 +5,107 @@
   </picture>
 </p>
 
-**Aperio** is a web admin UI for Elasticsearch **8.x and 9.x**. It is not just a replacement for [Cerebro](https://github.com/lmenezes/cerebro), which has had no release since 2021: it has a great many features Cerebro never had, and it goes much further and much deeper into what you need to see and do on a large cluster.
+<h3 align="center">The Elasticsearch admin UI that stays fast, even when your cluster is huge.</h3>
 
-**What it is for.** Aperio is first of all a small, very fast application for large corporate Elastic stacks: tens of thousands of indices, hundreds of nodes, several data centers (clusters laid out in zones, with the zone shown and filterable on every node), and petabytes of data. It was designed and measured against a synthetic cluster of **50,000 indices, 329,000 shards, 200 nodes, and 4.7 PB**, where a browser tab stays at a few MB of JavaScript heap and the whole server process needs tens of MB per user. Its biggest advantage over Cerebro is exactly this: it stays quick and light on very large deployments, because the server keeps one in-memory snapshot of the cluster and the browser only ever receives the window it shows.
+<p align="center">
+  <a href="https://github.com/radanliska/aperio/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/radanliska/aperio/ci.yml?branch=main&amp;label=CI"></a>
+  <a href="https://github.com/radanliska/aperio/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/radanliska/aperio"></a>
+  <a href="LICENSE"><img alt="License: PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue"></a>
+  <a href="https://hub.docker.com/r/radan16/aperio"><img alt="Docker Hub pulls" src="https://img.shields.io/docker/pulls/radan16/aperio"></a>
+</p>
+
+- **Built for huge clusters.** Designed and measured against a synthetic cluster of 50,000 indices, 329,000 shards, and 200 nodes: the browser tab stays at a few MB of JavaScript heap, because the server filters, sorts, and pages and the browser only receives the window it shows. (Measured on a synthetic cluster, not on a real one of that size: [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).)
+- **Small to run.** One static binary or one Docker image, no database, no other service.
+- **Your account, your permissions.** Requests run under the signed-in user's own Elasticsearch account, so Elasticsearch decides what each person may do. Accounts with few privileges (including ReadonlyREST) get a partial view instead of an error.
+- **Elasticsearch 8.x and 9.x**, with the screens an operator needs: shard matrix and density map, bulk index operations, edits staged and reviewed as a diff before anything is written, ILM, snapshots, data streams, a health check, a force merge advisor, search analysis, and a REST console.
+
+<p align="center">
+  <img src="docs/img/demo.gif" alt="Animated demo of Aperio: the Overview with the shard matrix and density map, the Indices list, and the Health check" width="900">
+</p>
+
+> **License in short.** Aperio is **source-available**, under the [PolyForm Noncommercial License 1.0.0](LICENSE) (it is not open source). You may read it, run it, and modify it for noncommercial purposes at no cost: personal use, and noncommercial organizations such as charities, schools, public research, and government. Companies get a free 14-day evaluation; continued commercial use needs a commercial license from IT Bay, s.r.o. See [COMMERCIAL.md](COMMERCIAL.md) or write to **aperio@it-bay.cz**. The license text is authoritative.
+
+## Quick start
+
+You have an Elasticsearch 8 or 9 cluster and want to look at Aperio. You need Docker.
+
+```bash
+docker run --rm --name aperio --read-only --cap-drop ALL --user 10001:10001 \
+  --add-host host.docker.internal:host-gateway \
+  -p 127.0.0.1:9000:9000 radan16/aperio:latest
+```
+
+1. Open <http://localhost:9000>. The Connect screen appears.
+2. Type the URL of your Elasticsearch, for example `https://es.example.com:9200`. The address must be reachable **from the container**: an Elasticsearch on the machine running Docker is `https://host.docker.internal:9200` (the `--add-host` option makes that name work on Linux too).
+3. If the cluster uses a self-signed certificate, tick **Do not verify the TLS certificate** (the screen flags it as an insecure connection; the safer way is a CA, see below).
+4. Choose **Username and password (an account of that cluster)** and press **Connect**, then sign in with an Elasticsearch account (a native user such as `elastic`). No LDAP is involved. For Elasticsearch without security pick **No authentication**.
+
+What to know:
+
+- There is no sign-in to Aperio itself by default; every cluster asks for its own Elasticsearch account. An LDAP or Active Directory login in front of Aperio is optional ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+- With no configuration file there is no session key either: a random one is generated, so sign-ins end when the container restarts (the log says so with warnings).
+- Sign-ins are kept in `Secure` cookies. Chrome accepts them over plain http on `localhost` and `127.0.0.1`; on any other host name, put a TLS-terminating reverse proxy in front, because browsers refuse `Secure` cookies on other plain-http origins ([docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) sets that up with one script).
+
+For a permanent setup, give Aperio a config file and a stable session key (`openssl rand -base64 32`). Minimal `aperio.toml` with one cluster:
+
+```toml
+[server]
+session_key_file = "/run/secrets/session_key"
+
+[[clusters]]
+id = "mycluster"
+name = "My cluster"
+url = "https://host.docker.internal:9200"
+auth = "basic"
+# ca_file = "/etc/aperio/es-ca.pem"   # trust your private CA (mount the file); preferred
+insecure = true                        # self-signed certificate: skips verification, flagged in the UI
+```
+
+```bash
+openssl rand -base64 32 > session_key
+chmod 644 aperio.toml session_key    # the container runs as user 10001
+docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 \
+  --add-host host.docker.internal:host-gateway -p 127.0.0.1:9000:9000 \
+  -v "$PWD/aperio.toml:/etc/aperio/aperio.toml:ro" -v "$PWD/session_key:/run/secrets/session_key:ro" \
+  radan16/aperio:latest
+```
+
+Open <http://localhost:9000>, click the cluster, and sign in with your Elasticsearch account. Add one `[[clusters]]` block per cluster; `auth_check = "root"` is for ReadonlyREST or a proxy without the `_security` API. Use `safeguards.allow_insecure = false` to forbid skipping certificate checks everywhere (the defaults allow it). Every key is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
+The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.6.0`); on Apple Silicon Docker runs it under emulation. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Not tested here: Docker Desktop and Windows. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
+
+## Why Aperio
+
+Aperio is a focused admin tool for Elasticsearch operators. Kibana's Stack Management is one area of a large analytics product, and Cerebro, the small admin UI it grew out of, has had no release since 2021. Aperio covers the day-to-day operations of both (indices, shards, templates, ILM, snapshots, a console) and adds views for big clusters (a density map of every index, relocations in progress and planned, hot spots, a health check, a force merge advisor). The table is a short version; every row has its source and access date in [docs/COMPARISON.md](docs/COMPARISON.md). "Not checked" means we did not look, not that the feature is absent.
+
+| | Aperio 0.6.0 | Kibana Stack Management | Cerebro 0.9.4 |
+|---|---|---|---|
+| License | PolyForm Noncommercial 1.0.0 (source-available) | AGPL v3 only, SSPL v1, and Elastic License 2.0 (triple) | MIT |
+| Latest release | 0.6.0 (2026-12-02) | v9.5.7 (2026-11-23) | v0.9.4 (2021-04-10) |
+| Index operations (open, close, force merge, refresh, clear cache, flush, delete) | Yes, also on a whole filter | Yes | Yes |
+| Shard allocation view, relocation | Yes (shard matrix, density map, relocating) | Not checked | Yes |
+| Data streams | Yes | Yes | No route |
+| ILM | Yes | Yes | No route |
+| Snapshots and restore | Yes | Yes | Yes |
+| Snapshot lifecycle policies (SLM) | Not included | Yes | No route |
+| REST console | Yes, no autocomplete | Yes, with autocomplete | Yes |
+| Search query profiling | Yes | Yes (Search Profiler) | No route |
+| Behavior on very large clusters | Measured on a synthetic 50,000-index, 200-node cluster only | Not documented | Not documented |
+| Runtime | One static binary or Docker image, no database | Not compared | Java 11 or newer |
+
+Kibana pages read are the unversioned Elastic Docs of 2026-12-04; "No route" means Cerebro's `conf/routes` has no route for it. Details, versions, and sources: [docs/COMPARISON.md](docs/COMPARISON.md).
+
+## What it is for
+
+Aperio is first of all a small, very fast application for large corporate Elastic stacks: tens of thousands of indices, hundreds of nodes, several data centers (clusters laid out in zones, with the zone shown and filterable on every node), and petabytes of data. It was designed and measured against a synthetic cluster of **50,000 indices, 329,000 shards, 200 nodes, and 4.7 PB**, where a browser tab stays at a few MB of JavaScript heap and the whole server process needs tens of MB per user. Its biggest advantage over Cerebro is exactly this: it stays quick and light on very large deployments, because the server keeps one in-memory snapshot of the cluster and the browser only ever receives the window it shows.
 
 Small clusters and small deployments work just as well: one static binary or one Docker image, no database, no other service.
 
-**More than Cerebro.** It keeps Cerebro's feature set and adds a lot on top, among them: a density map for thousands of indices, bulk operations on a whole filter, staged edits with a reviewed diff before anything is written, cluster settings with the source of every value, ILM, snapshots and restore, composable templates, a REST console, a view of the shards that are relocating and the moves still planned, a live list of cluster changes, node filters by role and zone (also on the Overview), partial views for accounts with few privileges (including ReadonlyREST), sign-in through LDAP or Active Directory or straight into the cluster, and an optional diagnostics mode for troubleshooting.
+**More than Cerebro.** It started as a modern replacement for [Cerebro](https://github.com/lmenezes/cerebro) (no release since 2021) and keeps its feature set. On top it adds, among others: a density map for thousands of indices, bulk operations on a whole filter, staged edits with a reviewed diff before anything is written, cluster settings with the source of every value, ILM, snapshots and restore, composable templates, a REST console, a view of the shards that are relocating and the moves still planned, a live list of cluster changes, node filters by role and zone (also on the Overview), partial views for accounts with few privileges (including ReadonlyREST), sign-in through LDAP or Active Directory or straight into the cluster, and an optional diagnostics mode for troubleshooting.
 
 The backend is a single static Rust binary (axum, rustls, 8.4 MB on macOS arm64 and 10.3 MB for Linux x86_64) with the Svelte 5 frontend embedded. There is no database: clusters live in a TOML file, UI preferences in `localStorage`, and the session in an encrypted cookie.
+
+## Screens
 
 | | |
 |---|---|
@@ -103,44 +195,7 @@ Not implemented: SLM, console autocomplete, several requests in one console edit
 
 Commands in this document that mention `brew` or `colima` are the macOS way to get Rust and a Docker engine; on Linux install the tools with your package manager and see `docs/DEPLOYMENT.md` section 2.1.
 
-## Quick start
-
-### Try it with one command (Docker)
-
-Build the image once (`scripts/build-linux.sh`, needs Docker), then:
-
-```bash
-docker run --rm --read-only --cap-drop ALL --user 10001:10001 -p 127.0.0.1:9000:9000 \
-  aperio:dev
-```
-
-Open http://localhost:9000, type the URL of your Elasticsearch, and pick how to authenticate to it: **no authentication** (Elasticsearch without security) or **username and password** (a native Elasticsearch account, no LDAP involved). The address must be reachable from the container.
-
-- Aperio itself has no login by default (the default, the same as an empty config; `APERIO_AUTH=none` says it explicitly): every cluster asks for its own Elasticsearch account, and the example publishes the port on `127.0.0.1` only. If you also want a sign-in to Aperio itself, configure the optional LDAP login (`docs/CONFIGURATION.md`).
-- No configuration file and no session key are needed: the defaults apply and a random key is generated, so sign-ins to clusters end when the container restarts. The log says so with warnings.
-- Sign-ins are kept in `Secure` cookies. Chrome accepts them over plain http on `localhost` and `127.0.0.1` (checked); on any other host name put a TLS-terminating reverse proxy in front, because browsers refuse `Secure` cookies on other plain-http origins.
-
-With a config file (one cluster, long sessions, a stable key):
-
-```bash
-cat > aperio.toml <<'EOF'
-[server]
-session_key_file = "/run/secrets/session_key"
-[session]
-idle_timeout = "24h"
-max_age = "7d"
-[[clusters]]
-id = "prod"
-name = "Production"
-url = "https://es.example.com:9200"
-auth = "basic"            # add auth_check = "root" for ReadonlyREST or a proxy
-EOF
-openssl rand -base64 32 > session_key
-docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 -p 127.0.0.1:9000:9000 \
-  -v "$PWD/aperio.toml:/etc/aperio/aperio.toml:ro" -v "$PWD/session_key:/run/secrets/session_key:ro" aperio:dev
-```
-
-The image is `linux/amd64`; on Apple Silicon Docker runs it emulated. An Elasticsearch on the host machine is `https://host.docker.internal:9200` from inside the container. `docs/DEPLOYMENT.md` section 3.1 covers that and SSH tunnels, and section 3.5 publishing the image to a registry and handing it to a colleague.
+## Running, developing, and deploying
 
 ### Development: mock cluster, server, and Vite
 
@@ -185,9 +240,9 @@ Two more single-node stacks put the access control in the ReadonlyREST plugin in
 
 An optional Elasticsearch 8 **without security** (profile `open`, http://localhost:9203) is there to try the no-authentication mode against a real cluster. It does not fit in the Docker VM next to the whole stack, so stop `es8` first; the commands are in the comment of `docker/compose.yaml`.
 
-### Production: Docker image or standalone binary
+### Deployment: Docker image, standalone binary, Kubernetes
 
-For HTTPS in front of the image with a private CA, a Caddy proxy, and a ready compose file, `scripts/aperio-setup.sh` does the setup; the step-by-step guide, with first-run troubleshooting, is [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md).
+The published image is `radan16/aperio` on Docker Hub; the commands below build the same image locally as `aperio:dev`. For HTTPS in front of the image with a private CA, a Caddy proxy, and a ready compose file, `scripts/aperio-setup.sh` does the setup; the step-by-step guide, with first-run troubleshooting, is [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md).
 
 ```bash
 scripts/build-linux.sh                      # image aperio:dev (linux/amd64, distroless) + dist/aperio-linux-x86_64
@@ -199,7 +254,7 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 -p 127
 
 Put it behind a TLS-terminating reverse proxy (the session cookie is `Secure`). The full guide, with the proxy settings for SSE, sub-path hosting, sizing, and key rotation, is [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Build without Docker: `npm --prefix web ci && npm --prefix web run build && cargo build --release -p ap-server`.
 
-Kubernetes and Argo CD: a Helm chart is in [charts/aperio](charts/aperio/README.md) and Argo CD examples in [deploy/argocd](deploy/argocd/README.md); see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) section 12 (not yet tested in a real cluster).
+**Kubernetes and Argo CD.** A Helm chart is in [charts/aperio](charts/aperio/README.md). [deploy/argocd/README.md](deploy/argocd/README.md) describes delivering it with Argo CD and Harbor (the Harbor route was run in a local kind cluster; its last section lists what was and was not tested). The chart was installed and run in a local kind cluster only: other clusters and ingress controllers were not tried. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) section 12.
 
 ### Troubleshooting: sign-in works, then every request is 401
 
@@ -222,7 +277,13 @@ When something fails and the cause is not obvious, switch on the extended debug 
 
 ## License
 
-Aperio is **source-available**: the code is public and licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). It is free for personal use and for noncommercial organizations (charities, schools, public research, government). Companies get a 14-day free evaluation; continued commercial use needs a license from IT Bay, s.r.o. Details and contact: [COMMERCIAL.md](COMMERCIAL.md). Contributions are welcome under the [CLA](CLA.md); see [CONTRIBUTING.md](CONTRIBUTING.md).
+Aperio is **source-available**, licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (copyright IT Bay, s.r.o.). It is free for personal use and for noncommercial organizations (charities, schools, public research, government). Companies get a 14-day free evaluation; continued commercial use needs a license from IT Bay, s.r.o. Details and contact: [COMMERCIAL.md](COMMERCIAL.md). Contributions are welcome under the [CLA](CLA.md); see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Support and contact
+
+- **Bugs and feature requests:** open an issue with the [issue templates](https://github.com/radanliska/aperio/issues/new/choose). For a bug, attach the diagnostic bundle (see Troubleshooting: diagnostics above) after skimming it.
+- **Security problems:** do not open a public issue; follow [SECURITY.md](SECURITY.md).
+- **Commercial licensing and anything else:** write to **aperio@it-bay.cz** ([COMMERCIAL.md](COMMERCIAL.md)).
 
 ## Documentation
 
@@ -236,7 +297,10 @@ Aperio is **source-available**: the code is public and licensed under the [PolyF
 | [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | the acceptance criteria with measured values, evidence, and what is not verified |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | the load test with up to 100 users: method, measured latency, memory, CPU, and what it found |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | what each release added, changed, and fixed |
+| [docs/COMPARISON.md](docs/COMPARISON.md) | Aperio next to Kibana Stack Management and Cerebro, a source and access date for every row |
 | [docs/PLAN.md](docs/PLAN.md) | stages and their status |
+| [deploy/argocd/README.md](deploy/argocd/README.md) | Kubernetes with Argo CD and Harbor: the delivery procedure and what was tested |
+| [charts/aperio/README.md](charts/aperio/README.md) | the Helm chart and its values |
 | [web/README.md](web/README.md) | frontend structure, how to add a screen, the JSON editor, and the end-to-end test recipe |
 | [crates/ap-mockes/README.md](crates/ap-mockes/README.md) | the synthetic Elasticsearch used for development and performance tests |
 | [config/aperio.example.toml](config/aperio.example.toml) | an annotated example config |
