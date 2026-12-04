@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aperio: Elasticsearch admin UI</title>
+<meta name="description" content="Aperio is a fast web admin UI for Elasticsearch 8.x and 9.x, built to stay quick on clusters with 50,000 indices and 200 nodes. One static binary or Docker image, no database.">
+<link rel="canonical" href="https://radanliska.github.io/aperio/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14161a" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon.ico" sizes="any">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Aperio">
+<meta property="og:title" content="Aperio: the Elasticsearch admin UI that stays fast on huge clusters">
+<meta property="og:description" content="A web admin UI for Elasticsearch 8.x and 9.x, designed and measured against 50,000 indices and 200 nodes.">
+<meta property="og:url" content="https://radanliska.github.io/aperio/">
+<meta property="og:image" content="https://radanliska.github.io/aperio/assets/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="#top" aria-label="Aperio, top of page">
+      <img src="assets/icon.svg" alt="" width="28" height="28">
+      <span>Aperio</span>
+    </a>
+    <nav aria-label="Page sections">
+      <ul>
+        <li><a href="#why">Why Aperio</a></li>
+        <li><a href="#screens">Screenshots</a></li>
+        <li><a href="#run">Run it</a></li>
+        <li><a href="#license">License</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="top" aria-labelledby="h1">
+    <div class="wrap">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/logo-on-dark.png">
+        <img class="logo" src="assets/logo-on-light.png" alt="Aperio" width="320" height="104">
+      </picture>
+      <h1 id="h1">The Elasticsearch admin UI that stays lightning-fast, even when your cluster is huge.</h1>
+      <p class="lead">Aperio is a web admin UI for Elasticsearch 8.x and 9.x. It was designed and measured against a synthetic cluster of 50,000 indices, 329,000 shards, and 200 nodes, and it ships as one static binary or one Docker image with no database.</p>
+      <p class="cta">
+        <a class="btn primary" href="https://github.com/radanliska/aperio">View on GitHub</a>
+        <a class="btn" href="https://github.com/radanliska/aperio#quick-start">Quick start</a>
+      </p>
+      <figure class="shot hero-shot">
+        <!-- Animated demo: when the recording exists, copy it to site/assets/demo.gif and replace the
+             <img> below with:
+             <img src="assets/demo.gif" alt="Short screen recording of Aperio: the Overview, the Indices list, and the Health check" width="1200" height="750"> -->
+        <img src="assets/overview-shards.jpg" alt="Aperio Overview: nodes down the side, a page of indices across, every shard a numbered square" width="1200" height="750">
+      </figure>
+    </div>
+  </section>
+
+  <section id="why" class="wrap" aria-labelledby="why-h">
+    <h2 id="why-h">Why Aperio</h2>
+    <p class="section-lead">It keeps what Cerebro users know and adds the checks, advisors, and safe bulk tools that large clusters need.</p>
+    <ul class="cards">
+      <li>
+        <h3>Health check</h3>
+        <p>26 read-only checks with severity, offenders, a hint that explains each check, and links to the screen that fixes it. A check that cannot be read is shown as not checked, never as healthy.</p>
+      </li>
+      <li>
+        <h3>Force merge advisor</h3>
+        <p>A verdict in words for every index (recommended, optional, not useful, write index) with segments per shard, deleted share, estimated reclaimed space, and the transient disk it needs.</p>
+      </li>
+      <li>
+        <h3>Search analysis</h3>
+        <p>Live query shapes from running searches with literals masked, search statistics per index and node, a profiling inspector, a slow log view, and checks for common query anti-patterns.</p>
+      </li>
+      <li>
+        <h3>Rates and hot spots</h3>
+        <p>Indexing and search rates for the cluster, nodes, indices, and data streams, plus hot nodes, hot shards, shard skew, and uneven placement.</p>
+      </li>
+      <li>
+        <h3>Bulk operations with a reviewed diff</h3>
+        <p>Open, close, delete, refresh, flush, force merge, and clear cache on a whole filter. Edits are staged and shown as a diff, and every write shows the exact request and asks for confirmation.</p>
+      </li>
+      <li>
+        <h3>Permission guidance for 403s</h3>
+        <p>Requests run under your own Elasticsearch account, so Elasticsearch decides what you may do. A refusal is shown in its own words, and accounts with few privileges get a partial view instead of an error.</p>
+      </li>
+    </ul>
+    <p class="more">Data streams, ILM, snapshots, templates, a REST console, a capacity planner, and more: see the <a href="https://github.com/radanliska/aperio#features">full feature list</a>. For how Aperio compares with other tools, see the <a href="https://github.com/radanliska/aperio#readme">README</a>.</p>
+  </section>
+
+  <section class="band" aria-labelledby="perf-h">
+    <div class="wrap">
+      <h2 id="perf-h">Built for size</h2>
+      <p class="section-lead">The server keeps one in-memory snapshot of the cluster, and the browser only ever receives the window it shows.</p>
+      <ul class="stats">
+        <li><strong>50,000</strong><span>indices in the synthetic test cluster</span></li>
+        <li><strong>200</strong><span>nodes, with 329,000 shards and 4.7 PB</span></li>
+        <li><strong>about 220 ms</strong><span>cold snapshot build on that cluster</span></li>
+        <li><strong>under 1 ms</strong><span>median time to serve a window of rows</span></li>
+      </ul>
+      <p class="fine">Measured on a laptop against a mock Elasticsearch, not a real cluster of this size. Method, caveats, and tables: <a href="https://github.com/radanliska/aperio/blob/main/docs/PERFORMANCE.md">PERFORMANCE.md</a> and <a href="https://github.com/radanliska/aperio/blob/main/docs/ACCEPTANCE.md">ACCEPTANCE.md</a>.</p>
+    </div>
+  </section>
+
+  <section id="screens" class="wrap" aria-labelledby="screens-h">
+    <h2 id="screens-h">Screenshots</h2>
+    <ul class="gallery">
+      <li><figure class="shot"><img loading="lazy" src="assets/overview-grid.jpg" width="1200" height="750" alt="Density map: every index at once on a canvas, colored by shard state"><figcaption>Density map: every index at once, colored by shard state.</figcaption></figure></li>
+      <li><figure class="shot"><img loading="lazy" src="assets/indices.jpg" width="1200" height="750" alt="The Indices list with bulk selection and sortable columns"><figcaption>Indices: server-filtered, server-sorted, with bulk operations.</figcaption></figure></li>
+      <li><figure class="shot"><img loading="lazy" src="assets/health-check.jpg" width="1200" height="750" alt="Health check with critical, warning, and OK checks and a summary bar"><figcaption>Health check: critical, warning, and OK checks with the reason for each.</figcaption></figure></li>
+      <li><figure class="shot"><img loading="lazy" src="assets/force-merge.jpg" width="1200" height="750" alt="Force merge advisor with a verdict chip for each index"><figcaption>Force merge advisor: a verdict for each index, with the reasons.</figcaption></figure></li>
+      <li><figure class="shot"><img loading="lazy" src="assets/search-analysis.jpg" width="1200" height="750" alt="Search analysis showing masked query shapes with counts and times"><figcaption>Search analysis: masked query shapes with counts, times, and findings.</figcaption></figure></li>
+      <li><figure class="shot"><img loading="lazy" src="assets/rates.jpg" width="1200" height="750" alt="Performance rates: the busiest indices by indexing rate"><figcaption>Rates: the busiest indices by indexing rate.</figcaption></figure></li>
+    </ul>
+  </section>
+
+  <section id="run" class="band" aria-labelledby="run-h">
+    <div class="wrap">
+      <h2 id="run-h">Run it</h2>
+      <p class="section-lead">Try it on one machine, then open <a href="http://localhost:9000">http://localhost:9000</a> and type the URL of your Elasticsearch.</p>
+      <pre tabindex="0"><code>docker run --rm -p 127.0.0.1:9000:9000 radan16/aperio:0.6.0</code></pre>
+      <h3>Deploy it</h3>
+      <ul class="deploy">
+        <li><strong>Docker image</strong> <code>radan16/aperio</code>, with HTTPS and a private CA covered in the <a href="https://github.com/radanliska/aperio/blob/main/docs/GETTING-STARTED.md">getting started guide</a>.</li>
+        <li><strong>Standalone binary</strong> for Linux x86_64, a single static executable: see the <a href="https://github.com/radanliska/aperio/blob/main/docs/DEPLOYMENT.md">deployment guide</a>.</li>
+        <li><strong>Helm chart</strong> in <a href="https://github.com/radanliska/aperio/tree/main/charts/aperio"><code>charts/aperio</code></a>.</li>
+        <li><strong>Argo CD with Harbor</strong>: the <a href="https://github.com/radanliska/aperio/blob/main/deploy/argocd/README.md">delivery procedure</a>.</li>
+      </ul>
+      <p class="fine">Quick start, configuration, and platform notes: <a href="https://github.com/radanliska/aperio#quick-start">README</a> and <a href="https://github.com/radanliska/aperio/blob/main/docs/CONFIGURATION.md">CONFIGURATION.md</a>. Elasticsearch 7 and OpenSearch are not supported.</p>
+    </div>
+  </section>
+
+  <section id="license" class="wrap" aria-labelledby="license-h">
+    <h2 id="license-h">License and support</h2>
+    <div class="two">
+      <div>
+        <h3>Source-available</h3>
+        <p>Aperio is licensed under the <a href="https://github.com/radanliska/aperio/blob/main/LICENSE">PolyForm Noncommercial License 1.0.0</a>. You may use it for any noncommercial purpose at no cost. It is source-available, not open source.</p>
+        <p>Commercial use is by agreement with IT Bay s.r.o.; see <a href="https://github.com/radanliska/aperio/blob/main/COMMERCIAL.md">COMMERCIAL.md</a>.</p>
+      </div>
+      <div>
+        <h3>Contact</h3>
+        <p>Licensing and questions: <a href="mailto:aperio@it-bay.cz">aperio@it-bay.cz</a>.</p>
+        <p>Bugs and ideas: <a href="https://github.com/radanliska/aperio/issues">GitHub issues</a>. Security reports: see <a href="https://github.com/radanliska/aperio/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <!-- Company line: edit here only. -->
+    <p class="company-line">IT Bay builds sharp, no-nonsense software for the people who keep critical systems running.</p>
+    <p class="fine">&copy; 2026 IT Bay s.r.o. Aperio is source-available under the PolyForm Noncommercial License 1.0.0.</p>
+  </div>
+</footer>
+</body>
+</html>
