@@ -4,6 +4,9 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 
 ## Unreleased
 
+### Documentation
+- **Landing page:** a static page in `site/` (plain HTML and CSS, no build step, no external requests, light and dark theme) and a manual `Pages` workflow that publishes it to GitHub Pages. To preview it, run `python3 -m http.server -d site 8080`; to publish, make the repository public, set Pages to "GitHub Actions", and run the workflow. The workflow has not been run yet.
+
 ### Changed
 - **Argo CD with Harbor:** the delivery procedure in `deploy/argocd/README.md` was run against a live Argo CD and a Harbor with a private CA (kind) and corrected: the chart goes to `<project>/charts` so it no longer collides with the image of the same name, `--ca-file` and the CA trust for the Docker daemon, the nodes, and Argo CD are spelled out, the repository and CA are given as manifests, how to get `harbor-ca.pem` (made with openssl, or cut from `openssl s_client` output) was run for each case, and the observed error texts are listed. Statements that could not be run (a Harbor installed with `harbor.yml`, a public CA, other runtimes) are labeled "not tested here" or removed.
 
