@@ -21,6 +21,7 @@ pub mod datedstreams;
 pub mod debug;
 pub mod detail;
 pub mod diff;
+pub mod docs;
 pub mod dsassign;
 pub mod error;
 pub mod events;
