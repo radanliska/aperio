@@ -114,8 +114,9 @@ struct Args {
     #[arg(long)]
     broken: bool,
     /// An all-green cluster: every shard started (nothing unassigned, relocating, or
-    /// initializing), status green. Contradicts --broken and --relocating.
-    #[arg(long, conflicts_with_all = ["broken", "relocating"])]
+    /// initializing), status green. Contradicts --broken. With --relocating N the N moves
+    /// start after the cluster is made green, so only they are in flight.
+    #[arg(long, conflicts_with = "broken")]
     healthy: bool,
 }
 

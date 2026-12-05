@@ -34,7 +34,7 @@ cargo test -p ap-mockes
 | `--grant-cluster CSV` | unset | the account holds exactly these cluster privileges, for example `monitor,manage_ilm`; implies a restricted account |
 | `--visible-prefixes CSV` | unset | the account sees only indices whose name starts with one of these prefixes, for example `apda-a-,apda-b-` |
 | `--broken` | off | a deliberately unhealthy cluster for the Health check (see "Operations and health sources") |
-| `--healthy` | off | an all-green cluster: every shard started, nothing unassigned, relocating, or initializing, status green in `_cluster/health`, `_cat/indices`, and `_cat/shards`; a copy that has no free data node (more copies than data nodes) stays unassigned. Contradicts `--broken` and `--relocating` (the command line rejects the combination); used for the README demo |
+| `--healthy` | off | an all-green cluster: every shard started, nothing unassigned, relocating, or initializing, status green in `_cluster/health`, `_cat/indices`, and `_cat/shards`; a copy that has no free data node (more copies than data nodes) stays unassigned. Contradicts `--broken` (the command line rejects the combination). With `--relocating N` the `N` moves start after the cluster is made green, so the status stays green while they run (relocating copies never make a cluster yellow); used for the README demo and screenshots |
 | `--refuse-paths CSV` | unset | refuses every request whose path contains one of these texts (for example `/_cat/nodes,/_cluster/health`) with 401 `forbidden_response` (403 with `--restrict-style ror172`); everything else works |
 | `--restrict-style` | `native` | how refusals are answered: `native` (403 `security_exception`), `ror159` (401 `forbidden_response`), `ror172` (403 `forbidden_response`) |
 

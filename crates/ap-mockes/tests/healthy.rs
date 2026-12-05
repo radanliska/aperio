@@ -1,6 +1,7 @@
 //! `--healthy`: every shard is started and the health sources agree on green.
 
 use ap_mockes::generator::{GenOptions, ShardState, generate};
+use ap_mockes::server::relocation::{seed_relocations, settle};
 use ap_mockes::server::{AppState, app};
 use axum::Router;
 use axum::body::Body;
@@ -92,4 +93,23 @@ fn healthy_contradicts_broken_on_the_command_line() {
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be used with"));
+}
+
+#[tokio::test]
+async fn healthy_cluster_with_relocations_stays_green() {
+    let mut cluster = generate(&GenOptions {
+        indices: 2000,
+        nodes: 12,
+        seed: 3,
+        es_version: "8.15.0".to_owned(),
+    });
+    cluster.make_healthy();
+    settle(&mut cluster);
+    assert_eq!(seed_relocations(&mut cluster, 40), 40);
+    let app = app(AppState::new(cluster, None));
+    let (_, h) = get(&app, "/_cluster/health").await;
+    assert_eq!(h["status"], "green");
+    assert_eq!(h["relocating_shards"], 40);
+    assert_eq!(h["unassigned_shards"], 0);
+    assert_eq!(h["initializing_shards"], 0);
 }
