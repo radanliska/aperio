@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { onMount, untrack } from 'svelte';
   import type { ShardRow } from '../api-types/ShardRow';
   import { ApiError } from '../lib/api';
@@ -796,7 +797,7 @@
   const summaryText = $derived.by(() => {
     void rev;
     const s = ctx.summary;
-    if (store.matched === null) return 'Loading the shard grid…';
+    if (store.matched === null) return '';
     const L = level;
     const parts: string[] = [];
     const filtered = store.matched !== store.total;
@@ -993,6 +994,9 @@
 
   <div class="main">
     <div class="wrap" bind:clientWidth={wrapW}>
+      {#if store.matched === null && !error}
+        <div class="loading" data-testid="grid-loading"><Loading text="Loading the shard grid…" variant="mark-lg" /></div>
+      {/if}
       <canvas bind:this={canvas} aria-hidden="true" style:width="{cw}px" style:height="{ch}px"></canvas>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
@@ -1025,7 +1029,7 @@
           {#each tip.lines as l (l)}<div>{l}</div>{/each}
           {#if tip.index !== null}
             {#if tipRows === null}
-              <div class="muted">Loading shards&hellip;</div>
+              <div class="muted"><Loading text="Loading shards…" /></div>
             {:else if tipRows.length > 0}
               <ul>
                 {#each tipRows.slice(0, 8) as s (`${s.shard}-${s.primary}-${s.node}`)}
@@ -1170,6 +1174,16 @@
     flex: 1;
     min-width: 0;
     background: var(--g-bg);
+  }
+  .loading {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    pointer-events: none;
   }
   canvas {
     position: absolute;

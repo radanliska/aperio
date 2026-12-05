@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { PlannedMove } from '../api-types/PlannedMove';
   import type { ClusterContext } from '../lib/cluster.svelte';
@@ -94,7 +95,7 @@
       <div class="toolbar">
         <div class="stats" data-testid="planned-stats" role="status" aria-live="polite">
           {#if source.available === null}
-            <span class="muted">Loading&hellip;</span>
+            <span class="muted"><Loading text="Loading…" /></span>
           {:else}
             {#each stats as s (s.label)}
               <span class="stat {s.tone}" data-testid="planned-stat"

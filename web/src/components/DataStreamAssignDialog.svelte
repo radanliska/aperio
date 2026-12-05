@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // "Assign indices" of a data stream: pick existing indices (server-side search, no hidden index
   // and none that already backs a stream), review exactly which will be added, then report what
   // happened to each of them. Only adding is offered: removing backing indices and editing the
@@ -168,7 +169,7 @@
         {#if searchError}
           <p class="problem" role="alert">{searchError}</p>
         {:else if matched === null}
-          <p class="muted" role="status">{TEXT.loading}</p>
+          <div class="muted"><Loading text={TEXT.loading} /></div>
         {:else if rows.length === 0}
           <p class="muted" role="status" data-testid="ds-assign-none">{searching ? TEXT.loading : TEXT.none}</p>
         {:else}

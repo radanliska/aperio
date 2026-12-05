@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { onMount } from 'svelte';
   import BrandWordmark from './BrandWordmark.svelte';
   import type { AccountCheck } from '../api-types/AccountCheck';
@@ -79,7 +80,7 @@
   {#if clusters.error}
     <ErrorView error={clusters.error} onretry={() => clusters.load()} />
   {:else if !data}
-    <p class="muted" role="status">Loading clusters&hellip;</p>
+    <div class="muted"><Loading text="Loading clusters…" /></div>
   {:else}
     {#if last}
       <p class="resume">

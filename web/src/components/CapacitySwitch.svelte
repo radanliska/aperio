@@ -33,7 +33,7 @@
     base: 'Start from',
     basePlaceholder: 'exact name (optional)',
     load: 'Load policy',
-    loading: 'Loading…',
+    loading: 'Reading…',
     loadHint: 'Fills the ages below with the stored min_age of the phases of the policy, so you edit from the real values. Without it, only the phases you give are in the policy.',
     loaded: (name: string) => `Loaded ${name}. Ages are the stored min_age of each phase, in days.`,
     notFound: (name: string) => `No policy named ${name}.`,

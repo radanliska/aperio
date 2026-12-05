@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import type { RestoreShard } from '../api-types/RestoreShard';
   import type { RestoresResponse } from '../api-types/RestoresResponse';
   import type { SnapshotStatusResponse } from '../api-types/SnapshotStatusResponse';
@@ -91,7 +92,7 @@
     {#if snapError}
       <ErrorView error={snapError} onretry={() => void load()} compact />
     {:else if snaps === null}
-      <p class="muted" role="status">{TEXT.loading}</p>
+      <div class="muted"><Loading text={TEXT.loading} /></div>
     {:else if snaps.snapshots.length === 0}
       <p class="muted" data-testid="running-no-snapshots">{TEXT.noSnapshots}</p>
     {:else}
@@ -118,7 +119,7 @@
     {#if restoreError}
       <ErrorView error={restoreError} onretry={() => void load()} compact />
     {:else if restores === null}
-      <p class="muted" role="status">{TEXT.loading}</p>
+      <div class="muted"><Loading text={TEXT.loading} /></div>
     {:else if restores.indices.length === 0}
       <p class="muted" data-testid="running-no-restores">{TEXT.noRestores}</p>
     {:else}

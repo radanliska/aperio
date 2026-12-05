@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { ClusterSettings } from '../api-types/ClusterSettings';
   import type { ClusterSettingsAck } from '../api-types/ClusterSettingsAck';
@@ -89,7 +90,7 @@
   </header>
 
   {#if settings.status === 'idle' || settings.status === 'loading' || (settings.status === 'ready' && !settled)}
-    <p class="state" role="status">Loading cluster settings&hellip;</p>
+    <div class="state"><Loading text="Loading cluster settings…" /></div>
   {:else if settings.status === 'error'}
     <ErrorView error={settings.error} onretry={() => void settings.load()} />
   {:else if settings.data}

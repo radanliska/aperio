@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { ClusterSettings } from '../api-types/ClusterSettings';
   import type { ClusterSettingsAck } from '../api-types/ClusterSettingsAck';
@@ -160,7 +161,7 @@
   {#if error && settings === null}
     <span class="muted">unavailable: {error}</span>
   {:else if settings === null}
-    <span class="muted">loading&hellip;</span>
+    <span class="muted"><Loading text="Loading…" /></span>
   {:else}
     {#each items as i (i.key)}
       <span class="item" class:changed={i.changed} class:blocking={i.blocking} title={i.help} data-key={i.key}>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { onDestroy, untrack } from 'svelte';
   import type { HotNodesResponse } from '../api-types/HotNodesResponse';
   import type { HotShardsResponse } from '../api-types/HotShardsResponse';
@@ -297,7 +298,7 @@
   {#if nodesError && !nodes}
     <ErrorView error={nodesError} onretry={() => void loadNodes()} />
   {:else if !nodes}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <div class="state"><Loading text={TEXT.loading} /></div>
   {:else}
     {#if nodesError}<ErrorView error={nodesError} compact onretry={() => void loadNodes()} />{/if}
     {#if !nodes.ready}<p class="note" data-testid="hotnodes-wait">{waitingText('nodes')}</p>{/if}
@@ -462,7 +463,7 @@
   {:else if !skewIndex}
     <p class="note">{TEXT.skewWaiting}</p>
   {:else if !skew}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <div class="state"><Loading text={TEXT.loading} /></div>
   {:else if !skew.found}
     <p class="state" data-testid="skew-notfound">{TEXT.skewNotFound}</p>
   {:else}
@@ -524,7 +525,7 @@
   {#if placementError && !placement}
     <ErrorView error={placementError} onretry={() => void loadPlacement()} />
   {:else if !placement}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <div class="state"><Loading text={TEXT.loading} /></div>
   {:else}
     {#if placementError}<ErrorView error={placementError} compact onretry={() => void loadPlacement()} />{/if}
     {#each placement.notes as n (n)}<p class="note">{placementNote(n)}</p>{/each}

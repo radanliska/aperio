@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { tick } from 'svelte';
   import { access } from '../lib/access.svelte';
   import { formatInt } from '../lib/format';
@@ -150,7 +151,7 @@
       <input type="checkbox" checked={showDefaults} onchange={(e) => onshowdefaults(e.currentTarget.checked)} />
       Show defaults{defaults && showDefaults ? ` (${formatInt(Object.keys(defaults).length)})` : ''}
     </label>
-    {#if defaultsLoading}<span class="muted" role="status">Loading defaults&hellip;</span>{/if}
+    {#if defaultsLoading}<span class="muted"><Loading text="Loading defaults…" /></span>{/if}
     <button
       type="button"
       disabled={gate.disabled}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // The Snapshots screen is loaded when its tab is first opened, so its code stays out of the main bundle.
   import type { ClusterContext } from '../lib/cluster.svelte';
 
@@ -12,7 +13,7 @@
 </script>
 
 {#await view}
-  <p class="state" role="status">{TEXT.loading}</p>
+  <div class="state"><Loading text={TEXT.loading} /></div>
 {:then module}
   {@const View = module.default}
   <View {ctx} {arg} />

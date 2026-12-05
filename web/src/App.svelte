@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './components/Loading.svelte';
   import { untrack } from 'svelte';
   import Connect from './components/Connect.svelte';
   import DiagnosticsPanel from './components/DiagnosticsPanel.svelte';
@@ -54,14 +55,14 @@
 </script>
 
 {#if auth.state === 'unknown'}
-  <p class="splash" role="status">Loading&hellip;</p>
+  <div class="splash"><Loading text="Loading…" variant="mark-lg" /></div>
 {:else if auth.state === 'error'}
   <ErrorView error={auth.error} onretry={() => void auth.init()} />
 {:else if route.name === 'login' && auth.state !== 'authed'}
   <Login next={route.next} />
 {:else if auth.state === 'authed' || browsing}
   {#if route.name === 'login'}
-    <p class="splash" role="status">Loading&hellip;</p>
+    <div class="splash"><Loading text="Loading…" variant="mark-lg" /></div>
   {:else if route.name === 'cluster'}
     {#key route.cluster}
       <ClusterShell cluster={route.cluster} tab={route.tab} arg={route.arg} sub={route.sub} />

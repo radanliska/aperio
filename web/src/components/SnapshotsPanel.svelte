@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { RepositoryRow } from '../api-types/RepositoryRow';
   import type { SnapshotDeleteResult } from '../api-types/SnapshotDeleteResult';
@@ -241,7 +242,7 @@
 
 <div class="panel" data-testid="snap-panel">
   {#if repos === null}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <div class="state"><Loading text={TEXT.loading} /></div>
   {:else if repos.length === 0}
     <p class="state" data-testid="snap-no-repos">
       {TEXT.noRepos} <a href={clusterHash(ctx.id, 'snapshots')}>{TEXT.toRepos}</a>

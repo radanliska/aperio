@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { tick, untrack } from 'svelte';
   import type { IlmIndexDetail } from '../api-types/IlmIndexDetail';
   import type { IndexAliases } from '../api-types/IndexAliases';
@@ -235,14 +236,14 @@
     {/each}
     <span class="spacer"></span>
     <button type="button" class="reload" onclick={reloadActive} disabled={loadingActive}>
-      {loadingActive ? 'Loading…' : 'Reload'}
+      {loadingActive ? 'Reloading…' : 'Reload'}
     </button>
   </div>
 
   <div class="panel" id="panel" role="tabpanel" aria-labelledby="tab-{sub}">
     {#if sub === 'settings'}
       {#if settings.status === 'loading' || settings.status === 'idle'}
-        <p class="state" role="status">Loading settings&hellip;</p>
+        <div class="state"><Loading text="Loading settings…" /></div>
       {:else if settings.status === 'error'}
         <ErrorView error={settings.error} onretry={() => void settings.load()} />
       {:else if settings.data}
@@ -262,7 +263,7 @@
       {/if}
     {:else if sub === 'mappings'}
       {#if mappings.status === 'loading' || mappings.status === 'idle'}
-        <p class="state" role="status">Loading mappings&hellip;</p>
+        <div class="state"><Loading text="Loading mappings…" /></div>
       {:else if mappings.status === 'error'}
         <ErrorView error={mappings.error} onretry={() => void mappings.load()} />
       {:else if mappings.data}
@@ -274,7 +275,7 @@
           This index is closed. Statistics are only available for open indices. Open it from the indices list to see them.
         </p>
       {:else if stats.status === 'loading' || stats.status === 'idle'}
-        <p class="state" role="status">Loading statistics&hellip;</p>
+        <div class="state"><Loading text="Loading statistics…" /></div>
       {:else if stats.status === 'error'}
         <ErrorView error={stats.error} onretry={() => void stats.load()} />
       {:else if stats.status === 'na'}
@@ -284,7 +285,7 @@
       {/if}
     {:else if sub === 'aliases'}
       {#if aliases.status === 'loading' || aliases.status === 'idle'}
-        <p class="state" role="status">Loading aliases&hellip;</p>
+        <div class="state"><Loading text="Loading aliases…" /></div>
       {:else if aliases.status === 'error'}
         <ErrorView error={aliases.error} onretry={() => void aliases.load()} />
       {:else if aliases.data}
@@ -298,14 +299,14 @@
       {/if}
     {:else if sub === 'ilm'}
       {#if ilm.status === 'loading' || ilm.status === 'idle'}
-        <p class="state" role="status">Loading the lifecycle state&hellip;</p>
+        <div class="state"><Loading text="Loading the lifecycle state…" /></div>
       {:else if ilm.status === 'error'}
         <ErrorView error={ilm.error} onretry={() => void ilm.load()} />
       {:else if ilm.data}
         <IndexIlmPanel clusterId={ctx.id} {name} data={ilm.data} />
       {/if}
     {:else if shards.status === 'loading' || shards.status === 'idle'}
-      <p class="state" role="status">Loading shards&hellip;</p>
+      <div class="state"><Loading text="Loading shards…" /></div>
     {:else if shards.status === 'error'}
       <ErrorView error={shards.error} onretry={() => void shards.load()} />
     {:else if shards.data}

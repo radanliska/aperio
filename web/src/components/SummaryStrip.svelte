@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import type { Summary } from '../api-types/Summary';
   import { formatBytes, formatInt } from '../lib/format';
   import { applyStripPreset, stripHref, stripLabel, type StripCtx, type StripKey } from '../lib/summaryLinks';
@@ -77,7 +78,7 @@
       <span class="derived" data-testid="strip-scope">{LIMIT_TEXT.scopeShort}<Hint text={LIMIT_TEXT.scope} label="About these counts" align="end" /></span>
     {/if}
   {:else}
-    <span class="l">Loading summary&hellip;</span>
+    <span class="l"><Loading text="Loading summary…" /></span>
   {/if}
 </div>
 

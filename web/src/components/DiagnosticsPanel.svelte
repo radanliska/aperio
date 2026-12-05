@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import { debug } from '../lib/debug.svelte';
   import { EM_DASH, formatBytes, formatDateTime, formatInt, formatMmSs } from '../lib/format';
@@ -91,7 +92,7 @@
 
     {#if !status}
       {#if debug.loading}
-        <p class="muted" role="status">{TEXT.loading}</p>
+        <div class="muted"><Loading text={TEXT.loading} /></div>
       {:else}
         <p class="muted" data-testid="diag-unavailable">{TEXT.loadFailed}</p>
         {#if errorText}<p class="muted small">{errorText}</p>{/if}

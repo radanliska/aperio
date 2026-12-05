@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // The filter of one alias, read-only. It is fetched when the dialog opens (the list only says
   // whether a filter exists).
   import type { IndexAliases } from '../api-types/IndexAliases';
@@ -53,7 +54,7 @@
   oncancel={onclose}
 >
   {#if text === null && error === null}
-    <p role="status">{TEXT.loading}</p>
+    <div><Loading text={TEXT.loading} /></div>
   {:else if text === ''}
     <p data-testid="alias-filter-none">{TEXT.none}</p>
   {:else if text !== null}

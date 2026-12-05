@@ -30,6 +30,7 @@
 </script>
 
 <script lang="ts" generics="Row, Q">
+  import Loading from './Loading.svelte';
   import { nextSortState, type SortDir, type SortState } from '../lib/sorting';
   import { createVirtualizer } from '@tanstack/svelte-virtual';
   import type { Snippet } from 'svelte';
@@ -188,7 +189,7 @@
   {:else if firstLoaded && count === 0}
     <p class="overlay empty">{emptyText}</p>
   {:else if !firstLoaded}
-    <p class="overlay empty" role="status">Loading&hellip;</p>
+    <div class="overlay empty"><Loading text="Loading…" /></div>
   {/if}
 </div>
 

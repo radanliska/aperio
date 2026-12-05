@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // One template: the body in a JSON editor (validated while typing) next to a read-only summary of its
   // main fields and the simulate panel. Saving opens the review of the exact request.
   import { untrack } from 'svelte';
@@ -247,7 +248,7 @@
   {#if blocked}<p class="problem" role="status" data-testid="tpl-save-blocked">{blocked}</p>{/if}
 
   {#if loading}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <div class="state"><Loading text={TEXT.loading} /></div>
   {:else if loadError}
     <div class="state"><ErrorView error={loadError} /></div>
   {:else}
