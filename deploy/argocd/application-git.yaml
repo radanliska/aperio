@@ -10,7 +10,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/<owner>/aperio.git
-    targetRevision: v0.6.0          # a tag or a branch
+    targetRevision: v0.6.1          # a tag or a branch
     path: charts/aperio
     helm:
       releaseName: aperio
