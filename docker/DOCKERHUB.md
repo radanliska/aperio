@@ -23,10 +23,12 @@ Only two tags are published: `latest` and the version, for example `0.6.0`. Pin 
 The shortest start, for a trial (no configuration file; every cluster asks for its own Elasticsearch account):
 
 ```
-docker run --rm -p 127.0.0.1:9000:9000 radan16/aperio:0.6.0
+docker run --rm --name aperio --read-only --cap-drop ALL --user 10001:10001 \
+  --add-host host.docker.internal:host-gateway \
+  -p 127.0.0.1:9000:9000 radan16/aperio:0.6.0
 ```
 
-Open http://localhost:9000, type the URL of your Elasticsearch, and sign in. Without a session key a random one is made at each start, so sign-ins end when the container restarts.
+Open http://localhost:9000, type the URL of your Elasticsearch (an Elasticsearch on the machine running Docker is `https://host.docker.internal:9200`; the `--add-host` option makes that name work on Linux too), and sign in with an Elasticsearch account. If the cluster uses a self-signed certificate, tick "Do not verify the TLS certificate" or give Aperio the CA. Without a session key a random one is made at each start, so sign-ins end when the container restarts.
 
 With a configuration file and a stable session key:
 
@@ -52,11 +54,14 @@ The container listens on port 9000 and reads `/etc/aperio/aperio.toml` (`APERIO_
 
 An LDAP or Active Directory login in front of Aperio is optional and configured in the file (`[auth]` and `[auth.ldap]`); see the configuration reference linked below.
 
-Kubernetes: a Helm chart is in https://github.com/radanliska/aperio/tree/main/charts/aperio (not yet tested in a real cluster).
+Kubernetes: a Helm chart is in https://github.com/radanliska/aperio/tree/main/charts/aperio. It was installed and run in a local kind cluster, and the Argo CD route with a private registry (Harbor) was run in kind too (https://github.com/radanliska/aperio/blob/main/deploy/argocd/README.md); other clusters are not tested.
 
 ## Links
 
+- Web site: https://radanliska.github.io/aperio/
 - Source and documentation: https://github.com/radanliska/aperio
+- Questions and ideas: https://github.com/radanliska/aperio/discussions
+- Bugs: https://github.com/radanliska/aperio/issues
 - Getting started: https://github.com/radanliska/aperio/blob/main/docs/GETTING-STARTED.md
 - Configuration reference: https://github.com/radanliska/aperio/blob/main/docs/CONFIGURATION.md
 - Linux x86_64 image. Elasticsearch 8.x and 9.x.

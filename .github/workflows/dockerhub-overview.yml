@@ -1,0 +1,25 @@
+# Publishes docker/DOCKERHUB.md as the overview (and a short description) of the Docker Hub
+# repository. Run by hand (Actions, "Docker Hub overview", Run workflow) after the file changed
+# or after a release. Uses the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN that the
+# Release workflow uses; the token needs write access to the repository.
+name: Docker Hub overview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  overview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update the Docker Hub overview
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ secrets.DOCKERHUB_USERNAME }}/aperio
+          short-description: The Elasticsearch admin UI that stays fast, even when your cluster is huge.
+          readme-filepath: docker/DOCKERHUB.md
