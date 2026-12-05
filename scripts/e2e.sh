@@ -491,17 +491,20 @@ group_forcemerge() {
   stop_mock
 }
 group_forcemerge
-# README screenshots (docs/img): one mock with the unhealthy data of --broken and ILM-managed indices; writes the images only with APERIO_E2E_SCREENSHOTS=1.
+# README screenshots (docs/img): an all-green mock (--healthy), a --broken mock for the three Health check images, and a calm
+# green mock for the Force merge advisor; writes the images only with APERIO_E2E_SCREENSHOTS=1.
 # Only when selected with --only, so a full run never rewrites the images.
 if [[ ${#ONLY[@]} -gt 0 ]]; then
-  MOCK_EXTRA="--indices 2000 --nodes 12 --ilm-managed 300 --ilm-by-age --broken" group_variant readme-screenshots-main readme-screenshots 2s \
+  MOCK_EXTRA="--indices 2000 --nodes 12 --ilm-managed 300 --ilm-by-age --healthy" group_variant readme-screenshots-main readme-screenshots 2s \
     APERIO_E2E_SCREENSHOTS=1 APERIO_E2E_SHOTS_SET=main APERIO_E2E_MOCK="${MOCK_URL}"
-  MOCK_EXTRA="--indices 2000 --nodes 12 --ilm-managed 300 --ilm-by-age" group_variant readme-screenshots-fm readme-screenshots 10s \
+  MOCK_EXTRA="--indices 2000 --nodes 12 --ilm-managed 300 --ilm-by-age --broken" group_variant readme-screenshots-broken readme-screenshots 2s \
+    APERIO_E2E_SCREENSHOTS=1 APERIO_E2E_SHOTS_SET=broken APERIO_E2E_MOCK="${MOCK_URL}"
+  MOCK_EXTRA="--indices 2000 --nodes 12 --ilm-managed 300 --ilm-by-age --healthy" group_variant readme-screenshots-fm readme-screenshots 10s \
     APERIO_E2E_SCREENSHOTS=1 APERIO_E2E_SHOTS_SET=fm APERIO_E2E_MOCK="${MOCK_URL}"
 fi
 # Landing page screenshots (docs/img): tiered nodes, ILM-managed indices, shards moving and planned to move; same rule as above.
 if [[ ${#ONLY[@]} -gt 0 ]]; then
-  MOCK_EXTRA="--indices 2000 --nodes 12 --ilm-managed 300 --ilm-by-age --relocating 40 --planned 60" group site-screenshots 2s \
+  MOCK_EXTRA="--indices 2000 --nodes 12 --ilm-managed 300 --ilm-by-age --healthy --relocating 40 --planned 60" group site-screenshots 2s \
     APERIO_E2E_SCREENSHOTS=1
 fi
 group events 1s \

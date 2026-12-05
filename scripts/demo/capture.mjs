@@ -3,7 +3,10 @@
 // Not meant to be run by hand: scripts/make-demo.sh starts the mock and the server, runs this, and
 // assembles the GIF (scripts/demo/assemble.mjs).
 //
-// Environment: APERIO_DEMO_URL (ap-server base URL), APERIO_DEMO_CLUSTER (default "mock"),
+// The recording starts on the Connect screen: pick a predefined cluster, type the cluster account,
+// sign in, and land on Overview > Shards; the tour follows.
+//
+// Environment: APERIO_DEMO_URL (ap-server base URL), APERIO_DEMO_CLUSTER (default "prod"),
 // APERIO_DEMO_CHANNEL (browser channel, default "chrome"; "" uses Playwright's chromium).
 import { createRequire } from 'node:module';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -15,7 +18,7 @@ const { chromium } = createRequire(resolve(here, '../../web/package.json'))('@pl
 
 const out = resolve(process.argv[2] ?? 'frames');
 const base = process.env.APERIO_DEMO_URL ?? 'http://127.0.0.1:9710/';
-const cluster = process.env.APERIO_DEMO_CLUSTER ?? 'mock';
+const cluster = process.env.APERIO_DEMO_CLUSTER ?? 'prod';
 const channel = process.env.APERIO_DEMO_CHANNEL ?? 'chrome';
 mkdirSync(out, { recursive: true });
 
@@ -41,14 +44,6 @@ await page.addInitScript(() => {
   addEventListener('DOMContentLoaded', mk);
 });
 
-// Sign in (not recorded).
-await page.goto(base);
-await page.getByLabel('Username').fill('elastic');
-await page.getByLabel('Password').fill('changeme');
-await page.getByRole('button', { name: 'Sign in' }).click();
-await page.waitForURL((u) => !u.hash.includes('login'));
-await page.evaluate(() => localStorage.setItem('ap.overviewView', '"density"'));
-
 // Frame recorder: a screenshot loop with timestamps; a pause is just time spent in `hold`.
 const frames = [];
 let recording = false;
@@ -64,7 +59,7 @@ const loop = (async () => {
     n++;
   }
 })();
-const hold = (ms) => sleep(ms * 0.6);
+const hold = (ms) => sleep(ms * 0.5);
 // Loading waits are not recorded: the frames before and after are simply adjacent in the GIF.
 async function quiet(fn) {
   recording = false;
@@ -102,25 +97,41 @@ async function openMenu(group, item) {
   await clickAt(page.getByTestId(`nav-item-${item}`), 500);
 }
 
-console.log('scene 1: the density map of 50,000 indices; poster = the painted map.', Date.now() - t0);
-await page.goto(url('grid'));
-await page.getByTestId('view-density').waitFor();
-await page.waitForFunction(() => window.__apGrid?.state().complete === true, null, { timeout: 120_000 });
-await sleep(1500);
+console.log('scene 1: the Connect screen, the cluster account, and the first screen after sign-in.', Date.now() - t0);
+await page.goto(base);
+await page.getByRole('button', { name: /Production/ }).waitFor();
 await page.mouse.move(mx, my);
 recording = true;
+await hold(1800);
+await clickAt(page.getByRole('button', { name: /Production/ }), 900);
+await page.getByTestId('cluster-signin').waitFor();
+await hold(900);
+const user = page.getByLabel('Cluster username');
+await clickAt(user, 700);
+await user.pressSequentially('elastic', { delay: 90 });
+await hold(500);
+const pass = page.getByLabel('Cluster password');
+await clickAt(pass, 600);
+await pass.pressSequentially('changeme', { delay: 90 });
+await hold(800);
+await clickAt(page.getByRole('button', { name: 'Sign in to cluster' }), 700);
+await quiet(async () => {
+  await page.getByTestId('index-card').first().waitFor({ timeout: 120_000 });
+  await sleep(500);
+});
 await hold(1500);
+await move(880, 624, 900);
+await hold(1800);
+
+console.log('scene 2: the density map of 50,000 indices.', Date.now() - t0);
+await clickAt(page.getByTestId('view-density'), 800);
+await quiet(() => page.waitForFunction(() => window.__apGrid?.state().complete === true, null, { timeout: 120_000 }));
+await sleep(500);
+await hold(1200);
 await move(760, 660, 800);
 await hold(1200); // tooltip of a cell
 await move(1000, 700, 800);
 await hold(1200);
-
-console.log('scene 2: the Shards view with a detail card.', Date.now() - t0);
-await clickAt(page.getByTestId('view-shards'), 800);
-await quiet(() => page.getByTestId('index-card').first().waitFor({ timeout: 60_000 }));
-await hold(1200);
-await move(880, 624, 900);
-await hold(1800);
 
 console.log('scene 3: Data > Indices, filter and sort.', Date.now() - t0);
 await openMenu('data', 'indices');
@@ -149,9 +160,9 @@ await quiet(() => refreshUntil(async () => (await page.getByTestId('rates-wait-n
 await move(640, 400, 800);
 await hold(2200);
 
-console.log('scene 5: Health check with findings.', Date.now() - t0);
-await openMenu('monitor', 'health');
-await quiet(() => page.getByTestId('health-summary').waitFor({ timeout: 60_000 }));
+console.log('scene 5: ILM policies.', Date.now() - t0);
+await openMenu('data', 'ilm');
+await quiet(() => page.getByTestId('ilm-policies-toolbar').waitFor({ timeout: 60_000 }));
 await hold(1200);
 await move(500, 300, 900);
 await hold(2200);
@@ -162,12 +173,14 @@ await quiet(() => page.getByTestId('shape-row').first().waitFor({ timeout: 60_00
 await hold(1500);
 await move(640, 420, 800);
 await hold(1800);
-// Back to the density map, so the loop closes on the poster frame.
+// Back to Overview > Shards, so the loop closes on the first screen after sign-in.
 await quiet(async () => {
   await page.goto(url('grid'));
-  await page.getByTestId('view-density').click();
-  await page.waitForFunction(() => window.__apGrid?.state().complete === true, null, { timeout: 120_000 });
-  await sleep(1000);
+  await page.getByTestId('view-shards').click();
+  await page.getByTestId('index-card').first().waitFor({ timeout: 120_000 });
+  const reset = page.getByText('Reset filters');
+  if (await reset.count()) await reset.click(); // the name filter of the Indices scene follows the tour
+  await sleep(1500);
 });
 await move(640, 360, 300);
 await hold(600);

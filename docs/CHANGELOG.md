@@ -4,10 +4,15 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 
 ## Unreleased
 
+### Added
+- **Mock Elasticsearch:** the new option `--healthy` makes an all-green cluster (every shard started, nothing unassigned, relocating, or initializing); it cannot be combined with `--broken`; with `--relocating N` the moves start after the cluster is made green, so the status stays green while they run.
+
 ### Fixed
 - **Flaky health check test:** the `--healthcheck` client now sends its request in one write, and the test server reads the whole request head before it answers; before, the test failed about once in twenty runs under load with a reset connection.
 
 ### Documentation
+- **Screenshots:** the README and landing page screenshots are regenerated against the all-green mock (`--healthy`, also with `--relocating 40` for the site set), so every screen shows a green cluster; only the three Health check images keep the `--broken` mock on purpose. `scripts/e2e.sh --only readme-screenshots` now runs three sets (green, broken for the Health check, green for the Force merge advisor).
+- **README demo animation:** `docs/img/demo.gif` (also `site/assets/demo.gif`) is recorded again with `scripts/make-demo.sh` against a green mock cluster (`--healthy`) and a server without an application login: it starts on the Connect screen, picks a cluster, types the cluster account, signs in to Overview > Shards, and then shows the density map, Indices, Rates, ILM policies, and Search analysis.
 - **Docker Hub overview logo:** the Aperio wordmark is shown at the top of the overview (an image from the repository), because Docker Hub offers a repository logo only to verified publishers.
 - **Docker Hub overview:** `docker/DOCKERHUB.md` follows the verified README quick start (hardened `docker run`, reaching an Elasticsearch on the Docker host), says what was tested for Kubernetes, and links the web site, Discussions, and issues; a manual workflow, `Docker Hub overview`, publishes it as the repository overview.
 - **Support page and donation link:** a `Support` page on the site and a voluntary one-time donation link (a Stripe payment link, an outbound link only, no embedded script) from the site, the README, and `.github/FUNDING.yml`; the page says that a donation does not grant a commercial license and that supporters are listed only with consent.
