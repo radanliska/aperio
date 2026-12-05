@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 # One-command end-to-end run: builds the frontend and the release binaries, starts a FRESH
-# synthetic Elasticsearch (ap-mockes, 50,000 indices / 200 nodes) and a fresh ap-server for every
-# spec file (the specs delete, close, and change things in the mock, and the memory specs need the
-# pristine 50,000 count), runs every Playwright spec in web/e2e with the installed Chrome, and
-# prints a summary table with the key measured numbers. Every child process is stopped on exit.
+# synthetic Elasticsearch (ap-mockes) and a fresh ap-server for every spec file (the specs delete,
+# close, and change things in the mock), runs every Playwright spec in web/e2e with the installed
+# Chrome, and prints a summary table with the key measured numbers. Every child process is stopped on exit.
+# The specs that measure or assert the 50,000 index / 200 node scale (memory, grid, overview-perf, ...)
+# get the full mock; every other spec gets a SMALL one (2,000 indices, 200 nodes), see `--full-mock`.
+# Mock-backed specs run in parallel (`--jobs`, default 3): that many workers, each with its own port
+# block (APERIO_E2E_PORT_OFFSET + 100 * worker) and work directory, take the next unclaimed spec.
+# The real-Elasticsearch specs (--real) always run afterwards, one at a time.
 #
-# Usage: scripts/e2e.sh [--real] [--skip-build] [--only <spec-name>]... [-h]
+# Usage: scripts/e2e.sh [--real] [--skip-build] [--jobs N] [--full-mock] [--only <spec-name>]... [-h]
+#   --jobs N      number of parallel workers for the mock-backed specs (default 3, or $APERIO_E2E_JOBS; 1 = one after
+#                 the other, as before). With fewer than two specs selected by --only it is always 1.
+#                 Measured peak with 3 workers: about 5.5 GB in total (Chrome and Playwright the most, mocks under 0.5 GB).
+#   --full-mock   give every spec the 50,000 index / 200 node mock (the old behavior), not only the scale specs
 #   --real        also run the real-Elasticsearch specs (detail-real, overview-real, events, cluster-auth-real) against
 #                 ES 8 and 9 of the docker dev stack (https://localhost:9201 / 9202, elastic/changeme);
 #                 skipped with a note when they are not reachable. Creates the fixtures
@@ -72,13 +80,17 @@ ES_PASS="${ELASTIC_PASSWORD:-changeme}"
 
 REAL=0
 BUILD=1
+FULL_MOCK=0
+JOBS="${APERIO_E2E_JOBS:-3}"
 ONLY=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --real) REAL=1 ;;
     --skip-build) BUILD=0 ;;
+    --full-mock) FULL_MOCK=1 ;;
+    --jobs) shift; JOBS="${1:?--jobs needs a number}" ;;
     --only) shift; ONLY+=("${1:?--only needs a spec name}") ;;
-    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -324,16 +336,70 @@ run_spec() {
   if [[ "${verdict}" == FAIL ]]; then grep -E "^\s+[0-9]+\) |Error:|expect\(" "${log}" | head -12 | sed 's/^/      /' || true; fi
 }
 
-wanted() { # spec base name
+wanted_real() { # spec base name: the --only filter (the real-Elasticsearch specs, never run in parallel)
   [[ ${#ONLY[@]} -eq 0 ]] && return 0
   local o
   for o in "${ONLY[@]}"; do [[ "$o" == "$1" ]] && return 0; done
   return 1
 }
 
+# Mock-backed specs: the --only filter, then (in a parallel worker) the claim of the spec. A claim is a directory in the
+# queue shared by the workers (mkdir is atomic), so every spec is taken by exactly one worker, which also keeps all
+# groups of one spec name (variants, restricted runs) together. The parent of a parallel run runs none of them.
+CLAIMED=" "
+wanted() { # spec base name
+  [[ "${APERIO_E2E_REAL_ONLY:-0}" == 1 ]] && return 1
+  wanted_real "$1" || return 1
+  [[ -z "${APERIO_E2E_QUEUE:-}" ]] && return 0
+  [[ "${CLAIMED}" == *" $1 "* ]] && return 0
+  mkdir "${APERIO_E2E_QUEUE}/$1" 2>/dev/null || return 1
+  CLAIMED="${CLAIMED}$1 "
+  return 0
+}
+
+# ---------------------------------------------------------------- parallel workers
+# The workers are this script again (--skip-build, own ports and work directory, the shared queue, no real specs); their
+# results are merged here. Afterwards this process continues with the real-Elasticsearch part only.
+if [[ "${JOBS}" -gt 1 && -z "${APERIO_E2E_QUEUE:-}" && "${APERIO_E2E_REAL_ONLY:-0}" != 1 ]] \
+   && { [[ ${#ONLY[@]} -eq 0 ]] || [[ ${#ONLY[@]} -gt 1 ]]; }; then
+  QUEUE="${WORK}/queue"
+  rm -rf "${QUEUE}"; mkdir -p "${QUEUE}"
+  ARGS=(--skip-build --jobs 1)
+  [[ "${FULL_MOCK}" == 1 ]] && ARGS+=(--full-mock)
+  for o in ${ONLY[@]+"${ONLY[@]}"}; do ARGS+=(--only "$o"); done
+  WPIDS=()
+  echo ">> ${JOBS} parallel workers (ports ${OFF}+100*k, logs ${WORK}/job-k.log)"
+  for k in $(seq 0 $((JOBS - 1))); do
+    (
+      export APERIO_E2E_QUEUE="${QUEUE}" APERIO_E2E_PORT_OFFSET=$((OFF + 100 * k)) APERIO_E2E_WORK="${WORK}/job-${k}"
+      unset APERIO_E2E_MOCK_PORT APERIO_E2E_SERVER_PORT
+      exec "${ROOT}/scripts/e2e.sh" "${ARGS[@]}" > "${WORK}/job-${k}.log" 2>&1
+    ) &
+    WPIDS+=($!)
+    register_pid "$!"
+    sleep 1
+  done
+  # Follow the workers' progress lines (the spec results), prefixed with the worker number.
+  ( tail -n +1 -F "${WORK}"/job-*.log 2>/dev/null | grep --line-buffered -E '^   [A-Za-z0-9-]+: (PASS|FAIL)' ) &
+  TAIL_PID=$!
+  register_pid "${TAIL_PID}"
+  for pid in "${WPIDS[@]}"; do wait "${pid}" || FAILED=1; done
+  kill_tree "${TAIL_PID}"
+  for k in $(seq 0 $((JOBS - 1))); do
+    cat "${WORK}/job-${k}/summary.tsv" >> "${SUMMARY}" 2>/dev/null || true
+    cp "${WORK}/job-${k}/results/"* "${WORK}/results/" 2>/dev/null || true
+  done
+  # A worker that died before reporting a spec shows up as unclaimed work: say so.
+  if [[ "${FAILED}" != 0 ]]; then echo ">> a worker failed: see ${WORK}/job-*.log"; fi
+  APERIO_E2E_REAL_ONLY=1
+fi
+
 # Mock-backed spec groups. Every spec file gets a fresh mock and a fresh ap-server.
 #   refresh = ap-server's cache.refresh_interval for that group
 MOCK_URL="http://127.0.0.1:${MOCK_PORT}"
+# The mock of the specs that do not measure or assert the 50,000 index scale: 2,000 indices (the 200 nodes stay).
+SMALL="--indices 2000"
+[[ "${FULL_MOCK}" == 1 ]] && SMALL=""
 SERVER_URL="http://127.0.0.1:${SERVER_PORT}/"
 group() { # name refresh [extra env...]
   local name="$1" refresh="$2"
@@ -363,10 +429,10 @@ group_variant() { # label spec refresh [extra env...]
 }
 
 # The pristine-count and measuring specs first, then the ones that mutate the mock.
-group csp 10s
-group static-br 10s
+MOCK_EXTRA="${SMALL}" group csp 10s
+MOCK_EXTRA="${SMALL}" group static-br 10s
 group flow 10s
-group session-return 10s
+MOCK_EXTRA="${SMALL}" group session-return 10s
 group memory 10s
 group grid-memory 10s
 group overview-perf 10s
@@ -377,13 +443,13 @@ group index-chips 10s
 group ops 10s
 group detail 10s
 group firstrender 10s
-group nodes-roles 10s
-group nodes-units 10s
+MOCK_EXTRA="${SMALL}" group nodes-roles 10s
+MOCK_EXTRA="${SMALL}" group nodes-units 10s
 # Node-type filter on the density map and the shard matrix (backlog items 11 and 16); the perf spec needs the pristine 50k / 200 mock.
 group node-type-filter 10s
-group zone-filter 10s
+MOCK_EXTRA="${SMALL}" group zone-filter 10s
 group node-type-perf 10s
-group cat-recovery 10s
+MOCK_EXTRA="${SMALL}" group cat-recovery 10s
 # Cluster settings editor (backlog item 5): a small mock is enough (it lists about 900 settings regardless).
 MOCK_EXTRA="--indices 300 --nodes 12" group cluster-settings 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group cluster-settings-perf 10s
@@ -392,7 +458,7 @@ APERIO_MOCK_READ_DELAY_MS="_cat/shards=4000" MOCK_EXTRA="--indices 300 --nodes 1
 # Honest progress of the slow reads: the health check runs its checks in groups (each held back a little), the force merge advisor waits on the ILM explain, the search statistics on the node statistics.
 APERIO_MOCK_READ_DELAY_MS="_cluster/pending_tasks=700,_license=700,_migration/deprecations=700,_ilm/explain=2500,_nodes/stats/indices/search=1800" MOCK_EXTRA="--indices 300 --nodes 12" group work-progress 10s
 # The Relocating tab: the mock has shards moving (progress advances with the clock) and planned moves.
-MOCK_EXTRA="--relocating 300 --planned 400" group relocating 10s
+MOCK_EXTRA="${SMALL} --relocating 300 --planned 400" group relocating 10s
 MOCK_EXTRA="--relocating 3000 --planned 4000" group relocating-perf 10s
 MOCK_EXTRA="--relocating 300 --planned 400" group summary-strip 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group nav 10s
@@ -440,7 +506,7 @@ MOCK_EXTRA="--indices 300 --nodes 12" group nodes-watermarks 10s
 group node-shards 10s
 # Repositories and snapshots (backlog item 21): the mock seeds the repositories ap-fs (14 snapshots) and ap-s3; a snapshot or restore started in the test runs 30 s.
 MOCK_EXTRA="--indices 300 --nodes 12" group snapshots 10s
-MOCK_EXTRA="--relocating 300 --planned 400" group relocating-hints 10s
+MOCK_EXTRA="${SMALL} --relocating 300 --planned 400" group relocating-hints 10s
 MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --desired-balance not-found" group relocating-states 10s
 # Editable limits (backlog item 12): the permission pre-check answers granted, denied, no _security API, or fails;
 # a write of the outgoing-recoveries limit is refused with a 403. The size estimate of the planned moves
@@ -811,7 +877,7 @@ run_real() { # id port
   write_real_config
   start_server "${WORK}/real.toml" "${REAL_PORT}" real
   local url="http://127.0.0.1:${REAL_PORT}/"
-  if wanted detail-real; then
+  if wanted_real detail-real; then
     # The low-privilege account is a native X-Pack user (_security API): a ReadonlyREST stack has
     # none, so its 403 check is left out there (the real-screens spec covers its refusals).
     local limited=(APERIO_E2E_REAL_LIMITED_USER=aplimited APERIO_E2E_REAL_LIMITED_PASS=limited-pass-1)
@@ -821,11 +887,11 @@ run_real() { # id port
     fi
     run_spec "detail-real-${id}" detail-real.spec.ts APERIO_E2E_URL="${url}" APERIO_E2E_REAL_CLUSTER="${id}" ${limited[@]+"${limited[@]}"}
   fi
-  if wanted overview-real; then
+  if wanted_real overview-real; then
     run_spec "overview-real-${id}" overview-real.spec.ts APERIO_E2E_URL="${url}" APERIO_E2E_REAL_CLUSTER="${id}" \
       APERIO_E2E_REAL_PREFIX=ape2e-
   fi
-  if wanted events; then
+  if wanted_real events; then
     run_spec "events-real-${id}" events.spec.ts APERIO_E2E_URL="${url}" APERIO_E2E_CLUSTER="${id}" \
       APERIO_E2E_MOCK="https://localhost:${port}" APERIO_E2E_INDEX_PREFIX=ape2e- NODE_TLS_REJECT_UNAUTHORIZED=0 \
       APERIO_E2E_BACKEND="http://127.0.0.1:${REAL_PORT}" APERIO_E2E_RESTART_CMD="${WORK}/real-server.sh"
@@ -837,7 +903,7 @@ if [[ "${REAL}" == 1 ]]; then
   for pair in "es8 9201" "es9 9202"; do
     read -r id port <<< "${pair}"
     # Nothing to run for this cluster when --only names none of its specs.
-    if ! { wanted detail-real || wanted overview-real || wanted events; }; then continue; fi
+    if ! { wanted_real detail-real || wanted_real overview-real || wanted_real events; }; then continue; fi
     if curl -sk -o /dev/null -u "${ES_USER}:${ES_PASS}" --max-time 5 "https://localhost:${port}/"; then
       run_real "${id}" "${port}"
     else
@@ -885,7 +951,7 @@ EOF
 }
 
 run_real_auth() {
-  wanted cluster-auth-real || return 0
+  wanted_real cluster-auth-real || return 0
   local p open=0
   for p in 9201 9202; do
     if ! curl -sk -o /dev/null -u "${ES_USER}:${ES_PASS}" --max-time 5 "https://localhost:${p}/"; then
@@ -933,7 +999,7 @@ EOF
 }
 
 run_real_screens() {
-  wanted real-screens || return 0
+  wanted_real real-screens || return 0
   local pair id port code kind check reader limited dataadmin
   for pair in "es8 9201" "es9 9202"; do
     read -r id port <<< "${pair}"

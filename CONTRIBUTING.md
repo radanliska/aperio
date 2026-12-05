@@ -20,8 +20,10 @@ cargo clippy --all-targets -- -D warnings
 cargo test --workspace
 npm --prefix web run check          # svelte-check, 0 warnings required
 npm --prefix web test
-scripts/e2e.sh                      # Playwright against the synthetic 50k/200 mock
+scripts/e2e.sh                      # Playwright against the synthetic mock, 3 parallel workers (see below)
 ```
+
+`scripts/e2e.sh` runs the mock-backed specs in parallel (`--jobs N`, default 3), each worker with its own ports and a fresh mock per spec. Only the specs that measure or assert the 50,000 index / 200 node scale get the full mock; every other spec gets a small one (2,000 indices, 200 nodes). `--full-mock` restores the full mock everywhere, `--jobs 1` runs one spec after the other. While developing, run one spec: `scripts/e2e.sh --only <spec> --skip-build`. The real-Elasticsearch specs (`--real`) always run afterwards, one at a time.
 
 Tests against real Elasticsearch need the Docker stacks; see `docs/DEPLOYMENT.md` and `scripts/stack.sh`. They skip themselves when nothing listens.
 
