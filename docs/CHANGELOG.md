@@ -7,6 +7,9 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 ### Added
 - **Mock Elasticsearch:** the new option `--healthy` makes an all-green cluster (every shard started, nothing unassigned, relocating, or initializing); it cannot be combined with `--broken`; with `--relocating N` the moves start after the cluster is made green, so the status stays green while they run.
 
+### Changed
+- **Faster mock end-to-end run:** `scripts/e2e.sh` runs the mock-backed specs in parallel (`--jobs N`, default 3, each worker with its own ports) and gives the specs that do not depend on the 50k scale a small mock (2,000 indices); `--full-mock` restores the old behavior. A full mock run takes about 5 minutes instead of 15; the real-Elasticsearch specs still run one at a time afterwards.
+
 ### Fixed
 - **Flaky health check test:** the `--healthcheck` client now sends its request in one write, and the test server reads the whole request head before it answers; before, the test failed about once in twenty runs under load with a reset connection.
 
