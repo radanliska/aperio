@@ -236,3 +236,36 @@ async fn write(
     state.docs_cache.invalidate_cluster(&creds.cluster);
     Ok(answer)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_query_syntax_error_is_a_400_bad_request_with_the_reason() {
+        let body = br#"{"error":{"type":"search_phase_execution_exception","reason":"all shards failed","caused_by":{"type":"query_shard_exception","reason":"Failed to parse query [id:(]"}},"status":400}"#;
+        let err = search_error(EsError::from_response(400, body));
+        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(err.kind(), ErrorKind::BadRequest);
+        assert!(
+            err.message().contains("Failed to parse query"),
+            "{}",
+            err.message()
+        );
+        // Other statuses keep their own kind.
+        let err = search_error(EsError::from_response(503, b"{}"));
+        assert_eq!(err.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[test]
+    fn a_conflict_carries_the_sentence_and_the_es_answer() {
+        let body = br#"{"error":{"type":"version_conflict_engine_exception","reason":"[1]: version conflict, current version [4] is different than the one provided [2]"},"status":409}"#;
+        let err = write_error(
+            DocsError::Es(EsError::from_response(409, body)),
+            DocWriteOp::Update,
+        );
+        assert_eq!(err.status(), StatusCode::CONFLICT);
+        assert!(err.message().contains("(now version 4)"));
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+    }
+}

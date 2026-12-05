@@ -881,6 +881,21 @@ enum Query {
     Text(Text),
 }
 
+/// `{"bool": {"filter": [clause]}}` (or `must`, one clause) is the clause itself: the mock does
+/// not score, so the wrapper changes nothing.
+fn unwrap_bool(query: &Value) -> &Value {
+    let mut query = query;
+    while let Some(inner) = query.get("bool") {
+        let clause = ["filter", "must"].iter().find_map(|k| inner.get(*k));
+        query = match clause {
+            Some(Value::Array(list)) if list.len() == 1 => &list[0],
+            Some(v @ Value::Object(_)) => v,
+            _ => return query,
+        };
+    }
+    query
+}
+
 impl Query {
     fn parse(body: &Value, q: &HashMap<String, String>) -> Result<Query, ApiError> {
         let Some(query) = body.get("query") else {
@@ -889,6 +904,7 @@ impl Query {
                 None => Query::All,
             });
         };
+        let query = unwrap_bool(query);
         let Some(obj) = query.as_object() else {
             return Err(parse_error("query malformed, must start with start_object"));
         };
