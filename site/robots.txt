@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://radanliska.github.io/aperio/sitemap.xml

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aperio screenshots</title>
+<meta name="description" content="Screenshots of Aperio, the Elasticsearch admin UI: the density map, indices, health check, force merge advisor, search analysis, rates, ILM, snapshots, data streams, node detail, and cluster settings.">
+<link rel="canonical" href="https://radanliska.github.io/aperio/screenshots.html">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14161a" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon.ico" sizes="any">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Aperio">
+<meta property="og:title" content="Aperio screenshots">
+<meta property="og:description" content="Fourteen screens of the Aperio Elasticsearch admin UI and a short demo recording.">
+<meta property="og:url" content="https://radanliska.github.io/aperio/screenshots.html">
+<meta property="og:image" content="https://radanliska.github.io/aperio/assets/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="./" aria-label="Aperio, home page">
+      <img src="assets/icon.svg" alt="" width="28" height="28">
+      <span>Aperio</span>
+    </a>
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="./">Home</a></li>
+        <li><a href="screenshots.html" aria-current="page">Screenshots</a></li>
+        <li><a href="compare.html">Compare</a></li>
+        <li><a href="get-started.html">Get started</a></li>
+        <li><a href="licensing.html">Licensing</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap page-head">
+    <h1>Screenshots</h1>
+    <p class="section-lead">Fourteen screens of Aperio and a short demo recording. Select an image to open it at full size.</p>
+  </div>
+  <section class="wrap" aria-labelledby="scr-demo-h">
+    <h2 id="scr-demo-h">Demo</h2>
+    <figure class="shot">
+      <a href="assets/demo.gif"><img src="assets/demo.gif" alt="Short screen recording of Aperio: the Overview density map, the Shards view, the Indices list, Rates, the Health check, and Search analysis" width="960" height="540"></a>
+      <figcaption>A short recording: the Overview density map, the Shards view, the Indices list, Rates, the Health check, and Search analysis.</figcaption>
+    </figure>
+  </section>
+
+  <section class="wrap" aria-labelledby="scr-overview-h">
+    <h2 id="scr-overview-h">Overview and shards</h2>
+    <ul class="gallery">
+      <li><figure class="shot"><a href="assets/overview-shards.jpg"><img loading="lazy" src="assets/overview-shards.jpg" width="1200" height="750" alt="Overview Shards view with nodes down the side, a page of indices across, and every shard as a numbered square"></a><figcaption>Overview, Shards view: nodes down the side, a page of indices across, every shard a numbered square.</figcaption></figure></li>
+      <li><figure class="shot"><a href="assets/overview-grid.jpg"><img loading="lazy" src="assets/overview-grid.jpg" width="1200" height="750" alt="Density map: every index at once on a canvas, colored by shard state"></a><figcaption>Density map: every index at once, colored by shard state.</figcaption></figure></li>
+      <li><figure class="shot"><a href="assets/relocating.jpg"><img loading="lazy" src="assets/relocating.jpg" width="1200" height="750" alt="Relocating screen: shards moving now with progress bars, recoveries per node, and the recovery throttling limits"></a><figcaption>Relocating: shards moving now with progress and time left, moves per node, and the throttling limits.</figcaption></figure></li>
+    </ul>
+  </section>
+
+  <section class="wrap" aria-labelledby="scr-data-h">
+    <h2 id="scr-data-h">Indices and data</h2>
+    <ul class="gallery">
+      <li><figure class="shot"><a href="assets/indices.jpg"><img loading="lazy" src="assets/indices.jpg" width="1200" height="750" alt="The Indices list with bulk selection and sortable columns"></a><figcaption>Indices: server-filtered, server-sorted, with bulk operations.</figcaption></figure></li>
+      <li><figure class="shot"><a href="assets/data-streams.jpg"><img loading="lazy" src="assets/data-streams.jpg" width="1200" height="750" alt="Data streams list with backing indices, size, template, and retention"></a><figcaption>Data streams: backing indices, size, template, and retention (ILM policy or data stream lifecycle).</figcaption></figure></li>
+    </ul>
+  </section>
+
+  <section class="wrap" aria-labelledby="scr-perf-h">
+    <h2 id="scr-perf-h">Performance</h2>
+    <ul class="gallery">
+      <li><figure class="shot"><a href="assets/rates.jpg"><img loading="lazy" src="assets/rates.jpg" width="1200" height="750" alt="Performance rates: the busiest indices by indexing rate"></a><figcaption>Rates: the busiest indices by indexing rate.</figcaption></figure></li>
+      <li><figure class="shot"><a href="assets/search-analysis.jpg"><img loading="lazy" src="assets/search-analysis.jpg" width="1200" height="750" alt="Search analysis showing masked query shapes with counts and times"></a><figcaption>Search analysis: masked query shapes with counts, times, and findings.</figcaption></figure></li>
+    </ul>
+  </section>
+
+  <section class="wrap" aria-labelledby="scr-health-h">
+    <h2 id="scr-health-h">Health and advisors</h2>
+    <ul class="gallery">
+      <li><figure class="shot"><a href="assets/health-check.jpg"><img loading="lazy" src="assets/health-check.jpg" width="1200" height="750" alt="Health check with critical, warning, and OK checks and a summary bar"></a><figcaption>Health check: critical, warning, and OK checks with the reason for each.</figcaption></figure></li>
+      <li><figure class="shot"><a href="assets/force-merge.jpg"><img loading="lazy" src="assets/force-merge.jpg" width="1200" height="750" alt="Force merge advisor with a verdict chip for each index"></a><figcaption>Force merge advisor: a verdict for each index, with the reasons.</figcaption></figure></li>
+    </ul>
+  </section>
+
+  <section class="wrap" aria-labelledby="scr-ilm-h">
+    <h2 id="scr-ilm-h">ILM and snapshots</h2>
+    <ul class="gallery">
+      <li><figure class="shot"><a href="assets/ilm-policies.jpg"><img loading="lazy" src="assets/ilm-policies.jpg" width="1200" height="750" alt="ILM policies list with the phases and retention of each policy and the ILM status"></a><figcaption>ILM: every policy with its phases and retention, and the ILM status.</figcaption></figure></li>
+      <li><figure class="shot"><a href="assets/ilm-what-if.jpg"><img loading="lazy" src="assets/ilm-what-if.jpg" width="1200" height="750" alt="Capacity planner ILM what-if: edited phase ages and the data per tier before and after"></a><figcaption>ILM what-if: change the phase ages of a policy and see the data per tier before and after. Nothing is changed.</figcaption></figure></li>
+      <li><figure class="shot"><a href="assets/snapshots.jpg"><img loading="lazy" src="assets/snapshots.jpg" width="1200" height="750" alt="Snapshots of a repository with state, duration, and failed shards"></a><figcaption>Snapshots: a repository&rsquo;s snapshots with state, duration, and failed shards, next to the repositories and running work.</figcaption></figure></li>
+    </ul>
+  </section>
+
+  <section class="wrap" aria-labelledby="scr-nodes-h">
+    <h2 id="scr-nodes-h">Nodes and settings</h2>
+    <ul class="gallery">
+      <li><figure class="shot"><a href="assets/node-detail.jpg"><img loading="lazy" src="assets/node-detail.jpg" width="1200" height="750" alt="Node detail with heap, CPU, load, disk, thread pools, garbage collection, and circuit breakers"></a><figcaption>Node detail: heap, CPU, load, disk, thread pools with rejections, garbage collection, and circuit breakers.</figcaption></figure></li>
+      <li><figure class="shot"><a href="assets/cluster-settings.jpg"><img loading="lazy" src="assets/cluster-settings.jpg" width="1200" height="750" alt="Cluster settings filtered to shard allocation, with the source of each value"></a><figcaption>Cluster settings: every setting with its default and source; dynamic ones are edited through a reviewed change.</figcaption></figure></li>
+    </ul>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <!-- Company line: edit here only. -->
+    <p class="company-line">IT Bay builds great software for the people who keep critical systems running.</p>
+    <p class="fine">&copy; 2026 IT Bay s.r.o. Aperio is source-available under the PolyForm Noncommercial License 1.0.0.</p>
+  </div>
+</footer>
+</body>
+</html>
