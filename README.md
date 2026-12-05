@@ -264,7 +264,7 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 -p 127
 
 Put it behind a TLS-terminating reverse proxy (the session cookie is `Secure`). The full guide, with the proxy settings for SSE, sub-path hosting, sizing, and key rotation, is [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Build without Docker: `npm --prefix web ci && npm --prefix web run build && cargo build --release -p ap-server`.
 
-**Kubernetes and Argo CD.** A Helm chart is in [charts/aperio](charts/aperio/README.md). [deploy/argocd/README.md](deploy/argocd/README.md) describes delivering it with Argo CD and Harbor (the Harbor route was run in a local kind cluster; its last section lists what was and was not tested). The chart was installed and run in a local kind cluster only: other clusters and ingress controllers were not tried. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) section 12.
+**Kubernetes and Argo CD.** A Helm chart is in [charts/aperio](charts/aperio/README.md). [deploy/argocd/README.md](deploy/argocd/README.md) describes delivering it with Argo CD and a private OCI registry (the route with Harbor as the registry was run in a local kind cluster; its last section lists what was and was not tested). The chart was installed and run in a local kind cluster only: other clusters and ingress controllers were not tried. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) section 12.
 
 ### Troubleshooting: sign-in works, then every request is 401
 
@@ -311,7 +311,7 @@ Aperio is **source-available**, licensed under the [PolyForm Noncommercial Licen
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | what each release added, changed, and fixed |
 | [docs/COMPARISON.md](docs/COMPARISON.md) | Aperio next to Kibana Stack Management and Cerebro, a source and access date for every row |
 | [docs/PLAN.md](docs/PLAN.md) | stages and their status |
-| [deploy/argocd/README.md](deploy/argocd/README.md) | Kubernetes with Argo CD and Harbor: the delivery procedure and what was tested |
+| [deploy/argocd/README.md](deploy/argocd/README.md) | Kubernetes with Argo CD and a private OCI registry (tested with Harbor): the delivery procedure and what was tested |
 | [charts/aperio/README.md](charts/aperio/README.md) | the Helm chart and its values |
 | [web/README.md](web/README.md) | frontend structure, how to add a screen, the JSON editor, and the end-to-end test recipe |
 | [crates/ap-mockes/README.md](crates/ap-mockes/README.md) | the synthetic Elasticsearch used for development and performance tests |
