@@ -1,5 +1,5 @@
-# Argo CD Application that installs the packaged chart from a Harbor project (OCI). Push the chart
-# first (chart: `helm push aperio-0.6.0.tgz oci://<harbor-host>/<project>/charts`), load the image into Harbor, and register
+# Argo CD Application that installs the packaged chart from a private OCI registry project (OCI; tested with Harbor). Push the chart
+# first (chart: `helm push aperio-0.6.0.tgz oci://<registry-host>/<project>/charts`), load the image into the registry, and register
 # the repository in Argo CD (all in README.md). Replace the placeholders (<...>). The Secrets named in
 # secret.existingSecret and imagePullSecrets must exist in the target namespace.
 apiVersion: argoproj.io/v1alpha1
@@ -12,18 +12,18 @@ spec:
   source:
     # no oci:// prefix in an Application: host, project, and /charts (the path the chart was pushed to; the
     # image lives in <project>/aperio, a different repository), then the chart name below
-    repoURL: <harbor-host>/<project>/charts
+    repoURL: <registry-host>/<project>/charts
     chart: aperio
     targetRevision: 0.6.0
     helm:
       releaseName: aperio
       valuesObject:
-        # the image comes from Harbor (no Docker Hub); the tag defaults to the chart's appVersion
+        # the image comes from the private registry (no Docker Hub); the tag defaults to the chart's appVersion
         image:
-          repository: <harbor-host>/<project>/aperio
-        # only for a private Harbor project: the Secret from harbor-pull-secret.yaml
+          repository: <registry-host>/<project>/aperio
+        # only for a private registry project: the Secret from registry-pull-secret.yaml
         imagePullSecrets:
-          - name: harbor-pull
+          - name: registry-pull
         secret:
           existingSecret: aperio-session
         config:
