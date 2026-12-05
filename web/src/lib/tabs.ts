@@ -22,6 +22,7 @@ import CapacityLazy from '../components/CapacityLazy.svelte';
 import DataStreamsLazy from '../components/DataStreamsLazy.svelte';
 import TemplatesLazy from '../components/TemplatesLazy.svelte';
 import CreateIndexLazy from '../components/CreateIndexLazy.svelte';
+import DataExplorerLazy from '../components/DataExplorerLazy.svelte';
 import type { ClusterContext } from './cluster.svelte';
 import type { GroupId } from './nav';
 
@@ -56,6 +57,8 @@ export const tabs: readonly TabDef[] = [
   { id: 'nodes', label: 'Nodes', component: NodesView },
   { id: 'aliases', label: 'Aliases', group: 'data', component: AliasesLazy },
   { id: 'create-index', label: 'Create index', group: 'data', component: CreateIndexLazy },
+  // The Data explorer; also the deep link of one target: `#/c/<cluster>/explorer/<index, alias, stream, or pattern>`.
+  { id: 'explorer', label: 'Data explorer', group: 'data', component: DataExplorerLazy },
   // Also the deep link of one data stream: `#/c/<cluster>/datastreams/<name>` (the route argument is the name).
   { id: 'datastreams', label: 'Data Streams', group: 'data', component: DataStreamsLazy },
   { id: 'ilm', label: 'ILM', group: 'data', component: IlmLazy },

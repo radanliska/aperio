@@ -2,6 +2,11 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## Unreleased
+
+### Added
+- **Data explorer (screen):** Data > Data explorer, and the Explore documents button in the index detail and the Explore link in the Indices rows, browse the documents of an index, alias, data stream, or pattern in a virtualized table (three windows of 200 rows at most, server-side sort by every sortable column with the reason shown for the others, simple, query string, and document id search, a column chooser of up to 30 columns, flags for a timed-out search and for the end of the first 10,000 documents), open one document as JSON, edit it with a line diff before saving, insert and delete documents with confirmations (a delete needs the document id typed in), and handle a conflict with Reload current version. Nothing is read until you open a target.
+
 ## 0.6.1 (2026-12-05)
 
 ### Added

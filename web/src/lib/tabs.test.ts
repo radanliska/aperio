@@ -24,8 +24,8 @@ function groupTabs(id: string) {
 describe('menu groups', () => {
   it('Data lists its screens alphabetically and opens on Indices', () => {
     const t = groupTabs('data');
-    expect(t.map((x) => x.label)).toEqual(['Aliases', 'Create index', 'Data Streams', 'ILM', 'Indices', 'Snapshots', 'Templates']);
-    expect(defaultIndex(t)).toBe(4);
+    expect(t.map((x) => x.label)).toEqual(['Aliases', 'Create index', 'Data explorer', 'Data Streams', 'ILM', 'Indices', 'Snapshots', 'Templates']);
+    expect(defaultIndex(t)).toBe(5);
     expect(t[defaultIndex(t)]?.id).toBe('indices');
   });
   it('Monitor lists its screens alphabetically and opens on Health check', () => {

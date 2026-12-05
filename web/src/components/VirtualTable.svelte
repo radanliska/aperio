@@ -133,7 +133,7 @@
           </div>
         {/if}
         {#each columns as c (c.key)}
-          <div class="cell" class:right={c.align === 'right'} role="columnheader" aria-sort={ariaSort(c)} data-sort-exempt={c.sort ? undefined : c.exempt}>
+          <div class="cell" class:right={c.align === 'right'} role="columnheader" aria-sort={ariaSort(c)} data-sort-exempt={c.sort ? undefined : c.exempt} title={c.sort ? undefined : c.exempt}>
             {#if c.sort}
               <button type="button" class="sortbtn" data-sort-key={c.sort} onclick={() => onsort(nextSortState({ sort, dir }, c.sort!, c.kind ?? (c.align === 'right' ? 'number' : 'text')))}>
                 {c.label}
