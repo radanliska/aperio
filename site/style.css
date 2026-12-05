@@ -44,6 +44,7 @@ section { padding-block: 3rem; }
 .lead { max-width: 46rem; margin: 1rem auto 1.5rem; font-size: 1.125rem; color: var(--muted); }
 .section-lead { color: var(--muted); max-width: 46rem; margin: 0 0 1.5rem; }
 .cta { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: center; margin: 0 0 2.5rem; }
+.cta.start { justify-content: flex-start; margin-bottom: 1rem; }
 .btn { display: inline-block; padding: .7rem 1.4rem; border-radius: 8px; border: 2px solid var(--accent); color: var(--link); font-weight: 600; text-decoration: none; background: transparent; }
 .btn:hover { background: var(--accent-soft); }
 .btn.primary { background: var(--accent); color: var(--on-accent); }
