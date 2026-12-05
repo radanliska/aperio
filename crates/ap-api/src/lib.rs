@@ -65,6 +65,9 @@ pub use capacity::*;
 pub mod debug;
 pub use debug::*;
 
+pub mod docs;
+pub use docs::*;
+
 pub mod ui;
 pub use ui::*;
 
