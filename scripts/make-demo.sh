@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Regenerates docs/img/demo.gif, the animation shown in the README: starts a synthetic Elasticsearch
-# (ap-mockes, 50,000 indices / 200 nodes, with the unhealthy data of --broken) and a fresh ap-server,
-# drives the real UI with Playwright in the installed Chrome (scripts/demo/capture.mjs, 1280x720
-# viewport rendered at 960x540), and assembles the frames into a looping GIF (scripts/demo/assemble.mjs).
+# (ap-mockes, 50,000 indices / 200 nodes, all green with --healthy) and a fresh ap-server without an
+# application login (--auth none), drives the real UI with Playwright in the installed Chrome
+# (scripts/demo/capture.mjs, 1280x720 viewport rendered at 960x540), and assembles the frames into a
+# looping GIF (scripts/demo/assemble.mjs). The recording starts on the Connect screen: it picks a
+# predefined cluster, types the cluster account (elastic / changeme), signs in, lands on Overview >
+# Shards, and then tours the density map, Indices, Rates, ILM, and Search analysis. The GIF is written
+# to docs/img/demo.gif and copied to site/assets/demo.gif.
 #
 # Usage: scripts/make-demo.sh [--skip-build] [-h]
 #   --skip-build  use the existing web/dist and release binaries (otherwise they are rebuilt)
@@ -21,7 +25,7 @@ SERVER_PORT="${APERIO_DEMO_SERVER_PORT:-9710}"
 BUILD=1
 case "${1:-}" in
   --skip-build) BUILD=0 ;;
-  -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   "") ;;
   *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
 esac
@@ -52,7 +56,7 @@ if [[ "${BUILD}" == 1 ]]; then
 fi
 [[ -x target/release/ap-mockes && -x target/release/ap-server ]] || { echo "release binaries are missing: run without --skip-build" >&2; exit 1; }
 
-target/release/ap-mockes --listen "127.0.0.1:${MOCK_PORT}" --user elastic --password changeme --broken > "${TMP}/mock.log" 2>&1 &
+target/release/ap-mockes --listen "127.0.0.1:${MOCK_PORT}" --user elastic --password changeme --healthy > "${TMP}/mock.log" 2>&1 &
 PIDS+=($!)
 wait_http "http://127.0.0.1:${MOCK_PORT}/" "the mock" -u elastic:changeme
 
@@ -63,16 +67,29 @@ listen = "127.0.0.1:${SERVER_PORT}"
 [cache]
 refresh_interval = "3s"
 
-[ui]
-public_cluster_list = false
+[auth]
+provider = "none"
 
 [[clusters]]
-id = "mock"
-name = "Demo cluster"
+id = "prod"
+name = "Production"
 url = "http://127.0.0.1:${MOCK_PORT}"
+auth = "basic"
+
+[[clusters]]
+id = "staging"
+name = "Staging"
+url = "http://127.0.0.1:${MOCK_PORT}"
+auth = "basic"
+
+[[clusters]]
+id = "logging"
+name = "Logging"
+url = "http://127.0.0.1:${MOCK_PORT}"
+auth = "basic"
 TOML
 APERIO_SESSION_KEY="$(printf 'demo-fixed-session-key-32-bytes!' | base64)" \
-  target/release/ap-server --dev-auth --insecure-cookies --listen "127.0.0.1:${SERVER_PORT}" --config "${TMP}/demo.toml" > "${TMP}/server.log" 2>&1 &
+  target/release/ap-server --insecure-cookies --listen "127.0.0.1:${SERVER_PORT}" --config "${TMP}/demo.toml" > "${TMP}/server.log" 2>&1 &
 PIDS+=($!)
 wait_http "http://127.0.0.1:${SERVER_PORT}/healthz" "ap-server"
 
@@ -81,4 +98,6 @@ APERIO_DEMO_URL="http://127.0.0.1:${SERVER_PORT}/" node scripts/demo/capture.mjs
 mkdir -p docs/img
 node scripts/demo/assemble.mjs "${TMP}/frames" docs/img/demo.gif "${TMP}/node_modules"
 [[ -n "${APERIO_DEMO_FRAMES:-}" ]] && { rm -rf "${APERIO_DEMO_FRAMES}"; cp -R "${TMP}/frames" "${APERIO_DEMO_FRAMES}"; }
-ls -l docs/img/demo.gif
+mkdir -p site/assets
+cp docs/img/demo.gif site/assets/demo.gif
+ls -l docs/img/demo.gif site/assets/demo.gif
