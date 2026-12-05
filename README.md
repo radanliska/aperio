@@ -293,6 +293,7 @@ Aperio is **source-available**, licensed under the [PolyForm Noncommercial Licen
 
 - **Bugs and feature requests:** open an issue with the [issue templates](https://github.com/radanliska/aperio/issues/new/choose). For a bug, attach the diagnostic bundle (see Troubleshooting: diagnostics above) after skimming it.
 - **Questions, ideas, and show-and-tell:** start a thread in [Discussions](https://github.com/radanliska/aperio/discussions) (use Q&A for questions; keep issues for bugs).
+- **Support the project:** a voluntary one-time donation through [Stripe](https://donate.stripe.com/8x2cN58pWatV05H3y8fEk00) (details: [Support Aperio](https://radanliska.github.io/aperio/support.html)). A donation does not grant a commercial license.
 - **Security problems:** do not open a public issue; follow [SECURITY.md](SECURITY.md).
 - **Commercial licensing and anything else:** write to **aperio@it-bay.cz** ([COMMERCIAL.md](COMMERCIAL.md)).
 
