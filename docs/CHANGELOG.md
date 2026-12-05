@@ -4,6 +4,9 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 
 ## Unreleased
 
+### Fixed
+- **Flaky health check test:** the `--healthcheck` client now sends its request in one write, and the test server reads the whole request head before it answers; before, the test failed about once in twenty runs under load with a reset connection.
+
 ### Documentation
 - **README:** a new first screen (tagline, badges, key points, a slot for a demo animation, the license in short), a Quick start for trying Aperio against an existing Elasticsearch with one `docker run` of `radan16/aperio:latest` (also with a config file and a session key; both were run against a real Elasticsearch 8 and 9), a "Why Aperio" comparison with Kibana Stack Management and Cerebro, and a Support and contact section. The full comparison with a source URL and access date for every row is the new `docs/COMPARISON.md`. `docs/GETTING-STARTED.md` points at the new quick start.
 - **Landing page:** a static page in `site/` (plain HTML and CSS, no build step, no external requests, light and dark theme) and a manual `Pages` workflow that publishes it to GitHub Pages. To preview it, run `python3 -m http.server -d site 8080`; to publish, make the repository public, set Pages to "GitHub Actions", and run the workflow. The workflow has not been run yet.
