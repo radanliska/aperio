@@ -203,7 +203,8 @@ test('index detail: closed index explains missing stats; a 403 on one section le
   await expect(page.getByText(/No shards are allocated|primary|replica/).first()).toBeVisible();
 });
 
-test('index mappings: a huge mapping stays virtualized and responsive; a truncated one is explained', async ({ page }) => {
+test('index mappings: a huge mapping stays virtualized and responsive; a truncated one is explained', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Browser limitation: the heap reading uses the Chromium DevTools protocol, which Firefox and WebKit do not offer.');
   await page.addInitScript(() => {
     const w = window as unknown as { __long: number[] };
     w.__long = [];
@@ -290,7 +291,8 @@ test('cluster settings: add, review (with acknowledgement), apply, reset; all se
   await expect(row.getByTestId('cs-source')).toHaveText('default'); // back to the default value
 });
 
-test('cat: pick APIs, sort, filter, remember the API, page deep into shards on 50k/200', async ({ page }) => {
+test('cat: pick APIs, sort, filter, remember the API, page deep into shards on 50k/200', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Browser limitation: the heap reading uses the Chromium DevTools protocol, which Firefox and WebKit do not offer.');
   test.setTimeout(240_000);
   await page.addInitScript(() => {
     const w = window as unknown as { __long: number[] };
@@ -388,7 +390,7 @@ test('cat: pick APIs, sort, filter, remember the API, page deep into shards on 5
 
   // The truncation banner is shown when the server says so (the mock has fewer than 200k shard rows).
   await page.route(/\/cat\/indices\?/, async (route) => {
-    const res = await route.fetch();
+    const res = await route.fetch({ headers: { ...route.request().headers(), 'accept-encoding': 'identity' } });
     const body = await res.json();
     body.truncated = true;
     await route.fulfill({ response: res, json: body });
@@ -422,7 +424,7 @@ test('node detail from the node list: gauges, thread pools, GC, breakers, info',
 
   // Info failed (403) but stats work.
   await page.route(/\/nodes\/[^/?]+$/, async (route) => {
-    const res = await route.fetch();
+    const res = await route.fetch({ headers: { ...route.request().headers(), 'accept-encoding': 'identity' } });
     const body = await res.json();
     body.info = { error: { kind: 'forbidden', message: 'no', es: { status: 403, type: 'security_exception', reason: 'r', privilege: 'monitor' } } };
     await route.fulfill({ response: res, json: body });

@@ -92,7 +92,8 @@ test('percent by default, absolute figures after the switch, remembered, bars an
 test('a figure ES did not report is an em dash in both modes, and the hint explains the switch', async ({ page }) => {
   // Rewrite the first node so it has no memory figures, no processor count and no disk size.
   await page.route('**/api/c/*/nodes?*', async (route) => {
-    const response = await route.fetch();
+    // identity: Firefox asks for zstd, which Playwright cannot decode when it rewrites the body
+    const response = await route.fetch({ headers: { ...route.request().headers(), 'accept-encoding': 'identity' } });
     const body = (await response.json()) as { rows: Array<Record<string, unknown>> };
     const r = body.rows[0]!;
     Object.assign(r, { ram_max_bytes: null, ram_used_bytes: null, cpu_count: null, disk_total_bytes: null, heap_used_bytes: null });

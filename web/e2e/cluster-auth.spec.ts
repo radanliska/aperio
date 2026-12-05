@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
 /**
@@ -178,6 +179,16 @@ test.describe('server without an application login (--auth none)', () => {
     await expect(signOutButton(page)).toBeVisible();
     await expect(signOutButton(page)).toHaveText('Sign out of cluster');
     await expect(page.getByRole('navigation', { name: 'Cluster sections' })).toBeVisible();
+
+    // The icon is decorative (the accessible name is unchanged), and the top bar passes axe in both themes.
+    await expect(signOutButton(page).locator('svg')).toHaveAttribute('aria-hidden', 'true');
+    await expect(signOutButton(page)).toHaveAccessibleName(/^Sign out of cluster /);
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).include('header.topbar').analyze();
+      expect(axe.violations.map((v) => `${scheme}: ${v.id} (${v.impact})`)).toEqual([]);
+    }
+    await page.emulateMedia({ colorScheme: null });
 
     // One HttpOnly cookie for this browser tab (bound to one cluster inside); the password is nowhere JavaScript can see it.
     const cookies = await clusterCookies(page.context());

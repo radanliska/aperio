@@ -85,7 +85,7 @@ test('close needs a confirmation, shows what it will do, and the list shows the 
   await expect.poll(async () => (await page.locator('.body [role=row]').filter({ hasText: names[0]! }).innerText()).includes('open')).toBe(true);
 });
 
-test('delete: Escape cancels, the typed word is required, then the indices are gone', async ({ page }) => {
+test('delete: Escape cancels, the typed word is required, then the indices are gone', async ({ page, browserName }) => {
   await login(page);
   await openIndices(page);
   await filterIndices(page, 'storefront-*');
@@ -114,7 +114,8 @@ test('delete: Escape cancels, the typed word is required, then the indices are g
 
   // focus stays inside the dialog while tabbing
   for (let i = 0; i < 6; i++) {
-    await page.keyboard.press('Tab');
+    // WebKit on macOS moves focus to buttons only with Option+Tab
+    await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
     expect(await page.evaluate(() => !!document.activeElement?.closest('dialog'))).toBe(true);
   }
 

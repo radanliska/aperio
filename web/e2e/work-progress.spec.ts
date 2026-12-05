@@ -11,8 +11,7 @@ import { CLUSTER, login } from './helpers';
  *  - Force merge advisor: the cluster lists are read in one phase of unequal calls: the bar is
  *    indeterminate (no aria-valuenow, no percent), with the elapsed seconds.
  *
- * Structure checks (role, name, range, decorative mark) stand in for an axe run, which the
- * project does not ship.
+ * Structure checks (role, name, range, decorative mark) are here; the axe scan is in axe.spec.ts.
  */
 
 interface Sample {

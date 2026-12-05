@@ -53,7 +53,7 @@ test('no active recoveries: a clear message instead of an empty table', async ({
   await login(page);
   // A cluster at rest answers `[]` (no rows, so no columns) for active_only=true.
   await page.route('**/cat/recovery?*active_only=true*', async (route) => {
-    const res = await route.fetch();
+    const res = await route.fetch({ headers: { ...route.request().headers(), 'accept-encoding': 'identity' } });
     const w = await res.json();
     await route.fulfill({
       response: res,
