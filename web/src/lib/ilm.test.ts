@@ -17,14 +17,12 @@ import {
   moveBody,
   moveProblem,
   moveWrite,
-  nextSort,
   orderPolicy,
   parseIlmArg,
   phaseChipLabel,
   phaseTimeline,
   policyBodyText,
   policyNameProblem,
-  POLICY_DESC_FIRST,
   POLICY_SORT_FIELDS,
   policyParams,
   putPolicyWrite,
@@ -87,11 +85,6 @@ describe('list queries', () => {
       only_errors: true,
       only_managed: false,
     });
-  });
-  it('flips or starts the sort', () => {
-    expect(nextSort({ sort: '', dir: 'asc' }, 'age')).toEqual({ sort: 'age', dir: 'asc' });
-    expect(nextSort({ sort: 'age', dir: 'asc' }, 'age')).toEqual({ sort: 'age', dir: 'desc' });
-    expect(nextSort({ sort: 'age', dir: 'desc' }, 'phase')).toEqual({ sort: 'phase', dir: 'asc' });
   });
 });
 
@@ -256,12 +249,8 @@ describe('policy usage', () => {
     expect(policyParams({ sort: '', dir: 'asc', q: '', usage: false }, 0, 200).usage).toBeUndefined();
     expect(policyParams({ sort: 'data', dir: 'desc', q: '', usage: true }, 0, 200)).toMatchObject({ usage: true, sort: 'data', dir: 'desc' });
   });
-  it('knows the data sort and starts it with the biggest', () => {
+  it('knows the data sort', () => {
     expect(POLICY_SORT_FIELDS).toContain('data');
-    expect(nextSort({ sort: 'name', dir: 'asc' }, 'data', POLICY_DESC_FIRST)).toEqual({ sort: 'data', dir: 'desc' });
-    expect(nextSort({ sort: 'data', dir: 'desc' }, 'data', POLICY_DESC_FIRST)).toEqual({ sort: 'data', dir: 'asc' });
-    // Other columns keep starting ascending.
-    expect(nextSort({ sort: 'name', dir: 'asc' }, 'indices', POLICY_DESC_FIRST)).toEqual({ sort: 'indices', dir: 'asc' });
   });
 });
 

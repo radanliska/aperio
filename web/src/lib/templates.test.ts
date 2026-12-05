@@ -7,7 +7,6 @@ import {
   countSettings,
   esRequest,
   hiddenCount,
-  nextTemplateSort,
   starterBody,
   summarizeBody,
   templateNameProblem,
@@ -31,12 +30,6 @@ describe('list queries', () => {
       dir: 'desc',
       q: 'logs',
     });
-  });
-
-  it('flips the direction on the same column and starts ascending on a new one', () => {
-    expect(nextTemplateSort({ sort: '', dir: 'asc' }, 'name')).toEqual({ sort: 'name', dir: 'asc' });
-    expect(nextTemplateSort({ sort: 'name', dir: 'asc' }, 'name')).toEqual({ sort: 'name', dir: 'desc' });
-    expect(nextTemplateSort({ sort: 'name', dir: 'desc' }, 'priority')).toEqual({ sort: 'priority', dir: 'asc' });
   });
 });
 

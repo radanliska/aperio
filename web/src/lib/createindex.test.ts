@@ -4,7 +4,6 @@ import {
   applyDefinition,
   applyMappingTemplate,
   applyPreview,
-  bodyToForm,
   canReview,
   checkJson,
   countProblem,

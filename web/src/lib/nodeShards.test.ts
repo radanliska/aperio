@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   emptyNodeShardsQuery,
-  nextNodeShardsSort,
   nodeSectionHashSub,
   nodeSectionOf,
   nodeShardsParams,
@@ -33,14 +32,6 @@ describe('nodeShardsParams', () => {
     const q = { ...emptyNodeShardsQuery(), view: 'indices' as const, sort: 'docs' };
     expect(nodeShardsParams(q, 0, 10).sort).toBeUndefined();
     expect(nodeShardsParams({ ...emptyNodeShardsQuery(), sort: 'index', dir: 'desc' }, 0, 10)).toMatchObject({ dir: 'desc' });
-  });
-});
-
-describe('nextNodeShardsSort', () => {
-  it('flips the direction of the sorted column and starts others by their kind', () => {
-    expect(nextNodeShardsSort({ sort: 'index', dir: 'asc' }, 'index')).toEqual({ sort: 'index', dir: 'desc' });
-    expect(nextNodeShardsSort({ sort: 'index', dir: 'asc' }, 'size')).toEqual({ sort: 'size', dir: 'desc' });
-    expect(nextNodeShardsSort({ sort: 'size', dir: 'desc' }, 'state')).toEqual({ sort: 'state', dir: 'asc' });
   });
 });
 

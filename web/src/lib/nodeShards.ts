@@ -45,16 +45,6 @@ export function nodeShardsParams(
   };
 }
 
-/** Sort state after a click on a header: the same column flips the direction; a text column starts ascending, a number column descending. */
-export function nextNodeShardsSort(
-  current: { sort: string; dir: 'asc' | 'desc' },
-  field: string,
-): { sort: string; dir: 'asc' | 'desc' } {
-  if (current.sort === field) return { sort: field, dir: current.dir === 'asc' ? 'desc' : 'asc' };
-  const numeric = ['docs', 'size', 'shards', 'primaries', 'replicas'].includes(field);
-  return { sort: field, dir: numeric ? 'desc' : 'asc' };
-}
-
 /** Sections of the node detail, in the order of the tab strip; the first is the default. */
 export const NODE_SECTIONS = [
   { id: 'overview', label: 'Overview' },

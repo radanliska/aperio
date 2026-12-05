@@ -19,7 +19,6 @@ import {
   hasMasked,
   isDateMath,
   jsonFitsForm,
-  nextSnapshotSort,
   parseMetadata,
   parseRepoJson,
   previewParams,
@@ -62,13 +61,6 @@ describe('list query', () => {
       q: 'nightly-*',
       state: 'FAILED,PARTIAL',
     });
-  });
-
-  it('starts a new column in its natural direction and flips the same one', () => {
-    expect(nextSnapshotSort({ sort: '', dir: 'asc' }, 'name')).toEqual({ sort: 'name', dir: 'asc' });
-    expect(nextSnapshotSort({ sort: 'name', dir: 'asc' }, 'start')).toEqual({ sort: 'start', dir: 'desc' });
-    expect(nextSnapshotSort({ sort: 'start', dir: 'desc' }, 'start')).toEqual({ sort: 'start', dir: 'asc' });
-    expect(nextSnapshotSort({ sort: 'start', dir: 'desc' }, 'duration')).toEqual({ sort: 'duration', dir: 'desc' });
   });
 
   it('toggles states in a fixed order', () => {

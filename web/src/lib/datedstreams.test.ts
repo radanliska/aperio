@@ -4,14 +4,12 @@ import {
   IGNORE_KEY,
   addIgnored,
   countsText,
-  datedAriaSort,
   datedParams,
   emptyDatedQuery,
   groupState,
   loadIgnored,
   namesText,
   newCell,
-  nextDatedSort,
   openInDataStreamsHref,
   pageBounds,
   prevOffset,
@@ -35,20 +33,6 @@ describe('the query of the dated groups list', () => {
     });
     const p = datedParams({ sort: 'members', dir: 'desc', onlyActive: true, hideResolved: true }, 50, ['a-', 'b.'], true);
     expect(p).toMatchObject({ offset: 50, sort: 'members', dir: 'desc', only_active: true, hide_resolved: true, ignore: 'a-,b.', names: true });
-  });
-
-  it('flips the direction on the same column and starts ascending on another', () => {
-    expect(nextDatedSort({ sort: '', dir: 'asc' }, 'size')).toEqual({ sort: 'size', dir: 'asc' });
-    expect(nextDatedSort({ sort: 'size', dir: 'asc' }, 'size')).toEqual({ sort: 'size', dir: 'desc' });
-    expect(nextDatedSort({ sort: 'size', dir: 'desc' }, 'size')).toEqual({ sort: 'size', dir: 'asc' });
-    expect(nextDatedSort({ sort: 'size', dir: 'desc' }, 'new')).toEqual({ sort: 'new', dir: 'asc' });
-  });
-
-  it('names the sorted column for assistive technology', () => {
-    expect(datedAriaSort({ sort: 'size', dir: 'asc' }, 'size')).toBe('ascending');
-    expect(datedAriaSort({ sort: 'size', dir: 'desc' }, 'size')).toBe('descending');
-    expect(datedAriaSort({ sort: 'size', dir: 'desc' }, 'new')).toBe('none');
-    expect(datedAriaSort({ sort: '', dir: 'asc' }, 'size')).toBe('none');
   });
 });
 

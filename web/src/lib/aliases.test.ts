@@ -18,7 +18,6 @@ import {
   MAX_ACTIONS,
   moveActions,
   moveProblem,
-  nextAliasSort,
   parseFilter,
   removeAction,
   summarize,
@@ -50,12 +49,6 @@ describe('query and sort', () => {
       dir: 'desc',
       q: 'a-*',
     });
-  });
-
-  it('flips the direction on the same column and starts a new column ascending', () => {
-    expect(nextAliasSort({ sort: '', dir: 'asc' }, 'alias')).toEqual({ sort: 'alias', dir: 'asc' });
-    expect(nextAliasSort({ sort: 'alias', dir: 'asc' }, 'alias')).toEqual({ sort: 'alias', dir: 'desc' });
-    expect(nextAliasSort({ sort: 'alias', dir: 'desc' }, 'index')).toEqual({ sort: 'index', dir: 'asc' });
   });
 });
 
