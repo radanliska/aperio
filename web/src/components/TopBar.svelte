@@ -1,5 +1,6 @@
 <script lang="ts">
   import { auth } from '../lib/auth.svelte';
+  import SignOutIcon from './SignOutIcon.svelte';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { clusterAuth } from '../lib/clusterauth.svelte';
   import { clusters } from '../lib/clusters.svelte';
@@ -91,15 +92,13 @@
       title="Forget your account for this cluster (the application login stays)"
       disabled={signingOut}
       onclick={() => void clusterSignOut()}
-      ><svg class="signout-icon" viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"
-        ><path d="M6.5 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3" /><path d="M10 5l3 3-3 3" /><path d="M13 8H6.5" /></svg
-      >Sign out of cluster</button
+      ><SignOutIcon />Sign out of cluster</button
     >
   {/if}
 
   {#if auth.loginRequired && auth.user}
     <span class="user" title="Signed in as {auth.user}">{auth.user}</span>
-    <button type="button" onclick={() => auth.logout()}>Sign out</button>
+    <button type="button" onclick={() => auth.logout()}><SignOutIcon />Sign out</button>
   {:else if auth.loginRequired && auth.state === 'anon' && auth.browse}
     <a class="signin" data-testid="app-signin" href={loginHash(router.hash)} title="Sign in to the application (needed for clusters that use the application login)">Sign in</a>
   {/if}
@@ -210,11 +209,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .signout-icon {
-    flex: none;
-    vertical-align: -0.125em;
-    margin-right: 0.4em;
   }
   .signout-error {
     color: var(--error);

@@ -27,6 +27,16 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(await scan(page, '[aria-label="Progress of the health check"]')).toEqual([]);
   });
 
+  test(`${scheme} theme: the top bar with the icon on Sign out has no axe violations`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await login(page);
+    const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+    await expect(signOut).toBeVisible();
+    // The icon is decorative and the accessible name is unchanged.
+    await expect(signOut.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+    expect(await scan(page, 'header.topbar')).toEqual([]);
+  });
+
   test(`${scheme} theme: the Nodes table with the Uptime column has no axe violations`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await login(page);
