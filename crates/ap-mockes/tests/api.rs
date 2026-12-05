@@ -416,9 +416,17 @@ async fn cat_nodes_report_uptime_for_every_node() {
     let (_, v) = get_json(&app, "/_cat/nodes?format=json&h=name,uptime&time=ms").await;
     let rows = v.as_array().unwrap();
     assert_eq!(rows.len(), 40);
-    assert!(rows.iter().all(|r| r["uptime"].as_str().is_some_and(|u| u.parse::<u64>().is_ok_and(|ms| ms >= 86_400_000))));
+    assert!(rows.iter().all(|r| {
+        r["uptime"]
+            .as_str()
+            .is_some_and(|u| u.parse::<u64>().is_ok_and(|ms| ms >= 86_400_000))
+    }));
     let (_, v) = get_json(&app, "/_cat/nodes?format=json&h=name,uptime").await;
-    assert!(v.as_array().unwrap().iter().all(|r| r["uptime"].as_str().is_some_and(|u| u.ends_with('d') || u.ends_with('h'))));
+    assert!(v.as_array().unwrap().iter().all(|r| {
+        r["uptime"]
+            .as_str()
+            .is_some_and(|u| u.ends_with('d') || u.ends_with('h'))
+    }));
 }
 
 #[tokio::test]
