@@ -6,6 +6,7 @@ use ap_es::{ClusterSnapshot, etag, etag_matches};
 use axum::Json;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use axum::handler::Handler;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -31,6 +32,7 @@ pub mod create;
 pub mod datastreams;
 pub mod debug;
 pub mod detail;
+pub mod docs;
 pub mod events;
 pub mod forcemerge;
 pub mod grid;
@@ -193,6 +195,18 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(aliases::ACTIONS_BODY_LIMIT)),
         )
         .route("/c/{c}/indices/{name}/aliases", get(aliases::of_index))
+        .route("/c/{c}/indices/{name}/docs/columns", get(docs::columns))
+        .route(
+            "/c/{c}/indices/{name}/docs",
+            get(docs::window)
+                .post(docs::insert.layer(DefaultBodyLimit::max(docs::WRITE_BODY_LIMIT))),
+        )
+        .route(
+            "/c/{c}/indices/{name}/docs/{id}",
+            get(docs::detail)
+                .put(docs::replace.layer(DefaultBodyLimit::max(docs::WRITE_BODY_LIMIT)))
+                .delete(docs::delete.layer(DefaultBodyLimit::max(docs::DELETE_BODY_LIMIT))),
+        )
         .route("/c/{c}/repositories", get(snapshots::repositories))
         .route(
             "/c/{c}/repositories/{repo}",

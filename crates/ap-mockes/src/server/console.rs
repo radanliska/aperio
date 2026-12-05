@@ -39,8 +39,11 @@ async fn search_index(
     Path(expr): Path<String>,
     q: Params,
     body: Bytes,
-) -> Response {
-    search(&st, &expr, &q, &body)
+) -> Result<Response, ApiError> {
+    if super::docs::is_explorer(&expr) {
+        return super::docs::search(&st, &expr, &q, &body);
+    }
+    Ok(search(&st, &expr, &q, &body))
 }
 
 /// No hits. With `"profile": true` in the body, a profile for the first shards of the searched

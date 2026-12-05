@@ -357,6 +357,48 @@
   },
   {
    "method": "GET",
+   "path": "/c/{c}/indices/{name}/docs/columns",
+   "access": [
+    "docs.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/indices/{name}/docs",
+   "access": [
+    "docs.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/indices/{name}/docs/{id}",
+   "access": [
+    "docs.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/indices/{name}/docs",
+   "access": [
+    "docs.insert"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/c/{c}/indices/{name}/docs/{id}",
+   "access": [
+    "docs.edit"
+   ]
+  },
+  {
+   "method": "DELETE",
+   "path": "/c/{c}/indices/{name}/docs/{id}",
+   "access": [
+    "docs.delete"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/c/{c}/repositories",
    "access": [
     "snapshots.read"

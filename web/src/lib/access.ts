@@ -56,7 +56,11 @@ export type ActionId =
   | 'slowlog.read'
   | 'capacity.read'
   | 'templates.simulate'
-  | 'analyze.run';
+  | 'analyze.run'
+  | 'docs.read'
+  | 'docs.insert'
+  | 'docs.edit'
+  | 'docs.delete';
 
 export interface ActionInfo {
   /** What the action is, for sentences: "change cluster settings". */
@@ -112,6 +116,11 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'tasks.cancel': { what: 'cancel running tasks', need: 'the cluster privilege "cancel_task" (or "manage")', ror: 'cluster:admin/tasks/cancel', indexScoped: false },
   'search.profile': { what: 'run a profiled search', need: 'the index privilege "read" on the searched indices', ror: 'indices:data/read/search', indexScoped: false },
   'datastreams.assign': { what: 'add indices to a data stream', need: 'the index privilege "manage" on the data stream and the indices', ror: 'indices:admin/data_stream/modify', indexScoped: false },
+  // Data explorer (5.38). The privilege and ReadonlyREST names are the standard actions, not yet read from a real refusal: correct them here.
+  'docs.read': { what: 'read documents', need: 'the index privileges "read" and "view_index_metadata" on the index', ror: 'indices:data/read/search, indices:data/read/get, indices:admin/mappings/get and indices:admin/resolve/index', indexScoped: true, indexPrivilege: 'read' },
+  'docs.insert': { what: 'insert a document', need: 'the index privilege "create_doc" (or "index", "write")', ror: 'indices:data/write/index', indexScoped: true, indexPrivilege: 'write' },
+  'docs.edit': { what: 'edit a document', need: 'the index privilege "index" (or "write")', ror: 'indices:data/write/index', indexScoped: true, indexPrivilege: 'write' },
+  'docs.delete': { what: 'delete a document', need: 'the index privilege "delete" (or "write")', ror: 'indices:data/write/delete', indexScoped: true, indexPrivilege: 'write' },
   'aliases.write': { what: 'change aliases of an index', need: 'the index privilege "manage"', ror: 'indices:admin/aliases', indexScoped: true, indexPrivilege: 'manage' },
   'overview.read': {
     what: 'read the cluster overview (health, nodes, indices and shards)',
@@ -422,6 +431,7 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
       case 'indices':
         if (!b) return read('overview.read');
         if (c === 'aliases') return read('aliases.read');
+        if (c === 'docs') return read('docs.read');
         if (c === 'ilm') return read('ilm.explain.read');
         return read('index.read');
       case 'analysis':
@@ -486,6 +496,13 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
       const id: ActionId =
         action === 'open' ? 'index.open' : action === 'close' ? 'index.close' : action === 'delete' ? 'index.delete' : 'index.maintenance';
       return write(id, opsScopes(body));
+    }
+    if (b && c === 'docs') {
+      const index = isRecord(body) && typeof body['index'] === 'string' ? [body['index']] : [];
+      if (!d && verb === 'POST') return write('docs.insert', index);
+      if (d && verb === 'PUT') return write('docs.edit', index);
+      if (d && verb === 'DELETE') return write('docs.delete', index);
+      return null;
     }
     if (b && c === 'settings' && verb === 'PUT') return write('index.settings', [b]);
     if (b && !c && verb === 'PUT') return write('index.create', [b]);
