@@ -33,7 +33,7 @@ use crate::tables::{
 pub const INDICES_PATH: &str = "/_cat/indices?format=json&bytes=b&expand_wildcards=all&h=index,uuid,health,status,pri,rep,docs.count,store.size,pri.store.size,creation.date";
 pub const SHARDS_PATH: &str =
     "/_cat/shards?format=json&bytes=b&h=index,shard,prirep,state,docs,store,node,unassigned.reason";
-pub const NODES_PATH: &str = "/_cat/nodes?format=json&bytes=b&h=name,ip,node.role,master,heap.percent,ram.percent,cpu,load_1m,disk.used_percent,version,heap.max,heap.current,ram.max,ram.current,disk.total,disk.used";
+pub const NODES_PATH: &str = "/_cat/nodes?format=json&bytes=b&h=name,ip,node.role,master,heap.percent,ram.percent,cpu,load_1m,disk.used_percent,version,heap.max,heap.current,ram.max,ram.current,disk.total,disk.used,uptime&time=ms";
 /// Node attributes (the allocation attributes such as `zone`); optional, see [`fetch_attrs`].
 pub const NODE_ATTRS_PATH: &str = "/_cat/nodeattrs?format=json&h=node,attr,value";
 pub const HEALTH_PATH: &str = "/_cluster/health";
@@ -891,8 +891,8 @@ pub(crate) mod testdata {
     ]"#;
 
     pub const NODES: &str = r#"[
-      {"name":"N2","ip":"10.0.0.10","node.role":"dim","master":"-","heap.percent":"40","ram.percent":"90","cpu":"5","load_1m":"0.50","disk.used_percent":"20.5","version":"8.15.0","heap.max":"8589934592","heap.current":"3435973837","ram.max":"34359738368","ram.current":"30923764531","disk.total":"1000000000000","disk.used":"205000000000"},
-      {"name":"n1","ip":"10.0.0.2","node.role":"dim","master":"*","heap.percent":"60","ram.percent":"-","cpu":null,"load_1m":"1.25","disk.used_percent":"70.00","version":"8.15.1","heap.max":"1073741824","heap.current":"-","ram.max":null,"disk.total":"500"},
+      {"name":"N2","ip":"10.0.0.10","node.role":"dim","master":"-","heap.percent":"40","ram.percent":"90","cpu":"5","load_1m":"0.50","disk.used_percent":"20.5","version":"8.15.0","heap.max":"8589934592","heap.current":"3435973837","ram.max":"34359738368","ram.current":"30923764531","disk.total":"1000000000000","disk.used":"205000000000","uptime":"259200000"},
+      {"name":"n1","ip":"10.0.0.2","node.role":"dim","master":"*","heap.percent":"60","ram.percent":"-","cpu":null,"load_1m":"1.25","disk.used_percent":"70.00","version":"8.15.1","heap.max":"1073741824","heap.current":"-","ram.max":null,"disk.total":"500","uptime":"3.5h"},
       {"name":"n3","ip":"10.0.0.3","node.role":"-","master":"-","heap.percent":null,"ram.percent":"10","cpu":"7","load_1m":null,"disk.used_percent":null,"version":"8.9.0"}
     ]"#;
 
@@ -1091,6 +1091,10 @@ mod tests {
             (r.heap_max_bytes, r.ram_max_bytes, r.disk_total_bytes),
             (None, None, None)
         );
+        // uptime: plain milliseconds (`time=ms`), the `_cat` form with a unit, and absent
+        assert_eq!(t.row(0).uptime_ms, Some(259_200_000));
+        assert_eq!(t.row(1).uptime_ms, Some(12_600_000));
+        assert_eq!(t.row(2).uptime_ms, None);
         // the processor count is not part of _cat/nodes: unknown until set
         assert!((0..3).all(|i| t.row(i).cpu_count.is_none()));
     }

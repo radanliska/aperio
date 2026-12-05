@@ -7,7 +7,7 @@
   import { formatBareRate } from '../lib/rates';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import type { SortState } from '../lib/sorting';
-  import { EM_DASH, formatInt, formatLoad, roleLabel } from '../lib/format';
+  import { EM_DASH, formatInt, formatLoad, formatUptime, roleLabel } from '../lib/format';
   import { resetRoleSelection } from '../lib/nodeRoleFilter';
   import { loadKnownZones, resetZoneSelection } from '../lib/nodeZones';
   import { formatCpuCores, formatUsedOfMax, pctOf } from '../lib/nodeUnits';
@@ -162,6 +162,7 @@
     ...(watermarks?.enabled ? [{ key: 'mark', label: 'To watermark', sort: 'watermark', width: '210px' }] : []),
     { key: 'shards', label: 'Shards', sort: 'shards', width: '84px', align: 'right' },
     { key: 'version', label: 'Version', sort: 'version', width: '90px' },
+    { key: 'uptime', label: 'Uptime', sort: 'uptime', kind: 'number' as const, width: '84px', align: 'right' as const },
   ]);
 
   // What the account may see of the node list (ARCHITECTURE 5.24).
@@ -252,7 +253,7 @@
     dir={view.dir}
     {onsort}
     label="Nodes"
-    minWidth={(watermarks?.enabled ? 1400 : 1190) + (ratesShown ? 234 : 0)}
+    minWidth={(watermarks?.enabled ? 1484 : 1274) + (ratesShown ? 234 : 0)}
     emptyText={hasNodeFilter(view) ? 'No nodes match the filter.' : 'No nodes.'}
   >
     {#snippet cell(row: NodeRow, col: Column)}
@@ -295,6 +296,8 @@
         {/if}
       {:else if col.key === 'load'}
         {formatLoad(row.load_1m)}
+      {:else if col.key === 'uptime'}
+        <span data-testid="node-uptime" data-ms={row.uptime_ms ?? undefined} title={row.uptime_ms === null ? undefined : `${formatInt(Math.floor(row.uptime_ms / 1000))} s`}>{formatUptime(row.uptime_ms)}</span>
       {:else if col.key === 'indexing'}
         {@const rc = nodeRateCell(rateMap, row.name)}
         <span class="ratecell" title={nodeRateTitle('indexing', rc)} data-testid="node-indexing">

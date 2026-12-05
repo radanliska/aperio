@@ -56,6 +56,27 @@ impl Val<'_> {
         }
     }
 
+    /// A duration in milliseconds: a plain number (`time=ms`), or the `_cat` form with a unit
+    /// (`3.2d`, `5h`, `1.5m`, `20s`, `500ms`, `12micros`, `800nanos`), rounded to a millisecond.
+    pub(crate) fn duration_ms(&self) -> Option<u64> {
+        let Val::Str(s) = self else { return self.u64() };
+        let s = s.trim();
+        let split = s.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(s.len());
+        let (num, unit) = s.split_at(split);
+        let per_ms: f64 = match unit {
+            "" | "ms" => 1.0,
+            "d" => 86_400_000.0,
+            "h" => 3_600_000.0,
+            "m" => 60_000.0,
+            "s" => 1000.0,
+            "micros" => 0.001,
+            "nanos" => 0.000_001,
+            _ => return None,
+        };
+        let v = num.parse::<f64>().ok()?;
+        float_to_u64((v * per_ms).round())
+    }
+
     pub(crate) fn i64(&self) -> Option<i64> {
         match self {
             Val::U(n) => i64::try_from(*n).ok(),
@@ -263,6 +284,23 @@ impl<const N: usize, S: RowSink<N>> Visitor<'_> for KeySeed<N, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durations_parse_with_and_without_unit() {
+        let ms = |s: &str| Val::Str(s.into()).duration_ms();
+        assert_eq!(ms("259200000"), Some(259_200_000));
+        assert_eq!(ms("3.2d"), Some(276_480_000));
+        assert_eq!(ms("5h"), Some(18_000_000));
+        assert_eq!(ms("1.5m"), Some(90_000));
+        assert_eq!(ms("20s"), Some(20_000));
+        assert_eq!(ms("500ms"), Some(500));
+        assert_eq!(ms("2500micros"), Some(3));
+        assert_eq!(ms("-"), None);
+        assert_eq!(ms(""), None);
+        assert_eq!(ms("3 weeks"), None);
+        assert_eq!(Val::U(42).duration_ms(), Some(42));
+        assert_eq!(Val::Null.duration_ms(), None);
+    }
 
     struct Collect(Vec<Vec<Option<String>>>);
 

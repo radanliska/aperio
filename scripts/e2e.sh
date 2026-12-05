@@ -379,6 +379,7 @@ group detail 10s
 group firstrender 10s
 group nodes-roles 10s
 group nodes-units 10s
+group nodes-uptime 10s
 # Node-type filter on the density map and the shard matrix (backlog items 11 and 16); the perf spec needs the pristine 50k / 200 mock.
 group node-type-filter 10s
 group zone-filter 10s

@@ -896,7 +896,7 @@ fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>, broken: bool) -> V
     let mut nodes = serde_json::Map::new();
     for (i, node) in c.nodes.iter().enumerate() {
         let h = mix(c.seed ^ ((i as u64 + 1) * 0x9E37));
-        let uptime = 86_400_000 * (3 + h % 90);
+        let uptime = crate::cat::node_uptime_ms(c.seed, i);
         let ram_used = node.ram_used();
         let heap_used = node.heap_used();
         let disk_free = node.disk_total - node.disk_used();

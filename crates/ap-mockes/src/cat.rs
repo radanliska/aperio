@@ -148,6 +148,7 @@ const N_DISK_USED_PERCENT: usize = 16;
 const N_DISK_USED: usize = 17;
 const N_DISK_TOTAL: usize = 18;
 const N_DISK_AVAIL: usize = 19;
+const N_UPTIME: usize = 20;
 
 pub const NODE_COLS: &[Col] = &[
     col("ip", &["i"], false),
@@ -170,6 +171,7 @@ pub const NODE_COLS: &[Col] = &[
     col("disk.used", &["du", "diskUsed"], true),
     col("disk.total", &["dt", "diskTotal"], true),
     col("disk.avail", &["d", "da", "disk", "diskAvail"], true),
+    col("uptime", &["u"], true),
 ];
 const NODE_DEFAULT: &[&str] = &[
     "ip",
@@ -237,6 +239,13 @@ pub struct CatParams {
     pub health: Option<String>,
     /// `time=ms`: durations as plain milliseconds instead of `5.4h`.
     pub time_ms: bool,
+}
+
+/// How long a synthetic node has been up, in milliseconds: 3 to 92 days, an hour of its own, the
+/// same for `_cat/nodes` and `_nodes/stats` so both screens agree.
+pub fn node_uptime_ms(seed: u64, i: usize) -> u64 {
+    let h = crate::generator::mix(seed ^ ((i as u64 + 1) * 0x9E37));
+    86_400_000 * (3 + h % 90) + 3_600_000 * ((h >> 20) % 24)
 }
 
 /// Milliseconds since the mock started; drives the growing counters.
@@ -574,6 +583,14 @@ fn node_cell(c: &Cluster, row: u32, col: usize, p: &CatParams, out: &mut Vec<u8>
         N_DISK_USED => push_size(out, n.disk_used(), p.unit),
         N_DISK_TOTAL => push_size(out, n.disk_total, p.unit),
         N_DISK_AVAIL => push_size(out, n.disk_total - n.disk_used(), p.unit),
+        N_UPTIME => {
+            let ms = node_uptime_ms(c.seed, row as usize);
+            if p.time_ms {
+                push_u64(out, ms);
+            } else {
+                push_duration(out, i64::try_from(ms).unwrap_or(i64::MAX));
+            }
+        }
         _ => return false,
     }
     true

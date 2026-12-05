@@ -24,6 +24,11 @@ ram_max_bytes: number | null, ram_used_bytes: number | null,
  */
 disk_total_bytes: number | null, disk_used_bytes: number | null, 
 /**
+ * Time since the node started, in milliseconds (`uptime` of `_cat/nodes`); null when ES
+ * reports none.
+ */
+uptime_ms: number | null, 
+/**
  * Processors allocated to the node (`os.allocated_processors` of `GET _nodes/os`); null when
  * ES did not report it (no permission, node joined recently).
  */
