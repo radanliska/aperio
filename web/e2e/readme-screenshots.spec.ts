@@ -9,17 +9,26 @@ import { waitMatrix } from './overviewhelpers';
  *
  *   APERIO_E2E_SCREENSHOTS=1 scripts/e2e.sh --only readme-screenshots
  *
- * scripts/e2e.sh runs it twice (APERIO_E2E_SHOTS_SET): on a mock with the unhealthy data of `--broken`
- * (queues, rejections, warnings) for everything but the Force merge advisor, and on a calm mock with
- * 2,000 indices and ILM-managed indices for the advisor. It sets the variable itself. Elements are waited for, never slept on.
+ * scripts/e2e.sh runs it three times (APERIO_E2E_SHOTS_SET): on an all-green mock (`--healthy`) for most
+ * screens, on a mock with the unhealthy data of `--broken` (red status, findings) for the three Health
+ * check images, and on a calm green mock with 2,000 indices and ILM-managed indices for the Force merge
+ * advisor. It sets the variable itself. Elements are waited for, never slept on.
  */
 test.skip(process.env['APERIO_E2E_SCREENSHOTS'] !== '1', 'set APERIO_E2E_SCREENSHOTS=1 (scripts/e2e.sh --only readme-screenshots)');
 test.describe.configure({ mode: 'serial' });
 
-/** `main`: the unhealthy mock (--broken); `fm`: a calm mock for the Force merge advisor (the advisor holds back while 16 merges run). */
+/**
+ * `main`: the all-green mock (--healthy); `broken`: the unhealthy mock (--broken) for the Health check images;
+ * `fm`: a calm green mock for the Force merge advisor (the advisor holds back while 16 merges run).
+ */
 const SET = process.env['APERIO_E2E_SHOTS_SET'] ?? 'main';
+const SET_OF: Record<string, string> = {
+  'force merge advisor': 'fm',
+  'health check, light and dark': 'broken',
+  'health check: the dated data stream groups': 'broken',
+};
 test.beforeEach(({}, info) => {
-  test.skip((SET === 'fm') !== (info.title === 'force merge advisor'), `not part of the ${SET} set`);
+  test.skip(SET !== (SET_OF[info.title] ?? 'main'), `not part of the ${SET} set`);
 });
 
 const OUT = '../docs/img';
