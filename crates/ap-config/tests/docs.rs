@@ -15,6 +15,7 @@ const DOC: &str = include_str!("../../../docs/CONFIGURATION.md");
 const SECTIONS: &[(&str, &str)] = &[
     ("server", "[server]"),
     ("safeguards", "[safeguards]"),
+    ("features", "[features]"),
     ("session", "[session]"),
     ("cache", "[cache]"),
     ("console", "[console]"),
