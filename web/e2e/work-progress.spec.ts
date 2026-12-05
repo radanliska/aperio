@@ -27,7 +27,7 @@ async function record(page: Page): Promise<void> {
     const w = window as unknown as { __samples: Sample[] };
     w.__samples = [];
     const take = () => {
-      const bar = document.querySelector('[data-testid="progressbar"][role="progressbar"]');
+      const bar = document.querySelector('[data-testid="progressbar"][role="progressbar"][aria-label^="Progress of"]');
       if (!bar) return;
       const last = w.__samples[w.__samples.length - 1];
       const s = {
@@ -47,7 +47,7 @@ test('health check: the percentage and the logo sweep grow in several real steps
   await record(page);
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/health`);
-  const bar = page.getByTestId('progressbar');
+  const bar = page.getByTestId('progressbar').and(page.getByLabel('Progress of the health check', { exact: true }));
   await expect(bar).toBeVisible();
 
   // The structure of a progress indicator: a named progressbar with a range, the mark decorative.
@@ -80,7 +80,7 @@ test('force merge advisor: one phase of unequal calls is indeterminate, with ela
   await record(page);
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/forcemerge`);
-  const bar = page.getByTestId('progressbar');
+  const bar = page.getByTestId('progressbar').and(page.getByLabel('Progress of the force merge advice', { exact: true }));
   await expect(bar).toBeVisible();
   await expect(bar).toHaveAttribute('aria-label', 'Progress of the force merge advice');
   // The cluster lists phase: counted calls, no value, no percent.
@@ -101,7 +101,7 @@ test('search statistics at 320 px with reduced motion: two counted calls, indete
   await record(page);
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/searchanalysis/indices`);
-  const bar = page.getByTestId('progressbar');
+  const bar = page.getByTestId('progressbar').and(page.getByLabel('Progress of the search statistics', { exact: true }));
   await expect(bar).toBeVisible();
   await expect(bar).toHaveAttribute('aria-label', 'Progress of the search statistics');
   await expect(page.getByTestId('progress-phase')).toContainText('Reading the search statistics');
