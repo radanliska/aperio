@@ -20,7 +20,7 @@
 - **Elasticsearch 8.x and 9.x**, with the screens an operator needs: shard matrix and density map, bulk index operations, edits staged and reviewed as a diff before anything is written, ILM, snapshots, data streams, a health check, a force merge advisor, search analysis, and a REST console.
 
 <p align="center">
-  <img src="docs/img/demo.gif" alt="Animated demo of Aperio: the Overview with the shard matrix and density map, the Indices list, and the Health check" width="900">
+  <img src="docs/img/demo.gif" alt="Animated demo of Aperio: connecting to a cluster and signing in, the Overview with the shard matrix and density map, the Indices list, Rates, ILM policies, and Search analysis" width="900">
 </p>
 
 > **License in short.** Aperio is **source-available**, under the [PolyForm Noncommercial License 1.0.0](LICENSE) (it is not open source). You may read it, run it, and modify it for noncommercial purposes at no cost: personal use, and noncommercial organizations such as charities, schools, public research, and government. Companies get a free 14-day evaluation; continued commercial use needs a commercial license from IT Bay, s.r.o. See [COMMERCIAL.md](COMMERCIAL.md) or write to **aperio@it-bay.cz**. The license text is authoritative.
