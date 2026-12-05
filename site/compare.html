@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aperio, Kibana, and Cerebro compared</title>
+<meta name="description" content="A table of facts comparing Aperio 0.6.0 with Kibana Stack Management and Cerebro 0.9.4, with a public source and the access date for every row.">
+<link rel="canonical" href="https://radanliska.github.io/aperio/compare.html">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14161a" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon.ico" sizes="any">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Aperio">
+<meta property="og:title" content="Aperio, Kibana, and Cerebro compared">
+<meta property="og:description" content="A table of facts with a public source and an access date for every row. Gaps are marked, not guessed.">
+<meta property="og:url" content="https://radanliska.github.io/aperio/compare.html">
+<meta property="og:image" content="https://radanliska.github.io/aperio/assets/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="./" aria-label="Aperio, home page">
+      <img src="assets/icon.svg" alt="" width="28" height="28">
+      <span>Aperio</span>
+    </a>
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="./">Home</a></li>
+        <li><a href="screenshots.html">Screenshots</a></li>
+        <li><a href="compare.html" aria-current="page">Compare</a></li>
+        <li><a href="get-started.html">Get started</a></li>
+        <li><a href="licensing.html">Licensing</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap page-head">
+    <h1>Aperio, Kibana, and Cerebro</h1>
+    <p class="section-lead">A table of facts, each with the public source it came from. All sources were opened on <time datetime="2026-12-04">2026-12-04</time>.</p>
+  </div>
+  <section class="wrap" aria-labelledby="cmp-h">
+    <h2 id="cmp-h">What the table means</h2>
+    <div class="prose">
+      <p>Where a source does not say, the cell says &ldquo;not documented&rdquo; or &ldquo;not checked here&rdquo;; a gap in this table is not a claim that the feature is missing. &ldquo;No route&rdquo; means that <code>conf/routes</code> on Cerebro&rsquo;s <code>master</code> has no route for the feature; the Cerebro README does not list features, so the route table is the source for what the application exposes.</p>
+      <h3>Versions read</h3>
+      <ul>
+        <li><strong>Kibana:</strong> the pages of Elastic Docs at <code>elastic.co/docs</code> are unversioned (&ldquo;current&rdquo;); none of the pages used here states a Kibana version. On the access date the latest Kibana release on GitHub (<code>api.github.com/repos/elastic/kibana/releases/latest</code>) was v9.5.7, published 2026-11-23. Kibana has many more areas than the ones compared here (dashboards, Discover, alerting, and so on); only the parts that overlap with an Elasticsearch admin UI are in the table.</li>
+        <li><strong>Cerebro:</strong> v0.9.4, the latest release and tag. Its README (<code>master</code>) and its route table (<code>conf/routes</code> on <code>master</code>) were read.</li>
+        <li><strong>Aperio:</strong> 0.6.0. Statements about Aperio come from the Aperio repository: <a href="https://github.com/radanliska/aperio/blob/main/docs/SCOPE.md">SCOPE.md</a>, <a href="https://github.com/radanliska/aperio/blob/main/docs/ACCEPTANCE.md">ACCEPTANCE.md</a>, <a href="https://github.com/radanliska/aperio/blob/main/docs/CHANGELOG.md">CHANGELOG.md</a>, and the <a href="https://github.com/radanliska/aperio#readme">README</a>.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="facts-h">
+    <h2 id="facts-h">Facts</h2>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table, scrolls sideways on narrow screens">
+    <table>
+      <caption class="sr">Aperio 0.6.0 compared with Kibana (Stack Management and Dev Tools) and Cerebro 0.9.4, sources opened on 2026-12-04</caption>
+      <thead>
+        <tr><th scope="col">Topic</th><th scope="col">Aperio 0.6.0</th><th scope="col">Kibana (Stack Management and Dev Tools)</th><th scope="col">Cerebro 0.9.4</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">License</th>
+          <td>PolyForm Noncommercial 1.0.0, source-available; commercial use by agreement (<a href="https://github.com/radanliska/aperio/blob/main/LICENSE">LICENSE</a>, <a href="https://github.com/radanliska/aperio/blob/main/COMMERCIAL.md">COMMERCIAL.md</a>)</td>
+          <td>The default for the source tree is a triple license: AGPL v3 only, SSPL v1, and Elastic License 2.0; code under <code>x-pack</code> is Elastic License 2.0 only</td>
+          <td>MIT</td>
+        </tr>
+        <tr>
+          <th scope="row">Latest release</th>
+          <td>0.6.0 (2026-12-02)</td>
+          <td>v9.5.7 (2026-11-23)</td>
+          <td>v0.9.4 (2021-04-10); the latest commit on <code>master</code> is from 2021-07-03</td>
+        </tr>
+        <tr>
+          <th scope="row">Index operations (open, close, force merge, refresh, clear cache, flush, delete)</th>
+          <td>Yes, on a selection or on a whole filter, with confirmation of destructive steps</td>
+          <td>Yes, from the Manage index menu on one or more selected indices</td>
+          <td>Yes (a route for each)</td>
+        </tr>
+        <tr>
+          <th scope="row">Shard allocation view and shard relocation</th>
+          <td>A shard matrix (nodes by indices) and a density map; a shard can be relocated from the side panel; a Relocating screen lists moves in progress</td>
+          <td>Not checked here</td>
+          <td>Yes: an overview with shard stats, and routes to relocate a shard and to enable or disable shard allocation</td>
+        </tr>
+        <tr>
+          <th scope="row">Data streams</th>
+          <td>List and detail, with an Assign indices action; editing the index template and removing backing indices are not included</td>
+          <td>Yes: &ldquo;Kibana can create, monitor, and manage data streams and their backing indices&rdquo;</td>
+          <td>No route</td>
+        </tr>
+        <tr>
+          <th scope="row">Index lifecycle management (ILM)</th>
+          <td>Status, policies (JSON editor with a phase view), and the lifecycle state of managed indices with Retry, Move to step, Remove policy, Assign policy</td>
+          <td>An Index Lifecycle Policies page; creating a policy is documented</td>
+          <td>No route</td>
+        </tr>
+        <tr>
+          <th scope="row">Snapshots and restore</th>
+          <td>Repositories, snapshot list, create, delete, restore with a preview</td>
+          <td>The Snapshot and Restore feature: repositories, snapshots, restore</td>
+          <td>Routes for repositories and for snapshot list, create, delete, restore</td>
+        </tr>
+        <tr>
+          <th scope="row">Snapshot lifecycle policies (SLM)</th>
+          <td>Not included</td>
+          <td>Yes: Policies tab, create policy</td>
+          <td>No route</td>
+        </tr>
+        <tr>
+          <th scope="row">REST console</th>
+          <td>One request at a time; history and saved requests in the browser; no autocomplete</td>
+          <td>Console: context-sensitive suggestions, several requests run one by one, history of the last 500 requests, copy as curl, JavaScript, or Python</td>
+          <td>Routes for sending a request and for history; details not read</td>
+        </tr>
+        <tr>
+          <th scope="row">Search query profiling</th>
+          <td>A profiling inspector for a pasted query, live query shapes, search statistics, anti-pattern checks</td>
+          <td>Search Profiler (visualizes Profile API output)</td>
+          <td>No route</td>
+        </tr>
+        <tr>
+          <th scope="row">Analyzer testing (<code>_analyze</code>)</th>
+          <td>Yes, with a stage-by-stage explain</td>
+          <td>Not documented in the pages read</td>
+          <td>Yes (analysis routes by analyzer and by field)</td>
+        </tr>
+        <tr>
+          <th scope="row">Behavior on very large clusters</th>
+          <td>Measured only against a synthetic Elasticsearch of 50,000 indices, 329,150 shards, and 200 nodes on one laptop; no run against a real cluster of that size (<a href="https://github.com/radanliska/aperio/blob/main/docs/ACCEPTANCE.md">ACCEPTANCE.md</a>)</td>
+          <td>Not documented. The one related figure found: the Index Management docs state that an Elastic Cloud Serverless project supports up to 15,000 indices</td>
+          <td>Not documented in the README</td>
+        </tr>
+        <tr>
+          <th scope="row">What it runs on</th>
+          <td>One static binary (10.3 MB for Linux x86_64) or one Docker image; no database</td>
+          <td>Not compared</td>
+          <td>Needs Java 11 or newer; a Docker image is linked from the README</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="fine">The same table, with the same wording, is in <a href="https://github.com/radanliska/aperio/blob/main/docs/COMPARISON.md">docs/COMPARISON.md</a> in the repository, and a shorter version is in the <a href="https://github.com/radanliska/aperio#why-aperio">README</a>.</p>
+  </section>
+
+  <section class="wrap" aria-labelledby="src-h">
+    <h2 id="src-h">Sources per row</h2>
+    <p class="section-lead">Kibana source pages are on <code>www.elastic.co/docs</code>; Cerebro files are in <code>github.com/lmenezes/cerebro</code> (<code>master</code>), and its release data is from the GitHub API. For Aperio, the sources are files of the Aperio repository under <code>docs/</code> and its README.</p>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Sources table, scrolls sideways on narrow screens">
+    <table>
+      <caption class="sr">Source URLs for each row of the facts table</caption>
+      <thead>
+        <tr><th scope="col">Row</th><th scope="col" class="nowrap">Accessed</th><th scope="col">Sources</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">License</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> <a href="https://raw.githubusercontent.com/elastic/kibana/main/LICENSE.txt"><code>https://raw.githubusercontent.com/elastic/kibana/main/LICENSE.txt</code></a> (first paragraph).</p>
+            <p><strong>Cerebro:</strong> <a href="https://github.com/lmenezes/cerebro/blob/master/README.md"><code>https://github.com/lmenezes/cerebro/blob/master/README.md</code></a> (&ldquo;open source(MIT License)&rdquo;) and <a href="https://api.github.com/repos/lmenezes/cerebro"><code>https://api.github.com/repos/lmenezes/cerebro</code></a> (<code>license.spdx_id</code> is <code>MIT</code>).</p>
+            <p><strong>Aperio:</strong> <code>LICENSE</code>, <code>COMMERCIAL.md</code></p>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Latest release</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> <a href="https://api.github.com/repos/elastic/kibana/releases/latest"><code>https://api.github.com/repos/elastic/kibana/releases/latest</code></a>.</p>
+            <p><strong>Cerebro:</strong> <a href="https://api.github.com/repos/lmenezes/cerebro/releases/latest"><code>https://api.github.com/repos/lmenezes/cerebro/releases/latest</code></a> (v0.9.4, 2021-04-10), <a href="https://api.github.com/repos/lmenezes/cerebro/tags"><code>https://api.github.com/repos/lmenezes/cerebro/tags</code></a> (newest tag v0.9.4), <a href="https://api.github.com/repos/lmenezes/cerebro/commits?per_page=3"><code>https://api.github.com/repos/lmenezes/cerebro/commits?per_page=3</code></a> (newest commit 2021-07-03).</p>
+            <p><strong>Aperio:</strong> <code>CHANGELOG.md</code></p>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Index operations</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/data-store/index-operations-reference"><code>https://www.elastic.co/docs/manage-data/data-store/index-operations-reference</code></a> (the list: Close, Open, Force merge, Refresh, Clear index cache, Flush, Delete, and others; &ldquo;select one or more indices&rdquo;).</p>
+            <p><strong>Cerebro:</strong> <a href="https://api.github.com/repos/lmenezes/cerebro/contents/conf/routes"><code>https://api.github.com/repos/lmenezes/cerebro/contents/conf/routes</code></a> (<code>/overview/close_indices</code>, <code>open_indices</code>, <code>force_merge</code>, <code>clear_indices_cache</code>, <code>refresh_indices</code>, <code>flush_indices</code>, <code>delete_indices</code>).</p>
+            <p><strong>Aperio:</strong> <code>README.md</code> (Features, Indices), <code>SCOPE.md</code></p>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Shard allocation view and relocation</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> not checked.</p>
+            <p><strong>Cerebro:</strong> <code>conf/routes</code> (<code>/overview</code>, <code>/overview/get_shard_stats</code>, <code>/overview/relocate_shard</code>, <code>/overview/enable_shard_allocation</code>, <code>/overview/disable_shard_allocation</code>).</p>
+            <p><strong>Aperio:</strong> <code>README.md</code> (Screens, Overview, Relocating), <code>SCOPE.md</code></p>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Data streams</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/index-management-in-kibana"><code>https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/index-management-in-kibana</code></a> (the data streams paragraph).</p>
+            <p><strong>Cerebro:</strong> <code>conf/routes</code> has no data stream route.</p>
+            <p><strong>Aperio:</strong> <code>SCOPE.md</code> (Data Streams)</p>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">ILM</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/configure-lifecycle-policy"><code>https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/configure-lifecycle-policy</code></a> (&ldquo;Go to the Index Lifecycle Policies management page&rdquo;, creating a policy).</p>
+            <p><strong>Cerebro:</strong> <code>conf/routes</code> has no ILM route.</p>
+            <p><strong>Aperio:</strong> <code>SCOPE.md</code> (ILM)</p>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Snapshots and restore</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/restore-snapshot"><code>https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/restore-snapshot</code></a> (&ldquo;You can restore a snapshot using Kibana&rsquo;s Snapshot and Restore feature or the restore snapshot API&rdquo;).</p>
+            <p><strong>Cerebro:</strong> <code>conf/routes</code> (<code>/repositories</code>, <code>/repositories/create</code>, <code>/repositories/delete</code>, <code>/snapshots</code>, <code>/snapshots/load</code>, <code>/snapshots/create</code>, <code>/snapshots/delete</code>, <code>/snapshots/restore</code>).</p>
+            <p><strong>Aperio:</strong> <code>SCOPE.md</code> (Repositories and snapshots)</p>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">SLM</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/create-snapshots"><code>https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/create-snapshots</code></a> (the Policies tab, &ldquo;Create policy&rdquo;).</p>
+            <p><strong>Cerebro:</strong> <code>conf/routes</code> has no SLM route.</p>
+            <p><strong>Aperio:</strong> <code>SCOPE.md</code> (&ldquo;Not included: SLM&rdquo;)</p>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">REST console</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/explore-analyze/query-filter/tools/console"><code>https://www.elastic.co/docs/explore-analyze/query-filter/tools/console</code></a>.</p>
+            <p><strong>Cerebro:</strong> <code>conf/routes</code> (<code>/rest</code>, <code>/rest/request</code>, <code>/rest/history</code>).</p>
+            <p><strong>Aperio:</strong> <code>README.md</code> (Features, REST console) and <code>SCOPE.md</code> (console autocomplete is listed as not implemented)</p>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Search query profiling</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/explore-analyze/query-filter/tools/search-profiler"><code>https://www.elastic.co/docs/explore-analyze/query-filter/tools/search-profiler</code></a>.</p>
+            <p><strong>Cerebro:</strong> <code>conf/routes</code> has no profiling route.</p>
+            <p><strong>Aperio:</strong> <code>SCOPE.md</code> (Search analysis)</p>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Analyzer testing</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> not documented in the pages read (the Grok Debugger at <a href="https://www.elastic.co/docs/explore-analyze/query-filter/tools/grok-debugger"><code>https://www.elastic.co/docs/explore-analyze/query-filter/tools/grok-debugger</code></a> is a different tool).</p>
+            <p><strong>Cerebro:</strong> <code>conf/routes</code> (<code>/analysis/analyze/analyzer</code>, <code>/analysis/analyze/field</code>).</p>
+            <p><strong>Aperio:</strong> <code>SCOPE.md</code> (Analysis)</p>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Very large clusters</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/index-management-in-kibana"><code>https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/index-management-in-kibana</code></a> (the 15,000 indices figure is stated for Elastic Cloud Serverless only).</p>
+            <p><strong>Cerebro:</strong> <code>README.md</code> has no statement.</p>
+            <p><strong>Aperio:</strong> <code>ACCEPTANCE.md</code> (the first paragraph and the criteria table), <code>PERFORMANCE.md</code></p>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">What it runs on</th>
+          <td class="nowrap"><time datetime="2026-12-04">2026-12-04</time></td>
+          <td>
+            <p><strong>Kibana:</strong> not compared.</p>
+            <p><strong>Cerebro:</strong> <code>README.md</code> (&ldquo;cerebro needs Java 11 or newer to run&rdquo;, the Docker section).</p>
+            <p><strong>Aperio:</strong> <code>README.md</code>, <code>ACCEPTANCE.md</code> (release binary size row), <code>DEPLOYMENT.md</code></p>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <!-- Company line: edit here only. -->
+    <p class="company-line">IT Bay builds great software for the people who keep critical systems running.</p>
+    <p class="fine">&copy; 2026 IT Bay s.r.o. Aperio is source-available under the PolyForm Noncommercial License 1.0.0.</p>
+  </div>
+</footer>
+</body>
+</html>

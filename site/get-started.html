@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get started with Aperio</title>
+<meta name="description" content="Run Aperio against your Elasticsearch 8 or 9 cluster with one docker run command, with a config file and a session key, and find the deployment guides for Docker, the standalone binary, Helm, and Argo CD.">
+<link rel="canonical" href="https://radanliska.github.io/aperio/get-started.html">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14161a" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon.ico" sizes="any">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Aperio">
+<meta property="og:title" content="Get started with Aperio">
+<meta property="og:description" content="One docker run command, a config file variant, and links to the deployment guides. What is not tested is stated plainly.">
+<meta property="og:url" content="https://radanliska.github.io/aperio/get-started.html">
+<meta property="og:image" content="https://radanliska.github.io/aperio/assets/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="./" aria-label="Aperio, home page">
+      <img src="assets/icon.svg" alt="" width="28" height="28">
+      <span>Aperio</span>
+    </a>
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="./">Home</a></li>
+        <li><a href="screenshots.html">Screenshots</a></li>
+        <li><a href="compare.html">Compare</a></li>
+        <li><a href="get-started.html" aria-current="page">Get started</a></li>
+        <li><a href="licensing.html">Licensing</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap page-head">
+    <h1>Get started</h1>
+    <p class="section-lead">Run Aperio against an Elasticsearch 8 or 9 cluster you already have. You need Docker.</p>
+  </div>
+  <section class="wrap" aria-labelledby="qs-h">
+    <h2 id="qs-h">Quick start</h2>
+    <div class="prose">
+      <p>You have an Elasticsearch 8 or 9 cluster and want to look at Aperio. You need Docker.</p>
+    </div>
+    <pre tabindex="0"><code>docker run --rm --name aperio --read-only --cap-drop ALL --user 10001:10001 \
+  --add-host host.docker.internal:host-gateway \
+  -p 127.0.0.1:9000:9000 radan16/aperio:latest</code></pre>
+    <div class="prose">
+      <ol>
+        <li>Open <a href="http://localhost:9000">http://localhost:9000</a>. The Connect screen appears.</li>
+        <li>Type the URL of your Elasticsearch, for example <code>https://es.example.com:9200</code>. The address must be reachable <strong>from the container</strong>: an Elasticsearch on the machine running Docker is <code>https://host.docker.internal:9200</code> (the <code>--add-host</code> option makes that name work on Linux too).</li>
+        <li>If the cluster uses a self-signed certificate, tick <strong>Do not verify the TLS certificate</strong> (the screen flags it as an insecure connection; the safer way is a CA, see below).</li>
+        <li>Choose <strong>Username and password (an account of that cluster)</strong> and press <strong>Connect</strong>, then sign in with an Elasticsearch account (a native user such as <code>elastic</code>). No LDAP is involved. For Elasticsearch without security pick <strong>No authentication</strong>.</li>
+      </ol>
+      <h3>What to know</h3>
+      <ul>
+        <li>There is no sign-in to Aperio itself by default; every cluster asks for its own Elasticsearch account. An LDAP or Active Directory login in front of Aperio is optional (<a href="https://github.com/radanliska/aperio/blob/main/docs/CONFIGURATION.md">docs/CONFIGURATION.md</a>).</li>
+        <li>With no configuration file there is no session key either: a random one is generated, so sign-ins end when the container restarts (the log says so with warnings).</li>
+        <li>Sign-ins are kept in <code>Secure</code> cookies. Chrome accepts them over plain http on <code>localhost</code> and <code>127.0.0.1</code>; on any other host name, put a TLS-terminating reverse proxy in front, because browsers refuse <code>Secure</code> cookies on other plain-http origins (<a href="https://github.com/radanliska/aperio/blob/main/docs/GETTING-STARTED.md">docs/GETTING-STARTED.md</a> sets that up with one script).</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="cfg-h">
+    <div class="wrap">
+      <h2 id="cfg-h">With a config file and a session key</h2>
+      <div class="prose">
+        <p>For a permanent setup, give Aperio a config file and a stable session key (<code>openssl rand -base64 32</code>). Minimal <code>aperio.toml</code> with one cluster:</p>
+      </div>
+      <pre tabindex="0"><code>[server]
+session_key_file = "/run/secrets/session_key"
+
+[[clusters]]
+id = "mycluster"
+name = "My cluster"
+url = "https://host.docker.internal:9200"
+auth = "basic"
+# ca_file = "/etc/aperio/es-ca.pem"   # trust your private CA (mount the file); preferred
+insecure = true                        # self-signed certificate: skips verification, flagged in the UI</code></pre>
+      <pre tabindex="0"><code>openssl rand -base64 32 &gt; session_key
+chmod 644 aperio.toml session_key    # the container runs as user 10001
+docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 \
+  --add-host host.docker.internal:host-gateway -p 127.0.0.1:9000:9000 \
+  -v "$PWD/aperio.toml:/etc/aperio/aperio.toml:ro" -v "$PWD/session_key:/run/secrets/session_key:ro" \
+  radan16/aperio:latest</code></pre>
+      <div class="prose">
+        <p>Open <a href="http://localhost:9000">http://localhost:9000</a>, click the cluster, and sign in with your Elasticsearch account. Add one <code>[[clusters]]</code> block per cluster; <code>auth_check = "root"</code> is for ReadonlyREST or a proxy without the <code>_security</code> API. Use <code>safeguards.allow_insecure = false</code> to forbid skipping certificate checks everywhere (the defaults allow it). Every key is in <a href="https://github.com/radanliska/aperio/blob/main/docs/CONFIGURATION.md">docs/CONFIGURATION.md</a>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="dep-h">
+    <h2 id="dep-h">Deployment overview</h2>
+    <ul class="deploy prose">
+      <li><strong>Docker image</strong> <code>radan16/aperio</code> on <a href="https://hub.docker.com/r/radan16/aperio">Docker Hub</a>. <a href="https://github.com/radanliska/aperio/blob/main/docs/GETTING-STARTED.md">GETTING-STARTED.md</a>: Aperio behind HTTPS with <code>scripts/aperio-setup.sh</code>, importing the CA, editing <code>aperio.toml</code>, first-run troubleshooting.</li>
+      <li><strong>Docker, compose, and the standalone binary</strong>: <a href="https://github.com/radanliska/aperio/blob/main/docs/DEPLOYMENT.md">DEPLOYMENT.md</a> covers the Docker image and compose, the hand-over recipe, test stacks, the standalone binary, reverse proxy, sub-path, sizing, key rotation, and shutdown.</li>
+      <li><strong>Configuration</strong>: <a href="https://github.com/radanliska/aperio/blob/main/docs/CONFIGURATION.md">CONFIGURATION.md</a> lists every config key, CLI flag, and environment variable, the safeguards, and the LDAP and AD templates. An annotated example is <a href="https://github.com/radanliska/aperio/blob/main/config/aperio.example.toml">config/aperio.example.toml</a>.</li>
+      <li><strong>Helm chart</strong> in <a href="https://github.com/radanliska/aperio/tree/main/charts/aperio"><code>charts/aperio</code></a>; the values are described in <a href="https://github.com/radanliska/aperio/blob/main/charts/aperio/README.md">charts/aperio/README.md</a>.</li>
+      <li><strong>Argo CD with Harbor</strong>: <a href="https://github.com/radanliska/aperio/blob/main/deploy/argocd/README.md">deploy/argocd/README.md</a> has the delivery procedure and what was tested.</li>
+    </ul>
+  </section>
+
+  <section class="band" aria-labelledby="nt-h">
+    <div class="wrap">
+      <h2 id="nt-h">What is tested and what is not</h2>
+      <div class="prose">
+        <p>The image is <code>linux/amd64</code> only (tags <code>latest</code> and the exact version, for example <code>0.6.0</code>); on Apple Silicon Docker runs it under emulation.</p>
+        <ul>
+          <li><strong>Tested:</strong> this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the <code>elastic</code> account, in Chrome.</li>
+          <li><strong>Not tested here:</strong> Docker Desktop and Windows.</li>
+          <li><strong>Platforms</strong> (<a href="https://github.com/radanliska/aperio#platforms">README</a>): Linux x86_64 is the primary target and was checked under emulation on Apple Silicon only; a run on a native x86_64 host is still open. macOS arm64 is where Aperio is developed and tested. Linux arm64 and Intel Mac are not built or tested. Windows is not supported and not tested; the suggested route is WSL2 with Docker and the Linux image, which is untried.</li>
+          <li><strong>Kubernetes:</strong> the Helm chart was tested in kind only. The Argo CD with Harbor route was run in kind with Argo CD v3.6.4 and Harbor 2.15.4 behind a private CA. Not tested here: a corporate Harbor or Argo CD, Harbor installed with its <code>harbor.yml</code> installer, a public CA, other ingress controllers, Kubernetes distributions, and container runtimes (only kind with containerd 2.3.4), Linux x86_64 hosts, the Git and <code>ghcr.io</code> examples, the <code>ApplicationSet</code>, sealed-secrets and external-secrets, a live event stream and Elasticsearch sign-in through the Ingress (<a href="https://github.com/radanliska/aperio/blob/main/docs/DEPLOYMENT.md">DEPLOYMENT.md</a>).</li>
+          <li><strong>Browsers:</strong> only Chrome was tested.</li>
+          <li><strong>Size:</strong> Aperio was measured against a synthetic cluster of 50,000 indices and 200 nodes, not against a real cluster of that size. No real Active Directory was tried.</li>
+        </ul>
+        <p>The complete list, with the reasons, is in <a href="https://github.com/radanliska/aperio/blob/main/docs/ACCEPTANCE.md">ACCEPTANCE.md</a>, section 3, &ldquo;What is not verified&rdquo;. Elasticsearch 7 and OpenSearch are not supported.</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <!-- Company line: edit here only. -->
+    <p class="company-line">IT Bay builds great software for the people who keep critical systems running.</p>
+    <p class="fine">&copy; 2026 IT Bay s.r.o. Aperio is source-available under the PolyForm Noncommercial License 1.0.0.</p>
+  </div>
+</footer>
+</body>
+</html>
