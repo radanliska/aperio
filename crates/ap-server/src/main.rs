@@ -309,10 +309,9 @@ fn healthcheck(listen: SocketAddr, base_path: &str) -> Result<(), Box<dyn std::e
 
     let mut stream = TcpStream::connect_timeout(&target, timeout)?;
     stream.set_write_timeout(Some(timeout))?;
-    write!(
-        stream,
-        "GET {path} HTTP/1.0\r\nHost: {target}\r\nConnection: close\r\n\r\n"
-    )?;
+    // One write: several small writes can arrive as separate segments.
+    let request = format!("GET {path} HTTP/1.0\r\nHost: {target}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes())?;
     let mut response = Vec::new();
     let mut chunk = [0u8; 1024];
     loop {
@@ -380,8 +379,15 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || {
             if let Ok((mut stream, _)) = listener.accept() {
+                // Read the whole request head first: closing with unread data resets the connection.
+                let mut head = Vec::new();
                 let mut buf = [0u8; 512];
-                let _ = stream.read(&mut buf);
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
                 let _ = stream.write_all(response.as_bytes());
             }
         });
