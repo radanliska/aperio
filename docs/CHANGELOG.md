@@ -14,7 +14,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - **Faster mock end-to-end run:** `scripts/e2e.sh` runs the mock-backed specs in parallel (`--jobs N`, default 3, each worker with its own ports) and gives the specs that do not depend on the 50k scale a small mock (2,000 indices); `--full-mock` restores the old behavior. A full mock run takes about 5 minutes instead of 15; the real-Elasticsearch specs still run one at a time afterwards.
 
 ### Tests
-- **Accessibility scan:** `web/e2e/axe.spec.ts` (axe-core, WCAG 2.0 and 2.1 A and AA with color contrast) scans both forms of the loading indicator in the light and dark theme, and `cluster-auth.spec.ts` scans the top bar with the icon on "Sign out of cluster"; `@axe-core/playwright` is a development dependency only.
+- **Accessibility scan:** `web/e2e/axe.spec.ts` (axe-core, WCAG 2.0 and 2.1 A and AA with color contrast) scans both forms of the loading indicator and the Nodes tab with the Uptime column in the light and dark theme, and `cluster-auth.spec.ts` scans the top bar with the icon on "Sign out of cluster"; `@axe-core/playwright` is a development dependency only.
 - **Firefox and WebKit:** the specs that rewrite a response now ask for it uncompressed (Firefox offers zstd, which Playwright cannot decode when it rewrites a body), the two specs that read the heap through the Chromium DevTools protocol skip on the other engines with the reason, and the focus-trap check in the delete dialog uses Option+Tab on WebKit.
 
 ### Removed

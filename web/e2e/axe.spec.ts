@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { CLUSTER, login } from './helpers';
+import { CLUSTER, loadedRows, login } from './helpers';
 
 /**
  * Accessibility scan (axe-core, WCAG 2.0 and 2.1 level A and AA, including color contrast) of the
@@ -25,6 +25,17 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(bar).toBeVisible();
     await expect(bar).toHaveAttribute('aria-valuenow', /\d+/, { timeout: 15_000 });
     expect(await scan(page, '[aria-label="Progress of the health check"]')).toEqual([]);
+  });
+
+  test(`${scheme} theme: the Nodes table with the Uptime column has no axe violations`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await login(page);
+    await page.goto(`./#/c/${CLUSTER}/nodes`);
+    const header = page.getByRole('columnheader', { name: /Uptime/ });
+    await expect(header).toBeVisible();
+    await expect(loadedRows(page).first()).toBeVisible();
+    await expect(header).toHaveAttribute('aria-sort', /.*/);
+    expect(await scan(page, 'main')).toEqual([]);
   });
 
   test(`${scheme} theme: the indeterminate indicator of the force merge advisor has no axe violations`, async ({ page }) => {
