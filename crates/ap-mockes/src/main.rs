@@ -113,6 +113,10 @@ struct Args {
     /// queue, and rejections, tripped breakers, and open file descriptors near the limit.
     #[arg(long)]
     broken: bool,
+    /// An all-green cluster: every shard started (nothing unassigned, relocating, or
+    /// initializing), status green. Contradicts --broken and --relocating.
+    #[arg(long, conflicts_with_all = ["broken", "relocating"])]
+    healthy: bool,
 }
 
 fn csv(list: &str) -> Vec<&str> {
@@ -141,9 +145,13 @@ async fn main() -> std::io::Result<()> {
     };
     let relocating = args.relocating;
     let broken = args.broken;
+    let healthy = args.healthy;
     let cluster = tokio::task::spawn_blocking(move || {
         let mut cluster = generate(&opts);
         ap_mockes::dated::add_dated_streams(&mut cluster, broken);
+        if healthy {
+            cluster.make_healthy();
+        }
         if let Some(n) = relocating {
             settle(&mut cluster);
             seed_relocations(&mut cluster, n);

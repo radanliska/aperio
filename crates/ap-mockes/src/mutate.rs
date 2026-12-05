@@ -98,6 +98,57 @@ impl Cluster {
         Ok(())
     }
 
+    /// Makes the cluster all green on purpose (`--healthy`): relocations and recoveries finish,
+    /// and every unassigned copy is started on the least loaded data node that holds no other
+    /// copy of the same shard. A copy for which no such node exists (more copies than data
+    /// nodes) stays unassigned.
+    pub fn make_healthy(&mut self) {
+        self.finish_relocations();
+        let data: Vec<u32> = (0..self.nodes.len() as u32)
+            .filter(|&i| self.nodes[i as usize].is_data())
+            .collect();
+        let mut load = vec![0usize; self.nodes.len()];
+        for s in &self.shards {
+            if s.node != NO_NODE {
+                load[s.node as usize] += 1;
+            }
+        }
+        let mut lo = 0;
+        while lo < self.shards.len() {
+            let (index, shard) = (self.shards[lo].index, self.shards[lo].shard);
+            let mut hi = lo;
+            while hi < self.shards.len()
+                && self.shards[hi].index == index
+                && self.shards[hi].shard == shard
+            {
+                hi += 1;
+            }
+            for p in lo..hi {
+                let s = self.shards[p];
+                if s.state == ShardState::Initializing && s.node != NO_NODE {
+                    self.shards[p].state = ShardState::Started;
+                    self.shards[p].reason = None;
+                } else if s.state == ShardState::Unassigned
+                    && !self.indices[index as usize].closed
+                    && let Some(n) = data
+                        .iter()
+                        .copied()
+                        .filter(|&n| !self.shards[lo..hi].iter().any(|o| o.node == n))
+                        .min_by_key(|&n| load[n as usize])
+                {
+                    load[n as usize] += 1;
+                    let t = &mut self.shards[p];
+                    t.state = ShardState::Started;
+                    t.reason = None;
+                    t.node = n;
+                    t.target = NO_NODE;
+                }
+            }
+            lo = hi;
+        }
+        self.refresh_all();
+    }
+
     /// Makes the cluster unhealthy on purpose (`--broken`): a few hundred started copies become
     /// unassigned with a mix of reasons (a handful of them primaries, so the status is red), one
     /// data node is over the flood-stage watermark, three have a heap above 90 %, and the number
