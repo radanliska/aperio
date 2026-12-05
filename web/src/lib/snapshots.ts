@@ -48,14 +48,6 @@ export function snapshotParams(
   };
 }
 
-const DESCENDING_FIRST = new Set(['start', 'duration', 'indices', 'shards']);
-
-/** Sort state after a click on a header: the same column flips, a new one starts with its natural direction. */
-export function nextSnapshotSort(current: { sort: string; dir: Dir }, field: string): { sort: string; dir: Dir } {
-  if (current.sort === field) return { sort: field, dir: current.dir === 'asc' ? 'desc' : 'asc' };
-  return { sort: field, dir: DESCENDING_FIRST.has(field) ? 'desc' : 'asc' };
-}
-
 /** Adds or removes a state from the filter, keeping the canonical order. */
 export function toggleState(states: readonly string[], state: string): string[] {
   const next = states.includes(state) ? states.filter((s) => s !== state) : [...states, state];

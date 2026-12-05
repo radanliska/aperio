@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import type { RepositoryCleanup } from '../api-types/RepositoryCleanup';
   import type { RepositoryRow } from '../api-types/RepositoryRow';
   import type { RepositoryVerify } from '../api-types/RepositoryVerify';
@@ -171,7 +172,7 @@
     {#if error}
       <ErrorView {error} onretry={() => void reload()} />
     {:else if repos === null}
-      <p class="state" role="status">{TEXT.loading}</p>
+      <div class="state"><Loading text={TEXT.loading} /></div>
     {:else if repos.length === 0}
       <p class="state" data-testid="repo-empty">{TEXT.empty}</p>
     {:else}

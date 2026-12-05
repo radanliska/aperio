@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // The confirmation for deleting a template. A component template that is still used by composable
   // templates is listed here with a warning: Elasticsearch refuses the delete while it is used, and its
   // reason is shown word for word if the request is sent anyway.
@@ -95,7 +96,7 @@
   <p class="p" data-testid="tpl-delete-intro">{kind === 'component' ? TEXT.introComponent(row.name) : TEXT.intro(row.name)}</p>
   {#if kind === 'component'}
     {#if loading}
-      <p class="muted" role="status">{TEXT.loadingUsers}</p>
+      <div class="muted"><Loading text={TEXT.loadingUsers} /></div>
     {:else if users.length > 0}
       <div class="used" data-testid="tpl-delete-used">
         <strong>{TEXT.usedTitle(users.length)}</strong>

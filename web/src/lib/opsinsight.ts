@@ -258,23 +258,6 @@ export function initialPoolsState(): PoolsState {
   return { pool: '', node: '', sort: 'queue', dir: 'desc', offset: 0, limit: POOLS_PAGE };
 }
 
-/** Default direction of a column: names ascend, numbers descend (largest first). */
-export function defaultDir(key: string): SortDir {
-  return key === 'node' || key === 'pool' ? 'asc' : 'desc';
-}
-
-/** The sort after a click on a header: the same column flips, a new one starts at its default. */
-export function nextSort(current: { sort: string; dir: SortDir }, key: string): { sort: string; dir: SortDir } {
-  if (current.sort === key) return { sort: key, dir: current.dir === 'asc' ? 'desc' : 'asc' };
-  return { sort: key, dir: defaultDir(key) };
-}
-
-/** `aria-sort` of a header. */
-export function ariaSort(current: { sort: string; dir: SortDir }, key: string): 'ascending' | 'descending' | 'none' {
-  if (current.sort !== key) return 'none';
-  return current.dir === 'asc' ? 'ascending' : 'descending';
-}
-
 type Query = Record<string, string | number | undefined>;
 
 /** Query of `GET threadpools`: empty filters are left out. */

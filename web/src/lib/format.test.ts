@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { EM_DASH, formatBytes, formatDateTime, formatInt, formatMmSs, formatPercent, percentLevel } from './format';
+import { EM_DASH, formatBytes, formatDateTime, formatInt, formatMmSs, formatPercent, formatUptime, percentLevel } from './format';
 
 describe('format', () => {
+  it('formats a node uptime', () => {
+    expect(formatUptime(null)).toBe(EM_DASH);
+    expect(formatUptime(-1)).toBe(EM_DASH);
+    expect(formatUptime(40_000)).toBe('40s');
+    expect(formatUptime(12 * 60_000)).toBe('12m');
+    expect(formatUptime(5 * 3_600_000 + 12 * 60_000)).toBe('5h 12m');
+    expect(formatUptime(86_400_000 * 3 + 3_600_000 * 4 + 59 * 60_000)).toBe('3d 4h');
+  });
+
   it('formats bytes', () => {
     expect(formatBytes(null)).toBe(EM_DASH);
     expect(formatBytes(0)).toBe('0 B');

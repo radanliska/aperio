@@ -386,6 +386,8 @@ pub struct NodeTable {
     pub ram_used: Vec<u64>,
     pub disk_total: Vec<u64>,
     pub disk_used: Vec<u64>,
+    /// Node uptime in milliseconds (`uptime` with `time=ms`); [`NULL_U64`] when unknown.
+    pub uptime_ms: Vec<u64>,
     /// Allocated processors; 0 = unknown (see [`NodeTable::set_cores`]).
     pub cores: Vec<u16>,
     /// Shard copies on each node and how many of them are primaries (set by
@@ -419,6 +421,7 @@ impl Default for NodeTable {
             ram_used: Vec::new(),
             disk_total: Vec::new(),
             disk_used: Vec::new(),
+            uptime_ms: Vec::new(),
             cores: Vec::new(),
             shard_count: Vec::new(),
             primary_count: Vec::new(),
@@ -504,6 +507,7 @@ impl NodeTable {
             ram_used_bytes: b(&self.ram_used),
             disk_total_bytes: b(&self.disk_total),
             disk_used_bytes: b(&self.disk_used),
+            uptime_ms: b(&self.uptime_ms),
             cpu_count: self.cores.get(i).copied().filter(|&c| c > 0).map(u32::from),
             shards: self.shard_count.get(i).copied().unwrap_or(0),
             shards_primary: self.primary_count.get(i).copied().unwrap_or(0),
@@ -549,6 +553,7 @@ impl NodeTable {
                 &mut t.ram_used,
                 &mut t.disk_total,
                 &mut t.disk_used,
+                &mut t.uptime_ms,
             ] {
                 col.push(NULL_U64);
             }
@@ -616,6 +621,9 @@ impl NodeTable {
                 NodeSort::Disk => float(&self.disk),
                 NodeSort::Shards => perm_by_key(names, dir, |i| {
                     Some(u64::from(self.shard_count.get(i).copied().unwrap_or(0)))
+                }),
+                NodeSort::Uptime => perm_by_key(names, dir, |i| {
+                    self.uptime_ms.get(i).copied().and_then(opt_u)
                 }),
                 NodeSort::Roles => by_text(|a, b| a.cmp(b), &self.roles),
                 NodeSort::Zone => {
@@ -849,14 +857,14 @@ pub fn role_bits(letters: &str) -> u16 {
     m
 }
 
-/// Sink for `_cat/nodes?h=name,ip,node.role,master,heap.percent,ram.percent,cpu,load_1m,disk.used_percent,version,heap.max,heap.current,ram.max,ram.current,disk.total,disk.used`.
+/// Sink for `_cat/nodes?h=name,ip,node.role,master,heap.percent,ram.percent,cpu,load_1m,disk.used_percent,version,heap.max,heap.current,ram.max,ram.current,disk.total,disk.used,uptime`.
 #[derive(Default)]
 pub(crate) struct NodeSink {
     pub table: NodeTable,
 }
 
-impl RowSink<16> for NodeSink {
-    const KEYS: [&'static str; 16] = [
+impl RowSink<17> for NodeSink {
+    const KEYS: [&'static str; 17] = [
         "name",
         "ip",
         "node.role",
@@ -873,6 +881,7 @@ impl RowSink<16> for NodeSink {
         "ram.current",
         "disk.total",
         "disk.used",
+        "uptime",
     ];
 
     fn reserve(&mut self, rows: usize) {
@@ -900,12 +909,13 @@ impl RowSink<16> for NodeSink {
             &mut t.ram_used,
             &mut t.disk_total,
             &mut t.disk_used,
+            &mut t.uptime_ms,
         ] {
             col.reserve_exact(rows);
         }
     }
 
-    fn row(&mut self, c: &[Val<'_>; 16]) {
+    fn row(&mut self, c: &[Val<'_>; 17]) {
         let Some(name) = c[0].text() else { return };
         let t = &mut self.table;
         t.names.push(&name);
@@ -928,6 +938,7 @@ impl RowSink<16> for NodeSink {
         t.ram_used.push(c[13].u64().unwrap_or(NULL_U64));
         t.disk_total.push(c[14].u64().unwrap_or(NULL_U64));
         t.disk_used.push(c[15].u64().unwrap_or(NULL_U64));
+        t.uptime_ms.push(c[16].duration_ms().unwrap_or(NULL_U64));
         t.cores.push(0);
     }
 }

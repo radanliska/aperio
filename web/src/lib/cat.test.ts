@@ -12,7 +12,6 @@ import {
   CAT_ACTIVE_ONLY_DEFAULT,
   clearLegacyCatActiveOnly,
   loadLastCatApi,
-  nextCatSort,
   pickCatApi,
   saveLastCatApi,
   sameColumns,
@@ -26,12 +25,6 @@ const cols: CatColumn[] = [
 ];
 
 describe('sort and params', () => {
-  it('starts numeric columns descending and text ascending, then toggles', () => {
-    expect(nextCatSort({ sort: '', dir: 'asc' }, cols[0]!)).toEqual({ sort: 'index', dir: 'asc' });
-    expect(nextCatSort({ sort: 'index', dir: 'asc' }, cols[1]!)).toEqual({ sort: 'docs', dir: 'desc' });
-    expect(nextCatSort({ sort: 'docs', dir: 'desc' }, cols[1]!)).toEqual({ sort: 'docs', dir: 'asc' });
-    expect(nextCatSort({ sort: 'docs', dir: 'asc' }, cols[1]!)).toEqual({ sort: 'docs', dir: 'desc' });
-  });
   it('leaves empty sort and filter out of the query', () => {
     expect(catParams({ api: 'shards', sort: '', dir: 'desc', q: '  ', activeOnly: false }, 400, 200)).toEqual({
       offset: 400,

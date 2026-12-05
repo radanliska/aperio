@@ -26,17 +26,6 @@ export function emptyDatedQuery(): DatedQuery {
   return { sort: '', dir: 'asc', onlyActive: false, hideResolved: false };
 }
 
-/** The next sort after a click on a column: the same column flips the direction, another starts ascending. */
-export function nextDatedSort(current: Pick<DatedQuery, 'sort' | 'dir'>, key: string): Pick<DatedQuery, 'sort' | 'dir'> {
-  if (current.sort === key) return { sort: key, dir: current.dir === 'asc' ? 'desc' : 'asc' };
-  return { sort: key, dir: 'asc' };
-}
-
-export function datedAriaSort(current: Pick<DatedQuery, 'sort' | 'dir'>, key: string): 'ascending' | 'descending' | 'none' {
-  if (current.sort !== key) return 'none';
-  return current.dir === 'asc' ? 'ascending' : 'descending';
-}
-
 /** Query-string parameters of `GET healthcheck/dated-streams`; defaults are left out. */
 export function datedParams(
   query: DatedQuery,

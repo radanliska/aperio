@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { IndexingPressureResponse } from '../api-types/IndexingPressureResponse';
   import type { IndexingPressureRow } from '../api-types/IndexingPressureRow';
@@ -77,7 +78,7 @@
   {#if error && !data}
     <ErrorView {error} onretry={() => void load()} />
   {:else if !data}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <div class="state"><Loading text={TEXT.loading} /></div>
   {:else if data.rows.length === 0}
     <p class="state" data-testid="pressure-empty">{TEXT.empty}</p>
   {:else}

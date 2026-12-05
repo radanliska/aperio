@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // The details of one snapshot in a drawer at the right edge: state, times, shards, why it
   // failed, the failed shards, the metadata, and the indices. Escape closes it.
   import type { SnapshotDetail } from '../api-types/SnapshotDetail';
@@ -94,7 +95,7 @@
   {#if error}
     <p class="bad" role="alert" data-testid="snap-detail-error">{error}</p>
   {:else if detail === null}
-    <p class="muted" role="status">{TEXT.loading}</p>
+    <div class="muted"><Loading text={TEXT.loading} /></div>
   {:else}
     {@const d = detail}
     <div class="acts">

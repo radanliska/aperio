@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { SearchShape } from '../api-types/SearchShape';
   import type { SlowlogResponse } from '../api-types/SlowlogResponse';
@@ -143,7 +144,7 @@
   {#if error && !data}
     <ErrorView {error} onretry={() => void load()} />
   {:else if !data}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <div class="state"><Loading text={TEXT.loading} /></div>
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
     {#if !data.available}

@@ -181,9 +181,6 @@ export function resetNodeFilter(v: NodeQuery): void {
   v.zone = [];
 }
 
-/** Sort fields whose natural first direction is descending (biggest first). */
-export const DESC_FIRST = new Set(['pri', 'rep', 'docs', 'store', 'created', 'heap', 'ram', 'cpu', 'load', 'disk', 'shards']);
-
 export function fetchIndexWindow(apiBase: string) {
   return (query: IndexQuery, offset: number, limit: number, signal: AbortSignal): Promise<Window<IndexRow>> =>
     api.get<Window<IndexRow>>(
@@ -219,15 +216,6 @@ export function fetchNodeWindow(apiBase: string) {
       },
       signal,
     );
-}
-
-/** The next sort state after a click on a header. */
-export function nextSort(
-  current: { sort: string; dir: 'asc' | 'desc' },
-  field: string,
-): { sort: string; dir: 'asc' | 'desc' } {
-  if (current.sort === field) return { sort: field, dir: current.dir === 'asc' ? 'desc' : 'asc' };
-  return { sort: field, dir: DESC_FIRST.has(field) ? 'desc' : 'asc' };
 }
 
 /** Plain copies of the (reactive) view state. Reads every field, so effects that call these track them. */

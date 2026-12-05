@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { RelocationRow } from '../api-types/RelocationRow';
   import type { ClusterContext } from '../lib/cluster.svelte';
@@ -137,7 +138,7 @@
     <div class="toolbar">
       <div class="totals" data-testid="reloc-totals" role="status" aria-live="polite">
         {#if source.takenAt === null}
-          <span class="muted">Loading&hellip;</span>
+          <span class="muted"><Loading text="Loading…" /></span>
         {:else}
           <span class="tot"><b data-testid="reloc-moving">{formatInt(summary.relocating)}</b> relocating</span>
           {#if summary.other > 0}

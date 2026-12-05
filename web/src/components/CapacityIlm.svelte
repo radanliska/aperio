@@ -26,7 +26,7 @@
     policy: 'Policy name',
     policyPlaceholder: 'e.g. logs',
     load: 'Load policy',
-    loading: 'Loading…',
+    loading: 'Reading…',
     loadHint: 'Fills the ages below with the stored min_age of the phases of the policy (exact name only), so you edit from the real values.',
     loaded: (name: string) => `Loaded ${name}. Ages are the stored min_age of each phase, in days.`,
     exactOnly: 'Loading needs the exact policy name.',

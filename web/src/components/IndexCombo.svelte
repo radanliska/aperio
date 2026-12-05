@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { onDestroy } from 'svelte';
   import { api } from '../lib/api';
 
@@ -137,7 +138,7 @@
         </li>
       {/each}
       {#if loading && options.length === 0}
-        <li class="note" role="presentation">{TEXT.loading}</li>
+        <li class="note" role="presentation"><Loading text={TEXT.loading} /></li>
       {:else if options.length === 0}
         <li class="note" role="presentation">{TEXT.empty}</li>
       {:else if matched > options.length}

@@ -68,9 +68,6 @@ export interface PolicyListQuery {
 
 export const POLICY_SORT_FIELDS: readonly string[] = ['name', 'version', 'modified', 'phases', 'indices', 'data_streams', 'templates', 'retention', 'hot', 'warm', 'cold', 'frozen', 'delete', 'data'];
 
-/** Policy columns that start with the biggest value on the first click. */
-export const POLICY_DESC_FIRST: ReadonlySet<string> = new Set(['data']);
-
 type Params = Record<string, string | number | boolean | undefined>;
 
 export function policyParams(query: PolicyListQuery, offset: number, limit: number): Params {
@@ -122,16 +119,6 @@ export function indexParams(query: IndexListQuery, offset: number, limit: number
 /** True when any filter narrows the table (the "Reset filters" button shows then). */
 export function hasIndexFilters(query: IndexListQuery): boolean {
   return query.q.trim() !== '' || query.policy.trim() !== '' || query.phase !== '' || query.onlyErrors || query.includeUnmanaged;
-}
-
-/** Sort state after a click on a header: the same column flips the direction, a new one starts ascending. */
-export function nextSort(
-  current: { sort: string; dir: 'asc' | 'desc' },
-  field: string,
-  descFirst: ReadonlySet<string> = new Set(),
-): { sort: string; dir: 'asc' | 'desc' } {
-  if (current.sort === field) return { sort: field, dir: current.dir === 'asc' ? 'desc' : 'asc' };
-  return { sort: field, dir: descFirst.has(field) ? 'desc' : 'asc' };
 }
 
 // ---- policies ----

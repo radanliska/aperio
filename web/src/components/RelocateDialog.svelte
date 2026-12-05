@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { onMount } from 'svelte';
   import type { NodeRow } from '../api-types/NodeRow';
   import type { ShardRow } from '../api-types/ShardRow';
@@ -113,7 +114,7 @@
     <label>
       <span>Target node</span>
       {#if loading}
-        <select disabled><option>Loading nodes&hellip;</option></select>
+        <Loading text="Loading nodes…" />
       {:else if loadError}
         <span class="invalid" role="alert">{loadError}</span>
       {:else}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // The "ILM policy" field of the index settings editor: a picker over the policy list that stages
   // `index.lifecycle.name` (and a button that stages its removal), instead of typing the key. The
   // change goes through the same review and confirmation as every other staged setting.
@@ -90,7 +91,7 @@
   </div>
   <div class="row">
     {#if names === null}
-      <span class="muted" role="status">{TEXT.loading}</span>
+      <div class="muted"><Loading text={TEXT.loading} /></div>
     {:else}
       <div class="picker">
         <IndexCombobox

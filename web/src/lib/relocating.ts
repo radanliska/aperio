@@ -24,18 +24,6 @@ export interface MoveQuery {
   q: string;
 }
 
-/** Fields that start with the biggest value on the first click. */
-export const ACTIVE_DESC_FIRST = new Set(['progress', 'bytes', 'files', 'time']);
-
-export function nextMoveSort(
-  current: { sort: string; dir: 'asc' | 'desc' },
-  field: string,
-  descFirst: ReadonlySet<string> = ACTIVE_DESC_FIRST,
-): { sort: string; dir: 'asc' | 'desc' } {
-  if (current.sort === field) return { sort: field, dir: current.dir === 'asc' ? 'desc' : 'asc' };
-  return { sort: field, dir: descFirst.has(field) ? 'desc' : 'asc' };
-}
-
 /** Query-string parameters of `GET relocations` and `GET relocations/planned`. */
 export function moveParams(
   query: MoveQuery,

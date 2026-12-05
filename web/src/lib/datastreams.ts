@@ -55,15 +55,6 @@ export function dataStreamParams(
   };
 }
 
-/** Sort state after a click on a header: the same column flips the direction, a new one starts ascending. */
-export function nextDataStreamSort(
-  current: { sort: string; dir: 'asc' | 'desc' },
-  field: string,
-): { sort: string; dir: 'asc' | 'desc' } {
-  if (current.sort === field) return { sort: field, dir: current.dir === 'asc' ? 'desc' : 'asc' };
-  return { sort: field, dir: 'asc' };
-}
-
 export interface RetentionInfo {
   kind: 'ilm' | 'dsl' | 'none';
   /** The cell text: the policy name, `DSL 30d`, or a dash. */

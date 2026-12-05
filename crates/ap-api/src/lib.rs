@@ -506,6 +506,10 @@ pub struct NodeRow {
     pub disk_total_bytes: Option<u64>,
     #[ts(type = "number | null")]
     pub disk_used_bytes: Option<u64>,
+    /// Time since the node started, in milliseconds (`uptime` of `_cat/nodes`); null when ES
+    /// reports none.
+    #[ts(type = "number | null")]
+    pub uptime_ms: Option<u64>,
     /// Processors allocated to the node (`os.allocated_processors` of `GET _nodes/os`); null when
     /// ES did not report it (no permission, node joined recently).
     pub cpu_count: Option<u32>,

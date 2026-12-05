@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { HotThreadsResponse } from '../api-types/HotThreadsResponse';
   import type { IndexingPressureResponse } from '../api-types/IndexingPressureResponse';
@@ -108,7 +109,7 @@
     {#if result.truncated}<p class="note" role="status">{TEXT.truncated}</p>{/if}
     <div class="out" role="textbox" aria-multiline="true" aria-readonly="true" tabindex="0" aria-label={TEXT.output} data-testid="threads-text"><pre>{result.text}</pre></div>
   {:else}
-    <p class="state">{TEXT.idle}</p>
+    <div class="state"><Loading text={TEXT.idle} /></div>
   {/if}
 </div>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import type { ShardRow } from '../api-types/ShardRow';
   import { access } from '../lib/access.svelte';
   import type { ClusterContext } from '../lib/cluster.svelte';
@@ -115,7 +116,7 @@
     {#if error}
       <p class="err" role="alert">{error}</p>
     {:else if shards === null}
-      <p class="muted">Loading shards&hellip;</p>
+      <Loading text="Loading shards…" />
     {:else if shards.length === 0}
       <p class="muted">No shards are allocated for this index (closed indices have none).</p>
     {:else}

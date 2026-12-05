@@ -52,15 +52,6 @@ export function templateParams(
   };
 }
 
-/** Sort state after a click on a header: the same column flips the direction, a new one starts ascending. */
-export function nextTemplateSort(
-  current: { sort: string; dir: 'asc' | 'desc' },
-  field: string,
-): { sort: string; dir: 'asc' | 'desc' } {
-  if (current.sort === field) return { sort: field, dir: current.dir === 'asc' ? 'desc' : 'asc' };
-  return { sort: field, dir: 'asc' };
-}
-
 // ---- names ----
 
 export type NameProblem = 'empty' | 'too_long' | 'dot' | 'leading' | 'chars';

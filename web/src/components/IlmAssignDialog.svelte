@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // Assign a policy to an index: the policy is picked from the policy list, a rollover alias is optional
   // (policies with a rollover action on an index that is not part of a data stream need one).
   import { untrack } from 'svelte';
@@ -79,7 +80,7 @@
   <div class="form" data-testid="ilm-assign-dialog">
     <p class="note">{TEXT.note}</p>
     {#if names === null}
-      <p class="muted" role="status">{TEXT.loading}</p>
+      <div class="muted"><Loading text={TEXT.loading} /></div>
     {:else}
       <IndexCombobox
         bind:value={policy}

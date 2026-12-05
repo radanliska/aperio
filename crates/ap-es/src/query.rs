@@ -823,6 +823,9 @@ mod tests {
         assert_eq!(sorted("disk", "desc"), ["n1", "N2", "n3"]);
         assert_eq!(sorted("version", "asc"), ["n3", "N2", "n1"]);
         assert_eq!(sorted("version", "desc"), ["n1", "N2", "n3"]);
+        // uptime: the shortest first when ascending, a node without one last in both directions
+        assert_eq!(sorted("uptime", "asc"), ["n1", "N2", "n3"]);
+        assert_eq!(sorted("uptime", "desc"), ["N2", "n1", "n3"]);
     }
 
     #[test]

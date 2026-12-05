@@ -15,7 +15,6 @@ import {
   formatProgress,
   moveParams,
   moveSizeText,
-  nextMoveSort,
   nodeBars,
   plannedStatsLine,
   progressOf,
@@ -50,13 +49,6 @@ describe('routes and sub-tabs', () => {
 });
 
 describe('sorting and params', () => {
-  it('starts numeric fields descending and text ascending, then toggles', () => {
-    expect(nextMoveSort({ sort: 'index', dir: 'asc' }, 'progress')).toEqual({ sort: 'progress', dir: 'desc' });
-    expect(nextMoveSort({ sort: 'progress', dir: 'desc' }, 'progress')).toEqual({ sort: 'progress', dir: 'asc' });
-    expect(nextMoveSort({ sort: 'progress', dir: 'desc' }, 'source')).toEqual({ sort: 'source', dir: 'asc' });
-    expect(nextMoveSort({ sort: 'index', dir: 'asc' }, 'shard', new Set())).toEqual({ sort: 'shard', dir: 'asc' });
-  });
-
   it('sends sort, direction, and a trimmed filter; an empty filter is left out', () => {
     expect(moveParams({ sort: 'time', dir: 'desc', q: '  logs ' }, 100, 100)).toEqual({
       offset: 100,

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { CatApis } from '../api-types/CatApis';
   import type { CatColumn } from '../api-types/CatColumn';
@@ -171,7 +172,7 @@
   {#if apisError}
     <ErrorView error={apisError} onretry={() => void loadApis()} />
   {:else if apisLoading}
-    <p class="state" role="status">Loading&hellip;</p>
+    <div class="state"><Loading text="Loading the API list…" /></div>
   {:else if view.api !== ''}
     <VirtualTable
       {list}

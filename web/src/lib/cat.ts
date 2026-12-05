@@ -23,15 +23,6 @@ export interface CatColumnDef {
   align?: 'right';
 }
 
-/** Sort state after a click on a header: numeric columns start descending (biggest first), text ascending. */
-export function nextCatSort(
-  current: { sort: string; dir: 'asc' | 'desc' },
-  column: CatColumn,
-): { sort: string; dir: 'asc' | 'desc' } {
-  if (current.sort === column.name) return { sort: column.name, dir: current.dir === 'asc' ? 'desc' : 'asc' };
-  return { sort: column.name, dir: column.numeric ? 'desc' : 'asc' };
-}
-
 /** Query-string parameters of `GET cat/{api}`; empty sort and filter are left out. */
 export function catParams(
   query: CatQuery,

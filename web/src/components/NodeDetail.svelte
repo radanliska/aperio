@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { NodeDetail } from '../api-types/NodeDetail';
   import type { NodeInfo } from '../api-types/NodeInfo';
@@ -135,7 +136,7 @@
       {#key name}<NodeShards {ctx} {name} />{/key}
     </div>
   {:else if loading && !detail}
-    <p class="state" role="status">Loading node&hellip;</p>
+    <div class="state"><Loading text="Loading node…" /></div>
   {:else if error && !detail}
     <ErrorView error={error} onretry={() => void load(false)} />
   {:else if detail}

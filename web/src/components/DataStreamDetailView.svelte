@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // One data stream: the facts of the stream and its backing indices (oldest first, the write index
   // marked). Each index name links to the index detail screen.
   import { untrack } from 'svelte';
@@ -144,7 +145,7 @@
       <ErrorView {error} onretry={() => void load()} />
     {/if}
   {:else if !detail}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <div class="state"><Loading text={TEXT.loading} /></div>
   {:else}
     <section class="backing" aria-labelledby="ds-backing-title">
       <h2 id="ds-backing-title">{TEXT.backingTitle}</h2>

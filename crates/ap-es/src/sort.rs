@@ -101,6 +101,8 @@ pub enum NodeSort {
     Version,
     Roles,
     Zone,
+    /// Node uptime; the shortest first when ascending.
+    Uptime,
     /// Indexing and search rate per second: they come from the sampled counters of Rates, so the
     /// node window sorts them itself (see `NodeTable::sorted_by_rate`).
     Indexing,
@@ -108,7 +110,7 @@ pub enum NodeSort {
 }
 
 impl NodeSort {
-    pub const ALL: [NodeSort; 15] = [
+    pub const ALL: [NodeSort; 16] = [
         Self::Name,
         Self::Ip,
         Self::Master,
@@ -122,6 +124,7 @@ impl NodeSort {
         Self::Version,
         Self::Roles,
         Self::Zone,
+        Self::Uptime,
         Self::Indexing,
         Self::Search,
     ];
@@ -141,6 +144,7 @@ impl NodeSort {
             Self::Version => "version",
             Self::Roles => "roles",
             Self::Zone => "zone",
+            Self::Uptime => "uptime",
             Self::Indexing => "indexing",
             Self::Search => "search",
         }
@@ -154,7 +158,7 @@ impl NodeSort {
                 .find(|f| f.as_str().eq_ignore_ascii_case(v))
                 .ok_or_else(|| {
                     QueryError::BadRequest(format!(
-                        "unknown sort field {v:?} (use name, ip, master, heap, ram, cpu, load, disk, shards, watermark, version, roles, zone, indexing, search)"
+                        "unknown sort field {v:?} (use name, ip, master, heap, ram, cpu, load, disk, shards, watermark, version, roles, zone, uptime, indexing, search)"
                     ))
                 }),
         }

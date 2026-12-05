@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { tick } from 'svelte';
   import { access } from '../lib/access.svelte';
   import { formatInt } from '../lib/format';
@@ -237,7 +238,7 @@
   </div>
 
   {#if defaults === null && !defaultsError}
-    <p class="muted bar" role="status">Loading all settings&hellip;</p>
+    <div class="muted bar"><Loading text="Loading all settings…" /></div>
   {/if}
   {#if defaultsError}
     <ErrorView error={defaultsError} compact />

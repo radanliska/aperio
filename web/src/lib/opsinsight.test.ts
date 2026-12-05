@@ -12,7 +12,6 @@ import {
   pageLabel,
   sourcesToLoad,
   unavailableText,
-  ariaSort,
   barWidth,
   buildPoolsQuery,
   buildTasksQuery,
@@ -21,7 +20,6 @@ import {
   cancelPath,
   cancelResultText,
   childrenLabel,
-  defaultDir,
   findingSentence,
   formatDuration,
   formatPct,
@@ -33,7 +31,6 @@ import {
   isTaskId,
   mergeFindings,
   minSecondsToMs,
-  nextSort,
   nodeNames,
   pageRange,
   pressureLevel,
@@ -205,24 +202,6 @@ describe('findings', () => {
 describe('pool query and sort', () => {
   it('starts with queue descending', () => {
     expect(initialPoolsState()).toMatchObject({ sort: 'queue', dir: 'desc', offset: 0, limit: 100 });
-  });
-
-  it('defaults names to ascending and numbers to descending', () => {
-    expect(defaultDir('node')).toBe('asc');
-    expect(defaultDir('pool')).toBe('asc');
-    expect(defaultDir('rejected')).toBe('desc');
-  });
-
-  it('flips the same column and resets a new one', () => {
-    expect(nextSort({ sort: 'queue', dir: 'desc' }, 'queue')).toEqual({ sort: 'queue', dir: 'asc' });
-    expect(nextSort({ sort: 'queue', dir: 'asc' }, 'queue')).toEqual({ sort: 'queue', dir: 'desc' });
-    expect(nextSort({ sort: 'queue', dir: 'desc' }, 'node')).toEqual({ sort: 'node', dir: 'asc' });
-  });
-
-  it('reports aria-sort', () => {
-    expect(ariaSort({ sort: 'queue', dir: 'asc' }, 'queue')).toBe('ascending');
-    expect(ariaSort({ sort: 'queue', dir: 'desc' }, 'queue')).toBe('descending');
-    expect(ariaSort({ sort: 'queue', dir: 'desc' }, 'node')).toBe('none');
   });
 
   it('leaves empty filters out of the query', () => {

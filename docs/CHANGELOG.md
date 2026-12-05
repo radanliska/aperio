@@ -5,10 +5,16 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 ## Unreleased
 
 ### Added
+- **Nodes: Uptime column:** the Nodes table shows how long each node has been up (`3d 4h`, `5h 12m`; the exact seconds in the tooltip) and sorts by it on the server (`sort=uptime`, longest first on the first click). The value comes from the `uptime` column of the `_cat/nodes` call the snapshot already makes (`time=ms`), so there is no new Elasticsearch call and no new privilege; on the 50,000-index / 200-node mock the response grows by 4.4 KB (69,640 to 74,030 bytes) and the node table by 1.6 KB. The mock reports an uptime for every node (the same value as in `_nodes/stats`).
+- **Loading indicator everywhere:** every place that showed a bare "Loading..." text (Data > Indices grid and its tooltips, the shard panel, summary strip, thread pools, hot spots, rates, tasks, cluster settings, index and node detail, the lazy screens, dialogs, and the first page load) shows the Aperio mark with the elapsed seconds, the same indicator as the slow reads. It is always indeterminate here: none of these reads is split into measurable steps, so there is no percentage. A unit test (`web/src/lib/loadingGuard.test.ts`) fails when a component gets a new bare "Loading" text.
+- **Sign out of cluster icon:** a small icon (the same color as the text, hidden from assistive technology) in front of the button; its accessible name is unchanged.
 - **Mock Elasticsearch:** the new option `--healthy` makes an all-green cluster (every shard started, nothing unassigned, relocating, or initializing); it cannot be combined with `--broken`; with `--relocating N` the moves start after the cluster is made green, so the status stays green while they run.
 
 ### Changed
 - **Faster mock end-to-end run:** `scripts/e2e.sh` runs the mock-backed specs in parallel (`--jobs N`, default 3, each worker with its own ports) and gives the specs that do not depend on the 50k scale a small mock (2,000 indices); `--full-mock` restores the old behavior. A full mock run takes about 5 minutes instead of 15; the real-Elasticsearch specs still run one at a time afterwards.
+
+### Removed
+- **Unused sort helpers:** the `next*Sort` functions, `DESC_FIRST` sets, and `defaultDir`, `ariaSort`, `datedAriaSort` that the shared sortable header replaced and only their own tests still used, with those tests, and an unused test import.
 
 ### Fixed
 - **Flaky health check test:** the `--healthcheck` client now sends its request in one write, and the test server reads the whole request head before it answers; before, the test failed about once in twenty runs under load with a reset connection.

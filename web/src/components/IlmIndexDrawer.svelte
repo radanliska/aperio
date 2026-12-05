@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // One index in full: the explain information and the actions on it. Opens beside the table. Retry is only
   // enabled for a failed step; Move to a step starts from the current step; Remove and Assign change who
   // manages the index. Every write goes through the review step.
@@ -21,7 +22,8 @@
     close: 'Close',
     closeLabel: 'Close the details',
     reload: 'Reload',
-    loading: 'Loading…',
+    loading: 'Loading the index state…',
+    reloading: 'Reloading…',
     openIndex: 'Open the index',
     unmanaged: 'This index has no lifecycle policy. Nothing moves it through phases or deletes it.',
     facts: {
@@ -132,7 +134,7 @@
   <header>
     <h2 class="mono" title={index}>{index}</h2>
     <a href={clusterHash(clusterId, 'index', index)} data-testid="ilm-drawer-open-index">{TEXT.openIndex}</a>
-    <button type="button" onclick={() => void load()} disabled={loading}>{loading ? TEXT.loading : TEXT.reload}</button>
+    <button type="button" onclick={() => void load()} disabled={loading}>{loading ? TEXT.reloading : TEXT.reload}</button>
     <button type="button" onclick={onclose} aria-label={TEXT.closeLabel} data-testid="ilm-drawer-close">{TEXT.close}</button>
   </header>
 
@@ -140,7 +142,7 @@
   {#if error}
     <ErrorView {error} compact onretry={() => void load()} />
   {:else if !s}
-    <p class="muted" role="status">{TEXT.loading}</p>
+    <div class="muted"><Loading text={TEXT.loading} /></div>
   {:else}
     {#if !s.managed}
       <p class="muted" data-testid="ilm-drawer-unmanaged">{TEXT.unmanaged}</p>

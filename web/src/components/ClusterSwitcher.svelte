@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { tick } from 'svelte';
   import { clusters } from '../lib/clusters.svelte';
   import { debug } from '../lib/debug.svelte';
@@ -81,7 +82,7 @@
       {#if loadFailed}
         <p class="note" role="alert">The cluster list could not be loaded.</p>
       {:else if shown.length === 0}
-        <p class="note">{clusters.data ? 'No cluster matches.' : 'Loading…'}</p>
+        {#if clusters.data}<p class="note">No cluster matches.</p>{:else}<div class="note"><Loading text="Loading clusters…" /></div>{/if}
       {:else}
         <ul role="listbox" aria-label="Clusters">
           {#each shown as c, i (c.id)}

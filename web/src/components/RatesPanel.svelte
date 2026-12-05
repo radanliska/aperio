@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { DataStreamRatesResponse } from '../api-types/DataStreamRatesResponse';
   import type { IndexRatesResponse } from '../api-types/IndexRatesResponse';
@@ -229,7 +230,7 @@
   {#if error && !data}
     <ErrorView {error} onretry={() => void load()} />
   {:else if !data}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <div class="state"><Loading text={TEXT.loading} /></div>
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
 
@@ -332,7 +333,7 @@
       {#if busyError && !busy}
         <ErrorView error={busyError} onretry={() => void loadBusiest()} />
       {:else if !busy}
-        <p class="state" role="status">{TEXT.loading}</p>
+        <div class="state"><Loading text={TEXT.loading} /></div>
       {:else}
         {#if busyError}<ErrorView error={busyError} compact onretry={() => void loadBusiest()} />{/if}
         {#if busy.truncated}<p class="note">{TEXT.truncated}</p>{/if}

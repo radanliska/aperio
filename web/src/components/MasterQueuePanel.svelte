@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { PendingTaskRow } from '../api-types/PendingTaskRow';
   import type { PendingTasksResponse } from '../api-types/PendingTasksResponse';
@@ -75,7 +76,7 @@
   {#if error && !data}
     <ErrorView {error} onretry={() => void load()} />
   {:else if !data}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <div class="state"><Loading text={TEXT.loading} /></div>
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
     <dl class="stats" data-testid="queue-stats">

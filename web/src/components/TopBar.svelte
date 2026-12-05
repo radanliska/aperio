@@ -90,7 +90,10 @@
       aria-label="Sign out of cluster {clusterName}"
       title="Forget your account for this cluster (the application login stays)"
       disabled={signingOut}
-      onclick={() => void clusterSignOut()}>Sign out of cluster</button
+      onclick={() => void clusterSignOut()}
+      ><svg class="signout-icon" viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"
+        ><path d="M6.5 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3" /><path d="M10 5l3 3-3 3" /><path d="M13 8H6.5" /></svg
+      >Sign out of cluster</button
     >
   {/if}
 
@@ -207,6 +210,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .signout-icon {
+    flex: none;
+    vertical-align: -0.125em;
+    margin-right: 0.4em;
   }
   .signout-error {
     color: var(--error);

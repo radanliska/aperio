@@ -6,7 +6,6 @@ import {
   dataStreamParams,
   emptyQuery,
   lastWriteCell,
-  nextDataStreamSort,
   relativeTime,
   retentionInfo,
   retentionLabel,
@@ -40,13 +39,7 @@ describe('dataStreamParams', () => {
   });
 });
 
-describe('nextDataStreamSort', () => {
-  it('starts ascending on a new column and flips on the same one', () => {
-    const a = nextDataStreamSort({ sort: '', dir: 'asc' }, 'size');
-    expect(a).toEqual({ sort: 'size', dir: 'asc' });
-    expect(nextDataStreamSort(a, 'size')).toEqual({ sort: 'size', dir: 'desc' });
-    expect(nextDataStreamSort({ sort: 'size', dir: 'desc' }, 'docs')).toEqual({ sort: 'docs', dir: 'asc' });
-  });
+describe('data stream sort fields', () => {
   it('knows the server sort keys', () => {
     expect(DATA_STREAM_SORT_FIELDS).toContain('last_write');
     expect(DATA_STREAM_SORT_FIELDS).toHaveLength(12);
