@@ -10,6 +10,12 @@
     confirmLabel: string;
     /** The user must type this before the button enables (null: nothing to type). */
     phrase?: string | null;
+    /** How the typed text is checked against `phrase` (default: `isConfirmed`, case-insensitive). A document id is case sensitive. */
+    phraseMatches?: (typed: string) => boolean;
+    /** Replaces the sentence above the phrase field (default: "Type <phrase> to confirm:"). */
+    phraseLabel?: string;
+    /** Whether Enter in the phrase field confirms (default true; a deletion turns it off). */
+    enterConfirms?: boolean;
     /** Extra reason to keep the button disabled (invalid form fields). */
     confirmDisabled?: boolean;
     /** An error to show inside the dialog (a refused request, for example). */
@@ -39,6 +45,9 @@
     tone = 'normal',
     confirmLabel,
     phrase = null,
+    phraseMatches,
+    phraseLabel,
+    enterConfirms = true,
     confirmDisabled = false,
     error = null,
     busy = false,
@@ -61,7 +70,7 @@
   let confirmBtn = $state<HTMLButtonElement>();
   let opener: Element | null = null;
 
-  const enabled = $derived(!busy && !confirmDisabled && isConfirmed(phrase, typed));
+  const enabled = $derived(!busy && !confirmDisabled && (phraseMatches ? phraseMatches(typed) : isConfirmed(phrase, typed)));
   const phraseIsCount = $derived(phrase !== null && /^\d+$/.test(phrase));
 
   onMount(() => {
@@ -86,9 +95,9 @@
 
   /** Keeps Tab inside the dialog. */
   function onKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter' && enabled && e.target === input) {
+    if (e.key === 'Enter' && e.target === input) {
       e.preventDefault();
-      onconfirm();
+      if (enabled && enterConfirms) onconfirm();
       return;
     }
     if (e.key !== 'Tab' || !dialog) return;
@@ -126,7 +135,9 @@
 
     {#if phrase !== null}
       <label class="phrase">
-        {#if phraseIsCount}
+        {#if phraseLabel}
+          <span>{phraseLabel}</span>
+        {:else if phraseIsCount}
           <span>Type the number of indices (<strong>{phrase}</strong>) to confirm:</span>
         {:else}
           <span>Type <strong>{phrase}</strong> to confirm:</span>

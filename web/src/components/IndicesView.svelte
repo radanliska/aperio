@@ -56,7 +56,7 @@
     { key: 'docs', label: 'Docs', sort: 'docs', width: '120px', align: 'right' },
     { key: 'store', label: 'Store size', sort: 'store', width: '110px', align: 'right' },
     { key: 'created', label: 'Created', sort: 'created', kind: 'number', width: '150px' },
-    { key: 'actions', label: 'Actions', exempt: 'Buttons that act on one row, not data', width: '86px' },
+    { key: 'actions', label: 'Actions', exempt: 'Buttons that act on one row, not data', width: '150px' },
   ];
 
   const onsort = (next: SortState) => Object.assign(view, next);
@@ -250,6 +250,7 @@
         {formatDateTime(row.created)}
       {:else if col.key === 'actions'}
         <a class="editlink" href={clusterHash(ctx.id, 'index', row.name, 'settings')} title="Edit the settings of {row.name}, including its ILM policy" aria-label="Edit settings of {row.name}" data-testid="index-edit">Edit</a>
+        <a class="editlink" href={clusterHash(ctx.id, 'explorer', row.name)} title="Browse, search, and edit the documents of {row.name}" aria-label="Explore documents of {row.name}" data-testid="index-explore">Explore</a>
       {/if}
     {/snippet}
   </VirtualTable>

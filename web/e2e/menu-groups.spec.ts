@@ -23,6 +23,7 @@ const SCREENS: readonly Screen[] = [
   { route: 'nodes', label: 'Nodes', ready: 'nodes-units-group' },
   { route: 'aliases', label: 'Aliases', group: 'data', ready: 'alias-view' },
   { route: 'create-index', label: 'Create index', group: 'data', ready: 'create-view' },
+  { route: 'explorer', label: 'Data explorer', group: 'data', ready: 'explorer-view' },
   { route: 'datastreams', label: 'Data Streams', group: 'data', ready: 'ds-view-root' },
   { route: 'ilm', label: 'ILM', group: 'data', ready: 'ilm-view' },
   { route: 'indices', label: 'Indices', group: 'data', ready: 'css:.toolbar .count' },
