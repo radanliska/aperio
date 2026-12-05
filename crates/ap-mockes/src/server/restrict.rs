@@ -408,6 +408,14 @@ fn classify(method: &Method, segs: &[&str]) -> Plan {
         f if f.starts_with('_') => {}
         _ => {
             plan.indices.push(first.to_owned());
+            if !read && matches!(second, "_doc" | "_create") {
+                // Document writes: a restricted account is read-only.
+                plan.rule = if method == Method::DELETE {
+                    rule(&["manage"], "indices:data/write/delete")
+                } else {
+                    rule(&["manage"], "indices:data/write/index")
+                };
+            }
             if second == "_ilm" {
                 plan.rule = match (read, third) {
                     (true, "explain") => rule(&["read_ilm"], "cluster:admin/ilm/get"),
@@ -607,6 +615,8 @@ async fn resolve(
             }
             hit
         };
+        let prefixes = st.restrict.visible_prefixes();
+        let visible = |n: &str| prefixes.as_ref().is_none_or(|p| name_visible(p, n));
         let aliases: Vec<(String, String)> = st
             .aliases
             .map
@@ -634,6 +644,7 @@ async fn resolve(
                 by_alias.entry(alias).or_default().push(index);
             }
         }
+        let explorer = st.docs.resolve_entries(|n| matches(n) && visible(n));
         let indices: Vec<Value> = names
             .iter()
             .map(|(name, closed)| {
@@ -644,6 +655,7 @@ async fn resolve(
                 }
                 e
             })
+            .chain(explorer)
             .collect();
         let aliases: Vec<Value> = by_alias
             .iter()

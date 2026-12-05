@@ -2,6 +2,11 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## Unreleased
+
+### Added
+- **Mock Elasticsearch:** a small in-memory document store for the indices named `explorer-*` (1,000 seeded documents with varied field types, `_search`, `_mapping`, `_resolve/index`, and the single-document APIs with sequence numbers, primary terms, conflicts, and the 10,000 result window); every other index and endpoint is unchanged.
+
 ## 0.6.1 (2026-12-05)
 
 ### Added
