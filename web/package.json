@@ -2,7 +2,7 @@
   "name": "aperio-web",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "type": "module",
   "engines": {
     "node": "^20.19 || ^22.12 || >=24"

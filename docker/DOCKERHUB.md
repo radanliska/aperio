@@ -18,7 +18,7 @@ It is built to stay fast on big clusters (measured on 50,000 indices, 329,000 sh
 
 ## Tags
 
-Only two tags are published: `latest` and the version, for example `0.6.0`. Pin the version in production.
+Only two tags are published: `latest` and the version, for example `0.6.1`. Pin the version in production.
 
 ## Run it
 
@@ -27,7 +27,7 @@ The shortest start, for a trial (no configuration file; every cluster asks for i
 ```
 docker run --rm --name aperio --read-only --cap-drop ALL --user 10001:10001 \
   --add-host host.docker.internal:host-gateway \
-  -p 127.0.0.1:9000:9000 radan16/aperio:0.6.0
+  -p 127.0.0.1:9000:9000 radan16/aperio:0.6.1
 ```
 
 Open http://localhost:9000, type the URL of your Elasticsearch (an Elasticsearch on the machine running Docker is `https://host.docker.internal:9200`; the `--add-host` option makes that name work on Linux too), and sign in with an Elasticsearch account. If the cluster uses a self-signed certificate, tick "Do not verify the TLS certificate" or give Aperio the CA. Without a session key a random one is made at each start, so sign-ins end when the container restarts.
@@ -49,7 +49,7 @@ openssl rand -base64 32 > session_key
 docker run -d --name aperio -p 127.0.0.1:9000:9000 \
   -v $PWD/aperio.toml:/etc/aperio/aperio.toml:ro \
   -v $PWD/session_key:/run/secrets/session_key:ro \
-  radan16/aperio:0.6.0
+  radan16/aperio:0.6.1
 ```
 
 The container listens on port 9000 and reads `/etc/aperio/aperio.toml` (`APERIO_CONFIG`). The session key can also be passed as `-e APERIO_SESSION_KEY=...` (base64, 32 bytes). The image runs as user 10001 (the mounted files must be readable by it) and works with `--read-only --cap-drop ALL`. Sign-ins are kept in `Secure` cookies, which browsers accept over plain http on `localhost` only, so for any other host name put HTTPS in front (the setup script and compose file are in the getting-started guide).

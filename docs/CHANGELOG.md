@@ -2,7 +2,7 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
-## Unreleased
+## 0.6.1 (2026-12-05)
 
 ### Added
 - **Nodes: Uptime column:** the Nodes table shows how long each node has been up (`3d 4h`, `5h 12m`; the exact seconds in the tooltip) and sorts by it on the server (`sort=uptime`, longest first on the first click). The value comes from the `uptime` column of the `_cat/nodes` call the snapshot already makes (`time=ms`), so there is no new Elasticsearch call and no new privilege; on the 50,000-index / 200-node mock the response grows by 4.4 KB (69,640 to 74,030 bytes) and the node table by 1.6 KB. The mock reports an uptime for every node (the same value as in `_nodes/stats`).

@@ -1,5 +1,5 @@
 # Argo CD Application that installs the packaged chart from a private OCI registry project (OCI; tested with Harbor). Push the chart
-# first (chart: `helm push aperio-0.6.0.tgz oci://<registry-host>/<project>/charts`), load the image into the registry, and register
+# first (chart: `helm push aperio-0.6.1.tgz oci://<registry-host>/<project>/charts`), load the image into the registry, and register
 # the repository in Argo CD (all in README.md). Replace the placeholders (<...>). The Secrets named in
 # secret.existingSecret and imagePullSecrets must exist in the target namespace.
 apiVersion: argoproj.io/v1alpha1
@@ -14,7 +14,7 @@ spec:
     # image lives in <project>/aperio, a different repository), then the chart name below
     repoURL: <registry-host>/<project>/charts
     chart: aperio
-    targetRevision: 0.6.0
+    targetRevision: 0.6.1
     helm:
       releaseName: aperio
       valuesObject:
