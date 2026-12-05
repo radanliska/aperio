@@ -28,6 +28,7 @@ mod console;
 mod create;
 mod datastreams;
 mod detail;
+mod docs;
 mod faults;
 mod health;
 pub mod ilm;
@@ -75,6 +76,7 @@ pub struct AppState {
     templates: templates::Templates,
     datastreams: datastreams::Members,
     insight: insight::Insight,
+    docs: docs::Store,
 }
 
 impl AppState {
@@ -99,6 +101,7 @@ impl AppState {
             templates: templates::Templates::seeded(),
             datastreams: datastreams::Members::default(),
             insight: insight::Insight::default(),
+            docs: docs::Store::default(),
         })
     }
 
@@ -467,6 +470,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .merge(insight::routes())
         .merge(health::routes())
         .merge(slowlog::routes())
+        .merge(docs::routes())
         .fallback(no_handler)
         .layer(middleware::from_fn_with_state(
             Arc::clone(&state),
