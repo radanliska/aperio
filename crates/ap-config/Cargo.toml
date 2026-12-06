@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-ap-api = { version = "0.6.1", path = "../ap-api" }
+ap-api = { version = "0.7.0", path = "../ap-api" }
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.1.8"

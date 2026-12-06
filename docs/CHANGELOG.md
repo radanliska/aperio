@@ -2,7 +2,7 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
-## Unreleased
+## 0.7.0 (2026-12-06)
 
 ### Fixed
 - **Data explorer, writes:** a replace is refused on the server (409 `edit_blocked`) when the mapping excludes or synthesizes `_source`, when the mapping cannot be read, or when the document holds a number a browser cannot keep exactly (long integers and decimals beyond 15 digits are now detected in the raw response); a delete needs the typed id on the server (`confirm_id`); the ids `.` and `..` and ids with surrounding spaces are refused; Reload current version keeps your edit and also appears after a conflict on delete and insert; closing with unsaved changes asks first; a document just under 1 MiB opens; keys are described as alphabetical; debug logs no longer carry document ids or Elasticsearch reasons of document calls.

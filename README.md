@@ -72,16 +72,16 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 \
 
 Open <http://localhost:9000>, click the cluster, and sign in with your Elasticsearch account. Add one `[[clusters]]` block per cluster; `auth_check = "root"` is for ReadonlyREST or a proxy without the `_security` API. Use `safeguards.allow_insecure = false` to forbid skipping certificate checks everywhere (the defaults allow it). Every key is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
-The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.6.1`); on Apple Silicon Docker runs it under emulation. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Not tested here: Docker Desktop and Windows. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
+The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.7.0`); on Apple Silicon Docker runs it under emulation. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Not tested here: Docker Desktop and Windows. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
 
 ## Why Aperio
 
 Aperio is a focused admin tool for Elasticsearch operators. Kibana's Stack Management is one area of a large analytics product, and Cerebro, the small admin UI it grew out of, has had no release since 2021. Aperio covers the day-to-day operations of both (indices, shards, templates, ILM, snapshots, a console) and adds views for big clusters (a density map of every index, relocations in progress and planned, hot spots, a health check, a force merge advisor). The table is a short version; every row has its source and access date in [docs/COMPARISON.md](docs/COMPARISON.md). "Not checked" means we did not look, not that the feature is absent.
 
-| | Aperio 0.6.1 | Kibana Stack Management | Cerebro 0.9.4 |
+| | Aperio 0.7.0 | Kibana Stack Management | Cerebro 0.9.4 |
 |---|---|---|---|
 | License | PolyForm Noncommercial 1.0.0 (source-available) | AGPL v3 only, SSPL v1, and Elastic License 2.0 (triple) | MIT |
-| Latest release | 0.6.1 (2026-12-05) | v9.5.7 (2026-11-23) | v0.9.4 (2021-04-10) |
+| Latest release | 0.7.0 (2026-12-06) | v9.5.7 (2026-11-23) | v0.9.4 (2021-04-10) |
 | Index operations (open, close, force merge, refresh, clear cache, flush, delete) | Yes, also on a whole filter | Yes | Yes |
 | Shard allocation view, relocation | Yes (shard matrix, density map, relocating) | Not checked | Yes |
 | Data streams | Yes | Yes | No route |
