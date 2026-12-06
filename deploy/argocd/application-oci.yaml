@@ -13,7 +13,7 @@ spec:
     # no oci:// prefix in an Application: the registry path of the chart repository plus its name
     repoURL: ghcr.io/<owner>/charts
     chart: aperio
-    targetRevision: 0.7.0
+    targetRevision: 0.7.1
     helm:
       releaseName: aperio
       valuesObject:
