@@ -73,7 +73,7 @@
   </span>
 {:else}
   <span
-    class="ring {variant}"
+    class="ring v-{variant}"
     role="progressbar"
     aria-label={label}
     aria-valuemin="0"
@@ -194,7 +194,7 @@
     max-width: 100%;
     min-width: 0;
   }
-  .ring.mark-lg {
+  .ring.v-mark-lg {
     --size: 40px;
     gap: 14px;
   }
@@ -239,7 +239,7 @@
     color: var(--text);
     font-weight: 600;
   }
-  .ring.mark-lg .phase {
+  .ring.v-mark-lg .phase {
     font-size: 15px;
   }
   @media (prefers-reduced-motion: reduce) {
