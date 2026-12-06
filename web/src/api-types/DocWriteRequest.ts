@@ -27,4 +27,9 @@ if_seq_no?: number, if_primary_term?: number, routing?: string, refresh?: DocRef
  * Must be `true` for every write (the UI sets it after the confirm dialog); otherwise 400
  * `confirmation_required`. `DELETE` carries the body too.
  */
-confirmed: boolean, };
+confirmed: boolean, 
+/**
+ * Delete only: the id the user typed in the confirmation, which must equal the id of the
+ * path exactly; otherwise 400 `confirmation_required`.
+ */
+confirm_id?: string, };

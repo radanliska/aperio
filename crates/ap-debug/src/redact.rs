@@ -353,6 +353,16 @@ const SAFE_WORDS: &[&str] = &[
     "data_stream",
 ];
 
+/// Path words that are followed by a document id.
+const ID_MARKERS: &[&str] = &["_doc", "_create", "_update", "docs"];
+
+/// True for a path of a single-document call (`/{index}/_doc/{id}`, `_create`, `_update`), whose
+/// error text may quote the id or values and is therefore not logged.
+pub fn is_document_path(path: &str) -> bool {
+    path.split('/')
+        .any(|s| matches!(s, "_doc" | "_create" | "_update"))
+}
+
 /// The shape of an Elasticsearch (or aperio API) path: `_api` segments and a few literal words
 /// stay, every other segment (an index, node, repository, or policy name) becomes `*`.
 pub fn path_template(path: &str) -> String {
@@ -361,12 +371,18 @@ pub fn path_template(path: &str) -> String {
         return "/".to_owned();
     }
     let mut out = String::with_capacity(path.len());
+    let mut after_id_marker = false;
     for segment in path.split('/') {
         if segment.is_empty() {
             continue;
         }
         out.push('/');
-        if segment.starts_with('_') || SAFE_WORDS.contains(&segment) {
+        // The segment after `_doc`, `_create`, `_update`, or `docs` is a document id; an
+        // auto-generated one may start with `_` and must not pass as an API word.
+        let is_id = std::mem::replace(&mut after_id_marker, ID_MARKERS.contains(&segment));
+        if is_id {
+            out.push('*');
+        } else if segment.starts_with('_') || SAFE_WORDS.contains(&segment) {
             out.push_str(&truncate(segment, 40));
         } else {
             out.push('*');
@@ -572,6 +588,18 @@ mod tests {
         assert_eq!(path_template("/_snapshot/my-repo/snap-1"), "/_snapshot/*/*");
         assert_eq!(path_template("/_cluster/health"), "/_cluster/health");
         assert_eq!(path_template("/"), "/");
+        // A document id passes as a placeholder even when it looks like an API word.
+        assert_eq!(path_template("/logs/_doc/_Ab1Cd"), "/*/_doc/*");
+        assert_eq!(
+            path_template("/logs/_create/_x?refresh=true"),
+            "/*/_create/*"
+        );
+        assert_eq!(path_template("/logs/_update/_x"), "/*/_update/*");
+        assert_eq!(
+            path_template("/api/c/prod/indices/logs/docs/_secret"),
+            "/*/*/*/indices/*/*/*"
+        );
+        assert!(is_document_path("/logs/_doc/7") && !is_document_path("/logs/_search"));
         assert_eq!(path_template("/a,b,c/_open"), "/*/_open");
     }
 

@@ -280,7 +280,14 @@ impl Store {
     pub(super) fn mapping_response(&self, expr: &str) -> Value {
         let mut out = Map::new();
         for n in self.expand(expr) {
-            out.insert(n, json!({"mappings": mapping()}));
+            let mut m = mapping();
+            // Indices whose _source a replace would damage, for the edit guard.
+            if n.starts_with("explorer-excl") {
+                m["_source"] = json!({"excludes": ["secret"]});
+            } else if n.starts_with("explorer-synth") {
+                m["_source"] = json!({"mode": "synthetic"});
+            }
+            out.insert(n, json!({"mappings": m}));
         }
         Value::Object(out)
     }

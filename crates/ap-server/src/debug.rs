@@ -328,6 +328,7 @@ pub async fn layer(State(state): State<Arc<AppState>>, req: Request, next: Next)
         .get::<MatchedPath>()
         .map(|m| m.as_str().to_owned());
     let query = req.uri().query().map(redact::query_shape);
+    let is_docs_route = route.as_deref().is_some_and(|r| r.contains("/docs"));
     let prefix = format!("{}api", state.config.server.base_path);
     let trace = (level == Level::Trace).then(|| {
         let headers = req.headers();
@@ -387,8 +388,11 @@ pub async fn layer(State(state): State<Arc<AppState>>, req: Request, next: Next)
                 f.str("query", query);
             }
             if let Some(note) = &error_note {
-                f.str("error_kind", note.kind)
-                    .text("error_message", &note.message, 300);
+                f.str("error_kind", note.kind);
+                // The message of a Data explorer error may quote the id or a value.
+                if !is_docs_route {
+                    f.text("error_message", &note.message, 300);
+                }
             }
             if let Some(trace) = trace {
                 f.value("request", trace);

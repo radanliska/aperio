@@ -262,6 +262,11 @@ pub struct DocWriteRequest {
     /// `confirmation_required`. `DELETE` carries the body too.
     #[serde(default)]
     pub confirmed: bool,
+    /// Delete only: the id the user typed in the confirmation, which must equal the id of the
+    /// path exactly; otherwise 400 `confirmation_required`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub confirm_id: Option<String>,
 }
 
 /// Answer of a write.
