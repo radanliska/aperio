@@ -13,6 +13,7 @@
     DOC_ACTIONS,
     deleteConfirmed,
     deleteDoc,
+    docIdProblem,
     editBlockReason,
     fetchDoc,
     insertDoc,
@@ -28,6 +29,8 @@
   import ErrorView from './ErrorView.svelte';
   import JsonEditor from './JsonEditor.svelte';
   import Loading from './Loading.svelte';
+
+  const INSERT_TEMPLATE = '{\n  \n}';
 
   const TEXT = {
     close: 'Close',
@@ -54,7 +57,10 @@
     refreshNone: 'Do not wait until searches can see the change (use it when the index refreshes rarely or never)',
     insertTarget: 'The document goes into this index.',
     pickIndex: 'Choose the index that receives the document.',
-    keyOrder: 'Shown in the order Elasticsearch stored the fields; saving writes the text below exactly as shown here.',
+    keyOrder: 'Keys are shown in alphabetical order and saving writes them in that order. Numbers are written in their shortest form (1.0 becomes 1).',
+    discardTitle: 'Discard your changes?',
+    discardBody: 'The document has changes that are not saved. Closing the panel throws them away.',
+    discardLabel: 'Discard changes',
   };
 
   interface Props {
@@ -79,14 +85,14 @@
   const initialMode = untrack(() => mode);
   let loading = $state(initialMode === 'view');
   let loadError = $state.raw<unknown>(null);
-  let text = $state(initialMode === 'insert' ? '{\n  \n}' : '');
+  let text = $state(initialMode === 'insert' ? INSERT_TEMPLATE : '');
   let baseText = $state('');
   let editing = $state(initialMode === 'insert');
   let valid = $state(true);
   let conflict = $state<string | null>(null);
   let writeError = $state.raw<unknown>(null);
   let notice = $state<string | null>(null);
-  let confirming = $state<'save' | 'delete' | 'insert' | null>(null);
+  let confirming = $state<'save' | 'delete' | 'insert' | 'discard' | null>(null);
   let busy = $state(false);
   let noWait = $state(false);
   let newId = $state('');
@@ -107,7 +113,7 @@
   const editGate = $derived(docGate('edit', doc?.index));
   const delGate = $derived(docGate('delete', doc?.index));
 
-  async function load(): Promise<void> {
+  async function load(keepEdit = false): Promise<void> {
     if (mode !== 'view' || !row) return;
     abort?.abort();
     const mine = new AbortController();
@@ -119,7 +125,8 @@
       if (mine.signal.aborted) return;
       doc = d;
       baseText = prettyJson(d.source);
-      text = baseText;
+      // After a conflict the user's text stays; the diff is then against the new version.
+      if (!keepEdit) text = baseText;
     } catch (e) {
       if (!mine.signal.aborted) loadError = e;
     } finally {
@@ -142,9 +149,20 @@
     if (mode === 'insert' && insertIndex === '' && !insertTarget && indices.length === 1) insertIndex = indices[0] ?? '';
   });
 
+  /** Text the user typed that no write has taken yet. */
+  const unsaved = $derived(
+    mode === 'insert' ? text !== INSERT_TEMPLATE || newId !== '' || newRouting !== '' : editing && doc !== null && text !== baseText,
+  );
+
+  function requestClose() {
+    if (busy) return;
+    if (unsaved) confirming = 'discard';
+    else onclose();
+  }
+
   function onCancelEvent(e: Event) {
     e.preventDefault();
-    if (!busy && confirming === null) onclose();
+    if (confirming === null) requestClose();
   }
 
   function startEdit() {
@@ -161,10 +179,12 @@
     editing = false;
   }
 
+  /** Loads the current version (fresh tokens); what the user typed stays in the editor. */
   async function reloadCurrent() {
+    const keep = editing && text !== baseText;
     conflict = null;
     writeError = null;
-    await load();
+    await load(keep);
   }
 
   function review() {
@@ -174,13 +194,13 @@
     confirming = mode === 'insert' ? 'insert' : 'save';
   }
 
-  async function run(kind: 'save' | 'delete' | 'insert') {
+  async function run(kind: 'save' | 'delete' | 'insert', typedId = '') {
     if (busy) return;
     busy = true;
     writeError = null;
     try {
       if (kind === 'insert' && parsed.ok) {
-        await insertDoc(apiBase, target, { index: targetIndex, source: parsed.source, id: newId.trim(), routing: newRouting.trim() }, { refresh });
+        await insertDoc(apiBase, target, { index: targetIndex, source: parsed.source, id: newId, routing: newRouting.trim() }, { refresh });
         confirming = null;
         onchanged();
         onclose();
@@ -196,7 +216,7 @@
         return;
       }
       if (kind === 'delete' && doc) {
-        await deleteDoc(apiBase, target, doc, { refresh });
+        await deleteDoc(apiBase, target, doc, typedId, { refresh });
         confirming = null;
         onchanged();
         onclose();
@@ -204,7 +224,8 @@
       }
     } catch (e) {
       confirming = null;
-      if (e instanceof ApiError && e.status === 409 && kind === 'save') conflict = e.message || CONFLICT_FALLBACK;
+      // A 409 of an insert, save, or delete is a conflict; `edit_blocked` is a refusal to read as such.
+      if (e instanceof ApiError && e.status === 409 && e.serverKind !== 'edit_blocked') conflict = e.message || CONFLICT_FALLBACK;
       else writeError = e;
     } finally {
       busy = false;
@@ -212,13 +233,14 @@
   }
 
   const confirmId = $derived(doc?.id ?? row?.id ?? '');
+  const idProblem = $derived(mode === 'insert' && newId !== '' ? docIdProblem(newId, true) : null);
 </script>
 
 <dialog bind:this={dialog} class="panel" aria-labelledby="docpanel-title" oncancel={onCancelEvent} data-testid="doc-panel">
   <div class="inner">
     <header>
       <h2 id="docpanel-title" class="title" title={heading}>{heading}</h2>
-      <button type="button" onclick={() => !busy && onclose()} data-testid="doc-close">{TEXT.close}</button>
+      <button type="button" onclick={requestClose} data-testid="doc-close">{TEXT.close}</button>
     </header>
 
     {#if !write.allowed}
@@ -272,7 +294,7 @@
     {#if conflict}
       <div class="conflict" role="alert" data-testid="doc-conflict">
         <span>{conflict}</span>
-        <button type="button" onclick={() => void reloadCurrent()} data-testid="doc-reload">{TEXT.reload}</button>
+        {#if mode === 'view'}<button type="button" onclick={() => void reloadCurrent()} data-testid="doc-reload">{TEXT.reload}</button>{/if}
       </div>
     {/if}
     {#if writeError}
@@ -321,8 +343,9 @@
       </div>
     {:else if mode === 'insert'}
       <div class="actions">
-        <button type="button" class="primary" onclick={review} disabled={!parsed.ok || targetIndex === ''} data-testid="doc-insert-review">{TEXT.insertReview}</button>
+        <button type="button" class="primary" onclick={review} disabled={!parsed.ok || targetIndex === '' || idProblem !== null} data-testid="doc-insert-review">{TEXT.insertReview}</button>
         {#if !parsed.ok}<span class="muted small" role="status">{parsed.message === TEXT.notObject ? TEXT.notObject : 'Fix the JSON first.'}</span>{/if}
+        {#if idProblem}<span class="muted small" role="status" data-testid="doc-id-problem">{idProblem}</span>{/if}
         {#if docActionKnown('insert')}<AccessReason action={DOC_ACTIONS.insert} scope={targetIndex || undefined} suffix="docs" />{/if}
       </div>
     {/if}
@@ -357,9 +380,14 @@
     onconfirm={() => void run('insert')}
     oncancel={() => (confirming = null)}
   >
-    <p class="muted small">Document id: <span class="mono">{newId.trim() || 'generated by Elasticsearch'}</span>{#if newRouting.trim()}, routing <span class="mono">{newRouting.trim()}</span>{/if}</p>
-    <pre class="json" data-testid="doc-confirm-json">{prettyJson(parsed.source)}</pre>
+    <p class="muted small">Document id: <span class="mono">{newId || 'generated by Elasticsearch'}</span>{#if newRouting.trim()}, routing <span class="mono">{newRouting.trim()}</span>{/if}</p>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <pre class="json" role="region" tabindex="0" aria-label="Document source" data-testid="doc-confirm-json">{prettyJson(parsed.source)}</pre>
     <label class="check"><input type="checkbox" bind:checked={noWait} data-testid="doc-no-wait" /> <span>{TEXT.refreshNone}</span></label>
+  </ConfirmDialog>
+{:else if confirming === 'discard'}
+  <ConfirmDialog title={TEXT.discardTitle} tone="danger" confirmLabel={TEXT.discardLabel} {busy} onconfirm={() => { confirming = null; onclose(); }} oncancel={() => (confirming = null)}>
+    <p>{TEXT.discardBody}</p>
   </ConfirmDialog>
 {:else if confirming === 'delete' && doc}
   <ConfirmDialog
@@ -372,11 +400,12 @@
     enterConfirms={false}
     wide
     {busy}
-    onconfirm={() => void run('delete')}
+    onconfirm={(typed) => void run('delete', typed)}
     oncancel={() => (confirming = null)}
   >
     <p>This cannot be undone.</p>
-    <pre class="json" data-testid="doc-confirm-json">{prettyJson(doc.source)}</pre>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <pre class="json" role="region" tabindex="0" aria-label="Document source" data-testid="doc-confirm-json">{prettyJson(doc.source)}</pre>
     <label class="check"><input type="checkbox" bind:checked={noWait} data-testid="doc-no-wait" /> <span>{TEXT.refreshNone}</span></label>
   </ConfirmDialog>
 {/if}
@@ -501,6 +530,10 @@
   button.danger {
     border-color: var(--error);
     color: var(--error);
+  }
+  .json:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
   }
   .json {
     margin: 0;

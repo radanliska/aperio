@@ -35,7 +35,7 @@
     confirmDescribedby?: string | undefined;
     /** `title` of the confirm button. */
     confirmTitle?: string | undefined;
-    onconfirm: () => void;
+    onconfirm: (typed: string) => void;
     oncancel: () => void;
     children: Snippet;
   }
@@ -97,7 +97,7 @@
   function onKeydown(e: KeyboardEvent) {
     if (e.key === 'Enter' && e.target === input) {
       e.preventDefault();
-      if (enabled && enterConfirms) onconfirm();
+      if (enabled && enterConfirms) onconfirm(typed);
       return;
     }
     if (e.key !== 'Tab' || !dialog) return;
@@ -169,7 +169,7 @@
           disabled={!enabled}
           aria-describedby={confirmDescribedby}
           title={confirmTitle}
-          onclick={() => enabled && onconfirm()}
+          onclick={() => enabled && onconfirm(typed)}
           data-testid="confirm-ok"
         >
           {confirmLabel}

@@ -181,6 +181,131 @@ test('insert: a new document with its own id is created and found', async ({ pag
   await expect(countText(page)).toHaveText('1 document');
 });
 
+const conflictBody = (message: string) =>
+  JSON.stringify({ error: { kind: 'conflict', message, es: { status: 409, type: 'version_conflict_engine_exception', reason: 'version conflict', privilege: null } } });
+
+async function openDoc(page: Page, id: string): Promise<void> {
+  await open(page);
+  await search(page, 'id', id);
+  await expect(countText(page)).toHaveText('1 document');
+  await page.getByTestId('doc-open').click();
+  await expect(page.getByTestId('doc-facts')).toBeVisible();
+}
+
+test('a conflict on save keeps the edit through Reload current version, and the next save carries fresh tokens', async ({ page }) => {
+  await openDoc(page, 'doc-0050');
+  await page.getByTestId('doc-edit').click();
+  await replaceEditor(page, '{"id":"doc-0050","title":"my edit"}');
+  let first = true;
+  await page.route(/\/docs\/doc-0050(\?|$)/, async (route) => {
+    if (route.request().method() === 'PUT' && first) {
+      first = false;
+      await route.fulfill({ status: 409, contentType: 'application/json', body: conflictBody('The document was changed by someone else after you opened it (now version 9). Reload it to see the current version; your edit was not saved.') });
+    } else await route.continue();
+  });
+  await page.getByTestId('doc-save').click();
+  await page.getByTestId('confirm-ok').click();
+  const banner = page.getByTestId('doc-conflict');
+  await expect(banner).toContainText('changed by someone else');
+  const reloaded = page.waitForRequest((r) => r.method() === 'GET' && /\/docs\/doc-0050\?/.test(r.url()));
+  await page.getByTestId('doc-reload').click();
+  await reloaded;
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByTestId('doc-editor').locator('.cm-content')).toContainText('my edit');
+  await expect(page.getByTestId('doc-save')).toBeEnabled();
+  await page.getByTestId('doc-save').click();
+  await expect(page.getByTestId('doc-diff')).toBeVisible();
+  await page.getByTestId('confirm-ok').click();
+  await expect(page.getByTestId('doc-notice')).toBeVisible();
+});
+
+test('a conflict on delete shows the same banner; Reload refreshes the tokens and the delete then goes through', async ({ page }) => {
+  await openDoc(page, 'doc-0051');
+  let first = true;
+  await page.route(/\/docs\/doc-0051(\?|$)/, async (route) => {
+    if (route.request().method() === 'DELETE' && first) {
+      first = false;
+      await route.fulfill({ status: 409, contentType: 'application/json', body: conflictBody('The document was changed by someone else after you opened it; the document was not deleted.') });
+    } else await route.continue();
+  });
+  const del = async () => {
+    await page.getByTestId('doc-delete').click();
+    await page.getByTestId('confirm-phrase').fill('doc-0051');
+    await page.getByTestId('confirm-ok').click();
+  };
+  await del();
+  const banner = page.getByTestId('doc-conflict');
+  await expect(banner).toContainText('was not deleted');
+  await expect(page.getByTestId('doc-panel')).toBeVisible();
+  await page.getByTestId('doc-reload').click();
+  await expect(banner).toHaveCount(0);
+  await del();
+  await expect(page.getByTestId('doc-panel')).toHaveCount(0);
+  await expect(countText(page)).toHaveText('0 documents');
+});
+
+test('a conflict on insert (the id exists) shows the banner and keeps the form; closing a changed form asks first', async ({ page }) => {
+  await open(page);
+  await page.getByTestId('explorer-insert').click();
+  await page.getByTestId('doc-insert-id').fill('doc-0052');
+  await replaceEditor(page, '{"id":"doc-0052","title":"duplicate"}');
+  await page.getByTestId('doc-insert-review').click();
+  await page.getByTestId('confirm-ok').click();
+  await expect(page.getByTestId('doc-conflict')).toContainText('already exists');
+  await expect(page.getByTestId('doc-panel')).toBeVisible();
+  await expect(page.getByTestId('doc-editor').locator('.cm-content')).toContainText('duplicate');
+  // Close with a changed form: a prompt; Cancel keeps the form.
+  await page.getByTestId('doc-close').click();
+  await expect(page.getByTestId('confirm-dialog').getByRole('heading')).toHaveText('Discard your changes?');
+  await page.getByTestId('confirm-cancel').click();
+  await expect(page.getByTestId('doc-panel')).toBeVisible();
+  await expect(page.getByTestId('doc-editor').locator('.cm-content')).toContainText('duplicate');
+  await page.getByTestId('doc-close').click();
+  await page.getByTestId('confirm-ok').click();
+  await expect(page.getByTestId('doc-panel')).toHaveCount(0);
+});
+
+test('Escape with unsaved changes asks first; without changes it closes at once', async ({ page }) => {
+  await openDoc(page, 'doc-0053');
+  // Not editing: Escape closes.
+  await page.getByTestId('doc-facts').click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('doc-panel')).toHaveCount(0);
+  await page.getByTestId('doc-open').click();
+  await expect(page.getByTestId('doc-facts')).toBeVisible();
+  await page.getByTestId('doc-edit').click();
+  await page.getByTestId('doc-facts').click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('doc-panel')).toHaveCount(0); // editing but nothing typed yet: nothing to lose
+  await page.getByTestId('doc-open').click();
+  await page.getByTestId('doc-edit').click();
+  await replaceEditor(page, '{"id":"doc-0053","title":"typed"}');
+  await page.getByTestId('doc-facts').click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('confirm-dialog').getByRole('heading')).toHaveText('Discard your changes?');
+  await page.getByTestId('confirm-cancel').click();
+  await expect(page.getByTestId('doc-editor').locator('.cm-content')).toContainText('typed');
+  await page.getByTestId('doc-close').click();
+  await page.getByTestId('confirm-ok').click();
+  await expect(page.getByTestId('doc-panel')).toHaveCount(0);
+});
+
+test('when the safeguard turns writes off, the explorer shows the read-only banner and offers no Insert, Edit, or Delete', async ({ page }) => {
+  // The server answers `write.allowed = false` for `[features] data_explorer_write = false`; the answer is patched here.
+  await page.route(/\/docs\/columns/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { write: Record<string, unknown> };
+    body.write = { allowed: false, reason_code: 'safeguard', reason: 'Data explorer writes are disabled by the administrator (features.data_explorer_write = false).' };
+    await route.fulfill({ response, json: body });
+  });
+  await openDoc(page, 'doc-0054');
+  await expect(page.getByTestId('explorer-insert')).toHaveCount(0);
+  await expect(page.getByTestId('doc-readonly')).toContainText('disabled by the administrator');
+  await expect(page.getByTestId('doc-edit')).toHaveCount(0);
+  await expect(page.getByTestId('doc-delete')).toHaveCount(0);
+  await expect(page.getByTestId('doc-editor').locator('.cm-content')).toBeVisible();
+});
+
 test('at 320 px the page does not scroll sideways and the toolbar stays reachable', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await open(page, 'explorer-orders');
@@ -203,6 +328,12 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('doc-facts')).toBeVisible();
     await expect(page.getByTestId('doc-editor').locator('.cm-content')).toBeVisible();
     expect(await scan('[data-testid="doc-panel"]')).toEqual([]);
+    // The first document holds a long integer and cannot be edited; scan the editing state on an ordinary one.
+    await page.getByTestId('doc-close').click();
+    await search(page, 'id', 'doc-0020');
+    await expect(countText(page)).toHaveText('1 document');
+    await page.getByTestId('doc-open').click();
+    await expect(page.getByTestId('doc-facts')).toBeVisible();
     await page.getByTestId('doc-edit').click();
     await replaceEditor(page, '{"id":"changed"}');
     await page.getByTestId('doc-save').click();

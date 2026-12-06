@@ -67,6 +67,8 @@ pub(crate) fn call(
         .and_then(|e| e.failure().map(|f| f.status))
         .unwrap_or(probe.status);
     let category = error.and_then(error_category);
+    // The reason of a failed document call may quote values and the id: type and status only.
+    let quiet = redact::is_document_path(path_and_query.split('?').next().unwrap_or(""));
     ap_debug::emit(Level::Debug, "es", "call", |f| {
         let (path, query) = path_and_query
             .split_once('?')
@@ -88,7 +90,7 @@ pub(crate) fn call(
         }
         if let Some(category) = category {
             f.str("error", category);
-            if let Some(e) = error {
+            if let Some(e) = error.filter(|_| !quiet) {
                 f.text("message", &e.to_string(), 500);
             }
         }
@@ -106,7 +108,7 @@ pub(crate) fn call(
                 )
                 .opt_str("type", failure.kind.as_deref())
                 .opt_str("privilege", failure.privilege.as_deref());
-            if let Some(reason) = &failure.reason {
+            if let Some(reason) = failure.reason.as_ref().filter(|_| !quiet) {
                 f.text("reason", reason, 500);
             }
         });

@@ -207,6 +207,13 @@ async fn one_document_in_full() {
     // An integer beyond 2^53 is flagged: the editor would round it.
     let d = ok(&h.get(&format!("{BASE}/doc-0001?index=explorer-demo")).await);
     assert_eq!(d["lossy_numbers"], true);
+    // Only the seeded documents with a long integer are flagged; the others edit normally.
+    for n in 8..120 {
+        let d = ok(&h
+            .get(&format!("{BASE}/doc-{n:04}?index=explorer-demo"))
+            .await);
+        assert_eq!(d["lossy_numbers"], false, "doc-{n:04}");
+    }
 
     let r = h.get(&format!("{BASE}/doc-0010")).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
@@ -330,25 +337,42 @@ async fn insert_edit_conflict_and_delete() {
     );
 
     // Delete: stale tokens conflict, current tokens delete, a second delete is a 404.
-    let r = delete_with(&h, &format!("{BASE}/new-1"), &write_body(tokens)).await;
+    let mut stale = write_body(tokens);
+    stale["confirm_id"] = json!("new-1");
+    let r = delete_with(&h, &format!("{BASE}/new-1"), &stale).await;
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", text(&r));
     let d = ok(&h.get(&format!("{BASE}/new-1?index=explorer-demo")).await);
-    let body = write_body(json!({"if_seq_no": d["seq_no"], "if_primary_term": d["primary_term"]}));
+    let body = write_body(
+        json!({"if_seq_no": d["seq_no"], "if_primary_term": d["primary_term"], "confirm_id": "new-1"}),
+    );
+    // Without the typed id, or with another one, nothing is deleted.
+    for typed in [None, Some("new-2"), Some("New-1"), Some("new-1 ")] {
+        let mut b = body.clone();
+        match typed {
+            Some(t) => b["confirm_id"] = json!(t),
+            None => {
+                b.as_object_mut().unwrap().remove("confirm_id");
+            }
+        }
+        let r = delete_with(&h, &format!("{BASE}/new-1"), &b).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{typed:?}: {}", text(&r));
+        assert_eq!(kind(&r), "confirmation_required");
+    }
     let r = delete_with(&h, &format!("{BASE}/new-1"), &body).await;
     assert_eq!(r.status, StatusCode::OK, "{}", text(&r));
     assert_eq!(r.value()["result"], "deleted");
     let r = h.get(&format!("{BASE}/new-1?index=explorer-demo")).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // A second delete under the same tokens: Elasticsearch (and the mock) answer 409 "no document
+    // was found", not 404, because the tokens no longer match anything.
     let r = delete_with(&h, &format!("{BASE}/new-1"), &body).await;
-    assert!(
-        r.status == StatusCode::NOT_FOUND || r.status == StatusCode::CONFLICT,
-        "{}",
-        text(&r)
-    );
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", text(&r));
+    assert_eq!(kind(&r), "conflict");
+    assert!(text(&r).contains("no longer exists"), "{}", text(&r));
     let r = delete_with(
         &h,
         &format!("{BASE}/doc-0010"),
-        &json!({"index": "explorer-demo", "if_seq_no": 9, "if_primary_term": 1}),
+        &json!({"index": "explorer-demo", "if_seq_no": 9, "if_primary_term": 1, "confirm_id": "doc-0010"}),
     )
     .await;
     assert_eq!(kind(&r), "confirmation_required");
@@ -377,7 +401,8 @@ async fn the_safeguard_refuses_writes_before_any_elasticsearch_call() {
         StatusCode::OK
     );
     let before = mock.faults().write_requests().len();
-    let tokens = json!({"source": {"a": 1}, "if_seq_no": 0, "if_primary_term": 1});
+    let tokens =
+        json!({"source": {"a": 1}, "if_seq_no": 0, "if_primary_term": 1, "confirm_id": "doc-0010"});
     for r in [
         h.post(BASE, &write_body(json!({"source": {"a": 1}}))).await,
         h.put(&format!("{BASE}/doc-0010"), &write_body(tokens.clone()))
@@ -426,4 +451,264 @@ async fn the_routes_are_never_prefetched() {
         let r = h.get_with(&path, &[("x-aperio-prefetch", "1")]).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{path}: {}", text(&r));
     }
+}
+
+async fn csrf_less(h: &Harness, method: Method, path: &str, body: &Value) -> Resp {
+    let full = format!("{}{path}", h.prefix);
+    let cookie = h.cookie_header_for(&full).unwrap_or_default();
+    h.raw(
+        method,
+        &full,
+        Some(serde_json::to_vec(body).unwrap()),
+        &[
+            ("x-aperio-tab", DEFAULT_TAB),
+            ("content-type", "application/json"),
+            ("cookie", &cookie),
+        ],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn writes_without_the_csrf_header_are_refused() {
+    let (h, mock) = setup("").await;
+    let before = mock.faults().write_requests().len();
+    let body = write_body(
+        json!({"source": {"a": 1}, "if_seq_no": 1, "if_primary_term": 1, "confirm_id": "doc-0010"}),
+    );
+    for (method, path) in [
+        (Method::POST, BASE.to_owned()),
+        (Method::PUT, format!("{BASE}/doc-0010")),
+        (Method::DELETE, format!("{BASE}/doc-0010")),
+    ] {
+        let r = csrf_less(&h, method.clone(), &path, &body).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{method}: {}", text(&r));
+    }
+    assert_eq!(mock.faults().write_requests().len(), before);
+}
+
+#[tokio::test]
+async fn hostile_indices_ids_and_routing_never_reach_elasticsearch() {
+    let (h, mock) = setup("").await;
+    let before = mock.faults().write_requests().len();
+    for index in [
+        "*",
+        "a,b",
+        "_all",
+        "../x",
+        "explorer-*",
+        "",
+        ".",
+        "..",
+        "a/b",
+    ] {
+        let r = h
+            .post(
+                BASE,
+                &json!({"index": index, "confirmed": true, "source": {"a": 1}}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{index:?}: {}", text(&r));
+        let r = h
+            .put(
+                &format!("{BASE}/doc-0010"),
+                &json!({"index": index, "confirmed": true, "source": {"a": 1}, "if_seq_no": 1, "if_primary_term": 1}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{index:?}: {}", text(&r));
+        let r = delete_with(
+            &h,
+            &format!("{BASE}/doc-0010"),
+            &json!({"index": index, "confirmed": true, "if_seq_no": 1, "if_primary_term": 1, "confirm_id": "doc-0010"}),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{index:?}: {}", text(&r));
+        let r = h
+            .get(&format!(
+                "{BASE}/doc-0010?index={}",
+                index.replace('/', "%2F")
+            ))
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{index:?}: {}", text(&r));
+    }
+    let long = "r".repeat(513);
+    for routing in ["", "a\nb", long.as_str()] {
+        let r = h
+            .post(
+                BASE,
+                &write_body(json!({"source": {"a": 1}, "routing": routing})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{routing:?}");
+        let r = delete_with(
+            &h,
+            &format!("{BASE}/doc-0010"),
+            &write_body(
+                json!({"routing": routing, "if_seq_no": 1, "if_primary_term": 1, "confirm_id": "doc-0010"}),
+            ),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{routing:?}");
+    }
+    // Ids: dot segments and whitespace are refused; a slash and a percent sequence are ordinary
+    // characters that are encoded on the way out and found again.
+    for id in [".", "..", " a", "a ", ""] {
+        let r = h
+            .post(BASE, &write_body(json!({"id": id, "source": {"a": 1}})))
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{id:?}: {}", text(&r));
+    }
+    for path_id in ["%2E", "%2E%2E"] {
+        let r = h
+            .put(
+                &format!("{BASE}/{path_id}"),
+                &write_body(json!({"source": {"a": 1}, "if_seq_no": 1, "if_primary_term": 1})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{path_id}: {}", text(&r));
+        let r = h
+            .get(&format!("{BASE}/{path_id}?index=explorer-demo"))
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{path_id}: {}", text(&r));
+    }
+    assert_eq!(mock.faults().write_requests().len(), before);
+    for id in ["a/b", "%2F", "x%2Fy", "50%"] {
+        let r = h
+            .post(
+                BASE,
+                &write_body(json!({"id": id, "source": {"title": "odd id"}})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{id:?}: {}", text(&r));
+        assert_eq!(r.value()["id"], id);
+        let encoded = id.replace('%', "%25").replace('/', "%2F");
+        let d = ok(&h
+            .get(&format!("{BASE}/{encoded}?index=explorer-demo"))
+            .await);
+        assert_eq!(d["id"], id);
+    }
+}
+
+#[tokio::test]
+async fn the_edit_guard_fails_closed_on_the_server() {
+    let (h, mock) = setup("").await;
+    // A mapping that excludes fields of _source: detail says so, a replace is refused.
+    let excl = "/api/c/mock/indices/explorer-excl1/docs";
+    let d = ok(&h
+        .get(&format!("{excl}/doc-0010?index=explorer-excl1"))
+        .await);
+    assert!(
+        d["edit_blocked"].as_str().unwrap().contains("excludes"),
+        "{d}"
+    );
+    let put_body = |index: &str, d: &Value| {
+        write_body(
+            json!({"index": index, "source": {"a": 1}, "if_seq_no": d["seq_no"], "if_primary_term": d["primary_term"]}),
+        )
+    };
+    let before = mock.faults().write_requests().len();
+    let r = h
+        .put(&format!("{excl}/doc-0010"), &put_body("explorer-excl1", &d))
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", text(&r));
+    assert_eq!(kind(&r), "edit_blocked");
+    assert!(text(&r).contains("excludes"));
+    // Synthetic _source (ES 9 logsdb and TSDS).
+    let synth = "/api/c/mock/indices/explorer-synth1/docs";
+    let ds = ok(&h
+        .get(&format!("{synth}/doc-0010?index=explorer-synth1"))
+        .await);
+    assert!(ds["edit_blocked"].as_str().unwrap().contains("synthetic"));
+    let r = h
+        .put(
+            &format!("{synth}/doc-0010"),
+            &put_body("explorer-synth1", &ds),
+        )
+        .await;
+    assert_eq!(kind(&r), "edit_blocked", "{}", text(&r));
+    // A number a browser would round: the server refuses even when the UI is bypassed.
+    let lossy = ok(&h.get(&format!("{BASE}/doc-0001?index=explorer-demo")).await);
+    assert_eq!(lossy["lossy_numbers"], true);
+    let r = h
+        .put(
+            &format!("{BASE}/doc-0001"),
+            &put_body("explorer-demo", &lossy),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", text(&r));
+    assert_eq!(kind(&r), "edit_blocked");
+    // The mapping cannot be read (403): detail turns editing off and a replace is refused,
+    // although the mapping of this index would have blocked it anyway and that of explorer-demo
+    // would not.
+    mock.faults()
+        .refuse_paths_containing_with_401(Some("/_mapping"));
+    mock.faults().set_refusals_as_403(true);
+    for index in ["explorer-excl1", "explorer-demo"] {
+        let base = format!("/api/c/mock/indices/{index}/docs");
+        let d = ok(&h.get(&format!("{base}/doc-0010?index={index}")).await);
+        assert_eq!(
+            d["edit_blocked"],
+            "could not check the mapping, editing is off"
+        );
+        let r = h
+            .put(&format!("{base}/doc-0010"), &put_body(index, &d))
+            .await;
+        assert_eq!(r.status, StatusCode::CONFLICT, "{index}: {}", text(&r));
+        assert_eq!(kind(&r), "edit_blocked");
+        assert!(text(&r).contains("could not check the mapping"));
+    }
+    assert_eq!(mock.faults().write_requests().len(), before);
+    // Reads of the document and deletes do not depend on the mapping.
+    mock.faults().refuse_paths_containing_with_401(None);
+    // An ordinary index still saves.
+    let d = ok(&h.get(&format!("{BASE}/doc-0010?index=explorer-demo")).await);
+    assert!(d["edit_blocked"].is_null());
+    let r = h
+        .put(&format!("{BASE}/doc-0010"), &put_body("explorer-demo", &d))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", text(&r));
+}
+
+#[tokio::test]
+async fn sizes_are_checked_on_the_source_and_on_the_body() {
+    let (h, _mock) = setup("").await;
+    // Just under 1 MiB of source: inserted, and it opens again (the read limit is on the source
+    // as well, not on the whole answer).
+    let big = "x".repeat((1 << 20) - 200);
+    let r = h
+        .post(
+            BASE,
+            &write_body(json!({"id": "big-ok", "source": {"s": big}})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", text(&r));
+    let d = ok(&h.get(&format!("{BASE}/big-ok?index=explorer-demo")).await);
+    assert!(d["source_bytes"].as_u64().unwrap() < (1 << 20));
+    // A source over 1 MiB (body under 2 MiB) is a 413 from validation.
+    let over = "x".repeat((1 << 20) + 10);
+    let r = h
+        .post(BASE, &write_body(json!({"source": {"s": over}})))
+        .await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", text(&r));
+    assert!(text(&r).contains("1 MiB"));
+    // A body over 2 MiB is a 413 from the body limit, for insert and edit; a delete body is tiny.
+    let huge = "x".repeat(2 * (1 << 20) + 10);
+    let r = h
+        .post(BASE, &write_body(json!({"source": {"s": huge}})))
+        .await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", text(&r));
+    let r = h
+        .put(
+            &format!("{BASE}/doc-0010"),
+            &write_body(json!({"source": {"s": huge}, "if_seq_no": 1, "if_primary_term": 1})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", text(&r));
+    let r = delete_with(
+        &h,
+        &format!("{BASE}/doc-0010"),
+        &write_body(json!({"routing": "x".repeat(9000)})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", text(&r));
 }

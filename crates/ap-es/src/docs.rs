@@ -48,8 +48,8 @@ pub const INLINE_PARSE_LIMIT: usize = 256 * 1024;
 pub const META_TTL: Duration = Duration::from_secs(30);
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(15);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
-/// Integers beyond this cannot be edited safely in a browser.
-const MAX_SAFE_INT: u64 = 1 << 53;
+/// Integers beyond 2^53 (9007199254740992) cannot be edited safely in a browser.
+const MAX_SAFE_INT_DIGITS: &str = "9007199254740992";
 
 /// The message of a refused write while the administrator's safeguard is off.
 pub const WRITES_DISABLED: &str = "Data explorer writes are disabled by the administrator (features.data_explorer_write = false).";
@@ -73,6 +73,12 @@ pub enum DocsError {
     /// 400 `confirmation_required`: a write without `confirmed: true`.
     #[error("this write needs an explicit confirmation")]
     ConfirmationRequired,
+    /// 400 `confirmation_required`: a delete whose typed id is missing or is not the id.
+    #[error("type the id of the document to confirm its deletion")]
+    ConfirmIdMismatch,
+    /// 409 `edit_blocked`: a replace that would lose data, or one that could not be checked.
+    #[error("{0}")]
+    EditBlocked(String),
     /// 404: the document does not exist (as opposed to a missing index).
     #[error("{0}")]
     Gone(String),
@@ -829,30 +835,96 @@ pub async fn fetch_window(
 
 // ---- one document ----
 
-/// True when the value holds an integer beyond 2^53 (a browser would round it).
-pub fn has_lossy_number(v: &Value) -> bool {
-    match v {
-        Value::Number(n) => {
-            n.as_u64().is_some_and(|u| u > MAX_SAFE_INT)
-                || n.as_i64().is_some_and(|i| i.unsigned_abs() > MAX_SAFE_INT)
+/// True when the raw JSON holds a number token that cannot round-trip through an f64: an integer
+/// beyond 2^53 in magnitude, a decimal with more than 15 significant digits, or an exponent
+/// outside the range of an f64. The bytes are scanned before any parsing (serde_json would
+/// already have rounded them). Strings are skipped.
+pub fn raw_has_lossy_number(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = i;
+                while i < bytes.len()
+                    && matches!(bytes[i], b'-' | b'+' | b'.' | b'0'..=b'9' | b'e' | b'E')
+                {
+                    i += 1;
+                }
+                if lossy_token(&bytes[start..i]) {
+                    return true;
+                }
+            }
+            _ => i += 1,
         }
-        Value::Array(a) => a.iter().any(has_lossy_number),
-        Value::Object(o) => o.values().any(has_lossy_number),
-        _ => false,
     }
+    false
 }
 
-/// The reason editing would lose data, from `{"<index>": {"mappings": {"_source": ...}}}`.
+fn lossy_token(tok: &[u8]) -> bool {
+    let tok = tok.strip_prefix(b"-").unwrap_or(tok);
+    let (mantissa, exp) = match tok.iter().position(|b| matches!(b, b'e' | b'E')) {
+        Some(p) => (&tok[..p], Some(&tok[p + 1..])),
+        None => (tok, None),
+    };
+    let is_decimal = exp.is_some() || mantissa.contains(&b'.');
+    let digits: Vec<u8> = mantissa
+        .iter()
+        .copied()
+        .filter(u8::is_ascii_digit)
+        .skip_while(|d| *d == b'0')
+        .collect();
+    if !is_decimal {
+        return digits.len() > 16
+            || (digits.len() == 16 && digits.as_slice() > MAX_SAFE_INT_DIGITS.as_bytes());
+    }
+    let significant = digits.iter().rposition(|d| *d != b'0').map_or(0, |p| p + 1);
+    if significant > 15 {
+        return true;
+    }
+    exp.is_some_and(|e| {
+        std::str::from_utf8(e)
+            .ok()
+            .and_then(|e| e.parse::<i32>().ok())
+            .is_none_or(|e| e.abs() > 300)
+    })
+}
+
+/// Said when the mapping could not be read: editing fails closed.
+pub const MAPPING_UNCHECKED: &str = "could not check the mapping, editing is off";
+
+/// The reason editing would lose data, from `{"<index>": {"mappings": {"_source": ...}}}` (the
+/// answer of several indices, an alias, is checked index by index). A body that cannot be read
+/// blocks editing too.
 pub fn edit_blocked_reason(mapping: &[u8]) -> Option<String> {
-    let v: Value = serde_json::from_slice(mapping).ok()?;
-    let source = v
-        .as_object()?
+    let Ok(v) = serde_json::from_slice::<Value>(mapping) else {
+        return Some(MAPPING_UNCHECKED.to_owned());
+    };
+    let Some(indices) = v.as_object() else {
+        return Some(MAPPING_UNCHECKED.to_owned());
+    };
+    indices
         .values()
-        .next()?
-        .pointer("/mappings/_source")?;
+        .filter_map(|m| m.pointer("/mappings/_source"))
+        .find_map(source_blocked_reason)
+}
+
+fn source_blocked_reason(source: &Value) -> Option<String> {
     if source.get("enabled") == Some(&Value::Bool(false)) {
         return Some(
             "The index does not store _source, so a replaced document would be empty.".to_owned(),
+        );
+    }
+    if source.get("mode").and_then(Value::as_str) == Some("synthetic") {
+        return Some(
+            "The index reconstructs _source (synthetic _source), so a saved document would not be stored as written."
+                .to_owned(),
         );
     }
     let listed = |key: &str| {
@@ -876,6 +948,9 @@ pub fn parse_detail(bytes: &[u8], edit_blocked: Option<String>) -> Result<DocDet
     }
     let source = v.get("_source").cloned().unwrap_or(Value::Null);
     let source_bytes = serde_json::to_vec(&source).map_or(0, |b| b.len() as u64);
+    if source_bytes > MAX_DOC_BYTES as u64 {
+        return Err(too_large_read(source_bytes as usize));
+    }
     Ok(DocDetail {
         index: text(&v, "_index"),
         id: text(&v, "_id"),
@@ -883,7 +958,7 @@ pub fn parse_detail(bytes: &[u8], edit_blocked: Option<String>) -> Result<DocDet
         primary_term: v.get("_primary_term").and_then(Value::as_i64).unwrap_or(0),
         version: v.get("_version").and_then(Value::as_i64).unwrap_or(0),
         routing: v.get("_routing").and_then(Value::as_str).map(str::to_owned),
-        lossy_numbers: has_lossy_number(&source),
+        lossy_numbers: raw_has_lossy_number(bytes),
         source,
         source_bytes,
         edit_blocked,
@@ -894,12 +969,25 @@ fn text(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_owned()
 }
 
-/// A document id of a path or a body: 1 to 512 bytes, no control characters.
+/// A document id of a path or a body: 1 to 512 bytes, no control characters, and not `.` or `..`
+/// (a dot segment would change the meaning of the URL).
 pub fn validate_id(id: &str) -> Result<(), DocsError> {
     if id.is_empty() || id.len() > 512 || id.chars().any(char::is_control) {
         return bad("invalid document id: 1 to 512 bytes without control characters");
     }
+    if id == "." || id == ".." {
+        return bad("invalid document id: must not be . or ..");
+    }
     Ok(())
+}
+
+/// The id of an insert: as typed, never trimmed. Leading or trailing whitespace is refused (it is
+/// almost always a paste accident and invisible in the list).
+fn validate_new_id(id: &str) -> Result<(), DocsError> {
+    if id.trim() != id {
+        return bad("invalid document id: leading or trailing whitespace is not allowed");
+    }
+    validate_id(id)
 }
 
 fn validate_routing(routing: &str) -> Result<(), DocsError> {
@@ -946,10 +1034,10 @@ pub async fn fetch_detail(
         }
         Err(e) => return Err(e.into()),
     };
-    if doc.len() > MAX_DOC_BYTES {
-        return Err(too_large_read(doc.len()));
-    }
-    let blocked = mapping.ok().and_then(|m| edit_blocked_reason(&m));
+    let blocked = match mapping {
+        Ok(m) => edit_blocked_reason(&m),
+        Err(_) => Some(MAPPING_UNCHECKED.to_owned()),
+    };
     if doc.len() > INLINE_PARSE_LIMIT {
         tokio::task::spawn_blocking(move || parse_detail(&doc, blocked))
             .await
@@ -958,6 +1046,60 @@ pub async fn fetch_detail(
         parse_detail(&doc, blocked)
     }
 }
+
+/// The server side of the edit guard, run before every replace: the mapping must be readable and
+/// must not drop or rebuild `_source`, and the stored document must not hold a number a browser
+/// would have rounded (the user may have bypassed the disabled editor). Fails closed: a mapping
+/// that cannot be read refuses the replace. A missing document is [`DocsError::Gone`].
+pub async fn ensure_editable(
+    client: &EsClient,
+    auth: &BasicAuth,
+    index: &str,
+    id: &str,
+    routing: Option<&str>,
+) -> Result<(), DocsError> {
+    let idx = path_segment(index);
+    let doc_path = format!(
+        "/{idx}/_doc/{}{}",
+        path_segment(id),
+        routing_param(routing).replacen('&', "?", 1)
+    );
+    let mapping_path = format!("/{idx}/_mapping?filter_path=*.mappings._source");
+    let (doc, mapping) = tokio::join!(
+        client.get_bytes(auth, &doc_path),
+        client.get_bytes(auth, &mapping_path)
+    );
+    let doc = match doc {
+        Ok(b) => b,
+        Err(EsError::NotFound(f)) if f.kind.is_none() => {
+            return Err(DocsError::Gone(
+                "The document does not exist (it may have been deleted).".to_owned(),
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let reason = match mapping {
+        Ok(m) => edit_blocked_reason(&m),
+        Err(_) => Some(MAPPING_UNCHECKED.to_owned()),
+    };
+    if let Some(reason) = reason {
+        return Err(DocsError::EditBlocked(reason));
+    }
+    let lossy = if doc.len() > INLINE_PARSE_LIMIT {
+        tokio::task::spawn_blocking(move || raw_has_lossy_number(&doc))
+            .await
+            .map_err(|e| EsError::Invalid(format!("scan task failed: {e}")))?
+    } else {
+        raw_has_lossy_number(&doc)
+    };
+    if lossy {
+        return Err(DocsError::EditBlocked(LOSSY_NUMBERS.to_owned()));
+    }
+    Ok(())
+}
+
+/// Said when the stored document holds a number that would be rounded by a browser.
+pub const LOSSY_NUMBERS: &str = "The document holds a number a browser cannot keep exactly (an integer beyond 2^53 or a decimal with more than 15 digits), so editing is off. Use the REST console.";
 
 fn too_large_read(n: usize) -> DocsError {
     DocsError::TooLarge(format!(
@@ -993,14 +1135,18 @@ pub fn validate_write(
     }
     validate_index_name(&req.index)?;
     let id = match op {
-        DocWriteOp::Create => req
-            .id
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty()),
+        DocWriteOp::Create => req.id,
         DocWriteOp::Update | DocWriteOp::Delete => Some(path_id.unwrap_or_default().to_owned()),
     };
     if let Some(id) = &id {
-        validate_id(id)?;
+        if op == DocWriteOp::Create {
+            validate_new_id(id)?;
+        } else {
+            validate_id(id)?;
+        }
+    }
+    if op == DocWriteOp::Delete && req.confirm_id.as_deref() != id.as_deref() {
+        return Err(DocsError::ConfirmIdMismatch);
     }
     if let Some(r) = &req.routing {
         validate_routing(r)?;
@@ -1150,6 +1296,10 @@ pub fn conflict_message(f: &EsFailure, op: DocWriteOp) -> String {
             .to_owned();
     }
     let reason = f.reason.as_deref().unwrap_or("");
+    if reason.contains("no document was found") {
+        return "The document no longer exists (it was deleted by someone else); nothing was changed."
+            .to_owned();
+    }
     let now = bracketed(reason, "current version")
         .map(|n| format!(" (now version {n})"))
         .or_else(|| {
@@ -1505,6 +1655,33 @@ mod tests {
     }
 
     #[test]
+    fn lossy_numbers_are_found_in_the_raw_bytes() {
+        let lossy = |s: &str| raw_has_lossy_number(s.as_bytes());
+        // Beyond 2^53, beyond u64 and i64, negative.
+        assert!(lossy(r#"{"n":9007199254740993}"#));
+        assert!(lossy(r#"{"n":-9007199254740993}"#));
+        assert!(lossy(r#"{"n":18446744073709551616}"#));
+        assert!(lossy(r#"{"n":123456789012345678901234567890}"#));
+        assert!(!lossy(r#"{"n":9007199254740992}"#));
+        assert!(!lossy(r#"{"n":-9007199254740992}"#));
+        // Decimals with more than 15 significant digits, with and without an exponent.
+        assert!(lossy(r#"{"n":0.1234567890123456}"#));
+        assert!(lossy(r#"{"n":3.14159265358979323846}"#));
+        assert!(lossy(r#"{"n":1.2345678901234567e10}"#));
+        assert!(!lossy(r#"{"n":0.123456789012345}"#));
+        assert!(!lossy(r#"{"n":1.5,"m":-2.50,"k":1e5,"j":1.0}"#));
+        assert!(!lossy(r#"{"n":100000000000000000000.0}"#));
+        // An exponent outside the range of an f64.
+        assert!(lossy(r#"{"n":1e999}"#));
+        // Strings, escapes, and keys are skipped; numbers in arrays are not.
+        assert!(!lossy(
+            r#"{"s":"9007199254740993 \" 0.12345678901234567","9007199254740993":1}"#
+        ));
+        assert!(lossy(r#"{"a":[1,[2,9007199254740993]]}"#));
+        assert!(!lossy(r#"{"a":"x\\","b":1}"#));
+    }
+
+    #[test]
     fn edit_blocked_from_the_mapping() {
         let off = br#"{"i":{"mappings":{"_source":{"enabled":false}}}}"#;
         assert!(edit_blocked_reason(off).unwrap().contains("does not store"));
@@ -1515,7 +1692,16 @@ mod tests {
             None
         );
         assert_eq!(edit_blocked_reason(br#"{"i":{"mappings":{}}}"#), None);
-        assert_eq!(edit_blocked_reason(b"not json"), None);
+        // Fail closed: a body that cannot be read blocks editing.
+        assert_eq!(
+            edit_blocked_reason(b"not json").as_deref(),
+            Some(MAPPING_UNCHECKED)
+        );
+        let synth = br#"{"i":{"mappings":{"_source":{"mode":"synthetic"}}}}"#;
+        assert!(edit_blocked_reason(synth).unwrap().contains("synthetic"));
+        // An alias answers several indices: one of them is enough.
+        let two = br#"{"a":{"mappings":{}},"b":{"mappings":{"_source":{"includes":["x"]}}}}"#;
+        assert!(edit_blocked_reason(two).is_some());
     }
 
     fn req(f: impl FnOnce(&mut DocWriteRequest)) -> DocWriteRequest {
@@ -1528,6 +1714,7 @@ mod tests {
             routing: None,
             refresh: None,
             confirmed: true,
+            confirm_id: None,
         };
         f(&mut r);
         r
@@ -1546,10 +1733,39 @@ mod tests {
         );
         assert!(matches!(e, Err(DocsError::ConfirmationRequired)));
         // Insert.
-        let w =
-            validate_write(DocWriteOp::Create, None, req(|r| r.id = Some("  ".into()))).unwrap();
+        let w = validate_write(DocWriteOp::Create, None, req(|_| {})).unwrap();
         assert_eq!(w.id, None);
         assert_eq!(w.if_seq_no, None);
+        // An id is never trimmed: whitespace around it, an empty id, and dot segments are refused.
+        for bad in ["  ", " a", "a ", "", ".", ".."] {
+            assert!(
+                validate_write(
+                    DocWriteOp::Create,
+                    None,
+                    req(|r| r.id = Some(bad.to_owned()))
+                )
+                .is_err(),
+                "{bad:?}"
+            );
+        }
+        for ok in ["a b", "a/b", "%2F", "..a", "a.."] {
+            assert!(
+                validate_write(
+                    DocWriteOp::Create,
+                    None,
+                    req(|r| r.id = Some(ok.to_owned()))
+                )
+                .is_ok(),
+                "{ok:?}"
+            );
+        }
+        for bad in [".", ".."] {
+            assert!(
+                validate_write(DocWriteOp::Update, Some(bad), req(|_| {})).is_err(),
+                "{bad:?}"
+            );
+            assert!(validate_id(bad).is_err());
+        }
         assert!(validate_write(DocWriteOp::Create, None, req(|r| r.source = None)).is_err());
         assert!(
             validate_write(
@@ -1592,13 +1808,33 @@ mod tests {
             validate_write(
                 DocWriteOp::Delete,
                 Some("1"),
-                req(|r| r.if_seq_no = Some(-1))
+                req(|r| {
+                    r.if_seq_no = Some(-1);
+                    r.confirm_id = Some("1".into())
+                })
             )
             .is_err()
         );
         assert!(validate_write(DocWriteOp::Update, Some(""), req(|_| {})).is_err());
-        let d = validate_write(DocWriteOp::Delete, Some("1"), req(|r| r.source = None)).unwrap();
+        let d = validate_write(
+            DocWriteOp::Delete,
+            Some("1"),
+            req(|r| {
+                r.source = None;
+                r.confirm_id = Some("1".into())
+            }),
+        )
+        .unwrap();
         assert!(d.source.is_none());
+        // The typed id must equal the path id exactly.
+        for bad in [None, Some(""), Some("2"), Some("1 "), Some("01")] {
+            let e = validate_write(
+                DocWriteOp::Delete,
+                Some("1"),
+                req(|r| r.confirm_id = bad.map(str::to_owned)),
+            );
+            assert!(matches!(e, Err(DocsError::ConfirmIdMismatch)), "{bad:?}");
+        }
         assert_eq!(d.refresh, DocRefresh::WaitFor);
         // Size: just under and over 1 MiB.
         let at = |n: usize| json!({"s": "x".repeat(n)});
@@ -1651,7 +1887,12 @@ mod tests {
             p,
             "/logs/_doc/7?if_seq_no=3&if_primary_term=1&refresh=false&routing=k%201"
         );
-        let del = validate_write(DocWriteOp::Delete, Some("7"), req(|_| {})).unwrap();
+        let del = validate_write(
+            DocWriteOp::Delete,
+            Some("7"),
+            req(|r| r.confirm_id = Some("7".into())),
+        )
+        .unwrap();
         let (m, p, b) = write_call(&del).unwrap();
         assert!(matches!(m, WriteMethod::Delete));
         assert_eq!(

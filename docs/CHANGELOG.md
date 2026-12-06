@@ -4,6 +4,9 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 
 ## Unreleased
 
+### Fixed
+- **Data explorer, writes:** a replace is refused on the server (409 `edit_blocked`) when the mapping excludes or synthesizes `_source`, when the mapping cannot be read, or when the document holds a number a browser cannot keep exactly (long integers and decimals beyond 15 digits are now detected in the raw response); a delete needs the typed id on the server (`confirm_id`); the ids `.` and `..` and ids with surrounding spaces are refused; Reload current version keeps your edit and also appears after a conflict on delete and insert; closing with unsaved changes asks first; a document just under 1 MiB opens; keys are described as alphabetical; debug logs no longer carry document ids or Elasticsearch reasons of document calls.
+
 ### Added
 - **Data explorer (server side):** six routes under `/api/c/{c}/indices/{name}/docs` to read the columns of an index, alias, data stream, or pattern, page and sort its documents on the server (three search modes, a reachable window of 10,000 rows), open one document, and insert, replace, or delete one under optimistic concurrency (409 when someone else changed it); the new `[features] data_explorer_write = false` makes the explorer read-only. The routes run under the signed-in user's own account and have their privileges in the permission guidance (`docs.read`, `docs.insert`, `docs.edit`, `docs.delete`).
 - **Mock Elasticsearch:** a small in-memory document store for the indices named `explorer-*` (1,000 seeded documents with varied field types, `_search`, `_mapping`, `_resolve/index`, and the single-document APIs with sequence numbers, primary terms, conflicts, and the 10,000 result window); every other index and endpoint is unchanged.
