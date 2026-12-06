@@ -42,3 +42,27 @@ test('the loading text shows elapsed seconds and the real stage until the first 
   expect(p.phase).toBeNull();
   expect(p.pending).toEqual([]);
 });
+
+/**
+ * The loading indicator in the overlay of a table (Indices while `_cat/indices` is held back) must
+ * size to its text: "Loading…" stays on one line instead of breaking letter by letter.
+ */
+test('the loading indicator of the Indices table keeps its text on one line', async ({ page }) => {
+  await login(page);
+  // Hold the first window back so the table shows its loading overlay.
+  await page.route(/\/indices\?/, async (route) => {
+    await new Promise((r) => setTimeout(r, 3_000));
+    await route.continue();
+  });
+  await page.goto(`./#/c/${CLUSTER}/indices`);
+  const phase = page.getByTestId('progress-phase').and(page.getByText('Loading…', { exact: true }));
+  await expect(phase).toHaveText('Loading…');
+  const measure = () =>
+    phase.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height), lh: parseFloat(getComputedStyle(el).lineHeight) || 20 };
+    });
+  await expect.poll(async () => (await measure()).w, { timeout: 2_500 }).toBeGreaterThan(50);
+  const m = await measure();
+  expect(m.h).toBeLessThan(m.lh * 1.6);
+});
