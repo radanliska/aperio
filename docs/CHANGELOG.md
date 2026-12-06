@@ -2,6 +2,11 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.7.1 (2026-12-06)
+
+### Fixed
+- **Loading indicator:** the indicator with the Aperio mark (every "Loading…" in a table, panel, or dialog) collapsed to the 22 px width of the mark, so its text broke letter by letter, for example in the Indices table. A class of the variant clashed with the class of the mark element; the variant classes now have their own prefix. A spec checks that the text of the loading overlay of the Indices table stays on one line.
+
 ## 0.7.0 (2026-12-06)
 
 ### Fixed
