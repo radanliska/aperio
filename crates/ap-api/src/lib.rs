@@ -65,6 +65,9 @@ pub use capacity::*;
 pub mod debug;
 pub use debug::*;
 
+pub mod docs;
+pub use docs::*;
+
 pub mod ui;
 pub use ui::*;
 
@@ -126,6 +129,10 @@ pub enum ErrorKind {
     /// missing or not 16 to 64 characters of `[A-Za-z0-9_-]` (header `X-Aperio-Tab`, or
     /// `from_tab` of the inherit body).
     InvalidTabId,
+    /// 409: a Data explorer replace that would lose data (the mapping excludes or synthesizes
+    /// `_source`, the document holds a number a browser cannot round-trip, or the mapping could
+    /// not be read to check).
+    EditBlocked,
 }
 
 /// The error answered by Elasticsearch, when it answered.

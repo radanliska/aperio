@@ -134,8 +134,8 @@ test('the Data menu opens on Indices', async ({ page }) => {
   await g.focus();
   await page.keyboard.press('ArrowDown');
   const items = page.getByRole('menu').getByRole('menuitem');
-  await expect(items).toHaveText([/Aliases/, /Create index/, /Data Streams/, /ILM/, /Indices/, /Snapshots/, /Templates/]);
-  await expect(items.nth(4)).toBeFocused();
+  await expect(items).toHaveText([/Aliases/, /Create index/, /Data explorer/, /Data Streams/, /ILM/, /Indices/, /Snapshots/, /Templates/]);
+  await expect(items.nth(5)).toBeFocused();
 });
 
 test('the rate columns and the detail chips come from the shared counters and sort on the server', async ({ page }) => {

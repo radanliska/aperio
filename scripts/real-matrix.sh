@@ -41,7 +41,7 @@ docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^aperio-dev-es' && NATIVE
 
 ES_TESTS=(--test real_es --test real_catalog)
 SERVER_TESTS=(--test real_aliases --test real_analysis --test real_cluster_auth --test real_console
-  --test real_create_index --test real_debug --test real_filters --test real_ilm --test real_multinode --test real_relocations --test real_restricted
+  --test real_create_index --test real_debug --test real_docs --test real_filters --test real_ilm --test real_multinode --test real_relocations --test real_restricted
   --test real_snapshots --test real_stage3 --test real_stage4 --test real_templates --test ldap_e2e)
 E2E_ONLY=(--only detail-real --only overview-real --only events --only cluster-auth-real --only real-screens)
 

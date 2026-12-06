@@ -17,7 +17,7 @@
 - **Built for huge clusters.** Designed and measured against a synthetic cluster of 50,000 indices, 329,000 shards, and 200 nodes: the browser tab stays at a few MB of JavaScript heap, because the server filters, sorts, and pages and the browser only receives the window it shows. (Measured on a synthetic cluster, not on a real one of that size: [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).)
 - **Small to run.** One static binary or one Docker image, no database, no other service.
 - **Your account, your permissions.** Requests run under the signed-in user's own Elasticsearch account, so Elasticsearch decides what each person may do. Accounts with few privileges (including ReadonlyREST) get a partial view instead of an error.
-- **Elasticsearch 8.x and 9.x**, with the screens an operator needs: shard matrix and density map, bulk index operations, edits staged and reviewed as a diff before anything is written, ILM, snapshots, data streams, a health check, a force merge advisor, search analysis, and a REST console.
+- **Elasticsearch 8.x and 9.x**, with the screens an operator needs: shard matrix and density map, bulk index operations, edits staged and reviewed as a diff before anything is written, ILM, snapshots, data streams, a health check, a force merge advisor, search analysis, a data explorer for the documents of an index, and a REST console.
 
 <p align="center">
   <img src="docs/img/demo.gif" alt="Animated demo of Aperio: connecting to a cluster and signing in, the Overview with the shard matrix and density map, the Indices list, Rates, ILM policies, and Search analysis" width="900">
@@ -72,16 +72,16 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 \
 
 Open <http://localhost:9000>, click the cluster, and sign in with your Elasticsearch account. Add one `[[clusters]]` block per cluster; `auth_check = "root"` is for ReadonlyREST or a proxy without the `_security` API. Use `safeguards.allow_insecure = false` to forbid skipping certificate checks everywhere (the defaults allow it). Every key is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
-The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.6.1`); on Apple Silicon Docker runs it under emulation. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Not tested here: Docker Desktop and Windows. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
+The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.7.0`); on Apple Silicon Docker runs it under emulation. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Not tested here: Docker Desktop and Windows. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
 
 ## Why Aperio
 
 Aperio is a focused admin tool for Elasticsearch operators. Kibana's Stack Management is one area of a large analytics product, and Cerebro, the small admin UI it grew out of, has had no release since 2021. Aperio covers the day-to-day operations of both (indices, shards, templates, ILM, snapshots, a console) and adds views for big clusters (a density map of every index, relocations in progress and planned, hot spots, a health check, a force merge advisor). The table is a short version; every row has its source and access date in [docs/COMPARISON.md](docs/COMPARISON.md). "Not checked" means we did not look, not that the feature is absent.
 
-| | Aperio 0.6.1 | Kibana Stack Management | Cerebro 0.9.4 |
+| | Aperio 0.7.0 | Kibana Stack Management | Cerebro 0.9.4 |
 |---|---|---|---|
 | License | PolyForm Noncommercial 1.0.0 (source-available) | AGPL v3 only, SSPL v1, and Elastic License 2.0 (triple) | MIT |
-| Latest release | 0.6.1 (2026-12-05) | v9.5.7 (2026-11-23) | v0.9.4 (2021-04-10) |
+| Latest release | 0.7.0 (2026-12-06) | v9.5.7 (2026-11-23) | v0.9.4 (2021-04-10) |
 | Index operations (open, close, force merge, refresh, clear cache, flush, delete) | Yes, also on a whole filter | Yes | Yes |
 | Shard allocation view, relocation | Yes (shard matrix, density map, relocating) | Not checked | Yes |
 | Data streams | Yes | Yes | No route |
@@ -101,7 +101,7 @@ Aperio is first of all a small, very fast application for large corporate Elasti
 
 Small clusters and small deployments work just as well: one static binary or one Docker image, no database, no other service.
 
-**More than Cerebro.** It started as a modern replacement for [Cerebro](https://github.com/lmenezes/cerebro) (no release since 2021) and keeps its feature set. On top it adds, among others: a density map for thousands of indices, bulk operations on a whole filter, staged edits with a reviewed diff before anything is written, cluster settings with the source of every value, ILM, snapshots and restore, composable templates, a REST console, a view of the shards that are relocating and the moves still planned, a live list of cluster changes, node filters by role and zone (also on the Overview), partial views for accounts with few privileges (including ReadonlyREST), sign-in through LDAP or Active Directory or straight into the cluster, and an optional diagnostics mode for troubleshooting.
+**More than Cerebro.** It started as a modern replacement for [Cerebro](https://github.com/lmenezes/cerebro) (no release since 2021) and keeps its feature set. On top it adds, among others: a density map for thousands of indices, bulk operations on a whole filter, staged edits with a reviewed diff before anything is written, cluster settings with the source of every value, ILM, snapshots and restore, composable templates, a data explorer to browse, search and edit the documents of an index (writes only after a diff and an explicit confirmation), a REST console, a view of the shards that are relocating and the moves still planned, a live list of cluster changes, node filters by role and zone (also on the Overview), partial views for accounts with few privileges (including ReadonlyREST), sign-in through LDAP or Active Directory or straight into the cluster, and an optional diagnostics mode for troubleshooting.
 
 The backend is a single static Rust binary (axum, rustls, 8.4 MB on macOS arm64 and 10.3 MB for Linux x86_64) with the Svelte 5 frontend embedded. There is no database: clusters live in a TOML file, UI preferences in `localStorage`, and the session in an encrypted cookie.
 

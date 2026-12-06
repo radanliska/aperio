@@ -46,6 +46,12 @@ describe('classifyRequest', () => {
       action: 'aliases.write',
       scopes: ['a', 'b', 'c'],
     });
+    expect(w('POST', 'indices/logs-a/docs', { index: 'logs-1' })).toMatchObject({ action: 'docs.insert', scopes: ['logs-1'] });
+    expect(w('PUT', 'indices/logs-a/docs/d%2F1', { index: 'logs-1' })).toMatchObject({ action: 'docs.edit', scopes: ['logs-1'] });
+    expect(w('DELETE', 'indices/logs-a/docs/d1', { index: 'logs-1' })).toMatchObject({ action: 'docs.delete', scopes: ['logs-1'] });
+    expect(w('GET', 'indices/logs-a/docs/columns')?.action).toBe('docs.read');
+    expect(w('GET', 'indices/logs-a/docs')?.action).toBe('docs.read');
+    expect(w('GET', 'indices/logs-a/docs/d1')?.action).toBe('docs.read');
     expect(w('POST', 'data-streams/logs-a/assign')?.action).toBe('datastreams.assign');
     expect(w('GET', 'data-streams/logs-a/candidates')?.action).toBe('datastreams.read');
     expect(w('PUT', 'templates/composable/t1')?.action).toBe('templates.write');

@@ -6,12 +6,12 @@ Versions read:
 
 - **Kibana:** the pages of Elastic Docs at `elastic.co/docs` are unversioned ("current"); none of the pages used here states a Kibana version. On the access date the latest Kibana release on GitHub (`api.github.com/repos/elastic/kibana/releases/latest`) was v9.5.7, published 2026-11-23. Kibana has many more areas than the ones compared here (dashboards, Discover, alerting, and so on); only the parts that overlap with an Elasticsearch admin UI are in the table.
 - **Cerebro:** v0.9.4, the latest release and tag. Its README (`master`) and its route table (`conf/routes` on `master`) were read. "No route" below means that `conf/routes` on `master` has no route for the feature; the README does not list features, so the route table is the source for what the application exposes.
-- **Aperio:** 0.6.1. Statements about Aperio come from this repository: [SCOPE.md](SCOPE.md), [ACCEPTANCE.md](ACCEPTANCE.md), [CHANGELOG.md](CHANGELOG.md), and the README.
+- **Aperio:** 0.7.0. Statements about Aperio come from this repository: [SCOPE.md](SCOPE.md), [ACCEPTANCE.md](ACCEPTANCE.md), [CHANGELOG.md](CHANGELOG.md), and the README.
 
-| Topic | Aperio 0.6.1 | Kibana (Stack Management and Dev Tools) | Cerebro 0.9.4 |
+| Topic | Aperio 0.7.0 | Kibana (Stack Management and Dev Tools) | Cerebro 0.9.4 |
 |---|---|---|---|
 | License | PolyForm Noncommercial 1.0.0, source-available; commercial use by agreement ([LICENSE](../LICENSE), [COMMERCIAL.md](../COMMERCIAL.md)) | The default for the source tree is a triple license: AGPL v3 only, SSPL v1, and Elastic License 2.0; code under `x-pack` is Elastic License 2.0 only | MIT |
-| Latest release | 0.6.1 (2026-12-05) | v9.5.7 (2026-11-23) | v0.9.4 (2021-04-10); the latest commit on `master` is from 2021-07-03 |
+| Latest release | 0.7.0 (2026-12-06) | v9.5.7 (2026-11-23) | v0.9.4 (2021-04-10); the latest commit on `master` is from 2021-07-03 |
 | Index operations (open, close, force merge, refresh, clear cache, flush, delete) | Yes, on a selection or on a whole filter, with confirmation of destructive steps | Yes, from the Manage index menu on one or more selected indices | Yes (a route for each) |
 | Shard allocation view and shard relocation | A shard matrix (nodes by indices) and a density map; a shard can be relocated from the side panel; a Relocating screen lists moves in progress | Not checked here | Yes: an overview with shard stats, and routes to relocate a shard and to enable or disable shard allocation |
 | Data streams | List and detail, with an Assign indices action; editing the index template and removing backing indices are not included | Yes: "Kibana can create, monitor, and manage data streams and their backing indices" | No route |

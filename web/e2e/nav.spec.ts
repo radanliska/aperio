@@ -25,10 +25,10 @@ test('first level is flat, groups are click menus with ARIA', async ({ page }) =
   await expect(menu(page)).toHaveCount(0); // click menu, not hover
   await g.click();
   await expect(g).toHaveAttribute('aria-expanded', 'true');
-  await expect(menu(page).getByRole('menuitem')).toHaveText([/Aliases/, /Create index/, /Data Streams/, /ILM/, /Indices/, /Snapshots/, /Templates/]);
+  await expect(menu(page).getByRole('menuitem')).toHaveText([/Aliases/, /Create index/, /Data explorer/, /Data Streams/, /ILM/, /Indices/, /Snapshots/, /Templates/]);
   // A mouse click leaves the focus on the button: no entry is focused, so none looks hovered.
   await expect(g).toBeFocused();
-  await expect(menu(page).getByRole('menuitem').nth(4)).not.toBeFocused();
+  await expect(menu(page).getByRole('menuitem').nth(5)).not.toBeFocused();
   // opening another group closes the first
   await group(page, 'monitor').click();
   await expect(menu(page)).toHaveCount(1);
@@ -45,22 +45,22 @@ test('keyboard: open, move, select, Escape returns focus, Tab closes', async ({ 
   await g.focus();
   await page.keyboard.press('ArrowDown');
   const items = menu(page).getByRole('menuitem');
-  // the menu opens on its default entry (Indices, the fifth of seven)
-  await expect(items.nth(4)).toBeFocused();
-  await page.keyboard.press('ArrowUp');
-  await expect(items.nth(3)).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(items.nth(4)).toBeFocused();
-  await page.keyboard.press('ArrowDown');
+  // the menu opens on its default entry (Indices, the sixth of eight)
   await expect(items.nth(5)).toBeFocused();
   await page.keyboard.press('ArrowUp');
   await expect(items.nth(4)).toBeFocused();
-  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowDown');
+  await expect(items.nth(5)).toBeFocused();
+  await page.keyboard.press('ArrowDown');
   await expect(items.nth(6)).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(items.nth(5)).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(items.nth(7)).toBeFocused();
   await page.keyboard.press('ArrowDown'); // wraps
   await expect(items.nth(0)).toBeFocused();
   await page.keyboard.press('ArrowUp'); // wraps to the last entry
-  await expect(items.nth(6)).toBeFocused();
+  await expect(items.nth(7)).toBeFocused();
   await page.keyboard.press('Home');
   await expect(items.nth(0)).toBeFocused();
   await page.keyboard.press('ArrowDown');
@@ -73,7 +73,7 @@ test('keyboard: open, move, select, Escape returns focus, Tab closes', async ({ 
   await expect(menu(page)).toHaveCount(0);
   await expect(g).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(items.nth(4)).toBeFocused();
+  await expect(items.nth(5)).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(menu(page)).toHaveCount(0);
   await g.focus();
@@ -145,7 +145,7 @@ test('quick switcher: Ctrl+K, filtering, keyboard, focus return', async ({ page 
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAttribute('aria-modal', 'true');
   await expect(input).toBeFocused();
-  await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(21); // 20 screens and the debug mode command
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(22); // 21 screens and the debug mode command
   await input.fill('CREATE');
   await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(1);
   await expect(page.getByRole('listbox').getByRole('option').first()).toContainText('Create index');

@@ -52,6 +52,8 @@
   const TEXT = {
     edit: 'Edit settings',
     editTitle: 'Open the settings editor: change settings, including the ILM policy, with a review before anything is sent',
+    explore: 'Explore documents',
+    exploreTitle: 'Browse, search, and edit the documents of this index in the Data explorer',
     unreachable: 'This index was not found, or your account has no permission to see it.',
   } as const;
 
@@ -198,6 +200,7 @@
         <span class="status">{row.status}</span>
       {/if}
       <span class="spacer"></span>
+      <a class="explore" href={clusterHash(ctx.id, 'explorer', name)} title={TEXT.exploreTitle} data-testid="index-explore">{TEXT.explore}</a>
       <button type="button" onclick={() => void editSettings()} title={TEXT.editTitle} data-testid="index-edit-settings">{TEXT.edit}</button>
     </div>
     {#if dataStream}
@@ -332,6 +335,17 @@
   .back {
     font-size: 13px;
     width: fit-content;
+  }
+  .explore {
+    padding: 2px 10px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--text);
+    text-decoration: none;
+  }
+  .explore:hover {
+    border-color: var(--accent);
   }
   .dslink {
     font-size: 13px;

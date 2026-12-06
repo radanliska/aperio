@@ -2,6 +2,16 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.7.0 (2026-12-06)
+
+### Fixed
+- **Data explorer, writes:** a replace is refused on the server (409 `edit_blocked`) when the mapping excludes or synthesizes `_source`, when the mapping cannot be read, or when the document holds a number a browser cannot keep exactly (long integers and decimals beyond 15 digits are now detected in the raw response); a delete needs the typed id on the server (`confirm_id`); the ids `.` and `..` and ids with surrounding spaces are refused; Reload current version keeps your edit and also appears after a conflict on delete and insert; closing with unsaved changes asks first; a document just under 1 MiB opens; keys are described as alphabetical; debug logs no longer carry document ids or Elasticsearch reasons of document calls.
+
+### Added
+- **Data explorer (server side):** six routes under `/api/c/{c}/indices/{name}/docs` to read the columns of an index, alias, data stream, or pattern, page and sort its documents on the server (three search modes, a reachable window of 10,000 rows), open one document, and insert, replace, or delete one under optimistic concurrency (409 when someone else changed it); the new `[features] data_explorer_write = false` makes the explorer read-only. The routes run under the signed-in user's own account and have their privileges in the permission guidance (`docs.read`, `docs.insert`, `docs.edit`, `docs.delete`).
+- **Mock Elasticsearch:** a small in-memory document store for the indices named `explorer-*` (1,000 seeded documents with varied field types, `_search`, `_mapping`, `_resolve/index`, and the single-document APIs with sequence numbers, primary terms, conflicts, and the 10,000 result window); every other index and endpoint is unchanged.
+- **Data explorer (screen):** Data > Data explorer, and the Explore documents button in the index detail and the Explore link in the Indices rows, browse the documents of an index, alias, data stream, or pattern in a virtualized table (three windows of 200 rows at most, server-side sort by every sortable column with the reason shown for the others, simple, query string, and document id search, a column chooser of up to 30 columns, flags for a timed-out search and for the end of the first 10,000 documents), open one document as JSON, edit it with a line diff before saving, insert and delete documents with confirmations (a delete needs the document id typed in), and handle a conflict with Reload current version. Nothing is read until you open a target.
+
 ## 0.6.1 (2026-12-05)
 
 ### Added

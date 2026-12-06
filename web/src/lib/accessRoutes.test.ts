@@ -34,7 +34,8 @@ function fillPath(template: string): string {
     .replace('{kind}', 'composable')
     .replace('{api}', 'shards')
     .replace('{repo}', 'repo-1')
-    .replace('{snap}', 'snap-1');
+    .replace('{snap}', 'snap-1')
+    .replace('{id}', 'doc-1');
 }
 
 describe('the access route table', () => {

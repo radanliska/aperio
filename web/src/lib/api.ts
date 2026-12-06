@@ -110,6 +110,7 @@ const ERROR_KINDS: readonly string[] = [
   'invalid_credentials',
   'confirmation_required',
   'invalid_tab_id',
+  'edit_blocked',
 ];
 
 function parseEsInfo(v: unknown): EsErrorInfo | undefined {

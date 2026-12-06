@@ -485,6 +485,13 @@ async fn get_mapping(
 ) -> Result<Response, ApiError> {
     let gzip = accepts_gzip(&headers);
     let bytes = blocking(move || -> Result<Vec<u8>, ApiError> {
+        if super::docs::is_explorer(&expr) {
+            let mut value = st.docs.mapping_response(&expr);
+            if let Some(fp) = q.get("filter_path") {
+                value = crate::filter::filter_path(value, fp);
+            }
+            return Ok(serde_json::to_vec(&value).unwrap_or_default());
+        }
         let c = st.snapshot();
         let ids = resolve(&c, &expr)?;
         let largest = largest_positions(&c);

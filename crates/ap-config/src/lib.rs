@@ -30,6 +30,8 @@ pub struct Config {
     #[serde(default)]
     pub safeguards: Safeguards,
     #[serde(default)]
+    pub features: Features,
+    #[serde(default)]
     pub session: SessionConfig,
     #[serde(default)]
     pub cache: CacheConfig,
@@ -256,6 +258,22 @@ impl Default for Safeguards {
             allow_custom_urls: true,
             allow_insecure: true,
             custom_url_allowlist: Vec::new(),
+        }
+    }
+}
+
+/// Optional features an administrator can switch off (ARCHITECTURE 5.38).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Features {
+    /// `false`: the Data explorer is read-only (insert, edit, and delete answer 403).
+    pub data_explorer_write: bool,
+}
+
+impl Default for Features {
+    fn default() -> Self {
+        Self {
+            data_explorer_write: true,
         }
     }
 }
@@ -1230,6 +1248,17 @@ ca_file = ""
         ] {
             assert!(Config::from_toml(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn features_parse_default_and_reject_unknown_keys() {
+        assert!(Config::from_toml("").unwrap().features.data_explorer_write);
+        let off = Config::from_toml("[features]\ndata_explorer_write = false\n").unwrap();
+        assert!(!off.features.data_explorer_write);
+        assert!(
+            Config::from_toml("[features]\ndata_explorer_writes = false\n").is_err(),
+            "unknown key"
+        );
     }
 
     #[test]

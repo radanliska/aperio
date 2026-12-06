@@ -198,6 +198,13 @@ export function createEditor(opts: EditorOptions): EditorHandle {
       ...(a.invalid ? { 'aria-invalid': 'true' } : {}),
       ...(a.describedBy ? { 'aria-describedby': a.describedBy } : {}),
     });
+  // A read-only view is a scrollable region: it must be reachable by keyboard (axe
+  // scrollable-region-focusable), so its content takes a tab stop; the focus ring is `.cm-focused`.
+  const editableExt = (readOnly: boolean): Extension => [
+    EditorView.editable.of(!readOnly),
+    EditorState.readOnly.of(readOnly),
+    EditorView.contentAttributes.of(readOnly ? { tabindex: '0', 'aria-readonly': 'true' } : {}),
+  ];
   const labelAttrs = (text: string) => EditorView.contentAttributes.of({ 'aria-label': text, role: 'textbox', 'aria-multiline': 'true' });
 
   const state = EditorState.create({
@@ -219,7 +226,7 @@ export function createEditor(opts: EditorOptions): EditorHandle {
       EditorView.lineWrapping,
       themeSlot.of(theme(isDark())),
       language.of(languageFor(opts.mode)),
-      editable.of([EditorView.editable.of(!opts.readOnly), EditorState.readOnly.of(opts.readOnly)]),
+      editable.of(editableExt(opts.readOnly)),
       attrs.of(contentAttrs({ invalid: false, describedBy: undefined })),
       label.of(labelAttrs(opts.ariaLabel)),
       // No Tab binding on purpose: Tab and Shift+Tab leave the editor (no keyboard trap).
@@ -272,7 +279,7 @@ export function createEditor(opts: EditorOptions): EditorHandle {
     setReadOnly(readOnly) {
       view.dispatch({
         effects: [
-          editable.reconfigure([EditorView.editable.of(!readOnly), EditorState.readOnly.of(readOnly)]),
+          editable.reconfigure(editableExt(readOnly)),
           closer.reconfigure(readOnly ? [] : closeBrackets()),
         ],
       });

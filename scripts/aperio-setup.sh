@@ -15,7 +15,7 @@ set -euo pipefail
 HOST="$(hostname -f 2>/dev/null || hostname)"
 PORT=9000
 TLS=1.3
-IMAGE="radan16/aperio:0.6.1"
+IMAGE="radan16/aperio:0.7.0"
 PROXY_IMAGE="caddy:2"
 RENEW=0
 START=0
