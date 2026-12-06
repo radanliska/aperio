@@ -207,6 +207,13 @@ async fn one_document_in_full() {
     // An integer beyond 2^53 is flagged: the editor would round it.
     let d = ok(&h.get(&format!("{BASE}/doc-0001?index=explorer-demo")).await);
     assert_eq!(d["lossy_numbers"], true);
+    // Only the seeded documents with a long integer are flagged; the others edit normally.
+    for n in 8..120 {
+        let d = ok(&h
+            .get(&format!("{BASE}/doc-{n:04}?index=explorer-demo"))
+            .await);
+        assert_eq!(d["lossy_numbers"], false, "doc-{n:04}");
+    }
 
     let r = h.get(&format!("{BASE}/doc-0010")).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);

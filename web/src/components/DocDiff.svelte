@@ -15,7 +15,9 @@
   let open = $state<Record<number, boolean>>({});
 </script>
 
-<div class="diff" role="group" aria-label={TEXT.label} data-testid="doc-diff">
+<!-- The scrollable region takes a tab stop so the keyboard can scroll it. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<div class="diff" role="group" aria-label={TEXT.label} tabindex="0" data-testid="doc-diff">
   {#each parts as part, i (i)}
     {#if part.type === 'line'}
       <div class="line {part.line.kind}" data-kind={part.line.kind}>
@@ -44,6 +46,10 @@
     background: var(--surface-2);
     font-family: var(--mono);
     font-size: 12.5px;
+  }
+  .diff:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
   }
   .line {
     display: flex;

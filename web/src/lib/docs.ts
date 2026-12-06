@@ -94,8 +94,25 @@ export function fetchDocPage(apiBase: string, target: string, onMeta: (m: DocWin
   };
 }
 
-export const fetchDoc = (apiBase: string, target: string, row: Pick<DocRow, 'id' | 'index' | 'routing'>, signal?: AbortSignal) =>
-  api.get<DocDetail>(`${base(apiBase, target)}/${enc(row.id)}`, { index: row.index, routing: row.routing }, signal);
+/**
+ * Why `id` cannot be a document id, or null. `.` and `..` would be dot segments of the URL.
+ * `strict` (an id typed for an insert) also refuses whitespace around the id: it is never trimmed.
+ */
+export function docIdProblem(id: string, strict = false): string | null {
+  if (id === '.' || id === '..') return 'A document id must not be . or ..';
+  if (strict && id !== id.trim()) return 'The document id must not start or end with a space.';
+  return null;
+}
+
+function checkId(id: string, strict = false): void {
+  const problem = docIdProblem(id, strict);
+  if (problem) throw new Error(problem);
+}
+
+export function fetchDoc(apiBase: string, target: string, row: Pick<DocRow, 'id' | 'index' | 'routing'>, signal?: AbortSignal) {
+  checkId(row.id);
+  return api.get<DocDetail>(`${base(apiBase, target)}/${enc(row.id)}`, { index: row.index, routing: row.routing }, signal);
+}
 
 export interface WriteOptions {
   refresh?: DocRefresh;
@@ -105,7 +122,11 @@ export interface WriteOptions {
 /** Insert (`op_type=create`): the answer is 201; an existing id is a 409 and never overwrites. */
 export function insertDoc(apiBase: string, target: string, body: { index: string; source: Record<string, unknown>; id?: string; routing?: string }, opts: WriteOptions = {}) {
   const req: DocWriteRequest = { index: body.index, source: body.source, confirmed: true };
-  if (body.id) req.id = body.id;
+  // The id is sent as typed (never trimmed); an empty one means "generate".
+  if (body.id) {
+    checkId(body.id, true);
+    req.id = body.id;
+  }
   if (body.routing) req.routing = body.routing;
   if (opts.refresh) req.refresh = opts.refresh;
   return request<DocWriteResult>(base(apiBase, target), { method: 'POST', body: req, signal: opts.signal });
@@ -113,15 +134,17 @@ export function insertDoc(apiBase: string, target: string, body: { index: string
 
 /** Replace the `_source` of one document under the tokens of the version the editor opened. */
 export function replaceDoc(apiBase: string, target: string, doc: DocDetail, source: Record<string, unknown>, opts: WriteOptions = {}) {
+  checkId(doc.id);
   const req: DocWriteRequest = { index: doc.index, source, if_seq_no: doc.seq_no, if_primary_term: doc.primary_term, confirmed: true };
   if (doc.routing) req.routing = doc.routing;
   if (opts.refresh) req.refresh = opts.refresh;
   return request<DocWriteResult>(`${base(apiBase, target)}/${enc(doc.id)}`, { method: 'PUT', body: req, signal: opts.signal });
 }
 
-/** Delete one document (a body on DELETE: the tokens and the confirmation). */
-export function deleteDoc(apiBase: string, target: string, doc: DocDetail, opts: WriteOptions = {}) {
-  const req: DocWriteRequest = { index: doc.index, if_seq_no: doc.seq_no, if_primary_term: doc.primary_term, confirmed: true };
+/** Delete one document (a body on DELETE: the tokens, the confirmation, and the id the user typed, which the server compares with the path). */
+export function deleteDoc(apiBase: string, target: string, doc: DocDetail, typedId: string, opts: WriteOptions = {}) {
+  checkId(doc.id);
+  const req: DocWriteRequest = { index: doc.index, if_seq_no: doc.seq_no, if_primary_term: doc.primary_term, confirmed: true, confirm_id: typedId };
   if (doc.routing) req.routing = doc.routing;
   if (opts.refresh) req.refresh = opts.refresh;
   return request<DocWriteResult>(`${base(apiBase, target)}/${enc(doc.id)}`, { method: 'DELETE', body: req, signal: opts.signal });
@@ -241,7 +264,7 @@ export function editBlockReason(doc: DocDetail | null, writeAllowed: boolean): s
   if (!doc) return null;
   if (!writeAllowed) return 'The administrator turned off editing in the Data explorer.';
   if (doc.edit_blocked) return doc.edit_blocked;
-  if (doc.lossy_numbers) return 'The document holds an integer too large for the browser to keep exactly (above 2^53); saving it here would round it. Use the REST console to edit it.';
+  if (doc.lossy_numbers) return 'The document holds a number the browser cannot keep exactly (an integer above 2^53 or a decimal with more than 15 digits); saving it here would round it. Use the REST console to edit it.';
   return null;
 }
 

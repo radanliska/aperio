@@ -13,6 +13,8 @@ import {
   defaultVisible,
   deleteConfirmed,
   deleteDoc,
+  docIdProblem,
+  fetchDoc,
   docWindowParams,
   editBlockReason,
   emptyDocQuery,
@@ -176,9 +178,9 @@ describe('writes', () => {
 
   it('deletes with a body and the tokens', async () => {
     const { calls } = stubApi(() => ok());
-    await deleteDoc('api/c/mock', 'ix-1', detail);
+    await deleteDoc('api/c/mock', 'ix-1', detail, 'a/b c');
     expect(calls[0]!.method).toBe('DELETE');
-    expect(calls[0]!.body).toEqual({ index: 'ix-1', if_seq_no: 7, if_primary_term: 2, routing: 'r1', confirmed: true });
+    expect(calls[0]!.body).toEqual({ index: 'ix-1', if_seq_no: 7, if_primary_term: 2, routing: 'r1', confirmed: true, confirm_id: 'a/b c' });
     expect(calls[0]!.headers[CSRF_HEADER]).toBeDefined();
   });
 
@@ -189,5 +191,18 @@ describe('writes', () => {
     expect(calls[0]!.body).toEqual({ index: 'explorer-a', source: { x: 1 }, confirmed: true });
     await insertDoc('api/c/mock', 'explorer-a', { index: 'explorer-a', source: { x: 1 }, id: 'n1', routing: 'r' });
     expect(calls[1]!.body).toEqual({ index: 'explorer-a', source: { x: 1 }, id: 'n1', routing: 'r', confirmed: true });
+  });
+
+  it('refuses the ids . and .. before any request, and whitespace around a new id', () => {
+    const { calls } = stubApi(() => ok());
+    expect(() => replaceDoc('api/c/mock', 'ix-1', { ...detail, id: '..' }, {})).toThrow();
+    expect(() => deleteDoc('api/c/mock', 'ix-1', { ...detail, id: '.' }, '.')).toThrow();
+    expect(() => fetchDoc('api/c/mock', 'ix-1', { id: '..', index: 'ix-1' })).toThrow();
+    expect(() => insertDoc('api/c/mock', 'ix-1', { index: 'ix-1', source: {}, id: '.' })).toThrow();
+    expect(() => insertDoc('api/c/mock', 'ix-1', { index: 'ix-1', source: {}, id: ' a' })).toThrow();
+    expect(docIdProblem('a b')).toBeNull();
+    expect(docIdProblem(' a ')).toBeNull();
+    expect(docIdProblem(' a ', true)).not.toBeNull();
+    expect(calls).toHaveLength(0);
   });
 });

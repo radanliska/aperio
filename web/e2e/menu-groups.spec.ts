@@ -3,7 +3,7 @@ import { CLUSTER, login } from './helpers';
 
 /**
  * The top menu: the order of the bar, the alphabetical members of each group, the entry a group menu focuses
- * on opening, and a tour that opens every one of the 20 screens (no error banner, no console error, no failed request).
+ * on opening, and a tour that opens every one of the 21 screens (no error banner, no console error, no failed request).
  * Read only; any mock works.
  */
 const nav = (page: Page) => page.getByTestId('nav');
@@ -87,19 +87,19 @@ for (const g of GROUPS) {
   });
 }
 
-test('the groups hold 7 + 4 + 4 entries and the whole menu leads to 20 screens', async ({ page }) => {
+test('the groups hold 8 + 4 + 4 entries and the whole menu leads to 21 screens', async ({ page }) => {
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/grid`);
   await expect(nav(page).getByRole('link')).toHaveCount(5);
   let total = await nav(page).getByRole('link').count();
-  for (const [id, n] of [['data', 7], ['monitor', 4], ['tools', 4]] as const) {
+  for (const [id, n] of [['data', 8], ['monitor', 4], ['tools', 4]] as const) {
     await page.getByTestId(`nav-group-${id}`).click();
     await expect(menu(page).getByRole('menuitem')).toHaveCount(n);
     total += n;
     await page.keyboard.press('Escape');
   }
-  expect(total).toBe(20);
-  expect(SCREENS).toHaveLength(20);
+  expect(total).toBe(21);
+  expect(SCREENS).toHaveLength(21);
 });
 
 test('smoke tour: every screen opens from the menu with no error banner, no console error, and no failed request', async ({ page }) => {
@@ -163,7 +163,7 @@ test('smoke tour: every screen opens from the menu with no error banner, no cons
     await expect(page.getByTestId('cluster-signin'), `${s.label}: sign-in form`).toHaveCount(0);
     opened.push(s.label);
   }
-  expect(opened).toHaveLength(20);
+  expect(opened).toHaveLength(21);
 
   // This mock answers every screen: any 4xx, 5xx, or network failure is a defect (add an exception here if a screen is meant to get one).
   expect(failed, 'failed requests during the tour').toEqual([]);
