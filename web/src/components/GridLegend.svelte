@@ -9,7 +9,8 @@
     variant = 'grid',
     metric = 'state',
     rateReady = null,
-  }: { variant?: 'grid' | 'matrix'; metric?: GridMetric; rateReady?: boolean | null } = $props();
+    unassigned = true,
+  }: { variant?: 'grid' | 'matrix'; metric?: GridMetric; rateReady?: boolean | null; unassigned?: boolean } = $props();
 
   // The size and rate layers only draw their colors when the data is there.
   const layer = $derived(variant === 'grid' && (metric === 'size' || (metric === 'rate' && rateReady === true)) ? metric : null);
@@ -20,7 +21,7 @@
   {#if !layer}
   <div class="grp">
     <span class="gt">Shard cells</span>
-    {#each [['started', 'started', ''], ['relocating', 'relocating', '▶'], ['initializing', 'initializing', '○'], ['unassigned', 'unassigned', '']] as [s, label, glyph] (s)}
+    {#each [['started', 'started', ''], ['relocating', 'relocating', '▶'], ['initializing', 'initializing', '○'], ['unassigned', 'unassigned', '']].filter(([s]) => unassigned || s !== 'unassigned') as [s, label, glyph] (s)}
       <span class="item">
         <span class="sw primary {s}">{glyph}</span>
         <span class="sw replica {s}">{glyph}</span>
@@ -43,14 +44,14 @@
       <span class="item muted">{METRIC_UNIT[layer]}, per cell or tile, logarithmic steps</span>
       <span class="item"><span class="sw heat" style:background="var(--g-heat-2)" style:color="var(--g-ink-light)">▶</span>relocating</span>
       <span class="item"><span class="sw heat" style:background="var(--g-heat-2)" style:color="var(--g-ink-light)">○</span>initializing</span>
-      <span class="item"><span class="sw primary unassigned"></span>unassigned (state style)</span>
+      {#if unassigned}<span class="item"><span class="sw primary unassigned"></span>unassigned (state style)</span>{/if}
     </div>
   {:else if variant === 'grid'}
     <div class="grp">
       <span class="gt">Zoomed out</span>
       <span class="item"><span class="ramp" aria-hidden="true"></span>all started, darker = more shards</span>
-      <span class="item"><span class="sw tile amber"></span>some relocating, initializing or unassigned</span>
-      <span class="item"><span class="sw tile red"></span>unassigned primary</span>
+      <span class="item"><span class="sw tile amber"></span>some relocating, initializing{unassigned ? ' or unassigned' : ''}</span>
+      {#if unassigned}<span class="item"><span class="sw tile red"></span>unassigned primary</span>{/if}
     </div>
   {/if}
   <div class="grp">
