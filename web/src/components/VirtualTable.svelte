@@ -36,7 +36,7 @@
   import { nextSortState, type SortDir, type SortState } from '../lib/sorting';
   import { createVirtualizer } from '@tanstack/svelte-virtual';
   import type { Snippet } from 'svelte';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { WindowedList } from '../lib/windowed.svelte';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
@@ -102,8 +102,62 @@
     untrack(() => scroller?.scrollTo({ top: 0 }));
   });
 
+  // Header words stay whole: a column whose header (label, sort arrow room, help icon) does not fit in its track is
+  // widened to what the header needs, measured once the header is drawn. The table then scrolls sideways instead of
+  // cutting a header with an ellipsis.
+  let headerEl = $state<HTMLDivElement>();
+  let grow = $state<Record<string, number>>({});
+
+  function widened(c: Column): string {
+    const need = grow[c.key];
+    if (need === undefined) return c.width;
+    const fixed = /^(\d+(?:\.\d+)?)px$/.exec(c.width);
+    if (fixed) return `${Math.max(Number(fixed[1]), need)}px`;
+    const range = /^minmax\(\s*(\d+(?:\.\d+)?)px\s*,(.*)\)$/.exec(c.width);
+    if (range) return `minmax(${Math.max(Number(range[1]), need)}px,${range[2]})`;
+    return c.width;
+  }
+  function baseMin(c: Column): number {
+    const m = /^(?:minmax\(\s*)?(\d+(?:\.\d+)?)px/.exec(c.width);
+    return m ? Number(m[1]) : 0;
+  }
+
+  function measureHeaders() {
+    if (!headerEl) return;
+    const cells = Array.from(headerEl.querySelectorAll<HTMLElement>(':scope > [role="columnheader"]:not(.check)'));
+    const next = { ...untrack(() => grow) };
+    let changed = false;
+    columns.forEach((c, i) => {
+      const el = cells[i];
+      if (!el || el.scrollWidth <= el.clientWidth) return;
+      const need = Math.ceil(el.scrollWidth) + 1;
+      if (need > (next[c.key] ?? 0)) {
+        next[c.key] = need;
+        changed = true;
+      }
+    });
+    if (changed) grow = next;
+  }
+  $effect(() => {
+    void columns;
+    void headerEl;
+    void scroller;
+    untrack(() => {
+      void tick().then(measureHeaders);
+      void document.fonts?.ready.then(measureHeaders);
+    });
+  });
+  // The header may not fit the width of its track after a resize either: measure again when the scroller changes size.
+  $effect(() => {
+    if (!scroller || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => measureHeaders());
+    ro.observe(scroller);
+    return () => ro.disconnect();
+  });
+  const extraWidth = $derived(columns.reduce((sum, c) => sum + Math.max(0, (grow[c.key] ?? 0) - baseMin(c)), 0));
+
   const template = $derived(
-    `${selection ? '36px ' : ''}${columns.map((c) => c.width).join(' ')}`,
+    `${selection ? '36px ' : ''}${columns.map(widened).join(' ')}`,
   );
 
   const firstLoaded = $derived(list.matched !== null);
@@ -129,8 +183,8 @@
 
 <div class="table-wrap">
   <div class="scroller" bind:this={scroller} style:--cols={template}>
-    <div class="inner" role="table" aria-label={label} aria-rowcount={count + 1} style:min-width="{minWidth}px">
-      <div class="header row-grid" role="row" style:height="{HEADER_HEIGHT}px">
+    <div class="inner" role="table" aria-label={label} aria-rowcount={count + 1} style:min-width="{minWidth + extraWidth}px">
+      <div class="header row-grid" bind:this={headerEl} role="row" style:height="{HEADER_HEIGHT}px">
         {#if selection}
           <div class="cell check" role="columnheader" data-sort-exempt="The selection checkboxes, not data">
             <input

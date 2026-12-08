@@ -245,7 +245,7 @@
           </label>
           {#if netMode !== 'off'}<Hint text={NET_HINT[netMode]} label="About the traffic figures" />{/if}
         </div>
-        <div class="cards">
+        <div class="cards" class:withnet={netMode !== 'off'}>
           {#each visibleBars as n (n.name)}
             <div
               class="card"
@@ -269,7 +269,7 @@
                   class="net mono"
                   data-testid="reloc-node-net"
                   title="{nc.available ? `${netTitle(netMode, 'rx', nr, netReady)} ${netTitle(netMode, 'tx', nr, netReady)}` : 'This node reports no figure of this kind.'}"
-                  >in {nc.rx} out {nc.tx}</span
+                  ><span class="part">in {nc.rx}</span> <span class="part">out {nc.tx}</span></span
                 >
               {/if}
             </div>
@@ -428,6 +428,9 @@
   .net {
     font-size: 11.5px;
     color: var(--text-muted);
+  }
+  /* The two figures wrap between "in" and "out" when a card is narrow, never in the middle of one. */
+  .net .part {
     white-space: nowrap;
   }
   .nodes {
@@ -459,6 +462,10 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
     gap: 6px;
+  }
+  /* With the traffic line a card is wide enough for "in 999 MB/s out 999 MB/s". */
+  .cards.withnet {
+    grid-template-columns: repeat(auto-fill, minmax(214px, 1fr));
   }
   .card {
     display: flex;
