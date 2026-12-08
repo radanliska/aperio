@@ -24,7 +24,7 @@ const STEPS = [5 * SECOND, 10 * SECOND, 30 * SECOND, MINUTE, 2 * MINUTE, 5 * MIN
 
 function pickStep(lowMs: number, highMs: number): number {
   const wanted = Math.max(highMs - lowMs, lowMs / 20);
-  let step = STEPS[0];
+  let step: number = 5 * SECOND;
   for (const s of STEPS) if (s <= wanted) step = s;
   return step;
 }
