@@ -14,6 +14,7 @@ use ap_api::{
 use memchr::memmem;
 use rustc_hash::FxHasher;
 
+use crate::search::{ExtraText, Terms, values_lower};
 use crate::snapshot::ClusterSnapshot;
 use crate::sort::{IndexSort, NodeSort, SortDir};
 use crate::tables::{Health, ShardState, role, state_bit};
@@ -66,12 +67,14 @@ fn clamp(n: usize) -> u32 {
 // ------------------------------------------------------------------ name matching
 
 /// `q`: a case-insensitive substring, or a glob over the whole name when it contains `*`.
+#[derive(Debug, Clone)]
 pub(crate) enum NameMatcher {
     Any,
     Substring(Box<memmem::Finder<'static>>),
     Glob(Glob),
 }
 
+#[derive(Debug, Clone)]
 pub(crate) struct Glob {
     /// Lowercased literal pieces between the `*`s (empty pieces dropped).
     parts: Vec<Vec<u8>>,
@@ -244,7 +247,8 @@ impl AttrFilter {
 
 /// A validated index filter (`q`, `health`, `status`).
 struct IndexMatcher {
-    name: NameMatcher,
+    /// The free-text term: every word has to match some column of the row.
+    terms: Terms,
     /// Bitset over [`Health`] codes; `None` = no health filter.
     health: Option<u8>,
     /// `(open, closed)` accepted; `None` = no status filter.
@@ -283,7 +287,7 @@ impl IndexMatcher {
     ) -> Result<Self, QueryError> {
         Ok(Self {
             shard_states: parse_shard_states(shard_state)?,
-            name: NameMatcher::new(q),
+            terms: Terms::new(q),
             health: parse_list(health, |v| {
                 Health::parse(v)
                     .map(|h| 1u8 << (h as u8))
@@ -307,18 +311,25 @@ impl IndexMatcher {
     }
 
     fn is_empty(&self) -> bool {
-        self.name.is_any()
+        self.terms.is_any()
             && self.health.is_none()
             && self.status.is_none()
             && self.shard_states.is_none()
     }
 
-    /// Keep-mask in storage order, or `None` when nothing is filtered.
-    fn mask(&self, s: &ClusterSnapshot) -> Option<Vec<bool>> {
+    /// Keep-mask in storage order, or `None` when nothing is filtered. `rates` are the sampled
+    /// rate columns of the screen; their figures are searched too (only for a row whose
+    /// snapshot text did not match already).
+    fn mask(
+        &self,
+        s: &ClusterSnapshot,
+        rates: Option<&crate::rates::IndexRates>,
+    ) -> Option<Vec<bool>> {
         if self.is_empty() {
             return None;
         }
         let t = &s.indices;
+        let text = t.search_text();
         Some(mask(t.len(), |i| {
             if let Some((open, closed)) = self.status {
                 let is_closed = t.closed[i];
@@ -337,7 +348,12 @@ impl IndexMatcher {
             {
                 return false;
             }
-            self.name.matches(t.names_lc.get(i))
+            self.terms.matches_with(text.get(i), || {
+                let (indexing, search) = rates?.get(t.names.get(i))?;
+                Some(values_lower(
+                    &serde_json::json!({"indexing_per_s": indexing, "search_per_s": search}),
+                ))
+            })
         }))
     }
 }
@@ -370,7 +386,7 @@ pub fn resolve_filter<'s>(
         filter.shard_state.as_deref(),
     )?;
     let order = s.indices.sorted(IndexSort::Name, SortDir::Asc);
-    let keep = matcher.mask(s);
+    let keep = matcher.mask(s, None);
     Ok(order
         .iter()
         .filter(|&&i| keep.as_ref().is_none_or(|m| m[i as usize]))
@@ -386,7 +402,7 @@ pub fn count_filter(s: &ClusterSnapshot, filter: &IndexFilter) -> Result<u32, Qu
         filter.status.as_deref(),
         filter.shard_state.as_deref(),
     )?;
-    Ok(match matcher.mask(s) {
+    Ok(match matcher.mask(s, None) {
         None => clamp(s.indices.len()),
         Some(m) => clamp(m.iter().filter(|k| **k).count()),
     })
@@ -486,7 +502,7 @@ pub(crate) fn select<'s>(
     let matcher = IndexMatcher::new(filter.0, filter.1, filter.2, filter.3)?;
     Ok(Selection {
         perm: s.indices.sorted(field, dir),
-        keep: matcher.mask(s),
+        keep: matcher.mask(s, None),
     })
 }
 
@@ -540,7 +556,7 @@ pub fn indices_window_rated(
         }
         _ => s.indices.sorted(field, paging.dir),
     };
-    let mut keep = matcher.mask(s);
+    let mut keep = matcher.mask(s, rates);
     if let (true, Some(r)) = (q.writing.unwrap_or(false), rates) {
         let writing = mask(s.indices.len(), |i| r.is_writing(s.indices.names.get(i)));
         keep = Some(match keep {
@@ -599,6 +615,40 @@ pub fn nodes_window_with(
     nodes_window_rated(s, q, watermarks, None)
 }
 
+/// The text of the columns of node `i` that are not part of the snapshot: what `extra` holds for
+/// its name and the "To watermark" cell. `None` when there is neither.
+fn node_extra_text(
+    s: &ClusterSnapshot,
+    i: usize,
+    watermarks: Option<&ap_api::Watermarks>,
+    extra: Option<&ExtraText>,
+) -> Option<String> {
+    let mut out = extra
+        .and_then(|e| e.get(s.nodes.names.get(i)))
+        .cloned()
+        .unwrap_or_default();
+    if let (Some(w), Some(total), Some(used)) = (
+        watermarks,
+        s.nodes
+            .disk_total
+            .get(i)
+            .copied()
+            .filter(|&v| v != crate::tables::NULL_U64),
+        s.nodes
+            .disk_used
+            .get(i)
+            .copied()
+            .filter(|&v| v != crate::tables::NULL_U64),
+    ) && let Some(marks) = crate::watermarks::marks_for(w, total)
+    {
+        if !out.is_empty() {
+            out.push(crate::search::SEP);
+        }
+        out.push_str(&crate::watermarks::to_mark_text(used, &marks).to_lowercase());
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// The value a node window sorts by for the sorts that come from sampled sources other than the
 /// rates (network traffic, time until the disk is full), by node name; a node without an entry
 /// is last in both directions.
@@ -637,9 +687,23 @@ pub fn nodes_window_sorted(
     rates: Option<&NodeRates>,
     values: Option<&NodeSortValues>,
 ) -> Result<NodeWindow, QueryError> {
+    nodes_window_full(s, q, watermarks, rates, values, None)
+}
+
+/// [`nodes_window_sorted`] whose free-text filter also searches `extra`: the text of the sampled
+/// columns (rates, network traffic, disk-full estimate) of each node by name, written by
+/// [`add_extra`]. The "To watermark" column is searched too when the watermarks are given.
+pub fn nodes_window_full(
+    s: &ClusterSnapshot,
+    q: &WindowQuery,
+    watermarks: Option<&ap_api::Watermarks>,
+    rates: Option<&NodeRates>,
+    values: Option<&NodeSortValues>,
+    extra: Option<&ExtraText>,
+) -> Result<NodeWindow, QueryError> {
     let field = NodeSort::parse(q.sort.as_deref())?;
     let paging = Paging::new(q)?;
-    let matcher = NameMatcher::new(q.q.as_deref());
+    let terms = Terms::new(q.q.as_deref());
     let roles = RoleFilter::parse(q.role.as_deref(), q.role_mode.as_deref())?;
     let attrs = AttrFilter::parse(q.attr.as_deref())?;
 
@@ -670,9 +734,11 @@ pub fn nodes_window_sorted(
         }
         _ => s.nodes.sorted(field, paging.dir),
     };
-    let keep = (!matcher.is_any() || roles.is_some() || attrs.is_some()).then(|| {
+    let text = s.nodes.search_text();
+    let keep = (!terms.is_any() || roles.is_some() || attrs.is_some()).then(|| {
         mask(s.nodes.len(), |i| {
-            (matcher.is_any() || matcher.matches(s.nodes.names_lc.get(i)))
+            (terms.is_any()
+                || terms.matches_with(text.get(i), || node_extra_text(s, i, watermarks, extra)))
                 && roles.is_none_or(|r| r.accepts(s.nodes.role_mask[i]))
                 && attrs.as_ref().is_none_or(|a| a.accepts(&s.nodes, i))
         })
@@ -701,8 +767,8 @@ pub fn nodes_window_sorted(
     })
 }
 
-/// Keep-mask over the node table for the overview's node rows: `node` (substring or glob, like
-/// `q`), `role`/`role_mode`, and `attr` (the filters of `GET nodes`). `None` when nothing is
+/// Keep-mask over the node table for the overview's node rows: `node` (free text over every
+/// column of the Nodes table, like `q` of `GET nodes`), `role`/`role_mode`, and `attr` (the filters of `GET nodes`). `None` when nothing is
 /// filtered.
 pub(crate) fn node_row_mask(
     s: &ClusterSnapshot,
@@ -711,13 +777,14 @@ pub(crate) fn node_row_mask(
     role_mode: Option<&str>,
     attr: Option<&str>,
 ) -> Result<Option<Vec<bool>>, QueryError> {
-    let matcher = NameMatcher::new(node);
+    let terms = Terms::new(node);
     let roles = RoleFilter::parse(role, role_mode)?;
     let attrs = AttrFilter::parse(attr)?;
     Ok(
-        (!matcher.is_any() || roles.is_some() || attrs.is_some()).then(|| {
+        (!terms.is_any() || roles.is_some() || attrs.is_some()).then(|| {
+            let text = s.nodes.search_text();
             mask(s.nodes.len(), |i| {
-                (matcher.is_any() || matcher.matches(s.nodes.names_lc.get(i)))
+                (terms.is_any() || terms.matches(text.get(i)))
                     && roles.is_none_or(|r| r.accepts(s.nodes.role_mask[i]))
                     && attrs.as_ref().is_none_or(|a| a.accepts(&s.nodes, i))
             })
@@ -1337,6 +1404,211 @@ mod tests {
         assert_eq!(w.total, 3);
         assert_eq!(w.matched as usize, w.rows.len());
         w.rows.into_iter().map(|r| r.name).collect()
+    }
+
+    fn leaves(v: &serde_json::Value, out: &mut Vec<(String, String)>, key: &str) {
+        match v {
+            serde_json::Value::Null => out.push((key.to_owned(), String::new())),
+            serde_json::Value::Array(a) => a.iter().for_each(|x| leaves(x, out, key)),
+            serde_json::Value::Object(m) => m.iter().for_each(|(k, x)| leaves(x, out, k)),
+            serde_json::Value::String(t) => out.push((key.to_owned(), t.to_lowercase())),
+            serde_json::Value::Bool(b) => {
+                out.push((key.to_owned(), if *b { key } else { "false" }.to_owned()))
+            }
+            serde_json::Value::Number(n) => {
+                let whole = n.as_f64().filter(|f| f.fract() == 0.0 && n.is_f64());
+                out.push((
+                    key.to_owned(),
+                    whole.map_or_else(|| n.to_string(), |f| format!("{f:.0}")),
+                ));
+            }
+        }
+    }
+
+    /// The search string of a row holds every value of the row the screen shows: a field added to
+    /// the row type later is found here without any other change, and this test sees a new field
+    /// that no sample row fills.
+    #[test]
+    fn index_search_text_holds_every_column_of_the_row() {
+        let s = snapshot();
+        let t = &s.indices;
+        let i = (0..t.len()).find(|&i| t.name(i) == "Logs-A").unwrap();
+        let row = serde_json::to_value(t.row(i)).unwrap();
+        let mut found = Vec::new();
+        leaves(&row, &mut found, "");
+        let text = t.search_text().get(i).to_owned();
+        for (key, value) in &found {
+            assert!(!value.is_empty(), "the sample row must fill {key:?}");
+            assert!(
+                text.contains(value.as_str()),
+                "{key:?}={value:?} not in {text:?}"
+            );
+        }
+        // Sizes and dates as the screen shows them.
+        for shown in ["3.91 kb", "1.95 kb", "2024-03-09 16:00", "2024-03-09"] {
+            assert!(text.contains(shown), "{shown:?} not in {text:?}");
+        }
+        assert!(t.search_text().get(2).contains("closed"));
+        assert!(text.chars().all(|c| !c.is_uppercase()));
+    }
+
+    #[test]
+    fn index_free_text_searches_every_column() {
+        let s = snapshot();
+        let run = |query: &str| -> Vec<String> {
+            indices_window(
+                &s,
+                &WindowQuery {
+                    q: Some(query.into()),
+                    ..q()
+                },
+            )
+            .expect("w")
+            .rows
+            .into_iter()
+            .map(|r| r.name)
+            .collect()
+        };
+        assert_eq!(run("yellow"), ["logs-b"]);
+        assert_eq!(run("GREEN 4000"), ["Logs-A"]);
+        assert_eq!(run("4000 green"), ["Logs-A"]);
+        assert_eq!(run("close"), ["closed-1"]);
+        assert_eq!(run("u3"), ["closed-1"]);
+        assert_eq!(run("2023-11-14"), ["logs-b", "logs-c"]);
+        assert_eq!(run("3.91 kb"), ["Logs-A"]);
+        assert_eq!(run("LOGS-B Yellow"), ["logs-b"]);
+        assert_eq!(run("logs-*"), ["Logs-A", "logs-b", "logs-c"]);
+        assert_eq!(run("logs-* red"), Vec::<String>::new());
+        assert_eq!(run("red 3"), ["red-1"]);
+        assert!(run("zzz").is_empty());
+        assert!(run("logs zzz").is_empty());
+        assert_eq!(run("   ").len(), 5);
+        // Bulk operations resolve the same way.
+        let filter = ap_api::IndexFilter {
+            q: Some("yellow".into()),
+            ..Default::default()
+        };
+        assert_eq!(resolve_filter(&s, &filter).unwrap(), ["logs-b"]);
+        assert_eq!(count_filter(&s, &filter).unwrap(), 1);
+    }
+
+    #[test]
+    fn node_search_text_holds_every_column_of_the_row() {
+        let mut s = snapshot();
+        s.nodes.set_cores(|_| Some(8));
+        s.nodes.reset_search();
+        let rows = vec![
+            ("N2".to_owned(), "zone".to_owned(), "dc2".to_owned()),
+            ("N2".to_owned(), "rack".to_owned(), "r7".to_owned()),
+        ];
+        s.nodes.attrs = crate::snapshot::attrs_of(&s.nodes, &rows);
+        s.nodes.reset_search();
+        let t = &s.nodes;
+        let i = (0..t.len()).find(|&i| t.name(i) == "N2").unwrap();
+        let row = serde_json::to_value(t.row(i)).unwrap();
+        let mut found = Vec::new();
+        leaves(&row, &mut found, "");
+        let text = t.search_text().get(i).to_owned();
+        for (key, value) in &found {
+            // The marks come with the request (watermarks) and are searched as "To watermark".
+            if key == "disk_marks" {
+                continue;
+            }
+            assert!(!value.is_empty(), "the sample row must fill {key:?}");
+            assert!(
+                text.contains(value.as_str()),
+                "{key:?}={value:?} not in {text:?}"
+            );
+        }
+        for shown in [
+            "3d 0h",
+            "8.00 gb",
+            "10.0.0.10",
+            "8.15.0",
+            "dc2",
+            "r7",
+            "data",
+            "ingest",
+            "master-eligible",
+        ] {
+            assert!(text.contains(shown), "{shown:?} not in {text:?}");
+        }
+        // A node that is not master-eligible has no `master` among its roles words.
+        let n3 = (0..t.len()).find(|&i| t.name(i) == "n3").unwrap();
+        assert!(t.search_text().get(n3).contains("coordinating"));
+    }
+
+    #[test]
+    fn node_free_text_searches_every_column() {
+        let mut s = snapshot();
+        let rows = vec![
+            ("n1".to_owned(), "zone".to_owned(), "dc1".to_owned()),
+            ("N2".to_owned(), "zone".to_owned(), "dc2".to_owned()),
+        ];
+        s.nodes.attrs = crate::snapshot::attrs_of(&s.nodes, &rows);
+        s.nodes.reset_search();
+        let run = |query: &str| -> Vec<String> {
+            nodes_window(
+                &s,
+                &WindowQuery {
+                    q: Some(query.into()),
+                    ..q()
+                },
+            )
+            .expect("w")
+            .rows
+            .into_iter()
+            .map(|r| r.name)
+            .collect()
+        };
+        assert_eq!(run("8.15.1"), ["n1"]);
+        assert_eq!(run("8.15"), ["n1", "N2"]);
+        assert_eq!(run("10.0.0.3"), ["n3"]);
+        assert_eq!(run("10.0.0.*"), ["n1", "N2", "n3"]);
+        assert_eq!(run("dc2"), ["N2"]);
+        assert_eq!(run("DC1 8.15.1"), ["n1"]);
+        assert_eq!(run("dc1 8.15.0"), Vec::<String>::new());
+        assert_eq!(run("coordinating"), ["n3"]);
+        assert_eq!(run("data"), ["n1", "N2"]);
+        assert_eq!(run("3d 0h"), ["N2"]);
+        assert_eq!(run("master"), ["n1", "N2"]);
+        assert!(run("zzz").is_empty());
+        // The name still works, with the pattern syntax.
+        assert_eq!(run("n*3"), ["n3"]);
+    }
+
+    #[test]
+    fn sampled_node_columns_are_searched_through_the_extra_text() {
+        let s = snapshot();
+        let mut extra = ExtraText::new();
+        crate::search::add_extra(
+            &mut extra,
+            "n1",
+            &serde_json::json!({"indexing_per_s": 12.5, "rx_total": 1_610_612_736u64}),
+        );
+        let run = |query: &str, extra: Option<&ExtraText>| -> Vec<String> {
+            nodes_window_full(
+                &s,
+                &WindowQuery {
+                    q: Some(query.into()),
+                    ..q()
+                },
+                None,
+                None,
+                None,
+                extra,
+            )
+            .expect("w")
+            .rows
+            .into_iter()
+            .map(|r| r.name)
+            .collect()
+        };
+        assert_eq!(run("12.5", Some(&extra)), ["n1"]);
+        assert_eq!(run("12.5 8.15.1", Some(&extra)), ["n1"]);
+        assert_eq!(run("12.5 8.15.0", Some(&extra)), Vec::<String>::new());
+        assert_eq!(run("1610612736", Some(&extra)), ["n1"]);
+        assert!(run("12.5", None).is_empty());
     }
 
     #[test]

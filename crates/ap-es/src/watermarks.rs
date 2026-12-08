@@ -189,6 +189,27 @@ pub fn distance_to_next(used: u64, m: &DiskMarks) -> i64 {
     (next - used).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
 
+/// The "To watermark" cell as the Nodes screen writes it (`12 GB to low`, `over low, 3 GB to high`,
+/// `over flood stage`), for the free-text filter.
+pub fn to_mark_text(used: u64, m: &DiskMarks) -> String {
+    const NAMES: [&str; 3] = ["low", "high", "flood stage"];
+    let marks = [m.low, m.high, m.flood];
+    let passed = marks.iter().take_while(|&&t| used >= t).count();
+    if passed >= 3 {
+        return "over flood stage".to_owned();
+    }
+    let room = format!(
+        "{} to {}",
+        crate::search::format_bytes((marks[passed] - used) as f64),
+        NAMES[passed]
+    );
+    if passed == 0 {
+        room
+    } else {
+        format!("over {}, {room}", NAMES[passed - 1])
+    }
+}
+
 /// A stable fingerprint of the content, for the ETag of a window that carries the marks.
 pub fn fingerprint(w: &Watermarks) -> u64 {
     use std::hash::{Hash, Hasher};

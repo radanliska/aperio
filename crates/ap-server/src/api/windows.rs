@@ -13,6 +13,9 @@ use crate::error::ApiErr;
 use crate::extract::ApiQuery;
 use crate::state::AppState;
 
+/// A table with more rows than this is scanned on the blocking pool when a text filter is set.
+const BIG_TABLE: usize = 5_000;
+
 /// What the debug layer reports about a window answer (counts only, never a row).
 fn note_window(total: u32, matched: u32, rows: usize) {
     ap_debug::note("total", u64::from(total));
@@ -55,8 +58,11 @@ pub async fn indices(
         ^ rates
             .as_ref()
             .map_or(0, |r| (r.at_ms as u64).rotate_left(42));
-    // Sorting or filtering by a rate walks every index (50,000 name lookups): off the runtime.
-    let heavy = rates.is_some() && ap_es::index_window_needs_rates(&query);
+    // Sorting or filtering by a rate walks every index (50,000 name lookups), and so does a text
+    // filter (a scan over the search string of every index): off the runtime.
+    let heavy = (rates.is_some() && ap_es::index_window_needs_rates(&query))
+        || (snapshot.indices.len() > BIG_TABLE
+            && query.q.as_deref().is_some_and(|q| !q.trim().is_empty()));
     let prepared = if heavy && !super::is_not_modified(&headers, &uri, version) {
         let (snapshot, rates, query) = (Arc::clone(&snapshot), rates.clone(), query.clone());
         let window = tokio::task::spawn_blocking(move || {
@@ -149,6 +155,10 @@ pub async fn nodes(
             }
             _ => (None, 0),
         };
+    // The sampled columns the screen shows (`with=rates,net,fill`) are searched by the free-text
+    // filter too: their figures come from the same shared, cached reads as the columns. Asked only
+    // while a text is typed; a refusal leaves that column out of the search.
+    let (extra, extra_taken_at) = node_extra_text(&state, &creds, &query).await;
     let snapshot = load_snapshot(&state, &creds).await;
     let snapshot = snapshot?;
     // The marks are part of the answer, so a change of the watermarks changes the tag, and so does a
@@ -156,19 +166,81 @@ pub async fn nodes(
     let tag_version = snapshot.version
         ^ ap_es::watermarks::fingerprint(&watermarks).rotate_left(21)
         ^ (rates_taken_at as u64).rotate_left(42)
-        ^ (net_taken_at as u64).rotate_left(7);
+        ^ (net_taken_at as u64).rotate_left(7)
+        ^ (extra_taken_at as u64).rotate_left(13);
     let age = super::snapshot_age(snapshot.taken_at);
     let mut response = etagged_json(&headers, &uri, tag_version, || {
-        let window = ap_es::nodes_window_sorted(
+        let window = ap_es::nodes_window_full(
             &snapshot,
             &query,
             Some(&watermarks),
             rates.as_ref(),
             net_values.as_ref(),
+            extra.as_ref(),
         )?;
         note_window(window.total, window.matched, window.rows.len());
         Ok(window)
     })?;
     super::set_data_age(&mut response, age);
     Ok(response)
+}
+
+/// The text of the sampled node columns named in `with`, by node name, and the newest sample time
+/// (for the ETag). Empty without a free-text filter.
+async fn node_extra_text(
+    state: &Arc<AppState>,
+    creds: &ClusterCreds,
+    query: &WindowQuery,
+) -> (Option<ap_es::search::ExtraText>, i64) {
+    use ap_es::search::{ExtraText, add_extra};
+    let wanted = |name: &str| {
+        query
+            .with
+            .as_deref()
+            .is_some_and(|w| w.split(',').any(|v| v.trim() == name))
+    };
+    if query.q.as_deref().is_none_or(|q| q.trim().is_empty()) {
+        return (None, 0);
+    }
+    let mut extra = ExtraText::new();
+    let mut at = 0i64;
+    let ops = &state.ops_insight;
+    if wanted("rates")
+        && let Ok(r) = ops
+            .rates(&creds.client, &creds.auth, &creds.cluster, &creds.cache_key)
+            .await
+    {
+        at ^= r.taken_at;
+        for n in &r.nodes {
+            add_extra(&mut extra, &n.node, n);
+        }
+    }
+    if wanted("net")
+        && let Ok(kind) = ap_es::nodenet::NetKind::parse(query.net.as_deref())
+        && let Ok(r) = ops
+            .node_network(
+                &creds.client,
+                &creds.auth,
+                &creds.cluster,
+                &creds.cache_key,
+                kind,
+            )
+            .await
+    {
+        at ^= r.taken_at.rotate_left(5);
+        for n in &r.nodes {
+            add_extra(&mut extra, &n.node, n);
+        }
+    }
+    if wanted("fill")
+        && let Ok(r) = ops
+            .node_disk_fill(&creds.client, &creds.auth, &creds.cluster, &creds.cache_key)
+            .await
+    {
+        at ^= r.taken_at.rotate_left(9);
+        for n in &r.nodes {
+            add_extra(&mut extra, &n.node, n);
+        }
+    }
+    ((!extra.is_empty()).then_some(extra), at)
 }

@@ -414,6 +414,9 @@ pub(crate) fn assemble(
         }
     };
 
+    // The free-text search strings: built here, on the blocking pool, so that no filter request
+    // pays for them.
+    let _ = (indices.search_text(), nodes.search_text());
     ClusterSnapshot {
         version: 0,
         taken_at,
