@@ -56,7 +56,7 @@ The container listens on port 9000 and reads `/etc/aperio/aperio.toml` (`APERIO_
 
 An LDAP or Active Directory login in front of Aperio is optional and configured in the file (`[auth]` and `[auth.ldap]`); see the configuration reference linked below.
 
-Kubernetes: a Helm chart is in https://github.com/radanliska/aperio/tree/main/charts/aperio. It was installed and run in a local kind cluster, and the Argo CD route with a private registry (Harbor) was run in kind too (https://github.com/radanliska/aperio/blob/main/deploy/argocd/README.md); other clusters are not tested.
+Kubernetes: a Helm chart is in https://github.com/radanliska/aperio/tree/main/charts/aperio. It was installed and run in a local kind cluster, and the Argo CD route with a private registry (Harbor) was run in kind too (https://github.com/radanliska/aperio/blob/main/deploy/argocd/README.md).
 
 ## Links
 

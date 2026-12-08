@@ -2,7 +2,7 @@
 
 Runs [Aperio](../../README.md), the web admin UI for Elasticsearch 8 and 9, in Kubernetes. Aperio is source-available under the PolyForm Noncommercial License 1.0.0; see `COMMERCIAL.md` in the repository for commercial use.
 
-The chart is linted and rendered by the `chart` workflow (`helm lint charts/aperio`, `helm template`) and was installed and run in a local kind cluster before 0.6.0; other clusters, ingress controllers, and Argo CD were not tried here.
+The chart is linted and rendered by the `chart` workflow (`helm lint charts/aperio`, `helm template`) and was installed and run in a local kind cluster before 0.6.0; the Argo CD route with a private registry was run in kind too (`deploy/argocd/README.md`).
 
 ## Install
 
