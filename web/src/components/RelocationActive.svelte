@@ -221,11 +221,10 @@
 
     {#if idle}
       <p class="idle" data-testid="reloc-idle">
-        Nothing is moving right now. Shards move when Elasticsearch rebalances, when allocation rules change, or when you
-        relocate one. The limits above decide how many run at once; the Planned tab shows what the master intends to move next.
+        Nothing is relocating. Shards move when Elasticsearch rebalances; the Planned tab shows what the master intends to
+        move next.
       </p>
-    {/if}
-
+    {:else}
     <VirtualTable
       {list}
       {columns}
@@ -272,6 +271,7 @@
         {/if}
       {/snippet}
     </VirtualTable>
+    {/if}
   </div>
 
   {#if selected}
