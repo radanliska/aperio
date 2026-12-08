@@ -206,9 +206,10 @@ test('health check: the dated data stream groups', async ({ page }) => {
   const panel = check.getByTestId('dated-panel');
   await expect(panel.getByTestId('dated-row').first()).toBeVisible();
   await noBanner(page);
-  // bring the group list under the sticky bars, so the picture is a plain viewport like the others
-  await panel.getByText('All groups').scrollIntoViewIfNeeded();
-  await page.evaluate(() => window.scrollBy(0, -20));
+  // the card of the check starts 12 px below the sticky bars (they end at 120 px), so no row of the check above peeks out under them
+  await check.scrollIntoViewIfNeeded();
+  const top = await check.evaluate((el) => el.getBoundingClientRect().top);
+  await page.evaluate((dy) => window.scrollBy(0, dy), top - 132);
   await shot(page, 'health-check-dated');
 });
 
