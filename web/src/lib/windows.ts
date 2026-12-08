@@ -17,6 +17,10 @@ export interface IndexQuery {
    * matches, as the server accepts a comma-separated list).
    */
   shardState: string[];
+  /** Show the indexing and search rate columns (the server then reads the shared counters). */
+  rates?: boolean;
+  /** Keep only the indices that are indexing documents now (rate above zero); needs `rates`. */
+  writing?: boolean;
 }
 
 /** The shard-state chips, in display order; the names are what `shard_state=` accepts. */
@@ -92,16 +96,30 @@ export function clickShardState(v: Pick<IndexQuery, 'status' | 'shardState'>, st
 }
 
 /** True when anything narrows the index list. */
-export function hasIndexFilter(v: Pick<IndexQuery, 'q' | 'health' | 'status' | 'shardState'>): boolean {
-  return v.q.trim() !== '' || v.health.length > 0 || v.status.length > 0 || v.shardState.length > 0;
+export function hasIndexFilter(v: Pick<IndexQuery, 'q' | 'health' | 'status' | 'shardState' | 'writing'>): boolean {
+  return v.q.trim() !== '' || v.health.length > 0 || v.status.length > 0 || v.shardState.length > 0 || v.writing === true;
 }
 
-/** Clears the name filter, the chips, and the shard states (sorting stays). */
+/** Clears the name filter, the chips, the shard states, and "writing now" (sorting stays). */
 export function resetIndexFilter(v: IndexQuery): void {
   v.q = '';
   v.health = [];
   v.status = [];
   v.shardState = [];
+  if (v.writing) v.writing = false;
+}
+
+/** Sort keys that exist only while the rate columns are on. */
+export const INDEX_RATE_SORTS: readonly string[] = ['indexing', 'search'];
+
+/**
+ * The query parameters for the rates of `GET indices`: `rates` whenever the columns are on (or the
+ * "writing now" filter, which needs them), `writing` only with them. Nothing is sent when off, so
+ * the server reads no counter.
+ */
+export function indexRateParams(v: Pick<IndexQuery, 'rates' | 'writing'>): { rates?: true; writing?: true } {
+  const rates = v.rates === true || v.writing === true;
+  return { rates: rates || undefined, writing: v.writing === true ? true : undefined };
 }
 
 /**
@@ -194,6 +212,7 @@ export function fetchIndexWindow(apiBase: string) {
         health: query.health.join(',') || undefined,
         status: query.status.join(',') || undefined,
         shard_state: query.shardState.join(',') || undefined,
+        ...indexRateParams(query),
       },
       signal,
     );
@@ -227,6 +246,8 @@ export function copyIndexQuery(v: IndexQuery): IndexQuery {
     health: [...v.health],
     status: [...v.status],
     shardState: [...v.shardState],
+    rates: v.rates === true,
+    writing: v.writing === true,
   };
 }
 

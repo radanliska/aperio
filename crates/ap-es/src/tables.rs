@@ -250,7 +250,18 @@ impl IndexTable {
             store_bytes: self.store_of(i),
             pri_store_bytes: self.pri_store_of(i),
             created: self.created_of(i),
+            indexing_per_s: None,
+            search_per_s: None,
         }
+    }
+
+    /// Row ids ordered by a rate per second that `rate(index name)` gives (largest first when
+    /// `Desc`). Indices without a rate sort last in both directions, ties by name. Not cached:
+    /// the rates come with the request.
+    pub fn sorted_by_rate(&self, dir: SortDir, rate: impl Fn(&str) -> Option<f64>) -> Box<[u32]> {
+        perm_by_key(&self.name_order, dir, |i| {
+            rate(self.names.get(i)).and_then(opt_f).map(f64_key)
+        })
     }
 
     /// Row ids in display order for `field`/`dir`; built on first use and cached.
@@ -267,6 +278,8 @@ impl IndexTable {
             IndexSort::Docs => perm_by_key(names, dir, |i| self.docs_of(i)),
             IndexSort::Store => perm_by_key(names, dir, |i| self.store_of(i)),
             IndexSort::Created => perm_by_key(names, dir, |i| self.created_of(i).map(i64_key)),
+            // Need the rates (`sorted_by_rate`); by name when asked without them.
+            IndexSort::Indexing | IndexSort::Search => names.perm(dir),
         })
     }
 

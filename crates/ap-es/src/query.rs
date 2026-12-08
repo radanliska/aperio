@@ -492,6 +492,30 @@ pub(crate) fn select<'s>(
 
 /// A window of the index list (`GET indices`).
 pub fn indices_window(s: &ClusterSnapshot, q: &WindowQuery) -> Result<IndexWindow, QueryError> {
+    indices_window_rated(s, q, None)
+}
+
+/// True when the window needs the rates before it can be cut: it sorts by one, or keeps only the
+/// indices that are writing. Such a window walks every index, so the caller runs it on the
+/// blocking pool.
+pub fn index_window_needs_rates(q: &WindowQuery) -> bool {
+    q.writing.unwrap_or(false)
+        || matches!(
+            q.sort.as_deref().map(str::trim),
+            Some(v) if v.eq_ignore_ascii_case("indexing") || v.eq_ignore_ascii_case("search")
+        )
+}
+
+/// [`indices_window`] with the rates of the indices: the rows carry `indexing_per_s` and
+/// `search_per_s`, `sort=indexing|search` orders by them (an index without a rate is last in
+/// both directions), and `writing=true` keeps the indices whose indexing rate is above zero
+/// (none until the rates are ready). With `rates` as `None` the rate sorts fall back to the name
+/// order and `writing` keeps everything.
+pub fn indices_window_rated(
+    s: &ClusterSnapshot,
+    q: &WindowQuery,
+    rates: Option<&crate::rates::IndexRates>,
+) -> Result<IndexWindow, QueryError> {
     let field = IndexSort::parse(q.sort.as_deref())?;
     let paging = Paging::new(q)?;
     let matcher = IndexMatcher::new(
@@ -501,10 +525,46 @@ pub fn indices_window(s: &ClusterSnapshot, q: &WindowQuery) -> Result<IndexWindo
         q.shard_state.as_deref(),
     )?;
 
-    let perm = s.indices.sorted(field, paging.dir);
-    let keep = matcher.mask(s);
+    let by_rate;
+    let perm: &[u32] = match (field, rates) {
+        (IndexSort::Indexing | IndexSort::Search, Some(r)) => {
+            by_rate = s.indices.sorted_by_rate(paging.dir, |name| {
+                let (indexing, search) = r.get(name)?;
+                if field == IndexSort::Indexing {
+                    indexing
+                } else {
+                    search
+                }
+            });
+            &by_rate
+        }
+        _ => s.indices.sorted(field, paging.dir),
+    };
+    let mut keep = matcher.mask(s);
+    if let (true, Some(r)) = (q.writing.unwrap_or(false), rates) {
+        let writing = mask(s.indices.len(), |i| r.is_writing(s.indices.names.get(i)));
+        keep = Some(match keep {
+            None => writing,
+            Some(mut k) => {
+                for (k, w) in k.iter_mut().zip(&writing) {
+                    *k &= *w;
+                }
+                k
+            }
+        });
+    }
     let (ids, matched) = cut(perm, keep.as_deref(), paging.offset, paging.limit);
-    let rows: Vec<IndexRow> = ids.iter().map(|&i| s.indices.row(i as usize)).collect();
+    let rows: Vec<IndexRow> = ids
+        .iter()
+        .map(|&i| {
+            let mut row = s.indices.row(i as usize);
+            if let Some((indexing, search)) = rates.and_then(|r| r.get(&row.name)) {
+                row.indexing_per_s = indexing;
+                row.search_per_s = search;
+            }
+            row
+        })
+        .collect();
     Ok(Window {
         version: s.version,
         taken_at: s.taken_at,
@@ -514,6 +574,10 @@ pub fn indices_window(s: &ClusterSnapshot, q: &WindowQuery) -> Result<IndexWindo
         rows,
         limits: s.limits.to_option(),
         watermarks: None,
+        rates: rates.map(|r| ap_api::WindowRates {
+            ready: r.ready,
+            window_s: r.window_s,
+        }),
     })
 }
 
@@ -597,6 +661,7 @@ pub fn nodes_window_rated(
         rows,
         limits: s.limits.to_option(),
         watermarks: watermarks.cloned(),
+        rates: None,
     })
 }
 
@@ -1398,5 +1463,131 @@ mod tests {
         assert!(etag_matches(&format!("\"x\", {a}"), &a));
         assert!(etag_matches("*", &a));
         assert!(!etag_matches("W/\"1-aa\"", &a));
+    }
+
+    fn rated() -> crate::rates::IndexRates {
+        // logs-b writes most, Logs-A a little, logs-c searches; red-1 has no rate yet; closed-1
+        // and logs-c are not writing.
+        crate::rates::IndexRates::from_rates(
+            1,
+            Some(10.0),
+            [
+                ("Logs-A".to_owned(), Some(2.0), Some(1.0)),
+                ("logs-b".to_owned(), Some(50.0), Some(0.0)),
+                ("logs-c".to_owned(), Some(0.0), Some(9.0)),
+                ("red-1".to_owned(), None, None),
+            ],
+        )
+    }
+
+    fn rated_names(query: WindowQuery) -> (Vec<String>, IndexWindow) {
+        let s = snapshot();
+        let w = indices_window_rated(&s, &query, Some(&rated())).expect("window");
+        (w.rows.iter().map(|r| r.name.clone()).collect(), w)
+    }
+
+    #[test]
+    fn rate_sorts_put_missing_rates_last_in_both_directions() {
+        let sort = |field: &str, dir: &str| {
+            rated_names(WindowQuery {
+                sort: Some(field.into()),
+                dir: Some(dir.into()),
+                ..q()
+            })
+            .0
+        };
+        assert_eq!(
+            sort("indexing", "desc"),
+            ["logs-b", "Logs-A", "logs-c", "closed-1", "red-1"]
+        );
+        assert_eq!(
+            sort("indexing", "asc"),
+            ["logs-c", "Logs-A", "logs-b", "closed-1", "red-1"]
+        );
+        assert_eq!(
+            sort("search", "desc"),
+            ["logs-c", "Logs-A", "logs-b", "closed-1", "red-1"]
+        );
+    }
+
+    #[test]
+    fn rows_carry_rates_and_the_window_says_whether_they_are_ready() {
+        let (_, w) = rated_names(q());
+        let a = w.rows.iter().find(|r| r.name == "Logs-A").expect("row");
+        assert_eq!((a.indexing_per_s, a.search_per_s), (Some(2.0), Some(1.0)));
+        assert_eq!(
+            w.rates,
+            Some(ap_api::WindowRates {
+                ready: true,
+                window_s: Some(10.0)
+            })
+        );
+        // Without rates the answer has none (and the rate sorts fall back to the name order).
+        let s = snapshot();
+        let plain = indices_window_rated(
+            &s,
+            &WindowQuery {
+                sort: Some("indexing".into()),
+                ..q()
+            },
+            None,
+        )
+        .expect("window");
+        assert!(plain.rates.is_none() && plain.rows.iter().all(|r| r.indexing_per_s.is_none()));
+        assert_eq!(
+            names(&plain),
+            ["closed-1", "Logs-A", "logs-b", "logs-c", "red-1"]
+        );
+    }
+
+    #[test]
+    fn writing_keeps_only_indices_with_a_rate_above_zero() {
+        let (names, w) = rated_names(WindowQuery {
+            writing: Some(true),
+            ..q()
+        });
+        assert_eq!(names, ["Logs-A", "logs-b"]);
+        assert_eq!((w.total, w.matched), (5, 2));
+        // Combined with the name filter.
+        let (names, _) = rated_names(WindowQuery {
+            writing: Some(true),
+            q: Some("logs-b".into()),
+            ..q()
+        });
+        assert_eq!(names, ["logs-b"]);
+        // Rates that are not ready yet: nothing is known to write.
+        let s = snapshot();
+        let early =
+            crate::rates::IndexRates::from_rates(1, None, [("logs-b".to_owned(), None, None)]);
+        let w = indices_window_rated(
+            &s,
+            &WindowQuery {
+                writing: Some(true),
+                ..q()
+            },
+            Some(&early),
+        )
+        .expect("window");
+        assert_eq!(w.matched, 0);
+        assert!(!w.rates.expect("state").ready);
+    }
+
+    #[test]
+    fn rate_window_detection() {
+        assert!(!index_window_needs_rates(&q()));
+        for sort in ["indexing", "SEARCH"] {
+            assert!(index_window_needs_rates(&WindowQuery {
+                sort: Some(sort.into()),
+                ..q()
+            }));
+        }
+        assert!(index_window_needs_rates(&WindowQuery {
+            writing: Some(true),
+            ..q()
+        }));
+        assert!(!index_window_needs_rates(&WindowQuery {
+            sort: Some("store".into()),
+            ..q()
+        }));
     }
 }

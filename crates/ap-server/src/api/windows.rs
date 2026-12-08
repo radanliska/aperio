@@ -27,10 +27,52 @@ pub async fn indices(
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Response, ApiErr> {
-    let snapshot = load_snapshot(&state, &creds).await?;
+    // The rates are read only when the table shows them (`rates=true`): one shared counter read
+    // (single-flight, 2 s). A refusal or a timeout leaves the table without rate columns, it never
+    // fails the list.
+    let want_rates = query.rates.unwrap_or(false);
+    let (snapshot, rates) = tokio::join!(load_snapshot(&state, &creds), async {
+        if !want_rates {
+            return None;
+        }
+        match state
+            .ops_insight
+            .index_table_rates(&creds.client, &creds.auth, &creds.cluster, &creds.cache_key)
+            .await
+        {
+            Ok(r) => Some(Arc::new(r)),
+            Err(error) => {
+                tracing::debug!(error = %error, "index rates unavailable");
+                ap_debug::note("index_rates_failed", 1);
+                None
+            }
+        }
+    });
+    let snapshot = snapshot?;
     let age = super::snapshot_age(snapshot.taken_at);
-    let mut response = etagged_json(&headers, &uri, snapshot.version, || {
-        let window = ap_es::indices_window(&snapshot, &query)?;
+    // A new sample of the rates changes the answer, so it changes the tag.
+    let version = snapshot.version
+        ^ rates
+            .as_ref()
+            .map_or(0, |r| (r.at_ms as u64).rotate_left(42));
+    // Sorting or filtering by a rate walks every index (50,000 name lookups): off the runtime.
+    let heavy = rates.is_some() && ap_es::index_window_needs_rates(&query);
+    let prepared = if heavy && !super::is_not_modified(&headers, &uri, version) {
+        let (snapshot, rates, query) = (Arc::clone(&snapshot), rates.clone(), query.clone());
+        let window = tokio::task::spawn_blocking(move || {
+            ap_es::indices_window_rated(&snapshot, &query, rates.as_deref())
+        })
+        .await
+        .map_err(|e| ApiErr::internal(format!("index window task failed: {e}")))??;
+        Some(window)
+    } else {
+        None
+    };
+    let mut response = etagged_json(&headers, &uri, version, || {
+        let window = match prepared {
+            Some(w) => w,
+            None => ap_es::indices_window_rated(&snapshot, &query, rates.as_deref())?,
+        };
         note_window(window.total, window.matched, window.rows.len());
         Ok(window)
     })?;

@@ -105,6 +105,17 @@ export function saveNodeUnits(units: NodeUnits): void {
   storage.setJson(KEY_NODE_UNITS, units);
 }
 
+// --- Indices table: the indexing and search rate columns (they cost one extra counter read per refresh) ---
+const KEY_INDEX_RATES = 'ap.indexRates';
+
+export function loadIndexRates(): boolean {
+  return storage.getJson<unknown>(KEY_INDEX_RATES, false) === true;
+}
+
+export function saveIndexRates(on: boolean): void {
+  storage.setJson(KEY_INDEX_RATES, on);
+}
+
 // --- ILM policies: retention as one bar column or as one column per tier ---
 const KEY_RETENTION_VIEW = 'ap.ilmRetention';
 

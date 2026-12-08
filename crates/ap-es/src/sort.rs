@@ -41,10 +41,14 @@ pub enum IndexSort {
     Docs,
     Store,
     Created,
+    /// Indexing and search rate per second: they come from the sampled counters, so the index
+    /// window sorts them itself (see `IndexTable::sorted_by_rate`).
+    Indexing,
+    Search,
 }
 
 impl IndexSort {
-    pub const ALL: [IndexSort; 8] = [
+    pub const ALL: [IndexSort; 10] = [
         Self::Name,
         Self::Health,
         Self::Status,
@@ -53,6 +57,8 @@ impl IndexSort {
         Self::Docs,
         Self::Store,
         Self::Created,
+        Self::Indexing,
+        Self::Search,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -65,6 +71,8 @@ impl IndexSort {
             Self::Docs => "docs",
             Self::Store => "store",
             Self::Created => "created",
+            Self::Indexing => "indexing",
+            Self::Search => "search",
         }
     }
 
@@ -76,7 +84,7 @@ impl IndexSort {
                 .find(|f| f.as_str().eq_ignore_ascii_case(v))
                 .ok_or_else(|| {
                     QueryError::BadRequest(format!(
-                        "unknown sort field {v:?} (use name, health, status, pri, rep, docs, store, created)"
+                        "unknown sort field {v:?} (use name, health, status, pri, rep, docs, store, created, indexing, search)"
                     ))
                 }),
         }

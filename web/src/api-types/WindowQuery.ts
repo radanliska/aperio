@@ -44,4 +44,14 @@ attr: string | null,
  * started. Keeps the indices with at least one shard in any of them (all their shards
  * stay). Unknown names are a 400.
  */
-shard_state: string | null, };
+shard_state: string | null, 
+/**
+ * Indices only: attach the indexing and search rate of each row (one shared counter read on
+ * the server) and allow `sort=indexing` and `sort=search`. Without it no counter is read.
+ */
+rates: boolean | null, 
+/**
+ * Indices only: keep the indices whose indexing rate is above zero (needs `rates`).
+ */
+writing: boolean | null, 
+};
