@@ -258,6 +258,13 @@
   },
   {
    "method": "GET",
+   "path": "/c/{c}/relocations/planned-reasons",
+   "access": [
+    "relocations.reasons"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/c/{c}/allocation-problems",
    "access": [
     "allocation.read"

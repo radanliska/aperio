@@ -1,5 +1,7 @@
 <script lang="ts">
+  import type { AllocationRow } from '../api-types/AllocationRow';
   import type { ExplainResponse } from '../api-types/ExplainResponse';
+  import AllocationDetail from './AllocationDetail.svelte';
   import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
@@ -22,10 +24,12 @@
   interface Props {
     ctx: ClusterContext;
     target: PanelTarget;
+    /** Why the planned move has not started (the Allocation screen's row), when it is known. */
+    reason?: AllocationRow | null;
     onclose: () => void;
   }
 
-  let { ctx, target, onclose }: Props = $props();
+  let { ctx, target, reason = null, onclose }: Props = $props();
 
   const index = $derived(target.kind === 'active' ? target.row.index : target.move.index);
   const shard = $derived(target.kind === 'active' ? target.row.shard : target.move.shard);
@@ -130,6 +134,13 @@
         <span class="muted">(the copy on {from ?? EM_DASH} in the last snapshot; a replica may reuse data already on the target)</span>
       </p>
     {/if}
+  {/if}
+
+  {#if target.kind === 'planned' && reason}
+    <section class="why" aria-label="Why it has not started" data-testid="panel-planned-why">
+      <h3>Why it has not started</h3>
+      <AllocationDetail row={reason} clusterId={ctx.id} />
+    </section>
   {/if}
 
   <section class="explain" aria-label="Allocation explain">
@@ -281,6 +292,14 @@
   }
   .small {
     font-size: 12.5px;
+  }
+  .why {
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+  }
+  .why h3 {
+    margin: 0 0 4px;
+    font-size: 14px;
   }
   .explain {
     border-top: 1px solid var(--border);

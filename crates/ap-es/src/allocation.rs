@@ -16,7 +16,8 @@ use std::time::Duration;
 
 use ap_api::{
     Advice, AllocationDesired, AllocationExplainStatus, AllocationKind, AllocationQuery,
-    AllocationResponse, AllocationRow, ExplainResponse,
+    AllocationResponse, AllocationRow, ExplainResponse, PlannedReasonsQuery,
+    PlannedReasonsResponse,
 };
 
 use crate::allocadvice::{advise, advise_without_explain, undesired_waiting};
@@ -578,6 +579,104 @@ fn denied_reason(e: &EsError) -> String {
     )
 }
 
+/// What happened to the explain calls: how many worked, failed, or came from the cache, and
+/// whether the account may call the API at all.
+fn explain_status(answers: &[Answer], fetched: u32) -> AllocationExplainStatus {
+    let denied = answers
+        .iter()
+        .filter_map(|a| a.as_ref().err())
+        .find(|e| is_denied(e));
+    let total = u32::try_from(answers.len()).unwrap_or(u32::MAX);
+    let explained = u32::try_from(answers.iter().filter(|a| a.is_ok()).count()).unwrap_or(u32::MAX);
+    let all_denied =
+        !answers.is_empty() && answers.iter().all(|a| a.as_ref().is_err_and(is_denied));
+    AllocationExplainStatus {
+        available: !all_denied,
+        reason: all_denied.then(|| denied.map(denied_reason)).flatten(),
+        explained,
+        failed: total - explained,
+        cached: total.saturating_sub(fetched),
+    }
+}
+
+/// Why the planned moves in `moves` (index, shard, primary) have not started: each is explained
+/// like a row of the Allocation screen (same cache, same cap of parallel calls), and a move whose
+/// explanation has nothing to fix gets the "waiting its turn" finding. Never fails: a refusal or a
+/// failure is in the status and in the row.
+pub async fn planned_reasons(
+    client: &EsClient,
+    auth: &BasicAuth,
+    cache: &AllocationCache,
+    cluster: &str,
+    user_key: &str,
+    moves: &[(String, u32, bool)],
+) -> PlannedReasonsResponse {
+    let items: Vec<Item> = moves
+        .iter()
+        .map(|(index, shard, primary)| Item {
+            index: index.clone(),
+            shard: *shard,
+            primary: *primary,
+            state: ShardState::Started.as_str().to_owned(),
+            node: None,
+            desired: None,
+            kind: AllocationKind::Undesired,
+            reason: None,
+        })
+        .collect();
+    let fetched = Arc::new(AtomicU32::new(0));
+    let answers = explain_all(client, auth, cache, cluster, user_key, &items, &fetched).await;
+    PlannedReasonsResponse {
+        taken_at: now_ms(),
+        explain: explain_status(&answers, fetched.load(AtomicOrdering::Relaxed)),
+        rows: items
+            .iter()
+            .zip(&answers)
+            .map(|(item, a)| row_of(item, a))
+            .collect(),
+    }
+}
+
+/// Parses `moves=index:shard:p|r,...`: at most [`MAX_PAGE`] entries, duplicates dropped.
+pub fn parse_moves(q: &PlannedReasonsQuery) -> Result<Vec<(String, u32, bool)>, QueryError> {
+    let bad = |m: String| QueryError::BadRequest(m);
+    let text = q.moves.as_deref().unwrap_or("").trim();
+    if text.is_empty() {
+        return Err(bad(
+            "moves is required: index:shard:p|r, comma separated".to_owned()
+        ));
+    }
+    let mut out: Vec<(String, u32, bool)> = Vec::new();
+    for part in text.split(',') {
+        let mut it = part.rsplitn(3, ':');
+        let (copy, shard, index) = (it.next(), it.next(), it.next());
+        let (Some(copy), Some(shard), Some(index)) = (copy, shard, index) else {
+            return Err(bad(format!(
+                "bad move {part:?}: use index:shard:p or index:shard:r"
+            )));
+        };
+        let primary = match copy {
+            "p" => true,
+            "r" => false,
+            _ => return Err(bad(format!("bad copy {copy:?} in {part:?}: use p or r"))),
+        };
+        let shard: u32 = shard
+            .parse()
+            .ok()
+            .filter(|s| *s <= 65_535)
+            .ok_or_else(|| bad(format!("bad shard number in {part:?}")))?;
+        validate_index_name(index)?;
+        let entry = (index.to_owned(), shard, primary);
+        if !out.contains(&entry) {
+            out.push(entry);
+        }
+    }
+    if out.len() > MAX_PAGE as usize {
+        return Err(bad(format!("at most {MAX_PAGE} moves per request")));
+    }
+    Ok(out)
+}
+
 /// Builds the answer of `GET allocation-problems`: the list from the snapshot and the planned
 /// moves, then the explanation of the page and of the picked shard.
 ///
@@ -621,16 +720,7 @@ pub async fn window(
     }
     let fetched = Arc::new(AtomicU32::new(0));
     let answers = explain_all(client, auth, cache, cluster, user_key, &items, &fetched).await;
-    let denied = answers
-        .iter()
-        .filter_map(|a| a.as_ref().err())
-        .find(|e| is_denied(e))
-        .cloned();
-    let explained = u32::try_from(answers.iter().filter(|a| a.is_ok()).count()).unwrap_or(u32::MAX);
-    let failed = u32::try_from(answers.len()).unwrap_or(u32::MAX) - explained;
-    let fetched = fetched.load(AtomicOrdering::Relaxed);
-    let all_denied =
-        !answers.is_empty() && answers.iter().all(|a| a.as_ref().is_err_and(is_denied));
+    let explain = explain_status(&answers, fetched.load(AtomicOrdering::Relaxed));
 
     let mut rows: Vec<AllocationRow> = items
         .iter()
@@ -666,17 +756,7 @@ pub async fn window(
         offset: u32::try_from(q.offset).unwrap_or(u32::MAX),
         unassigned: listing.unassigned,
         desired,
-        explain: AllocationExplainStatus {
-            available: !all_denied,
-            reason: all_denied
-                .then(|| denied.as_ref().map(denied_reason))
-                .flatten(),
-            explained,
-            failed,
-            cached: u32::try_from(answers.len())
-                .unwrap_or(u32::MAX)
-                .saturating_sub(fetched),
-        },
+        explain,
         picked: picked_row,
         rows,
     })

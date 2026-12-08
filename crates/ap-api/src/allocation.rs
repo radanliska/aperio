@@ -255,3 +255,24 @@ pub struct AllocationResponse {
     pub picked: Option<AllocationRow>,
     pub rows: Vec<AllocationRow>,
 }
+
+/// Query string of `GET /api/c/{c}/relocations/planned-reasons`.
+#[derive(Debug, Clone, Default, Deserialize, TS)]
+#[ts(export, export_to = "PlannedReasonsQuery.ts")]
+pub struct PlannedReasonsQuery {
+    /// The planned moves to explain, at most 30: `index:shard:p` (primary) or `index:shard:r`
+    /// (replica), separated by commas. Index names cannot contain `:` or `,`.
+    pub moves: Option<String>,
+}
+
+/// Answer of `GET /api/c/{c}/relocations/planned-reasons`: why the planned moves of the visible
+/// window of the Planned tab have not started, in the shape of the Allocation screen's rows.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "PlannedReasonsResponse.ts")]
+pub struct PlannedReasonsResponse {
+    #[ts(type = "number")]
+    pub taken_at: i64,
+    pub explain: AllocationExplainStatus,
+    /// One row per requested move, in the order of the request (`kind` is `undesired`).
+    pub rows: Vec<AllocationRow>,
+}

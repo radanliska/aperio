@@ -50,9 +50,11 @@
     minWidth?: number;
     selection?: TableSelection<Row>;
     emptyText?: string;
+    /** Called with the first and last row index on screen (without overscan) whenever they change. */
+    onrange?: (first: number, last: number) => void;
   }
 
-  let { list, columns, sort, dir, onsort, cell, label, minWidth = 900, selection, emptyText = 'Nothing to show.' }: Props = $props();
+  let { list, columns, sort, dir, onsort, cell, label, minWidth = 900, selection, emptyText = 'Nothing to show.', onrange }: Props = $props();
 
   let scroller = $state<HTMLDivElement>();
 
@@ -81,6 +83,14 @@
     const last = items[items.length - 1];
     void list.matched;
     if (first && last) untrack(() => list.ensureRange(first.index, last.index));
+  });
+
+  // Tell the owner which rows are on screen (it may load more for them, like the planned reasons).
+  $effect(() => {
+    const r = $virtualizer.range;
+    void list.matched;
+    void list.rev;
+    if (r) untrack(() => onrange?.(r.startIndex, r.endIndex));
   });
 
   // A new query starts at the top.
