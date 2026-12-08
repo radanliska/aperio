@@ -260,11 +260,11 @@
 
   // The figure columns are wider in absolute mode ("28.8 / 32 GB", "12.5 of 16 cores").
   const columns = $derived<Column[]>([
-    { key: 'name', label: 'Name', sort: 'name', width: 'minmax(200px, 1fr)' },
-    { key: 'ip', label: 'IP', sort: 'ip', width: '130px' },
+    { key: 'name', label: 'Name', sort: 'name', width: 'minmax(170px, 1fr)' },
+    { key: 'ip', label: 'IP', sort: 'ip', width: '120px' },
     ...(zones.length > 0 ? [{ key: 'zone', label: 'Zone', sort: 'zone', width: '90px' }] : []),
-    { key: 'roles', label: 'Roles', sort: 'roles', width: '170px' },
-    { key: 'master', label: 'Master', sort: 'master', width: '84px' },
+    { key: 'roles', label: 'Roles', sort: 'roles', width: '140px' },
+    { key: 'master', label: 'Master', sort: 'master', width: '76px' },
     { key: 'heap', label: 'Heap', sort: 'heap', kind: 'number' as const, width: absolute ? '190px' : '120px' },
     { key: 'ram', label: 'RAM', sort: 'ram', kind: 'number' as const, width: absolute ? '190px' : '120px' },
     { key: 'cpu', label: 'CPU', sort: 'cpu', kind: 'number' as const, width: absolute ? '200px' : '120px' },
@@ -407,7 +407,7 @@
     dir={view.dir}
     {onsort}
     label="Nodes"
-    minWidth={(watermarks?.enabled ? 1484 : 1274) + (ratesShown ? 234 : 0) + (netShown ? 460 : 0) + (fillShown ? 250 : 0)}
+    minWidth={(watermarks?.enabled ? 1406 : 1196) + (ratesShown ? 234 : 0) + (netShown ? 460 : 0) + (fillShown ? 250 : 0)}
     emptyText={hasNodeFilter(view) ? 'No nodes match the filter.' : 'No nodes.'}
   >
     {#snippet cell(row: NodeRow, col: Column)}
