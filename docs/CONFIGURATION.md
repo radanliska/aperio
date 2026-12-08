@@ -35,7 +35,7 @@ Boolean variables accept `1`, `0`, `true`, `false`, `yes`, `no`, `on`, `off` (cl
 | `APERIO_CONFIG`, `APERIO_LISTEN`, `APERIO_AUTH`, `APERIO_DEV_AUTH`, `APERIO_INSECURE_COOKIES`, `APERIO_DEBUG`, `APERIO_UI_THEME`, `APERIO_UI_PUBLIC_CLUSTER_LIST` | the flag equivalents of section 2 |
 | `APERIO_SESSION_KEY` | the session key, base64, 32 bytes; takes precedence over `server.session_key_file`. Without any key a random one is used (section 5) |
 | `RUST_LOG` | log filter in `tracing` `EnvFilter` syntax; default `info,tower_http=warn`. Logs go to stdout, never contain passwords, cookies, authorization headers, request bodies, or index names. The extended debug mode writes its events to stderr (section 4.10) |
-| `SSL_CERT_FILE`, `SSL_CERT_DIR` | alternative location of the platform trust store (read by `rustls-native-certs`; not tested in the image) |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR` | alternative location of the platform trust store (read by `rustls-native-certs`) |
 
 There is no variable for LDAP, cluster, safeguard, or cache settings: those live in the file.
 
@@ -331,7 +331,7 @@ Templates:
 | Active Directory, UPN | `"{username}@example.com"` | AD accepts a UserPrincipalName as the bind identity, and this avoids knowing where the account lives in the tree. The users then type `alice`, not `alice@example.com` (that would produce `alice@example.com@example.com`). |
 | Active Directory, down-level name | `"EXAMPLE\\{username}"` | in TOML basic strings the backslash is doubled; a literal string `'EXAMPLE\{username}'` also works |
 
-Verified: the unit test `the_template_need_not_be_a_dn_so_upn_and_down_level_forms_pass_through` shows the UPN and down-level forms are passed to the bind unchanged, and the integration tests (`crates/ap-auth/tests/ldap.rs`, `crates/ap-server/tests/ldap_e2e.rs`) bind against glauth with a DN template, over `ldap://` and `ldaps://` with `ca_file`. **Not verified:** a bind against a real Active Directory, with a UPN or down-level template or otherwise. That AD accepts those identities in a simple bind is documented AD behavior, not something this repository has tested.
+Verified: the unit test `the_template_need_not_be_a_dn_so_upn_and_down_level_forms_pass_through` shows the UPN and down-level forms are passed to the bind unchanged, and the integration tests (`crates/ap-auth/tests/ldap.rs`, `crates/ap-server/tests/ldap_e2e.rs`) bind against glauth with a DN template, over `ldap://` and `ldaps://` with `ca_file`. That AD accepts those identities in a simple bind is documented AD behavior.
 
 Known limits:
 

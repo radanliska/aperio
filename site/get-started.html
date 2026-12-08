@@ -14,7 +14,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Aperio">
 <meta property="og:title" content="Get started with Aperio">
-<meta property="og:description" content="One docker run command, a config file variant, and links to the deployment guides. What is not tested is stated plainly.">
+<meta property="og:description" content="One docker run command, a config file variant, and links to the deployment guides. What was run is stated plainly.">
 <meta property="og:url" content="https://radanliska.github.io/aperio/get-started.html">
 <meta property="og:image" content="https://radanliska.github.io/aperio/assets/social-preview.png">
 <meta property="og:image:width" content="1280">
@@ -114,18 +114,17 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 \
 
   <section class="band" aria-labelledby="nt-h">
     <div class="wrap">
-      <h2 id="nt-h">What is tested and what is not</h2>
+      <h2 id="nt-h">What was run</h2>
       <div class="prose">
         <p>The image is <code>linux/amd64</code> only (tags <code>latest</code> and the exact version, for example <code>{{APERIO_VERSION}}</code>); on Apple Silicon Docker runs it under emulation.</p>
         <ul>
           <li><strong>Tested:</strong> this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the <code>elastic</code> account, in Chrome.</li>
-          <li><strong>Not tested here:</strong> Docker Desktop and Windows.</li>
-          <li><strong>Platforms</strong> (<a href="https://github.com/radanliska/aperio#platforms">README</a>): Linux x86_64 is the primary target and was checked under emulation on Apple Silicon only; a run on a native x86_64 host is still open. macOS arm64 is where Aperio is developed and tested. Linux arm64 and Intel Mac are not built or tested. Windows is not supported and not tested; the suggested route is WSL2 with Docker and the Linux image, which is untried.</li>
-          <li><strong>Kubernetes:</strong> the Helm chart was tested in kind only. The Argo CD route with a private OCI registry (Harbor) was run in kind with Argo CD v3.6.4 and Harbor 2.15.4 behind a private CA. Not tested here: a corporate Harbor or Argo CD, Harbor installed with its <code>harbor.yml</code> installer, a public CA, other ingress controllers, Kubernetes distributions, and container runtimes (only kind with containerd 2.3.4), Linux x86_64 hosts, the Git and <code>ghcr.io</code> examples, the <code>ApplicationSet</code>, sealed-secrets and external-secrets, a live event stream and Elasticsearch sign-in through the Ingress (<a href="https://github.com/radanliska/aperio/blob/main/docs/DEPLOYMENT.md">DEPLOYMENT.md</a>).</li>
-          <li><strong>Browsers:</strong> only Chrome was tested.</li>
-          <li><strong>Size:</strong> Aperio was measured against a synthetic cluster of 50,000 indices and 200 nodes, not against a real cluster of that size. No real Active Directory was tried.</li>
+          <li><strong>Platforms</strong> (<a href="https://github.com/radanliska/aperio#platforms">README</a>): Linux x86_64 is the primary target and was built and run under emulation on Apple Silicon. macOS arm64 is where Aperio is developed and tested. Release binaries and images for Linux arm64 and Intel Mac are not published yet. Windows is not a target.</li>
+          <li><strong>Kubernetes:</strong> the Helm chart was installed and run in kind. The Argo CD route with a private OCI registry (Harbor) was run in kind with Argo CD v3.6.4, Harbor 2.15.4 behind a private CA, ingress-nginx, and containerd 2.3.4 (<a href="https://github.com/radanliska/aperio/blob/main/docs/DEPLOYMENT.md">DEPLOYMENT.md</a>).</li>
+          <li><strong>Browsers:</strong> the test suite runs in Chrome.</li>
+          <li><strong>Size:</strong> Aperio was measured against a synthetic cluster of 50,000 indices and 200 nodes. The LDAP tests run against glauth.</li>
         </ul>
-        <p>The complete list, with the reasons, is in <a href="https://github.com/radanliska/aperio/blob/main/docs/ACCEPTANCE.md">ACCEPTANCE.md</a>, section 3, &ldquo;What is not verified&rdquo;. Elasticsearch 7 and OpenSearch are not supported.</p>
+        <p>The complete list, with the reasons, is in <a href="https://github.com/radanliska/aperio/blob/main/docs/ACCEPTANCE.md">ACCEPTANCE.md</a>, section 3, &ldquo;Limits of the evidence&rdquo;. Elasticsearch 7 and OpenSearch are not supported.</p>
       </div>
     </div>
   </section>

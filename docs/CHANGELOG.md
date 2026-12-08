@@ -2,6 +2,31 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.8.0
+
+### Added
+- **Planned moves: time estimate and reasons:** the Planned tab of Relocating shows the time until the planned moves are done as a range (a shared estimate component with a typed rounding step), and `GET /api/c/{c}/relocations/planned-reasons` answers why a planned move has not started, for the visible rows only. The list also says what it leaves out, and the limits strip links to the full Settings tab. The cost of the estimate is recorded in `docs/ARCHITECTURE.md` (5.16).
+- **Allocation screen:** Monitor > Allocation lists the unassigned and undesired shards (`GET /api/c/{c}/allocation-problems`, filtered, sorted, and paged on the server), explains the visible page with `_cluster/allocation/explain` (nodes with the same verdict are grouped), and gives advice with a level of certainty from a catalog in which every entry was reproduced on a live cluster or is rated documentation only. A refused desired-balance API names the right privilege (`manage`) instead of failing the screen (`docs/ARCHITECTURE.md` 5.41).
+- **Force merge monitor:** running force merges are found on the server and shown in the Force merge advisor and as the Force merge preset of the Running tasks tab.
+- **Network traffic per node:** the Nodes table has Network: Off / Node-to-node / Client HTTP with in/s, out/s, in total, and out total columns (sortable on the server), the node detail has a card, and the node cards of Relocating show the figures (`GET /api/c/{c}/node-network`, 5.39).
+- **Disk full in:** the Nodes table has a sortable *Disk full in* column (a range, never a point) and the node detail shows the three watermarks with their margins (`GET /api/c/{c}/node-disk-fill`, 5.40).
+- **Rates per index:** the Indices table shows indexing and search rates per index.
+- **Test connection and the connection doctor:** Connect and the cluster sign-in have a Test connection button (`POST /api/connection-test`, rate limited) that probes a target stage by stage, and every connection error shows a cause in plain words with a level of certainty and the most probable fix; the catalog holds only failures that were reproduced, and names an index without an assigned primary (5.42).
+- **Text filter over every column:** the filter field of every table searches every column of that table (all words must match, `*` patterns match one whole value), through one mechanism in `crates/ap-es/src/search.rs` (5.43).
+- **Browser notifications:** an opt-in bell in the top bar that notifies when a relocation, force merge, snapshot, or restore ends while the tab is in the background; entirely in the browser, no server route (5.44).
+- **Page titles:** the browser tab title shows the screen and the cluster name.
+- **Password manager:** a successful sign-in is offered to the browser's password manager.
+- **Mock Elasticsearch:** mixed node versions and address ranges on request, a force merge that moves with the clock, and a staged connection probe switch for the connection tests.
+- **Release facts for the site:** `scripts/site-facts.sh` fills `{{APERIO_VERSION}}`, `{{APERIO_RELEASE_DATE}}`, `{{APERIO_BINARY_MB}}`, `{{KIBANA_VERSION}}`, and `{{KIBANA_RELEASE_DATE}}` into a copy of `site/`; the Pages workflow runs it and starts after a release is published (`scripts/site-facts-test.sh` tests it on fake API answers).
+
+### Changed
+- **Empty parts of the UI are hidden:** Relocating shows one sentence when nothing is relocating, the ILM field of an index without a policy takes one line, the density map hides the unassigned column and its legend lines when nothing is unassigned, the Overview shard matrix hides its Unassigned row when no shard is unassigned, the thread pool rates hint disappears once rates exist, the order controls of the Shards view share the toolbar row, and the help icons of the templates table moved into the column headers.
+- **Tests, one cluster at a time:** `scripts/stack.sh` starts the native ES 8 and ES 9 clusters one at a time, the real test matrix runs one cluster per turn (`es8`, `es9`, `ror8`, `ror9`), and the real cluster-auth tests work with a single cluster running.
+- **Comparison page:** `docs/COMPARISON.md`, the README table, and `site/compare.html` were rewritten with new rows, reopened sources, check marks and crosses, and the release facts as tokens.
+
+### Documentation
+- Statements about the planned, allocation, network, and disk screens that had no measurement now carry the measured facts (`docs/ACCEPTANCE.md`, `docs/PERFORMANCE.md`); the text filter measurements and acceptance row are recorded.
+
 ## 0.7.1 (2026-12-06)
 
 ### Fixed

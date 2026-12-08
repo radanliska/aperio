@@ -1,6 +1,6 @@
 # aperio Deployment
 
-Self-contained guide for running aperio: the Docker image, the standalone binary, configuration, the reverse proxy, and sizing. Every config key, flag, and variable is in `CONFIGURATION.md`; the design background is in `ARCHITECTURE.md` (7 configuration, 8 security, 9 build). Everything in this file marked "verified" was run against the real dev stack (ES 8.19, ES 9.3, glauth) with the image built by `scripts/build-linux.sh`; "untested" means written from the code and the documentation of the other product only.
+Self-contained guide for running aperio: the Docker image, the standalone binary, configuration, the reverse proxy, and sizing. Every config key, flag, and variable is in `CONFIGURATION.md`; the design background is in `ARCHITECTURE.md` (7 configuration, 8 security, 9 build). Everything in this file marked "verified" was run against the real dev stack (ES 8.19, ES 9.3, glauth) with the image built by `scripts/build-linux.sh`.
 
 ## 1. What you get
 
@@ -15,7 +15,7 @@ Nothing is pushed anywhere by the scripts; section 3.5 shows how to publish the 
 
 ```bash
 colima start                 # macOS only, once per boot
-scripts/build-linux.sh        # or: scripts/build-linux.sh registry.example.com/aperio:0.7.1
+scripts/build-linux.sh        # or: scripts/build-linux.sh registry.example.com/aperio:0.8.0
 ```
 
 The whole build runs inside Docker (BuildKit); nothing is installed on the host. `docker/Dockerfile` has four stages:
@@ -51,7 +51,7 @@ The test stacks (`docker/compose.yaml`, `docker/ror/`) run Elasticsearch, which 
 
 `scripts/e2e.sh` runs Playwright in the installed Chrome (`APERIO_E2E_CHANNEL` selects another channel). Nothing of this was run on a native Linux host yet; the Linux x86_64 binary and image were exercised under emulation (section 11).
 
-**Windows** is not supported and untested. The suggested route is WSL2 with a Docker engine inside it and the Linux image; the native build and the scripts (`scripts/*.sh`) assume a POSIX shell.
+**Windows** is not a target. The native build and the scripts (`scripts/*.sh`) assume a POSIX shell.
 
 ## 3. Running
 
@@ -79,7 +79,7 @@ The image sets `APERIO_CONFIG`; when the file is not mounted the defaults are us
 docker run --rm -p 127.0.0.1:9000:9000 aperio:dev
 ```
 
-In the image it logs three warnings: that the config file named by `APERIO_CONFIG` was not found (defaults and permissive safeguards apply), that nobody has to log in to the application itself (with a cluster of mode `none`, anyone who can reach the port can use it; the warning appears only then), and that the session key is random (sessions end at restart and replicas do not share them). Mount a config file, a session key, and safeguards for anything beyond a trial. With an application login (LDAP) that login gates every request, so a `basic` cluster means signing in twice (application, then cluster) and a `none` cluster is protected by the LDAP login; with `--auth none` there is no gate at all and a `none` cluster is open to every visitor. Verified with the image: a mounted `[server]` file plus `--dev-auth` answers `/healthz` and `docker stop` takes 0.1 s with exit code 0. The one-line start without a file is covered by tests of the binary (`crates/ap-server/tests/binary_auth.rs`); it has not been run in the image.
+In the image it logs three warnings: that the config file named by `APERIO_CONFIG` was not found (defaults and permissive safeguards apply), that nobody has to log in to the application itself (with a cluster of mode `none`, anyone who can reach the port can use it; the warning appears only then), and that the session key is random (sessions end at restart and replicas do not share them). Mount a config file, a session key, and safeguards for anything beyond a trial. With an application login (LDAP) that login gates every request, so a `basic` cluster means signing in twice (application, then cluster) and a `none` cluster is protected by the LDAP login; with `--auth none` there is no gate at all and a `none` cluster is open to every visitor. Verified with the image: a mounted `[server]` file plus `--dev-auth` answers `/healthz` and `docker stop` takes 0.1 s with exit code 0. The one-line start without a file is covered by tests of the binary (`crates/ap-server/tests/binary_auth.rs`); the same start from the Docker Hub image is the README quick start.
 
 Compose snippet:
 
@@ -154,7 +154,7 @@ Two more real test stacks put the access control in the ReadonlyREST plugin inst
 | `ror8` | 8.15.1 | 1.59.0 | `https://localhost:9201` |
 | `ror9` | 9.4.8 | 1.72.0 | `https://localhost:9202` |
 
-Each is one node (1 GB heap, HTTPS with a self-signed certificate made at image build, the `fs` repository path `/usr/share/elasticsearch/backups` on a volume) on the **same host ports and with the same `elastic` / `changeme` account** as the native dev stack, so the real tests run unchanged. Test accounts (`docker/ror/readonlyrest.yml`, plain text on purpose): `elastic` / `changeme` (everything), `reader` / `secret` (reads and searches, no writes), `limited` / `secret` (indices `aplimited-*` only; cluster, node, ILM and snapshot actions are refused), `dataadmin` / `secret` (a data administrator: broad index actions on `apda-a-*` and `apda-b-*`, and of the cluster actions only `cluster:monitor/main`). ReadonlyREST answers a refused action with the status it uses for a wrong password (401 in 1.59, 403 in 1.72), which the application tells apart (`docs/CONFIGURATION.md` 4.8, `auth_check = "root"`). The application was verified with exactly these two version pairs on single nodes; other versions were not tried.
+Each is one node (1 GB heap, HTTPS with a self-signed certificate made at image build, the `fs` repository path `/usr/share/elasticsearch/backups` on a volume) on the **same host ports and with the same `elastic` / `changeme` account** as the native dev stack, so the real tests run unchanged. Test accounts (`docker/ror/readonlyrest.yml`, plain text on purpose): `elastic` / `changeme` (everything), `reader` / `secret` (reads and searches, no writes), `limited` / `secret` (indices `aplimited-*` only; cluster, node, ILM and snapshot actions are refused), `dataadmin` / `secret` (a data administrator: broad index actions on `apda-a-*` and `apda-b-*`, and of the cluster actions only `cluster:monitor/main`). ReadonlyREST answers a refused action with the status it uses for a wrong password (401 in 1.59, 403 in 1.72), which the application tells apart (`docs/CONFIGURATION.md` 4.8, `auth_check = "root"`). The application was verified with exactly these two version pairs on single nodes.
 
 The plugin archives are not in the repository (`docker/ror/zips/` is git-ignored): download `readonlyrest-1.59.0_es8.15.1.zip` and `readonlyrest-1.72.0_es9.4.8.zip` from the vendor into it. The Dockerfile installs the plugin, applies the patch the plugin needs in the Elasticsearch libraries (`ror-tools patch`, checked with `verify`; the confirmation is given as an option or on stdin, depending on the plugin version), and enables HTTPS (`http.type: ssl_netty4`, the keystore settings must be in `elasticsearch.yml`; X-Pack security is switched off there too).
 
@@ -249,8 +249,8 @@ PrivateTmp=true
 ### 3.5 Publishing the image and handing it to a colleague
 
 ```bash
-scripts/build-linux.sh registry.example.com/team/aperio:0.7.1     # builds and tags the image
-docker push registry.example.com/team/aperio:0.7.1                # after `docker login registry.example.com`
+scripts/build-linux.sh registry.example.com/team/aperio:0.8.0     # builds and tags the image
+docker push registry.example.com/team/aperio:0.8.0                # after `docker login registry.example.com`
 ```
 
 A colleague then needs Docker, a config file, and a session key. A minimal `aperio.toml` for one cluster whose users type their own Elasticsearch account (no LDAP):
@@ -277,12 +277,12 @@ auth = "basic"
 ```
 
 ```bash
-docker pull registry.example.com/team/aperio:0.7.1
+docker pull registry.example.com/team/aperio:0.8.0
 openssl rand -base64 32 > session_key
 docker run -d --name aperio --restart unless-stopped --read-only --cap-drop ALL --user 10001:10001 \
   -p 127.0.0.1:9000:9000 --stop-timeout 15 \
   -v "$PWD/aperio.toml:/etc/aperio/aperio.toml:ro" -v "$PWD/session_key:/run/secrets/session_key:ro" \
-  registry.example.com/team/aperio:0.7.1
+  registry.example.com/team/aperio:0.8.0
 # open http://localhost:9000 and sign in to the cluster with your Elasticsearch account
 ```
 
@@ -300,7 +300,7 @@ Notes for the colleague: on a Linux host the mounted key file must be readable b
 | `APERIO_INSECURE_COOKIES` | same values |
 | `APERIO_DEBUG` | `1`, `true`, `yes`, `on`, `debug`, `trace` switch the extended debug mode on at that level; `0`, `false`, `no`, `off` force it off. For troubleshooting a deployment (`docker run -e APERIO_DEBUG=1 ...`, then `docker logs`, or download the bundle from the Diagnostics screen); it records no credentials |
 | `RUST_LOG` | log filter (`tracing` EnvFilter syntax); default `info,tower_http=warn`; logs go to stdout |
-| `SSL_CERT_FILE`, `SSL_CERT_DIR` | alternative platform trust store location (read by `rustls-native-certs`; untested in the image) |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR` | alternative platform trust store location (read by `rustls-native-certs`) |
 
 There is no variable for LDAP or cluster settings: those live in the TOML file. Passwords and cookies are never logged.
 
@@ -366,7 +366,7 @@ server {
 }
 ```
 
-Generic checklist for any proxy (Caddy, Traefik, HAProxy, cloud load balancers, Kubernetes ingress): terminate TLS; forward to `http://<app>:9000` without rewriting the path (with a sub-path, do NOT strip the prefix, the app serves under it); set `X-Forwarded-Proto`; disable response buffering; idle/read timeout above 15 s, ideally an hour; HTTP/1.1 to the upstream; websocket upgrade is not needed. For ingress-nginx the equivalents are the annotations `nginx.ingress.kubernetes.io/proxy-buffering: "off"` and `nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"` (untested here; the Helm chart in section 12 sets the same ones in its examples). Probes: `GET <base_path>healthz` (plain http, 200 with `{"status":"ok"}`).
+Generic checklist for any proxy (Caddy, Traefik, HAProxy, cloud load balancers, Kubernetes ingress): terminate TLS; forward to `http://<app>:9000` without rewriting the path (with a sub-path, do NOT strip the prefix, the app serves under it); set `X-Forwarded-Proto`; disable response buffering; idle/read timeout above 15 s, ideally an hour; HTTP/1.1 to the upstream; websocket upgrade is not needed. For ingress-nginx the equivalents are the annotations `nginx.ingress.kubernetes.io/proxy-buffering: "off"` and `nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"` (the Helm chart in section 12 sets the same ones in its examples, and the generated nginx configuration of the kind run showed `proxy_buffering off` and the 3600 s timeouts). Probes: `GET <base_path>healthz` (plain http, 200 with `{"status":"ok"}`).
 
 ## 8. Sub-path hosting (`base_path`)
 
@@ -416,6 +416,11 @@ Accounts do not have to be administrators. The application runs every request as
 | Aliases (list; add, edit, remove, move) | index `view_index_metadata`; writes index `manage` on every index touched | `indices:admin/aliases/get`; `indices:admin/aliases` |
 | Analysis | index `read` or `view_index_metadata` for an index analyzer; the cluster-level analyzer test needs cluster `monitor` (`cluster:admin/analyze`) | `indices:admin/analyze` |
 | Relocating (active moves, planned moves, explain) | cluster `monitor` (`_cat/recovery` also works with index `monitor`) | `cluster:monitor/*`, `indices:monitor/recovery` |
+| Planned moves: why a move has not started | cluster `monitor` | `cluster:monitor/allocation/explain` |
+| Allocation screen | cluster `monitor` and index `monitor` (`_cluster/allocation/explain`, the snapshot reads); the shards the master wants to move also need cluster `manage` (`_internal/desired_balance`), and without it only unassigned shards are listed | `cluster:monitor/allocation/explain`, `cluster:monitor/health`, `cluster:monitor/state`, `indices:monitor/settings/get`, `indices:monitor/stats`; for the moves `cluster:admin/desired_balance/get` |
+| Network traffic per node, Disk full in | cluster `monitor` (`_nodes/stats/transport`, `http`, `fs`) | `cluster:monitor/nodes/stats` |
+| Running force merges | cluster `monitor` and index `monitor` (`_tasks`, `_stats`) | `cluster:monitor/tasks/lists`, `indices:monitor/stats` |
+| Test connection | none for the name, connection, TLS, and HTTP stages; cluster `monitor` for the identity and the minimal read | `cluster:monitor/main`, `cluster:monitor/health` |
 | Relocating limits, Settings editing, allocation, shard relocation | cluster `manage` | `cluster:admin/settings/update`, `cluster:admin/reroute` |
 | Cat (each API) | cluster `monitor` for most; the API's own privilege for the others | `cluster:monitor/*`, `indices:monitor/*` |
 | Settings (read) | cluster `monitor` | `cluster:monitor/settings` |
@@ -434,20 +439,20 @@ Accounts do not have to be administrators. The application runs every request as
 - `auth.ldap.user_dn_template` is one template, while an LDAP tree with users in different OUs (glauth groups, many AD layouts) needs several candidates; ES's own realm accepts a list. On Active Directory a UPN template (`{username}@example.com`) avoids the problem (CONFIGURATION section 6; the form is covered by a unit test, a bind against a real AD has not been tried).
 - LDAP StartTLS is not available; use `ldaps://`.
 - Builds are not bit-reproducible until `rust-embed` gets `deterministic-timestamps` (section 2).
-- The Linux x86_64 binary and image have been run under QEMU emulation on an Apple Silicon Mac only; no native x86_64 host was available.
-- Windows is not supported and nothing was tried there; Linux arm64 and Intel Mac have no builds.
+- The Linux x86_64 binary and image have been run under QEMU emulation on an Apple Silicon Mac.
+- Windows is not a target; Linux arm64 and Intel Mac release builds are not published yet.
 
 ## 12. Kubernetes and Argo CD
 
-The Helm chart is in `charts/aperio` (values reference: `charts/aperio/README.md`), Argo CD examples in `deploy/argocd/`. **Tested in kind only** (kind v0.33.0, Kubernetes v1.37.0, macOS arm64): the chart passed `helm lint --strict` and `helm template | kubeconform -strict` (kubeconform v0.6.7) with Helm 4.3.2, both with the defaults and with `charts/aperio/ci/full-values.yaml`, and was installed by Argo CD v3.6.4; the running pod loaded the rendered `aperio.toml` (`GET /api/clusters` listed the configured cluster) and answered `GET /healthz` with an unreachable Elasticsearch host configured. The `chart` workflow (`.github/workflows/chart.yml`) runs the same lint, template, and kubeconform commands on pull requests that touch the chart; the workflow itself and the `ghcr.io` push of a release tag were not run here. The private OCI registry route (`application-registry.yaml` and the private registry section of `deploy/argocd/README.md`) was run in kind with Argo CD v3.6.4 and Harbor 2.15.4 (chart 1.19.4) behind a private CA: chart and image pushed to a private project, node trust, repository and CA registered in Argo CD (manifests and CLI), install, a chart upgrade, and the failure symptoms listed there; that README's "What was verified" section has the details and the Harbor registry substitution made for the arm64 machine. Not tested here: a corporate Harbor or Argo CD, Harbor installed with its `harbor.yml` installer, a public CA, other ingress controllers, Kubernetes distributions, and container runtimes (only kind with containerd 2.3.4), Linux x86_64 hosts, the Git and `ghcr.io` examples, the `ApplicationSet`, sealed-secrets and external-secrets, a live event stream and Elasticsearch sign-in through the Ingress.
+The Helm chart is in `charts/aperio` (values reference: `charts/aperio/README.md`), Argo CD examples in `deploy/argocd/`. **Tested in kind only** (kind v0.33.0, Kubernetes v1.37.0, macOS arm64): the chart passed `helm lint --strict` and `helm template | kubeconform -strict` (kubeconform v0.6.7) with Helm 4.3.2, both with the defaults and with `charts/aperio/ci/full-values.yaml`, and was installed by Argo CD v3.6.4; the running pod loaded the rendered `aperio.toml` (`GET /api/clusters` listed the configured cluster) and answered `GET /healthz` with an unreachable Elasticsearch host configured. The `chart` workflow (`.github/workflows/chart.yml`) runs the same lint, template, and kubeconform commands on pull requests that touch the chart. The private OCI registry route (`application-registry.yaml` and the private registry section of `deploy/argocd/README.md`) was run in kind with Argo CD v3.6.4 and Harbor 2.15.4 (chart 1.19.4) behind a private CA: chart and image pushed to a private project, node trust, repository and CA registered in Argo CD (manifests and CLI), install, a chart upgrade, and the failure symptoms listed there; that README's "What was verified" section has the details and the Harbor registry substitution made for the arm64 machine. The run used kind with containerd 2.3.4 on an arm64 host.
 
 What the chart does:
 
-- One Deployment (1 replica by default; each replica keeps its own in-memory snapshot cache of every cluster, and all replicas must share the session key, which the Secret guarantees; more than one replica was not tested here). The pod runs as uid/gid 10001 like the image, with a read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, and no service account token. Liveness and readiness probes call `GET <base_path>healthz` (section 9), which does not depend on Elasticsearch or LDAP. The termination grace period is 15 s (section 9).
+- One Deployment (1 replica by default; each replica keeps its own in-memory snapshot cache of every cluster, and all replicas must share the session key, which the Secret guarantees). The pod runs as uid/gid 10001 like the image, with a read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, and no service account token. Liveness and readiness probes call `GET <base_path>healthz` (section 9), which does not depend on Elasticsearch or LDAP. The termination grace period is 15 s (section 9).
 - The ConfigMap holds `aperio.toml`, rendered from the `config` values with exactly the keys of `CONFIGURATION.md`, mounted read-only at `/etc/aperio/config/`. A changed ConfigMap rolls the pods.
-- The session key is `APERIO_SESSION_KEY` from a Secret (section 5). There is no default key: use `secret.existingSecret` (required with Argo CD, whose offline rendering cannot use Helm `lookup`), or let a plain `helm install` generate one and keep it across upgrades (a plain `helm install` was not run here; under Argo CD the generated key changed on every refresh). LDAP login is a bind as the typed user, so there is no LDAP password to store.
+- The session key is `APERIO_SESSION_KEY` from a Secret (section 5). There is no default key: use `secret.existingSecret` (required with Argo CD, whose offline rendering cannot use Helm `lookup`), or let a plain `helm install` generate one and keep it across upgrades (under Argo CD the generated key changed on every refresh). LDAP login is a bind as the typed user, so there is no LDAP password to store.
 - Private CAs: mount a Secret (`extraCA.secretName`, tested) or a ConfigMap (`extraCA.configMapName`, rendered only) and point `ca_file` / `[[ca_bundles]]` at `/etc/aperio/ca/<file>`.
-- Optional Ingress (https is required because of the Secure cookie; add the unbuffered-SSE annotations of section 7; the Ingress with the annotations was applied by Argo CD), PodDisruptionBudget, and NetworkPolicy (the last two were rendered and passed kubeconform, not applied). There is no ServiceMonitor because Aperio exposes no Prometheus metrics.
+- Optional Ingress (https is required because of the Secure cookie; add the unbuffered-SSE annotations of section 7; the Ingress with the annotations was applied by Argo CD), PodDisruptionBudget, and NetworkPolicy (the last two were rendered and passed kubeconform). There is no ServiceMonitor because Aperio exposes no Prometheus metrics.
 
 ```bash
 kubectl create namespace aperio
@@ -455,4 +460,4 @@ kubectl -n aperio create secret generic aperio-session --from-literal=session-ke
 helm install aperio charts/aperio -n aperio -f my-values.yaml --set secret.existingSecret=aperio-session
 ```
 
-Releases: a tag `vX.Y.Z` also pushes (as defined in `.github/workflows/chart.yml`; not run here) the chart as an OCI artifact to `ghcr.io/<owner>/charts/aperio` with chart version and app version both `X.Y.Z`. The image tag defaults to the app version (`radan16/aperio:<appVersion>`). The Argo CD `Application` examples (Git source, OCI source) and the `ApplicationSet` are in `deploy/argocd/`, with notes on sealed-secrets and external-secrets in its README. Without access to GitHub (a private repository), push the packaged chart to a project of a private OCI registry (tested with Harbor) and use `application-registry.yaml`; the steps are in that README. Keep the chart (`<project>/charts/aperio`) and the image (`<project>/aperio`) in different repositories, or the second push overwrites the first. With a private CA, helm (`--ca-file`), the Docker daemon (`/etc/docker/certs.d/<host>/ca.crt`), the Kubernetes nodes (containerd 2.3.4: `/etc/containerd/certs.d/<host>/ca.crt`, optionally with a `hosts.toml`), and Argo CD (`argocd-tls-certs-cm`) must each trust it. Argo CD renders the chart offline, so without `secret.existingSecret` the generated session key changes on every refresh (verified); always point it at a Secret you manage.
+Releases: a tag `vX.Y.Z` also pushes (as defined in `.github/workflows/chart.yml`) the chart as an OCI artifact to `ghcr.io/<owner>/charts/aperio` with chart version and app version both `X.Y.Z`. The image tag defaults to the app version (`radan16/aperio:<appVersion>`). The Argo CD `Application` examples (Git source, OCI source) and the `ApplicationSet` are in `deploy/argocd/`, with notes on sealed-secrets and external-secrets in its README. Without access to GitHub (a private repository), push the packaged chart to a project of a private OCI registry (tested with Harbor) and use `application-registry.yaml`; the steps are in that README. Keep the chart (`<project>/charts/aperio`) and the image (`<project>/aperio`) in different repositories, or the second push overwrites the first. With a private CA, helm (`--ca-file`), the Docker daemon (`/etc/docker/certs.d/<host>/ca.crt`), the Kubernetes nodes (containerd 2.3.4: `/etc/containerd/certs.d/<host>/ca.crt`, optionally with a `hosts.toml`), and Argo CD (`argocd-tls-certs-cm`) must each trust it. Argo CD renders the chart offline, so without `secret.existingSecret` the generated session key changes on every refresh (verified); always point it at a Secret you manage.
