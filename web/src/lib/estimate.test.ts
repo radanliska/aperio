@@ -23,8 +23,11 @@ describe('formatRange', () => {
     const highMs = 5 * H + 40 * MIN;
     const text = formatRange({ lowMs, highMs });
     const [a, b] = text.split(' - ');
-    expect(a).toBe('5 h');
-    expect(b).toBe('6 h');
+    // Rounded outwards to a step of at most a quarter of the width (30 min / 4 = 7.5 min: 5 min).
+    expect(a).toBe('5 h 10 min');
+    expect(b).toBe('5 h 40 min');
+    // A range that is not on a step is widened, never narrowed.
+    expect(formatRange({ lowMs: 5 * H + 12 * MIN, highMs: 5 * H + 38 * MIN })).toBe('5 h 10 min - 5 h 40 min');
   });
   it('collapses to one figure when both ends round alike', () => {
     expect(formatRange({ lowMs: 10 * MIN + 1000, highMs: 10 * MIN + 2000 })).toMatch(/^about /);

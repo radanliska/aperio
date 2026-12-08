@@ -7,8 +7,7 @@
  *   this one cause opens at least one node according to the node-by-node verdicts.
  * - `U2` Very likely: the cause stops every node, but another cause stops them too, so it is
  *   necessary and probably not sufficient.
- * - `U3` Likely: the cause stops some nodes only, or it comes from documentation and was never
- *   seen on a live cluster.
+ * - `U3` Likely: the cause stops some nodes only.
  * - `U4` Possible: inferred from more than the decider text says (for example from the reason
  *   code alone).
  * - `U5` Guess: not in the catalog; only the raw Elasticsearch text is shown.

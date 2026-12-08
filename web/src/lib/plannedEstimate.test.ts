@@ -6,6 +6,10 @@ import {
   MEASURED_SPREAD_CAP,
   MEASURED_SPREAD_FLOOR,
   MeasuredPace,
+  MoveFlow,
+  MIN_FLOW_MOVES,
+  FLOW_SPREAD_CAP,
+  FLOW_SPREAD_FLOOR,
   PlannedEstimator,
   SETTINGS_SPREAD,
   gatesOf,
@@ -196,6 +200,13 @@ describe('what is said instead of a time', () => {
     if (e.kind === 'blocked') expect(e.text).toContain('cluster.routing.allocation.enable is "none"');
   });
 
+  it('only primaries may move: the estimate stays and says that replica moves do not start', () => {
+    const e = estimate(plannedEta(facts([[3, 300]]), null, noPace, limits({ 'cluster.routing.allocation.enable': 'primaries' })));
+    expect(e.notes.join(' ')).toContain('moves of replica copies do not start');
+    const all = estimate(plannedEta(facts([[3, 300]]), null, noPace, limits()));
+    expect(all.notes.join(' ')).not.toContain('replica');
+  });
+
   it('rebalancing off: no estimate from the settings, and it says Elasticsearch plans no rebalancing', () => {
     const e = plannedEta(facts([[3, 300]]), null, noPace, limits({ 'cluster.routing.rebalance.enable': 'none' }));
     expect(e.kind).toBe('pending');
@@ -241,7 +252,7 @@ describe('plannedFacts', () => {
 });
 
 describe('MeasuredPace', () => {
-  it('smooths the speed and takes the margin from its variation, with a floor', () => {
+  it('takes the speed over the last refreshes and the margin from its variation, with a floor', () => {
     const p = new MeasuredPace();
     p.push(0, 0);
     expect(p.rate).toBeNull();
@@ -253,6 +264,38 @@ describe('MeasuredPace', () => {
     expect(p.samples).toBe(3);
     // The half range is 1.5 of about 40: under 5 %, so the floor applies.
     expect(p.spread).toBe(MEASURED_SPREAD_FLOOR);
+  });
+
+  it('pools the bytes of the last refreshes instead of averaging averages', () => {
+    const p = new MeasuredPace();
+    p.push(0, 0);
+    p.push(10 * SEC, 100 * MiB); // 10 MiB/s
+    p.push(12 * SEC, 300 * MiB); // 100 MiB/s over 2 s
+    // 300 MiB over 12 s, not the mean of 10 and 100.
+    expect(p.rate).toBeCloseTo(25 * MiB, 0);
+  });
+
+  it('does not use the interval that follows a snapshot without any recovery', () => {
+    const p = new MeasuredPace();
+    p.push(0, 0, false); // nothing runs
+    p.push(10 * SEC, 200 * MiB); // the recoveries started somewhere inside these 10 s: no speed
+    expect(p.rate).toBeNull();
+    p.push(20 * SEC, 400 * MiB); // 20 MiB/s
+    expect(p.rate).toBeCloseTo(20 * MiB, 0);
+    p.push(30 * SEC, 0, false); // all finished
+    p.push(40 * SEC, 100 * MiB);
+    expect(p.samples).toBe(1);
+  });
+
+  it('skips an interval in which the set of recoveries changed', () => {
+    const p = new MeasuredPace();
+    // One 900 KiB recovery after the other: the sum of the bytes to copy differs, so the growth says nothing.
+    p.push(0, 500 * 1024, true, 900 * 1024);
+    p.push(5 * SEC, 900 * 1024, true, 910 * 1024);
+    expect(p.rate).toBeNull();
+    // The same set at both snapshots is measured.
+    p.push(10 * SEC, 1000 * 1024, true, 910 * 1024);
+    expect(p.rate).toBeCloseTo((100 * 1024) / 5, 0);
   });
 
   it('caps a wildly varying speed', () => {
@@ -284,6 +327,114 @@ describe('MeasuredPace', () => {
     p.push(40 * SEC, 9999 * MiB);
     p.push(Number.NaN, 1);
     expect(p.samples).toBe(samples + 1);
+  });
+});
+
+describe('MoveFlow', () => {
+  it('stays silent for a few large moves', () => {
+    const f = new MoveFlow();
+    f.push(0, 6);
+    f.push(20 * SEC, 4);
+    f.push(40 * SEC, 2);
+    expect(MIN_FLOW_MOVES).toBeGreaterThan(2);
+    expect(f.rate).toBeNull();
+    expect(f.spread).toBeNull();
+  });
+
+  it('measures the moves per second as the slope through all answers', () => {
+    const f = new MoveFlow();
+    // About 6 moves per second, in bursts: the single intervals vary, the line does not.
+    const left = [300, 270, 238, 205, 175, 140, 110];
+    left.forEach((n, i) => f.push(i * 5 * SEC, n));
+    expect(f.rate).toBeGreaterThan(6.0);
+    expect(f.rate).toBeLessThan(6.6);
+    expect(f.spread).toBeGreaterThanOrEqual(FLOW_SPREAD_FLOOR);
+    expect(f.spread).toBeLessThan(0.25);
+  });
+
+  it('needs ten seconds and ten finished moves, and gives the cap with two points only', () => {
+    const f = new MoveFlow();
+    f.push(0, 100);
+    f.push(5 * SEC, 60);
+    expect(f.rate).toBeNull(); // 40 moves, but only 5 s
+    f.push(12 * SEC, 20);
+    expect(f.rate).not.toBeNull();
+    const two = new MoveFlow();
+    two.push(0, 100);
+    two.push(12 * SEC, 40);
+    expect(two.spread).toBe(FLOW_SPREAD_CAP);
+  });
+
+  it('starts again when the plan grows', () => {
+    const f = new MoveFlow();
+    f.push(0, 100);
+    f.push(6 * SEC, 70);
+    f.push(12 * SEC, 40);
+    expect(f.rate).not.toBeNull();
+    f.push(18 * SEC, 400); // many moves were added
+    expect(f.rate).toBeNull();
+    // A single move more (a recovery counted next to the plan) is noise, not growth.
+    const g = new MoveFlow();
+    g.push(0, 100);
+    g.push(6 * SEC, 70);
+    g.push(12 * SEC, 71);
+    g.push(18 * SEC, 40);
+    expect(g.rate).not.toBeNull();
+  });
+
+  it('ignores times that do not advance and values that are not numbers', () => {
+    const f = new MoveFlow();
+    f.push(0, 100);
+    f.push(0, 90);
+    f.push(Number.NaN, 80);
+    f.push(10 * SEC, Number.NaN);
+    f.push(12 * SEC, 50);
+    expect(f.rate).toBeCloseTo(50 / 12, 5);
+  });
+});
+
+describe('the model from the move flow', () => {
+  it('takes the moves left over their speed when many small moves finish', () => {
+    // 150 moves left and 5 running, 3 moves per second: about 52 s, where the bytes (153 MiB at 5 MiB/s with the per-move cost) say about 35 s.
+    const e = estimate(plannedEta(facts([[150, 150]]), { count: 5, bytesRemaining: 3 * MiB }, { rate: 5 * MiB, spread: 0.05 }, limits(), { rate: 3, spread: 0.1 }));
+    expect(e.basis).toBe('measured');
+    expect(e.speed).toBe('moves');
+    expect(e.lowMs).toBeCloseTo(((155 * 0.9) / 3) * SEC, 0);
+    expect(e.highMs).toBeCloseTo(((155 * 1.1) / 3) * SEC, 0);
+  });
+
+  it('works while no recovery is visible at the moment of the snapshot', () => {
+    const e = estimate(plannedEta(facts([[150, 150]]), { count: 0, bytesRemaining: 0 }, noPace, limits(), { rate: 6, spread: 0.1 }));
+    expect(e.speed).toBe('moves');
+  });
+
+  it('the slower of the bytes and the moves decides', () => {
+    // 2 large moves left at 1 move per 20 s would be 40 s; the bytes say 100 s at 20 MiB/s.
+    const slowBytes = estimate(plannedEta(facts([[2, 2000]]), { count: 1, bytesRemaining: 0 }, { rate: 20 * MiB, spread: 0.05 }, limits(), { rate: 0.05, spread: 0.1 }));
+    expect(slowBytes.speed).toBe('bytes');
+    const slowMoves = estimate(plannedEta(facts([[50, 100]]), { count: 2, bytesRemaining: 10 * MiB }, { rate: 20 * MiB, spread: 0.05 }, limits(), { rate: 1, spread: 0.1 }));
+    expect(slowMoves.speed).toBe('moves');
+  });
+
+  it('is not used while moves cannot start', () => {
+    const e = plannedEta(facts([[50, 100]]), null, noPace, limits({ 'cluster.routing.allocation.enable': 'none' }), { rate: 6, spread: 0.1 });
+    expect(e.kind).toBe('blocked');
+  });
+
+  it('the estimator feeds it from the answers: a range for 300 small moves that narrows', () => {
+    const est = new PlannedEstimator();
+    const l = limits({ 'cluster.routing.allocation.node_concurrent_recoveries': '1', 'cluster.routing.allocation.node_concurrent_outgoing_recoveries': '1' });
+    const ranges: ({ lowMs: number; highMs: number } | null)[] = [];
+    const base = 1_000_000;
+    for (let i = 0; i < 10; i++) {
+      const left = 300 - 30 * i; // 6 per second, an answer every 5 s
+      est.update(base + i * 5 * SEC, facts([[left, left]]), { count: 0, bytesRemaining: 0 }, l);
+      ranges.push(est.range(base + i * 5 * SEC));
+    }
+    expect(est.eta).toMatchObject({ kind: 'estimate', basis: 'measured', speed: 'moves' });
+    const last = ranges[ranges.length - 2]!; // 30 moves left: 5 s
+    const early = ranges.find((r) => r !== null)!;
+    expect(last.highMs - last.lowMs).toBeLessThan(early.highMs - early.lowMs);
   });
 });
 
@@ -354,6 +505,117 @@ describe('PlannedEstimator', () => {
     est.update(1000 + 9 * 30 * SEC, facts([[5, 1000]]), null, limits({ 'cluster.routing.allocation.enable': 'none' }));
     expect(est.eta.kind).toBe('blocked');
     expect(est.range(1000 + 9 * 30 * SEC)).toBeNull();
+  });
+
+  it('starts the history again when the basis changes from the settings to the measurement', () => {
+    const est = new PlannedEstimator();
+    const l = limits({ 'indices.recovery.max_bytes_per_sec': '20mb' });
+    // Before anything runs: three estimates from the settings (the plan alone, 40 s).
+    for (let i = 0; i < 3; i++) est.update(1_000_000 + i * 5 * SEC, facts([[4, 800]]), null, l);
+    expect(est.range(1_000_000 + 10 * SEC)).not.toBeNull();
+    // Two recoveries start: the measured basis counts what runs as well, so the old samples are dropped.
+    est.pushActive(1_020_000, 100 * MiB);
+    est.pushActive(1_025_000, 200 * MiB);
+    est.update(1_025_000, facts([[4, 800]]), { count: 2, bytesRemaining: 400 * MiB }, l);
+    expect(est.eta).toMatchObject({ kind: 'estimate', basis: 'measured' });
+    expect(est.range(1_025_000)).toBeNull();
+  });
+
+  it('keeps an estimate while recoveries run after the last planned move has started', () => {
+    // The plan is empty, but 300 MiB are still to copy at 30 MiB/s: about 10 s, not "nothing planned".
+    const e = estimate(plannedEta(facts([]), { count: 2, bytesRemaining: 300 * MiB }, { rate: 30 * MiB, spread: 0.05 }, limits()));
+    expect(e.basis).toBe('measured');
+    expect(e.lowMs).toBeCloseTo(((300 * 0.95) / 30) * SEC, 0);
+    expect(e.highMs).toBeCloseTo(((300 * 1.05) / 30) * SEC, 0);
+    // Until the speed is known it says so.
+    expect(plannedEta(facts([]), { count: 2, bytesRemaining: 300 * MiB }, noPace, limits())).toMatchObject({ kind: 'pending' });
+    // Nothing planned and nothing running is nothing.
+    expect(plannedEta(facts([]), { count: 0, bytesRemaining: 0 }, noPace, limits())).toEqual({ kind: 'nothing' });
+  });
+
+  it('replays a live run: the true time left is inside every range shown and the range narrows', () => {
+    // Six moves of 190 MiB leave one ES 9.3 node at indices.recovery.max_bytes_per_sec 20mb, two at a
+    // time (docs/ARCHITECTURE.md 5.16). The answers the browser got, every 5 s: [ms since the trigger,
+    // planned moves, planned bytes, ms of the active answer, active recoveries, bytes recovered, bytes
+    // remaining]. The run ended 58019 ms after the trigger.
+    const run = [
+      [-514, 0, 0, -2493, 0, 0, 0],
+      [503, 4, 777936231, -479, 0, 0, 0],
+      [6522, 4, 777936231, 4524, 2, 89767833, 314355170],
+      [11531, 4, 777936231, 11530, 2, 236434702, 167688301],
+      [16603, 4, 777936231, 16593, 2, 342175273, 61947730],
+      [22597, 2, 394026662, 21610, 2, 28110336, 355799233],
+      [28589, 2, 394026662, 26663, 2, 134889158, 249020411],
+      [33629, 2, 394026662, 32627, 2, 258730304, 125179265],
+      [38707, 1, 191964474, 38694, 2, 204041123, 200083345],
+      [44543, 0, 0, 43652, 2, 105113510, 288913152],
+      [49713, 0, 0, 48648, 2, 209941684, 184084978],
+      [55631, 0, 0, 53684, 2, 315681984, 78344678],
+    ] as const;
+    const end = 58019;
+    const base = 1_000_000_000;
+    const est = new PlannedEstimator();
+    const l = limits({ 'indices.recovery.max_bytes_per_sec': '20mb' });
+    const widths: number[] = [];
+    for (const [t, moves, bytes, activeAt, count, recovered, remaining] of run) {
+      est.pushActive(base + activeAt, recovered, count > 0);
+      est.update(base + t, { totalMoves: moves, bytesTotal: bytes, unknownMoves: 0, sources: moves > 0 ? [{ moves, bytes }] : [] }, { count, bytesRemaining: remaining }, l);
+      const r = est.range(base + t);
+      if (!r) continue;
+      const left = end - t;
+      expect(r.lowMs).toBeLessThanOrEqual(left);
+      expect(r.highMs).toBeGreaterThanOrEqual(left);
+      widths.push(r.highMs - r.lowMs);
+    }
+    expect(widths.length).toBeGreaterThanOrEqual(5);
+    // Wide at the first range, a quarter of it or less at the end, and never "nothing planned" while recoveries run.
+    expect(widths[widths.length - 1]!).toBeLessThan(widths[0]! / 2);
+    expect(est.eta.kind).toBe('estimate');
+  });
+
+  it('replays a live run of 300 shards of 1 MB: the true time left is inside every range shown', () => {
+    // 300 moves of about 0.9 MiB, one recovery at a time, indices.recovery.max_bytes_per_sec 4mb, an
+    // answer every 5 s (docs/ARCHITECTURE.md 5.16): [ms since the trigger, planned moves, planned
+    // bytes, ms of the active answer, active recoveries, bytes recovered, bytes to copy, bytes
+    // remaining]. The run ended 67398 ms after the trigger. A recovery lasts a fraction of a second, so
+    // most snapshots see none or a different one, and the speed over the bytes is not measurable.
+    const run = [
+      [807, 298, 273089539, -1099, 0, 0, 0, 0],
+      [6793, 270, 247430924, 6788, 1, 525706, 916327, 390621],
+      [11829, 248, 227270621, 11823, 1, 916331, 916331, 0],
+      [17831, 221, 202526898, 16804, 1, 525706, 916264, 390558],
+      [23863, 194, 177782301, 21862, 1, 1418, 916559, 915141],
+      [28911, 171, 156705979, 28832, 0, 0, 0, 0],
+      [34860, 145, 132879377, 33840, 1, 525706, 916546, 390840],
+      [40856, 117, 107219133, 38847, 1, 1418, 916318, 914900],
+      [45879, 94, 86141990, 43880, 0, 0, 0, 0],
+      [50914, 73, 66898100, 50929, 0, 0, 0, 0],
+      [55949, 51, 46737478, 55935, 0, 0, 0, 0],
+      [61916, 23, 21077493, 60896, 1, 916344, 916344, 0],
+    ] as const;
+    const end = 67398;
+    const base = 1_000_000_000;
+    const est = new PlannedEstimator();
+    const l = limits({
+      'indices.recovery.max_bytes_per_sec': '4mb',
+      'cluster.routing.allocation.node_concurrent_recoveries': '1',
+      'cluster.routing.allocation.node_concurrent_outgoing_recoveries': '1',
+    });
+    const widths: number[] = [];
+    for (const [t, moves, bytes, activeAt, count, recovered, toCopy, remaining] of run) {
+      est.pushActive(base + activeAt, recovered, count > 0, toCopy);
+      est.update(base + t, { totalMoves: moves, bytesTotal: bytes, unknownMoves: 0, sources: [{ moves, bytes }] }, { count, bytesRemaining: remaining }, l);
+      const r = est.range(base + t);
+      if (!r) continue;
+      const left = end - t;
+      expect(r.lowMs).toBeLessThanOrEqual(left);
+      expect(r.highMs).toBeGreaterThanOrEqual(left);
+      widths.push(r.highMs - r.lowMs);
+    }
+    expect(widths.length).toBeGreaterThanOrEqual(5);
+    expect(widths[widths.length - 1]!).toBeLessThan(widths[0]!);
+    // The estimate follows the moves, not a speed over the bytes that could not be measured.
+    expect(est.eta).toMatchObject({ kind: 'estimate', basis: 'measured', speed: 'moves' });
   });
 
   it('gives no range while there is no estimate', () => {

@@ -20,11 +20,12 @@ const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 
 /** Rounding steps, ascending. The step used is the largest one that fits the width of the range. */
-const STEPS = [5 * SECOND, 10 * SECOND, 30 * SECOND, MINUTE, 2 * MINUTE, 5 * MINUTE, 10 * MINUTE, 30 * MINUTE, HOUR];
+const STEPS = [SECOND, 2 * SECOND, 5 * SECOND, 10 * SECOND, 30 * SECOND, MINUTE, 2 * MINUTE, 5 * MINUTE, 10 * MINUTE, 30 * MINUTE, HOUR];
 
 function pickStep(lowMs: number, highMs: number): number {
-  const wanted = Math.max(highMs - lowMs, lowMs / 20);
-  let step: number = 5 * SECOND;
+  // Rounding outwards moves each end by less than a step, so a step is at most a quarter of the width.
+  const wanted = Math.max((highMs - lowMs) / 4, lowMs / 20);
+  let step: number = SECOND;
   for (const s of STEPS) if (s <= wanted) step = s;
   return step;
 }

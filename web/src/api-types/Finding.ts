@@ -37,10 +37,6 @@ nodes_sole: number,
  */
 nodes_total: number, 
 /**
- * False when the entry comes from the documentation and was never seen on a live cluster.
- */
-seen_live: boolean, 
-/**
  * The Elasticsearch text, always for an unknown decider text, so nothing is hidden.
  */
 raw: string | null, };

@@ -8,8 +8,10 @@
 //!   node is reported as unavailable instead of as a measured 0 B/s.
 //! * `http` is the client-facing traffic: `_nodes/stats/http`, the sum of the request and response
 //!   `total_size_in_bytes` over every route in `http.routes` (a route exists only after it was
-//!   hit). Whether headers or TLS overhead are included is not verified, so the UI calls it the
-//!   HTTP payload. A node without `http.routes` (an Elasticsearch that does not list them) is
+//!   hit). The counters hold the bodies only, no headers and no TLS overhead (checked live on
+//!   Elasticsearch 8.19 and 9.3: 20 requests with a 26-byte body and a 200,037-byte body grew the
+//!   request counter by exactly the body bytes, and the response counter by the response body
+//!   bytes without the 105-byte header block), so the UI calls it the HTTP payload. A node without `http.routes` (an Elasticsearch that does not list them) is
 //!   unavailable.
 //!
 //! Rates come from the request-driven [`crate::sampling::Ring`], one ring per (cluster, user, kind):

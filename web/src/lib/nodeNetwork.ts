@@ -110,7 +110,7 @@ export const NET_HINT: Record<NetKind, string> = {
   transport:
     'Node-to-node: the bytes each node received from and sent to the other nodes of the cluster over the transport layer (shard recoveries, replication, and search coordination). The rates are averaged over the last samples of the counters, taken while this screen is open (a dash until the second refresh; a node that restarted starts over). The totals count since the node started. A single node shows a dash: it has no peers.',
   http:
-    'Client HTTP: the bytes of the payload of the requests the node received and of the responses it sent, summed over all routes since the node started (a route is listed after its first request). It is the payload only: whether headers and TLS overhead are counted is not verified. The rates are averaged over the last samples of the counters (a dash until the second refresh; a node that restarted starts over). A dash in the column means the node lists no routes.',
+    'Client HTTP: the bytes of the payload of the requests the node received and of the responses it sent, summed over all routes since the node started (a route is listed after its first request). It is the bodies only: the counters do not include HTTP headers or TLS overhead (checked on Elasticsearch 8.19 and 9.3: the counters grew by exactly the body size of each request and response). The rates are averaged over the last samples of the counters (a dash until the second refresh; a node that restarted starts over). A dash in the column means the node lists no routes.',
 };
 
 /** The node-to-node column sort keys of a kind are the same; the server picks the source with `net=`. */

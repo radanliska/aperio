@@ -3,4 +3,4 @@
 /**
  * The overall state of a shard copy, from the top-level answers of the explain API.
  */
-export type AdviceVerdict = "will_allocate" | "blocked" | "throttled" | "delayed" | "no_copy" | "cannot_remain" | "stuck" | "wont_rebalance" | "balanced" | "unknown";
+export type AdviceVerdict = "will_allocate" | "blocked" | "throttled" | "cannot_remain" | "stuck" | "wont_rebalance" | "balanced" | "unknown";

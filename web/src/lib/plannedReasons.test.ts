@@ -7,6 +7,7 @@ import {
   MAX_REASONS,
   TEXT,
   blockedByEnable,
+  blockedItems,
   blockedNotices,
   moveKey,
   reasonView,
@@ -28,7 +29,6 @@ function finding(over: Partial<Finding> = {}): Finding {
     nodes: 0,
     nodes_sole: 0,
     nodes_total: 0,
-    seen_live: false,
     raw: null,
     ...over,
   } as Finding;
@@ -136,6 +136,21 @@ describe('the notice about the enable settings', () => {
       '2 of the 4 planned moves in view are blocked by cluster.routing.rebalance.enable=none.',
       '1 of the 4 planned moves in view are blocked by cluster.routing.allocation.enable=none.',
     ]);
+  });
+
+  it('states what was observed live for each setting and carries no disclaimer', () => {
+    const help = (rows: AllocationRow[]) => {
+      const { groups, explained } = blockedByEnable(rows);
+      return blockedItems(groups, explained).map((i) => i.help);
+    };
+    const none = help([row('a', [finding({ code: 'enable_allocation', setting: 'cluster.routing.allocation.enable', setting_value: 'none', setting_scope: 'cluster' })])]);
+    const primaries = help([row('b', [finding({ code: 'enable_allocation', setting: 'cluster.routing.allocation.enable', setting_value: 'primaries', setting_scope: 'cluster' })])]);
+    const rebalance = help([row('c', [finding({ code: 'enable_rebalance', setting: 'cluster.routing.rebalance.enable', setting_value: 'none', setting_scope: 'cluster' })])]);
+    expect(none[0]).toMatch(/does not carry them out while this setting is on/);
+    expect(none[0]).toMatch(/live check/);
+    expect(primaries[0]).toMatch(/only primary copies/);
+    expect(rebalance[0]).toMatch(/forced to make/);
+    for (const h of [none[0]!, primaries[0]!, rebalance[0]!]) expect(h).not.toMatch(/not been verified|not verified|unverified|not tested/i);
   });
 
   it('is silent when no move is blocked by one', () => {

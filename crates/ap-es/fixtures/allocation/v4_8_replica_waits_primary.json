@@ -1,0 +1,38 @@
+{
+ "index": "zz-v-wp",
+ "shard": 0,
+ "primary": false,
+ "current_state": "unassigned",
+ "unassigned_info": {
+  "reason": "INDEX_CREATED",
+  "at": "2026-12-08T18:05:44.719Z",
+  "last_allocation_status": "no_attempt"
+ },
+ "can_allocate": "no",
+ "allocate_explanation": "Elasticsearch isn't allowed to allocate this shard to any of the nodes in the cluster. Choose a node to which you expect this shard to be allocated, find this node in the node-by-node explanation, and address the reasons which prevent Elasticsearch from allocating this shard there.",
+ "node_allocation_decisions": [
+  {
+   "node_id": "iGLIc2ElSVuvxpqd4mdk8A",
+   "node_name": "7053bee8a0bd",
+   "node_decision": "no",
+   "weight_ranking": 1,
+   "deciders": [
+    {
+     "decider": "replica_after_primary_active",
+     "decision": "NO",
+     "explanation": "primary shard for this replica is not yet active"
+    },
+    {
+     "decider": "filter",
+     "decision": "NO",
+     "explanation": "node does not match index setting [index.routing.allocation.include] filters [_name:\"no-such-node\"]"
+    },
+    {
+     "decider": "throttling",
+     "decision": "NO",
+     "explanation": "primary shard for this replica is not yet active"
+    }
+   ]
+  }
+ ]
+}

@@ -13,8 +13,7 @@ use crate::ExplainNodeGroup;
 ///   this one cause opens at least one node according to the node-by-node verdicts.
 /// - `U2` Very likely: the cause stops every node, but another cause stops them too, so it is
 ///   necessary and probably not sufficient.
-/// - `U3` Likely: the cause stops some nodes only, or it comes from documentation and was never
-///   seen on a live cluster.
+/// - `U3` Likely: the cause stops some nodes only.
 /// - `U4` Possible: inferred from more than the decider text says (for example from the reason
 ///   code alone).
 /// - `U5` Guess: not in the catalog; only the raw Elasticsearch text is shown.
@@ -65,10 +64,6 @@ pub enum AdviceVerdict {
     Blocked,
     /// Unassigned and every possible node is busy with other recoveries.
     Throttled,
-    /// Unassigned; the master waits on purpose (a node left, or information is outstanding).
-    Delayed,
-    /// Primary with no copy of its data left in the cluster.
-    NoCopy,
     /// Started, but not allowed to stay, and it can move.
     CannotRemain,
     /// Started, not allowed to stay, and no node may take it.
@@ -111,8 +106,6 @@ pub struct Finding {
     pub nodes_sole: u32,
     /// Nodes Elasticsearch judged.
     pub nodes_total: u32,
-    /// False when the entry comes from the documentation and was never seen on a live cluster.
-    pub seen_live: bool,
     /// The Elasticsearch text, always for an unknown decider text, so nothing is hidden.
     pub raw: Option<String>,
 }

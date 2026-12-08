@@ -6,10 +6,10 @@
 //! it, for example to say why a planned move does not run.
 //!
 //! The catalog keys on the decider id and the text pattern of the decider's explanation. Every
-//! pattern was captured from a live Elasticsearch 8.19 or 9.3 (`fixtures/allocation`), except the
-//! entries marked `seen_live: false`, which come from the documentation and are never rated above
-//! `U3`. A decider text the catalog does not know gives a `U5` finding that carries the raw
-//! Elasticsearch text and no advice: nothing is invented.
+//! pattern was captured from a live Elasticsearch 8.19 or 9.3 (`fixtures/allocation`); a cause
+//! that could not be reproduced there is not in the catalog. A decider text the catalog does not
+//! know gives a `U5` finding that carries the raw Elasticsearch text and no advice: nothing is
+//! invented.
 //!
 //! Wording lives in the frontend (`web/src/lib/allocadvice.ts`), keyed by [`Finding::code`]; the
 //! test `every_code_has_wording` keeps the two lists in step.
@@ -24,7 +24,7 @@
 //!   that node, as Elasticsearch's own verdicts say),
 //! - `U2` when it stops every node but another cause stops them too,
 //! - `U3` when it stops some nodes only (or when the counts are incomplete because the digest
-//!   was cut, or the entry is documentation-only),
+//!   was cut),
 //! - `U4` for what is inferred beyond the decider text (the reason code alone),
 //! - `U5` for a text that is not in the catalog.
 
@@ -45,7 +45,6 @@ pub const CODES: &[&str] = &[
     "filter_include",
     "filter_exclude",
     "data_tier_missing",
-    "data_tier_none",
     "same_shard",
     "shards_limit_index",
     "shards_limit_cluster",
@@ -53,20 +52,14 @@ pub const CODES: &[&str] = &[
     "enable_rebalance",
     "disk_low",
     "disk_high",
-    "disk_flood",
     "awareness_attribute_missing",
-    "awareness_too_many_copies",
     "throttle_incoming",
     "throttle_outgoing",
     "throttle_initial_primaries",
     "rebalance_concurrent",
     "rebalance_wait_active",
     "rebalance_cluster_inactive",
-    "max_retry",
     "replica_waits_primary",
-    "allocation_delayed",
-    "awaiting_info",
-    "no_valid_shard_copy",
     "undesired_waiting",
     "reason_code",
     "unknown",
@@ -121,9 +114,15 @@ fn setting_in(s: &str) -> Option<(String, Option<String>, SettingScope)> {
         if b.contains(char::is_whitespace) || b.contains('[') {
             continue;
         }
+        // The index-level filters name their prefix with a trailing dot (live, ES 9.3: "node
+        // matches index setting [index.routing.allocation.exclude.] filters [...]").
         return Some(match b.split_once('=') {
-            Some((k, v)) => (k.to_owned(), Some(v.to_owned()), scope),
-            None => (b.to_owned(), None, scope),
+            Some((k, v)) => (
+                k.trim_end_matches('.').to_owned(),
+                Some(v.to_owned()),
+                scope,
+            ),
+            None => (b.trim_end_matches('.').to_owned(), None, scope),
         });
     }
     None
@@ -145,7 +144,6 @@ struct Hit {
     code: &'static str,
     setting: Option<(String, Option<String>, SettingScope)>,
     params: Vec<AdviceParam>,
-    seen_live: bool,
 }
 
 impl Hit {
@@ -154,7 +152,6 @@ impl Hit {
             code,
             setting: None,
             params: Vec::new(),
-            seen_live: true,
         }
     }
 
@@ -177,11 +174,6 @@ impl Hit {
         }
         self
     }
-
-    fn documented(mut self) -> Self {
-        self.seen_live = false;
-        self
-    }
 }
 
 /// Maps the text of one decider to a catalog entry; `None` when the catalog does not know it.
@@ -199,15 +191,11 @@ fn classify(decider: &str, t: &str) -> Option<Hit> {
                 _ => return None,
             };
             let filters = brackets(t).last().copied();
-            let hit = Hit::new(code)
-                .setting(Some(setting))
-                .param("filters", filters);
-            // Only the require and exclude texts were captured on a live cluster.
-            Some(if code == "filter_include" {
-                hit.documented()
-            } else {
-                hit
-            })
+            Some(
+                Hit::new(code)
+                    .setting(Some(setting))
+                    .param("filters", filters),
+            )
         }
         "data_tier" => {
             if let (Some(pref), Some(req)) = (
@@ -222,17 +210,6 @@ fn classify(decider: &str, t: &str) -> Option<Hit> {
                         )
                         .param("preferred", Some(pref))
                         .param("required", Some(req)),
-                );
-            }
-            if t.contains("no nodes for any of those tiers") {
-                return Some(
-                    Hit::new("data_tier_none")
-                        .fixed_setting(
-                            "index.routing.allocation.include._tier_preference",
-                            SettingScope::Index,
-                        )
-                        .param("preferred", after(t, "has a preference for tiers ["))
-                        .documented(),
                 );
             }
             None
@@ -254,13 +231,7 @@ fn classify(decider: &str, t: &str) -> Option<Hit> {
                 SettingScope::Cluster => "shards_limit_cluster",
             };
             let count = brackets(t).first().copied();
-            let hit = Hit::new(code).setting(Some(setting)).param("count", count);
-            // Only the index setting variant was captured on a live cluster.
-            Some(if code == "shards_limit_cluster" {
-                hit.documented()
-            } else {
-                hit
-            })
+            Some(Hit::new(code).setting(Some(setting)).param("count", count))
         }
         "enable" => {
             let setting = setting_in(t)?;
@@ -274,25 +245,20 @@ fn classify(decider: &str, t: &str) -> Option<Hit> {
             Some(Hit::new(code).setting(Some(setting)))
         }
         "disk_threshold" => {
-            let code = if t.contains("flood stage") {
-                "disk_flood"
-            } else if t.contains("above the high watermark") {
+            let code = if t.contains("above the high watermark") {
                 "disk_high"
             } else if t.contains("above the low watermark") {
                 "disk_low"
             } else {
                 return None;
             };
-            let hit = Hit::new(code)
-                .setting(setting_in(t))
-                .param("required", after(t, "required ["))
-                .param("free", after(t, "actual free: ["))
-                .param("used", after(t, "actual used: ["));
-            Some(if code == "disk_flood" {
-                hit.documented()
-            } else {
-                hit
-            })
+            Some(
+                Hit::new(code)
+                    .setting(setting_in(t))
+                    .param("required", after(t, "required ["))
+                    .param("free", after(t, "actual free: ["))
+                    .param("used", after(t, "actual used: [")),
+            )
         }
         "awareness" => {
             if let Some(attr) = after(t, "does not contain the awareness attribute [") {
@@ -302,23 +268,14 @@ fn classify(decider: &str, t: &str) -> Option<Hit> {
                         .param("attribute", Some(attr)),
                 );
             }
-            if let Some(attr) = after(
-                t,
-                "too many copies of the shard allocated to nodes with attribute [",
-            ) {
-                return Some(
-                    Hit::new("awareness_too_many_copies")
-                        .fixed_setting(
-                            "cluster.routing.allocation.awareness.attributes",
-                            SettingScope::Cluster,
-                        )
-                        .param("attribute", Some(attr))
-                        .documented(),
-                );
-            }
             None
         }
         "throttling" => {
+            // Live (ES 8.19): a replica whose primary is not active is also "throttled", with the
+            // same text as the replica decider.
+            if t.contains("primary shard for this replica is not yet active") {
+                return Some(Hit::new("replica_waits_primary"));
+            }
             if !t.starts_with("reached the limit of ") {
                 return None;
             }
@@ -333,16 +290,12 @@ fn classify(decider: &str, t: &str) -> Option<Hit> {
                 return None;
             };
             let limit = setting.1.clone();
-            let hit = Hit::new(code)
-                .setting(Some(setting))
-                .param("limit", limit.as_deref())
-                .param("node", after(t, "on the node ["));
-            // Only the outgoing and incoming texts were captured on a live cluster.
-            Some(if code == "throttle_initial_primaries" {
-                hit.documented()
-            } else {
-                hit
-            })
+            Some(
+                Hit::new(code)
+                    .setting(Some(setting))
+                    .param("limit", limit.as_deref())
+                    .param("node", after(t, "on the node [")),
+            )
         }
         "concurrent_rebalance" => {
             if !t.starts_with("reached the limit of concurrently rebalancing shards [") {
@@ -359,22 +312,25 @@ fn classify(decider: &str, t: &str) -> Option<Hit> {
         "rebalance_only_when_active" => t
             .starts_with("rebalancing is not allowed until all copies of this shard are active")
             .then(|| Hit::new("rebalance_wait_active")),
-        "cluster_rebalance" => t.contains("disallows rebalancing").then(|| {
-            Hit::new("rebalance_cluster_inactive")
-                .setting(setting_in(t))
-                .documented()
-        }),
-        "max_retry" => t
-            .contains("exceeded the maximum number of retries")
-            .then(|| {
-                Hit::new("max_retry")
-                    .fixed_setting("index.allocation.max_retries", SettingScope::Index)
-                    .param("retries", brackets(t).first().copied())
-                    .documented()
-            }),
+        // Live, ES 8.19: "the cluster has unassigned shards and cluster setting
+        // [cluster.routing.allocation.allow_rebalance] is set to [indices_all_active]". Only this
+        // variant was captured, so the other wordings of the decider are not in the catalog.
+        "cluster_rebalance" => {
+            if !t.starts_with("the cluster has unassigned shards and cluster setting [") {
+                return None;
+            }
+            let b = brackets(t);
+            let key = b.first().copied().filter(|k| k.starts_with("cluster."))?;
+            let value = b.get(1).copied().map(str::to_owned);
+            Some(Hit::new("rebalance_cluster_inactive").setting(Some((
+                key.to_owned(),
+                value,
+                SettingScope::Cluster,
+            ))))
+        }
         "replica_after_primary_active" => t
             .contains("primary shard for this replica is not yet active")
-            .then(|| Hit::new("replica_waits_primary").documented()),
+            .then(|| Hit::new("replica_waits_primary")),
         _ => None,
     }
 }
@@ -398,8 +354,16 @@ fn unknown_finding(decider: &str, raw: &str, part: FindingPart) -> Finding {
         nodes: 0,
         nodes_sole: 0,
         nodes_total: 0,
-        seen_live: true,
         raw: Some(cut(raw, MAX_RAW)),
+    }
+}
+
+/// The decider a cause is filed under: the replica rule is named by two deciders, one name is kept.
+fn canonical_decider<'a>(code: &str, decider: &'a str) -> &'a str {
+    if code == "replica_waits_primary" {
+        "replica_after_primary_active"
+    } else {
+        decider
     }
 }
 
@@ -410,11 +374,7 @@ fn finding_of(hit: Hit, decider: &str, part: FindingPart, uncertainty: Uncertain
     };
     Finding {
         code: hit.code.to_owned(),
-        uncertainty: if hit.seen_live {
-            uncertainty
-        } else {
-            uncertainty.max(Uncertainty::U3)
-        },
+        uncertainty,
         decider: decider.to_owned(),
         part,
         setting,
@@ -424,18 +384,20 @@ fn finding_of(hit: Hit, decider: &str, part: FindingPart, uncertainty: Uncertain
         nodes: 0,
         nodes_sole: 0,
         nodes_total: 0,
-        seen_live: hit.seen_live,
         raw: None,
     }
 }
 
 /// A finding about the shard as a whole, from a list of deciders ES gave for it: Elasticsearch
-/// names the cause itself, so it is `U1` (`U3` for documentation-only entries).
+/// names the cause itself, so it is `U1`.
 fn shard_level(deciders: &[ExplainDecider], part: FindingPart) -> Vec<Finding> {
     let mut out: Vec<Finding> = Vec::new();
     for d in deciders.iter().filter(|d| is_blocking(&d.decision)) {
         let f = match classify(&d.decider, &d.explanation) {
-            Some(hit) => finding_of(hit, &d.decider, part, Uncertainty::U1),
+            Some(hit) => {
+                let decider = canonical_decider(hit.code, &d.decider);
+                finding_of(hit, decider, part, Uncertainty::U1)
+            }
             None => unknown_finding(&d.decider, &d.explanation, part),
         };
         if !out
@@ -471,25 +433,37 @@ fn node_level(
             .filter(|d| is_blocking(&d.decision))
             .collect();
         let sole_group = blocking.len() == 1;
+        // One cause can be said by two deciders of the same node (live: a replica whose primary
+        // is not active is named by `replica_after_primary_active` and by `throttling`): it
+        // counts once per node.
+        let mut counted: Vec<usize> = Vec::new();
         for d in blocking {
             let f = match classify(&d.decider, &d.explanation) {
-                Some(hit) => finding_of(hit, &d.decider, part, Uncertainty::U1),
+                Some(hit) => {
+                    let decider = canonical_decider(hit.code, &d.decider);
+                    finding_of(hit, decider, part, Uncertainty::U1)
+                }
                 None => unknown_finding(&d.decider, &d.explanation, part),
             };
             let at = accs.iter().position(|a| {
                 a.finding.code == f.code && a.finding.decider == f.decider && a.finding.raw == f.raw
             });
-            let acc = match at {
-                Some(at) => &mut accs[at],
+            let at = match at {
+                Some(at) => at,
                 None => {
                     accs.push(Acc {
                         finding: f,
                         blocked: 0,
                         sole: 0,
                     });
-                    accs.last_mut().expect("just pushed")
+                    accs.len() - 1
                 }
             };
+            if counted.contains(&at) {
+                continue;
+            }
+            counted.push(at);
+            let acc = &mut accs[at];
             acc.blocked = acc.blocked.saturating_add(g.node_count);
             if sole_group {
                 acc.sole = acc.sole.saturating_add(g.node_count);
@@ -517,11 +491,7 @@ fn node_level(
         } else {
             base
         };
-        a.finding.uncertainty = base.max(if a.finding.seen_live {
-            Uncertainty::U1
-        } else {
-            Uncertainty::U3
-        });
+        a.finding.uncertainty = base;
     }
     // The causes that open a node first, then the ones that stop the most nodes.
     accs.sort_by(|a, b| {
@@ -534,12 +504,7 @@ fn node_level(
     accs.into_iter().map(|a| a.finding).collect()
 }
 
-fn info_finding(
-    code: &'static str,
-    uncertainty: Uncertainty,
-    seen_live: bool,
-    raw: Option<&str>,
-) -> Finding {
+fn info_finding(code: &'static str, uncertainty: Uncertainty, raw: Option<&str>) -> Finding {
     Finding {
         code: code.to_owned(),
         uncertainty,
@@ -552,7 +517,6 @@ fn info_finding(
         nodes: 0,
         nodes_sole: 0,
         nodes_total: 0,
-        seen_live,
         raw: raw.map(|r| cut(r, MAX_RAW)),
     }
 }
@@ -600,33 +564,6 @@ pub fn advise(d: &ExplainResponse) -> Advice {
                 }
                 finish(verdict, findings)
             }
-            "allocation_delayed" => finish(
-                AdviceVerdict::Delayed,
-                vec![info_finding(
-                    "allocation_delayed",
-                    Uncertainty::U3,
-                    false,
-                    explanation,
-                )],
-            ),
-            "awaiting_info" => finish(
-                AdviceVerdict::Delayed,
-                vec![info_finding(
-                    "awaiting_info",
-                    Uncertainty::U3,
-                    false,
-                    explanation,
-                )],
-            ),
-            "no_valid_shard_copy" => finish(
-                AdviceVerdict::NoCopy,
-                vec![info_finding(
-                    "no_valid_shard_copy",
-                    Uncertainty::U3,
-                    false,
-                    explanation,
-                )],
-            ),
             other => finish(
                 AdviceVerdict::Unknown,
                 vec![unknown_finding(
@@ -716,7 +653,7 @@ pub fn undesired_waiting(advice: &Advice) -> Option<Finding> {
         advice.verdict,
         AdviceVerdict::Balanced | AdviceVerdict::Unknown
     )
-    .then(|| info_finding("undesired_waiting", Uncertainty::U4, true, None))
+    .then(|| info_finding("undesired_waiting", Uncertainty::U4, None))
 }
 
 /// The advice when no explanation could be had (the account may not call the explain API): only
@@ -725,7 +662,7 @@ pub fn undesired_waiting(advice: &Advice) -> Option<Finding> {
 pub fn advise_without_explain(unassigned_reason: Option<&str>) -> Advice {
     match unassigned_reason.filter(|r| !r.is_empty()) {
         Some(code) => {
-            let mut f = info_finding("reason_code", Uncertainty::U4, true, Some(code));
+            let mut f = info_finding("reason_code", Uncertainty::U4, Some(code));
             f.params.push(AdviceParam {
                 name: "code".to_owned(),
                 value: cut(code, 60),
@@ -971,6 +908,30 @@ mod tests {
     }
 
     #[test]
+    fn index_level_exclude_has_a_dotted_prefix_and_primaries_only_holds_replicas() {
+        // Live, ES 9.3: a replica forced off its node by `index.routing.allocation.exclude._name`
+        // while `cluster.routing.allocation.enable` is `primaries`.
+        let a = advise(&fixture!("v1_9_index_exclude_replica_primaries"));
+        assert_eq!(a.verdict, AdviceVerdict::Stuck);
+        let f = first(&a);
+        assert_eq!(f.code, "filter_exclude");
+        assert_eq!(f.part, FindingPart::Remain);
+        assert_eq!(
+            f.setting.as_deref(),
+            Some("index.routing.allocation.exclude")
+        );
+        assert_eq!(f.setting_scope, Some(SettingScope::Index));
+        assert_eq!(param(f, "filters"), Some("_name:\"es9-hot-2\""));
+        let enable = a
+            .findings
+            .iter()
+            .find(|f| f.code == "enable_allocation")
+            .expect("the enable setting stops the move");
+        assert_eq!(enable.setting_value.as_deref(), Some("primaries"));
+        assert_eq!(enable.part, FindingPart::Move);
+    }
+
+    #[test]
     fn exclude_filter_on_an_unassigned_copy_is_a_node_level_finding() {
         let a = advise(&fixture!("b4_9_exclude_unassigned"));
         assert!(a.findings.iter().any(|f| f.code == "filter_exclude"));
@@ -1006,6 +967,24 @@ mod tests {
         let busy = advise(&fixture!("b1b_9_rebalance_throttled"));
         assert_eq!(first(&busy).code, "rebalance_concurrent");
         assert_eq!(first(&busy).setting_value.as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn allow_rebalance_waits_for_all_shards_while_some_are_unassigned() {
+        // Live, ES 8.19: shards of 150 indices that were opening, with
+        // `cluster.routing.allocation.allow_rebalance` at `indices_all_active`.
+        let a = advise(&fixture!("v4_8_allow_rebalance_unassigned"));
+        assert_eq!(a.verdict, AdviceVerdict::WontRebalance);
+        let f = first(&a);
+        assert_eq!(f.code, "rebalance_cluster_inactive");
+        assert_eq!(f.part, FindingPart::Rebalance);
+        assert_eq!(f.uncertainty, Uncertainty::U1);
+        assert_eq!(
+            f.setting.as_deref(),
+            Some("cluster.routing.allocation.allow_rebalance")
+        );
+        assert_eq!(f.setting_value.as_deref(), Some("indices_all_active"));
+        assert_eq!(f.setting_scope, Some(SettingScope::Cluster));
     }
 
     #[test]
@@ -1081,44 +1060,132 @@ mod tests {
     }
 
     #[test]
-    fn documentation_only_entries_are_never_better_than_u3() {
-        let d = digest_of(
-            r#"{"index":"i","shard":0,"primary":true,"current_state":"unassigned",
-              "can_allocate":"no","allocate_explanation":"x",
-              "node_allocation_decisions":[{"node_name":"n1","node_decision":"no","deciders":[
-                {"decider":"max_retry","decision":"NO","explanation":"shard has exceeded the maximum number of retries [5] on failed allocation attempts - manually call [/_cluster/reroute?retry_failed=true] to retry"}]}]}"#,
+    fn include_filter_names_the_include_setting() {
+        // Live, ES 8.19.
+        let a = advise(&fixture!("v4_8_include"));
+        assert_eq!(a.verdict, AdviceVerdict::Blocked);
+        let f = first(&a);
+        assert_eq!(f.code, "filter_include");
+        assert_eq!(f.uncertainty, Uncertainty::U1);
+        assert_eq!(
+            f.setting.as_deref(),
+            Some("index.routing.allocation.include")
         );
-        let f = &advise(&d).findings[0];
-        assert_eq!(f.code, "max_retry");
-        assert_eq!(f.uncertainty, Uncertainty::U3);
-        assert!(!f.seen_live);
-        assert_eq!(f.setting.as_deref(), Some("index.allocation.max_retries"));
-        assert_eq!(param(f, "retries"), Some("5"));
+        assert_eq!(param(f, "filters"), Some("_name:\"no-such-node\""));
     }
 
     #[test]
-    fn top_level_statuses_other_than_yes_and_no() {
-        let delayed = advise(&digest_of(
-            r#"{"index":"i","shard":0,"primary":true,"current_state":"unassigned",
-              "can_allocate":"allocation_delayed","allocate_explanation":"The node containing this shard copy recently left the cluster."}"#,
-        ));
-        assert_eq!(delayed.verdict, AdviceVerdict::Delayed);
-        assert_eq!(first(&delayed).code, "allocation_delayed");
-        assert_eq!(first(&delayed).uncertainty, Uncertainty::U3);
-        let gone = advise(&digest_of(
-            r#"{"index":"i","shard":0,"primary":true,"current_state":"unassigned","can_allocate":"no_valid_shard_copy"}"#,
-        ));
-        assert_eq!(gone.verdict, AdviceVerdict::NoCopy);
-        let weird = advise(&digest_of(
-            r#"{"index":"i","shard":0,"primary":true,"current_state":"unassigned","can_allocate":"maybe"}"#,
-        ));
-        assert_eq!(weird.verdict, AdviceVerdict::Unknown);
-        assert_eq!(first(&weird).uncertainty, Uncertainty::U5);
+    fn a_replica_waits_for_its_primary_and_the_two_deciders_count_once() {
+        // Live, ES 8.19: `replica_after_primary_active` and `throttling` say the same sentence.
+        let a = advise(&fixture!("v4_8_replica_waits_primary"));
+        assert_eq!(a.verdict, AdviceVerdict::Blocked);
+        let waits: Vec<&Finding> = a
+            .findings
+            .iter()
+            .filter(|f| f.code == "replica_waits_primary")
+            .collect();
+        assert_eq!(waits.len(), 1, "one finding, not one per decider");
+        assert_eq!((waits[0].nodes, waits[0].nodes_total), (1, 1));
+        assert!(
+            a.findings.iter().all(|f| f.code != "unknown"),
+            "every text of the answer is in the catalog: {:?}",
+            a.findings
+        );
+        assert!(a.findings.iter().any(|f| f.code == "filter_include"));
+    }
+
+    #[test]
+    fn the_cluster_wide_shard_limit_is_a_cluster_setting() {
+        // Live, ES 8.19: `cluster.routing.allocation.total_shards_per_node=1` with 27 shards.
+        let a = advise(&fixture!("v4_8_shards_limit_cluster"));
+        let f = first(&a);
+        assert_eq!(f.code, "shards_limit_cluster");
+        assert_eq!(f.uncertainty, Uncertainty::U1);
+        assert_eq!(
+            f.setting.as_deref(),
+            Some("cluster.routing.allocation.total_shards_per_node")
+        );
+        assert_eq!(f.setting_value.as_deref(), Some("1"));
+        assert_eq!(f.setting_scope, Some(SettingScope::Cluster));
+        assert_eq!(param(f, "count"), Some("27"));
+    }
+
+    #[test]
+    fn initial_primary_recoveries_wait_for_a_slot() {
+        // Live, ES 8.19: `node_initial_primaries_recoveries=1` while 150 closed indices open.
+        let a = advise(&fixture!("v4_8_throttle_initial_primaries"));
+        assert_eq!(a.verdict, AdviceVerdict::Throttled);
+        let f = first(&a);
+        assert_eq!(f.code, "throttle_initial_primaries");
+        assert_eq!(
+            f.setting.as_deref(),
+            Some("cluster.routing.allocation.node_initial_primaries_recoveries")
+        );
+        assert_eq!(f.setting_value.as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn top_level_statuses_the_catalog_does_not_know_are_unknown_and_shown_raw() {
+        // Not reproducible on the dev stacks, so no wording is invented for them: the answer
+        // falls into the "not in the catalog" path with Elasticsearch's own text.
+        for status in [
+            "allocation_delayed",
+            "awaiting_info",
+            "no_valid_shard_copy",
+            "maybe",
+        ] {
+            let a = advise(&digest_of(&format!(
+                r#"{{"index":"i","shard":0,"primary":true,"current_state":"unassigned",
+                  "can_allocate":"{status}","allocate_explanation":"Elasticsearch says this."}}"#
+            )));
+            assert_eq!(a.verdict, AdviceVerdict::Unknown, "{status}");
+            assert_eq!(first(&a).uncertainty, Uncertainty::U5, "{status}");
+            assert_eq!(first(&a).code, "unknown", "{status}");
+            assert_eq!(first(&a).raw.as_deref(), Some("Elasticsearch says this."));
+        }
         let will = advise(&digest_of(
             r#"{"index":"i","shard":0,"primary":true,"current_state":"unassigned","can_allocate":"yes"}"#,
         ));
         assert_eq!(will.verdict, AdviceVerdict::WillAllocate);
         assert!(will.findings.is_empty());
+    }
+
+    #[test]
+    fn a_decider_text_the_catalog_dropped_is_not_in_the_catalog() {
+        // These texts could not be produced on a live cluster (the flood stage only sets an
+        // index block, the others need nodes that come and go), so they are not catalogued.
+        for (decider, text) in [
+            (
+                "max_retry",
+                "shard has exceeded the maximum number of retries [5] on failed allocation attempts",
+            ),
+            (
+                "disk_threshold",
+                "the node is above the flood stage watermark",
+            ),
+            (
+                "awareness",
+                "there are too many copies of the shard allocated to nodes with attribute [zone]",
+            ),
+            (
+                "data_tier",
+                "index has a preference for tiers [data_frozen], but no nodes for any of those tiers are available in the cluster",
+            ),
+        ] {
+            let d = digest_of(&format!(
+                r#"{{"index":"i","shard":0,"primary":true,"current_state":"unassigned",
+                  "can_allocate":"no","allocate_explanation":"x",
+                  "node_allocation_decisions":[{{"node_name":"n1","node_decision":"no","deciders":[
+                    {{"decider":"{decider}","decision":"NO","explanation":"{text}"}}]}}]}}"#
+            ));
+            let f = &advise(&d).findings[0];
+            assert_eq!(
+                (f.code.as_str(), f.uncertainty),
+                ("unknown", Uncertainty::U5),
+                "{decider}"
+            );
+            assert_eq!(f.raw.as_deref(), Some(text));
+        }
     }
 
     #[test]
@@ -1223,6 +1290,12 @@ mod tests {
             "b8_9_tier",
             "cc0_concurrent_zero",
             "renone_rebalance_disabled",
+            "v1_9_index_exclude_replica_primaries",
+            "v4_8_allow_rebalance_unassigned",
+            "v4_8_include",
+            "v4_8_replica_waits_primary",
+            "v4_8_shards_limit_cluster",
+            "v4_8_throttle_initial_primaries",
             "w2_9_low_watermark_replica",
             "w3_8_high_watermark_started",
         ];
