@@ -2,6 +2,7 @@
   import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   // One paged, searchable, sortable list of templates (one kind), with the row actions.
   import { untrack } from 'svelte';
+  import Hint from './Hint.svelte';
   import type { TemplateRow } from '../api-types/TemplateRow';
   import type { TemplateWindow } from '../api-types/TemplateWindow';
   import { access } from '../lib/access.svelte';
