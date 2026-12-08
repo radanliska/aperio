@@ -76,24 +76,44 @@ The image is `linux/amd64` only (tags `latest` and the exact version, for exampl
 
 ## Why Aperio
 
-Aperio is a focused admin tool for Elasticsearch operators. Kibana's Stack Management is one area of a large analytics product, and Cerebro, the small admin UI it grew out of, has had no release since 2021. Aperio covers the day-to-day operations of both (indices, shards, templates, ILM, snapshots, a console) and adds views for big clusters (a density map of every index, relocations in progress and planned, hot spots, a health check, a force merge advisor). The table is a short version; every row has its source and access date in [docs/COMPARISON.md](docs/COMPARISON.md). "Not checked" means we did not look, not that the feature is absent.
+Aperio is a focused admin tool for Elasticsearch operators. Kibana's Stack Management is one area of a large analytics product, and Cerebro, the small admin UI it grew out of, has had no release since 2021. Aperio covers the day-to-day operations of both (indices, shards, templates, ILM, snapshots, a console) and adds views for big clusters (a density map of every index, relocations in progress and planned, hot spots, a health check, a force merge advisor). The table is a short version; every row has its source and access date in [docs/COMPARISON.md](docs/COMPARISON.md).
 
-| | Aperio 0.7.1 | Kibana Stack Management | Cerebro 0.9.4 |
+| | Aperio 0.8.0 | Kibana Stack Management | Cerebro 0.9.4 |
 |---|---|---|---|
-| License | PolyForm Noncommercial 1.0.0 (source-available) | AGPL v3 only, SSPL v1, and Elastic License 2.0 (triple) | MIT |
-| Latest release | 0.7.1 (2026-12-06) | v9.5.7 (2026-11-23) | v0.9.4 (2021-04-10) |
-| Index operations (open, close, force merge, refresh, clear cache, flush, delete) | Yes, also on a whole filter | Yes | Yes |
-| Shard allocation view, relocation | Yes (shard matrix, density map, relocating) | Not checked | Yes |
-| Data streams | Yes | Yes | No route |
-| ILM | Yes | Yes | No route |
-| Snapshots and restore | Yes | Yes | Yes |
-| Snapshot lifecycle policies (SLM) | Not included | Yes | No route |
-| REST console | Yes, no autocomplete | Yes, with autocomplete | Yes |
-| Search query profiling | Yes | Yes (Search Profiler) | No route |
-| Behavior on very large clusters | Measured on a synthetic 50,000-index, 200-node cluster only | Not documented | Not documented |
-| Runtime | One static binary or Docker image, no database | Not compared | Java 11 or newer |
+| Latest release | 0.8.0 | v9.6.0 (2026-12-07) | v0.9.4 (2021-04-10); the latest commit on `master` is from 2021-07-03 |
+| Index operations (open, close, force merge, refresh, clear cache, flush, delete) | ✓ | ✓ | ✓ |
+| Shard allocation view and shard relocation | ✓ | ✗ | ✓ |
+| Why a shard is unassigned or stays where it is (allocation explain) | ✓ | ✗ | ✗ |
+| Planned shard moves and time to balance | ✓ | ✗ | ✗ |
+| Diagnosing a failed connection | ✓ | ✗ | ✗ |
+| Clusters in one UI | ✓ | ✗ | ✓ |
+| Force merge: running merges and advice | ✓ | ✗ | ✗ |
+| Warning before a node disk fills | ✓ | ✗ | ✗ |
+| Data streams | ✓ | ✓ | ✗ |
+| Index lifecycle management (ILM) | ✓ | ✓ | ✗ |
+| Snapshots and restore | ✓ | ✓ | ✓ |
+| REST console | ✓ | ✓ | ✓ |
+| Search query profiling | ✓ | ✓ | ✗ |
+| Analyzer testing (`_analyze`) | ✓ | ✗ | ✓ |
+| Staged edits of index and cluster settings, reviewed as a diff before anything is written | ✓ | ✗ | ✗ |
+| Capacity planner: tier-move estimate, ILM what-if, policy switch | ✓ | ✗ | ✗ |
+| Hot spots: hot nodes, hot shards, shard skew, uneven placement | ✓ | ✗ | ✗ |
+| Indexing and search rates per node, per index, and per data stream | ✓ | ✓ | ✗ |
+| Network traffic per node | ✓ | ✗ | ✗ |
+| Health check with offenders and links to the fixing screen | ✓ | ✗ | ✗ |
+| Search analysis: live query shapes, slow log by shape, anti-pattern checks | ✓ | ✗ | ✗ |
+| Performance: thread pools, running tasks with Cancel, master pending tasks, hot threads | ✓ | ✓ | ✗ |
+| Index operations on a whole filter, with confirmation | ✓ | ✗ | ✓ |
+| One text filter over every column of a table | ✓ | ✗ | ✗ |
+| Restricted accounts: a partial view instead of an error | ✓ | ✗ | ✗ |
+| View an index’s mappings | ✓ | ✓ | ✓ |
+| Data explorer: browse the documents of an index | ✓ | ✓ | ✗ |
+| Live events feed of cluster changes with replay | ✓ | ✗ | ✗ |
+| Browser notifications when a long action ends | ✓ | ✗ | ✗ |
+| Behavior on very large clusters | Measured only against a synthetic Elasticsearch of about 50,000 indices, 329,000 shards, and 200 nodes on one laptop: cluster snapshot refresh 308 ms (median), server memory 142.7 MB after the first snapshot, an Indices window with a text filter 0.84 ms in the benchmark, and a browser tab JavaScript heap of at most 9.1 MB (measured 2026-10-29). No run against a real cluster of that size ([ACCEPTANCE.md](https://github.com/radanliska/aperio/blob/main/docs/ACCEPTANCE.md)) | The scaling guide sizes Kibana by concurrent users: 1 vCPU and 2 GB of memory for about 10 users, plus the same for every 10 more, up to 8.4 vCPU and 8 GB; it gives no index or node count. For Elastic Cloud Serverless, each project supports up to 15,000 indices | The overview makes seven `GET` calls on every refresh, among them `_cluster/state/master_node,routing_table,blocks`, and returns every index in one JSON response |
+| What it runs on | One static binary (14.8 MB for Linux x86_64) or one Docker image; no database; Elasticsearch 8.x and 9.x | Node.js: the Linux, Darwin, and Windows packages and the Docker image include it, and a separately maintained Node.js is not supported. Elasticsearch is its backing database (the `.kibana` indices), the same version is needed across the stack, and rolling upgrades are not supported. Stack Monitoring data is collected with Elastic Agent or Metricbeat | Needs Java 11 or newer; a Docker image is linked from the README |
 
-Kibana pages read are the unversioned Elastic Docs of 2026-12-04; "No route" means Cerebro's `conf/routes` has no route for it. Details, versions, and sources: [docs/COMPARISON.md](docs/COMPARISON.md).
+A check mark means the product's own documentation or source shows the feature. A cross means we looked in the product's documentation or source for it on 2026-12-08 and found no such feature. The rows without marks (release, behavior on very large clusters, and what each product runs on) show text. The sources table below holds the evidence for every row. AutoOps is a separate Elastic product and is not compared. Details, versions, and sources: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ## What it is for
 
@@ -103,7 +123,7 @@ Small clusters and small deployments work just as well: one static binary or one
 
 **More than Cerebro.** It started as a modern replacement for [Cerebro](https://github.com/lmenezes/cerebro) (no release since 2021) and keeps its feature set. On top it adds, among others: a density map for thousands of indices, bulk operations on a whole filter, staged edits with a reviewed diff before anything is written, cluster settings with the source of every value, ILM, snapshots and restore, composable templates, a data explorer to browse, search and edit the documents of an index (writes only after a diff and an explicit confirmation), a REST console, a view of the shards that are relocating and the moves still planned, a live list of cluster changes, node filters by role and zone (also on the Overview), partial views for accounts with few privileges (including ReadonlyREST), sign-in through LDAP or Active Directory or straight into the cluster, and an optional diagnostics mode for troubleshooting.
 
-The backend is a single static Rust binary (axum, rustls, 8.4 MB on macOS arm64 and 10.3 MB for Linux x86_64) with the Svelte 5 frontend embedded. There is no database: clusters live in a TOML file, UI preferences in `localStorage`, and the session in an encrypted cookie.
+The backend is a single static Rust binary (axum, rustls, 8.4 MB on macOS arm64 and 14.8 MB for Linux x86_64) with the Svelte 5 frontend embedded. There is no database: clusters live in a TOML file, UI preferences in `localStorage`, and the session in an encrypted cookie.
 
 ## Screens
 
