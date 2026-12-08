@@ -32,7 +32,7 @@ test('first level is flat, groups are click menus with ARIA', async ({ page }) =
   // opening another group closes the first
   await group(page, 'monitor').click();
   await expect(menu(page)).toHaveCount(1);
-  await expect(menu(page).getByRole('menuitem')).toHaveCount(4);
+  await expect(menu(page).getByRole('menuitem')).toHaveCount(5);
   // outside click closes
   await page.mouse.click(700, 600);
   await expect(menu(page)).toHaveCount(0);
@@ -145,7 +145,7 @@ test('quick switcher: Ctrl+K, filtering, keyboard, focus return', async ({ page 
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAttribute('aria-modal', 'true');
   await expect(input).toBeFocused();
-  await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(22); // 21 screens and the debug mode command
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(23); // 22 screens and the debug mode command
   await input.fill('CREATE');
   await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(1);
   await expect(page.getByRole('listbox').getByRole('option').first()).toContainText('Create index');

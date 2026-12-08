@@ -40,7 +40,7 @@ test('verdict chips, summary, and a verdict with text on every row', async ({ pa
 
   await expect(page.getByTestId('fm-summary')).toContainText(/[\d,]+ indices, [\d,]+ candidates for a merge\./);
   await expect(page.getByTestId('fm-summary')).toContainText(/\d+ of [\d,]+ candidates analyzed on this page\./);
-  await expect(page.locator('.when')).toContainText('Checked');
+  await expect(page.locator('span.when').first()).toContainText('Checked');
 
   // every row carries its verdict as words (the symbol and the color are never the only signal)
   const n = await rows(page).count();
