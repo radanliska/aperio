@@ -31,6 +31,7 @@
     pageTarget,
     pagerKey,
     rowNode,
+    showUnassignedRow,
     shardWords,
     shortIndexName,
     squareCapacity,
@@ -119,13 +120,17 @@
   // ---- derived geometry and data -----------------------------------------------------------------
   const geometry = $derived(pageGeometry(cw));
   const model = $derived(store.model);
-  const rowCount = $derived(model ? model.rows.length : 0);
+  /** 1 when the "Unassigned" row (model row 0) is hidden: the layout starts at the first node row. */
+  const rowOff = $derived(
+    model && !showUnassignedRow(ctx.summary?.counts.unassigned, model.unassignedCount) ? 1 : 0,
+  );
+  const rowCount = $derived(model ? model.rows.length - rowOff : 0);
   const colW = $derived(geometry.colW);
   /** Width of the matrix: node column, the columns of a full page, the right arrow strip. */
   const totalW = $derived(NODE_W + store.size * colW + ARROW_W);
   const totalH = $derived(HEAD_H + rowCount * ROW_H);
   const range = $derived(visibleRows(scrollTop, ch, rowCount));
-  const rowIdx = $derived(Array.from({ length: range.last - range.first }, (_, i) => range.first + i));
+  const rowIdx = $derived(Array.from({ length: range.last - range.first }, (_, i) => range.first + i + rowOff));
   const capacity = $derived(squareCapacity(colW));
   const matched = $derived(model?.matched ?? 0);
   const pages = $derived(pageCount(matched, store.size));
@@ -211,7 +216,7 @@
   function ensureRowVisible(row: number) {
     const el = scroller;
     if (!el) return;
-    const top = row * ROW_H;
+    const top = (row - rowOff) * ROW_H;
     if (top < el.scrollTop) el.scrollTop = top;
     else if (top + ROW_H > el.scrollTop + el.clientHeight - HEAD_H) el.scrollTop = top + ROW_H - (el.clientHeight - HEAD_H);
   }
@@ -243,13 +248,20 @@
     if ((e.key === 'Enter' || e.key === ' ') && m) {
       if (t instanceof HTMLButtonElement && t.hasAttribute('data-sq')) return; // a focused square acts itself
       if (cursor) openForCursor();
-      else cursor = { row: 0, col: 0 };
+      else cursor = { row: rowOff, col: 0 };
       e.preventDefault();
       return;
     }
     const arrow = e.key.startsWith('Arrow') ? e.key : null;
     if (arrow && m && (!e.shiftKey ? arrow === 'ArrowUp' || arrow === 'ArrowDown' : arrow === 'ArrowLeft' || arrow === 'ArrowRight')) {
-      const next = moveCursor(cursor, arrow, e.shiftKey, m.rows.length, Math.max(1, m.indices.length));
+      const moved = moveCursor(
+        cursor && { ...cursor, row: Math.max(0, cursor.row - rowOff) },
+        arrow,
+        e.shiftKey,
+        m.rows.length - rowOff,
+        Math.max(1, m.indices.length),
+      );
+      const next = moved && { ...moved, row: moved.row + rowOff };
       if (next) {
         cursor = next;
         ensureRowVisible(next.row);
@@ -470,6 +482,7 @@
   const MAX_ROLES = 3;
 
   const unassignedHere = $derived(model?.unassignedCount ?? 0);
+  const unassignedTotal = $derived(ctx.summary?.counts.unassigned ?? 0);
 
   // ---- lifecycle ----------------------------------------------------------------------------------------
   // The elapsed time and the server's stage are shown only while the first page is awaited.
@@ -692,7 +705,7 @@
                   class="row"
                   class:alt={r % 2 === 0}
                   class:unassigned={r === 0}
-                  style:top="{r * ROW_H}px"
+                  style:top="{(r - rowOff) * ROW_H}px"
                   style:height="{ROW_H}px"
                   style:width="{totalW}px"
                   style:background-size="{store.size * colW}px 100%"
@@ -736,7 +749,7 @@
                       <div class="nmain">
                         <div class="n1"><span class="unsw" aria-hidden="true"></span><strong class="nname plain">Unassigned</strong></div>
                         <div class="n2">
-                          <span class="ip">{unassignedHere === 0 ? 'none on this page' : `${formatInt(unassignedHere)} ${unassignedHere === 1 ? 'shard' : 'shards'} on this page`}</span>
+                          <span class="ip">{unassignedHere === 0 ? `none on this page (${formatInt(unassignedTotal)} in the cluster)` : `${formatInt(unassignedHere)} ${unassignedHere === 1 ? 'shard' : 'shards'} on this page`}</span>
                         </div>
                       </div>
                     {/if}
@@ -786,7 +799,7 @@
               {#if cursor && cursor.col < model.indices.length}
                 <div
                   class="cursor"
-                  style:top="{cursor.row * ROW_H}px"
+                  style:top="{(cursor.row - rowOff) * ROW_H}px"
                   style:left="{NODE_W + cursor.col * colW}px"
                   style:width="{colW}px"
                   style:height="{ROW_H}px"

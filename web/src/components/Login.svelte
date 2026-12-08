@@ -2,6 +2,7 @@
   import { ApiError } from '../lib/api';
   import BrandWordmark from './BrandWordmark.svelte';
   import { auth } from '../lib/auth.svelte';
+  import { offerCredentialSave } from '../lib/credentialstore';
 
   let { next }: { next: string | undefined } = $props();
 
@@ -16,8 +17,11 @@
     busy = true;
     error = null;
     try {
-      await auth.login(username.trim(), password, next);
+      const typed = username;
+      const secret = password;
+      await auth.login(username.trim(), secret, next);
       password = '';
+      void offerCredentialSave(typed, secret, 'Aperio');
     } catch (err) {
       password = '';
       if (err instanceof ApiError) {
@@ -46,15 +50,15 @@
         <a href="#/connect" data-testid="login-back">back to the cluster list</a>.
       </p>
     {/if}
-    <label>
-      Username
+    <div class="field">
+      <label for="login-username">Username</label>
       <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={username} name="username" autocomplete="username" required autofocus />
-    </label>
-    <label>
-      Password
-      <input bind:value={password} name="password" type="password" autocomplete="current-password" required />
-    </label>
+      <input id="login-username" bind:value={username} name="username" autocomplete="username" required autofocus />
+    </div>
+    <div class="field">
+      <label for="login-password">Password</label>
+      <input id="login-password" bind:value={password} name="password" type="password" autocomplete="current-password" required />
+    </div>
     {#if auth.notice === 'session_ended_inactive' && !error}
       <p class="notice" role="status">Your session ended while the tab was inactive. Sign in again to continue where you left off.</p>
     {/if}
@@ -96,7 +100,7 @@
     color: var(--text-muted);
     font-size: 13px;
   }
-  label {
+  .field {
     display: flex;
     flex-direction: column;
     gap: 4px;

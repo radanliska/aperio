@@ -340,3 +340,11 @@ export function describeCell(m: OverviewModel, row: number, col: number): string
   const more = cell.shards.length > 6 ? `; and ${cell.shards.length - 6} more` : '';
   return `Index ${index.name} on ${where}: ${cell.shards.length} ${cell.shards.length === 1 ? 'shard' : 'shards'}: ${list}${more}.`;
 }
+
+/**
+ * Whether the matrix draws its "Unassigned" row: when the cluster has unassigned shards anywhere
+ * (`clusterWide`, from the cluster summary; unknown counts as yes) or the page has any.
+ */
+export function showUnassignedRow(clusterWide: number | undefined, onPage: number): boolean {
+  return clusterWide === undefined || clusterWide > 0 || onPage > 0;
+}

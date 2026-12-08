@@ -23,6 +23,7 @@ import {
   pageTarget,
   pagerKey,
   rowNode,
+  showUnassignedRow,
   shortIndexName,
   squareCapacity,
   summaryLine,
@@ -269,5 +270,15 @@ describe('cursor', () => {
     expect(moveCursor({ row: 2, col: 3 }, 'ArrowRight', false, 5, 10)).toBeNull();
     expect(moveCursor({ row: 2, col: 3 }, 'x', false, 5, 10)).toBeNull();
     expect(moveCursor({ row: 0, col: 0 }, 'ArrowDown', false, 0, 10)).toBeNull();
+  });
+});
+
+describe('showUnassignedRow', () => {
+  it('hides the row only when the cluster has no unassigned shards', () => {
+    expect(showUnassignedRow(0, 0)).toBe(false);
+    expect(showUnassignedRow(5, 0)).toBe(true);
+    expect(showUnassignedRow(5, 2)).toBe(true);
+    expect(showUnassignedRow(undefined, 0)).toBe(true);
+    expect(showUnassignedRow(0, 1)).toBe(true);
   });
 });
