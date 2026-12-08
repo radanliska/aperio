@@ -41,7 +41,7 @@ pub mod snapshots;
 mod templates;
 
 pub use detail::cores_of;
-pub use faults::Faults;
+pub use faults::{Faults, Front};
 pub use restrict::{Restrict, Style};
 pub use security::{Privileges, Security};
 
@@ -323,6 +323,11 @@ async fn auth_layer(State(st): Shared, mut req: Request, next: Next) -> Response
     let creds = basic_credentials(req.headers());
     st.faults
         .note_request(req.method().as_str(), req.uri().path());
+    if let Some(front) = st.faults.front()
+        && !req.uri().path().starts_with("/_ap_mock/")
+    {
+        return front.response();
+    }
     if st.faults.rejects_auth() {
         return unknown(
             &st,

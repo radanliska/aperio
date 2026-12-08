@@ -15,6 +15,7 @@ pub mod capacity;
 pub mod cat;
 pub mod catalog;
 pub mod client;
+pub mod connprobe;
 pub mod console;
 mod cores;
 pub mod create;
@@ -61,8 +62,8 @@ pub mod workprogress;
 
 pub use cache::{CacheRegistry, CacheSettings, ClusterCache, SnapshotSource, SweepStats};
 pub use client::{
-    BasicAuth, ClientOptions, ConsoleCall, ConsoleReply, EsClient, EsInfo, EsTarget, RawBody,
-    WriteMethod,
+    BasicAuth, ClientOptions, ConsoleCall, ConsoleReply, EsClient, EsInfo, EsTarget, ProbeReply,
+    RawBody, WriteMethod,
 };
 pub use error::{EsError, EsFailure};
 pub use grid::{grid, grid_with, shards_of};

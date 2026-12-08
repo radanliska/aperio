@@ -12,8 +12,139 @@ use axum::response::{IntoResponse, Response};
 
 use super::{ApiError, AppState};
 
+/// What a proxy, a load balancer, or a sick Elasticsearch answers to EVERY request (see
+/// [`Faults::set_front`]): for trying the connection doctor against failures that a healthy
+/// mock never shows. The default (no front) leaves the mock as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Front {
+    /// 503 with an HTML page, as a load balancer without a healthy backend.
+    Gateway503Html,
+    /// 502 with an empty body.
+    Gateway502Empty,
+    /// 504 with a plain text body.
+    Gateway504Text,
+    /// 302 to somewhere else (never followed).
+    Redirect,
+    /// 200 with an HTML page: something that is not Elasticsearch.
+    NotEsHtml,
+    /// 401 with an HTML page and no Elasticsearch error: a proxy that wants its own login.
+    ProxyAuth401Html,
+    /// 503 `master_not_discovered_exception`.
+    MasterNotDiscovered,
+    /// 503 `cluster_block_exception`: state not recovered.
+    NotRecovered,
+    /// 503 `cluster_block_exception`: no master.
+    NoMaster,
+    /// 429 `es_rejected_execution_exception`.
+    Rejected429,
+    /// 503 `no_shard_available_action_exception`.
+    NoShard,
+}
+
+impl Front {
+    /// The value of the `--front` flag.
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "503-html" => Self::Gateway503Html,
+            "502-empty" => Self::Gateway502Empty,
+            "504-text" => Self::Gateway504Text,
+            "redirect" => Self::Redirect,
+            "html-200" => Self::NotEsHtml,
+            "401-html" => Self::ProxyAuth401Html,
+            "master-not-discovered" => Self::MasterNotDiscovered,
+            "not-recovered" => Self::NotRecovered,
+            "no-master" => Self::NoMaster,
+            "rejected-429" => Self::Rejected429,
+            "no-shard" => Self::NoShard,
+            _ => return None,
+        })
+    }
+
+    /// The names `--front` accepts.
+    pub const NAMES: [&'static str; 11] = [
+        "503-html",
+        "502-empty",
+        "504-text",
+        "redirect",
+        "html-200",
+        "401-html",
+        "master-not-discovered",
+        "not-recovered",
+        "no-master",
+        "rejected-429",
+        "no-shard",
+    ];
+
+    pub(super) fn response(self) -> Response {
+        use axum::http::header::{CONTENT_TYPE, LOCATION};
+        let html =
+            "<html><head><title>Service Unavailable</title></head><body>front page</body></html>";
+        let es = |status: StatusCode, kind: &'static str, reason: &str| {
+            ApiError::new(status, kind, reason).into_response()
+        };
+        match self {
+            Self::Gateway503Html => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(CONTENT_TYPE, "text/html")],
+                html,
+            )
+                .into_response(),
+            Self::Gateway502Empty => StatusCode::BAD_GATEWAY.into_response(),
+            Self::Gateway504Text => (
+                StatusCode::GATEWAY_TIMEOUT,
+                [(CONTENT_TYPE, "text/plain")],
+                "upstream request timeout",
+            )
+                .into_response(),
+            Self::Redirect => (
+                StatusCode::FOUND,
+                [(LOCATION, "https://elsewhere.invalid/")],
+            )
+                .into_response(),
+            Self::NotEsHtml => (
+                StatusCode::OK,
+                [(CONTENT_TYPE, "text/html")],
+                "<html><body>admin console</body></html>",
+            )
+                .into_response(),
+            Self::ProxyAuth401Html => (
+                StatusCode::UNAUTHORIZED,
+                [(CONTENT_TYPE, "text/html")],
+                "<html><body>401 Authorization Required</body></html>",
+            )
+                .into_response(),
+            Self::MasterNotDiscovered => es(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "master_not_discovered_exception",
+                "null",
+            ),
+            Self::NotRecovered => es(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "cluster_block_exception",
+                "blocked by: [SERVICE_UNAVAILABLE/1/state not recovered / initialized];",
+            ),
+            Self::NoMaster => es(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "cluster_block_exception",
+                "blocked by: [SERVICE_UNAVAILABLE/2/no master];",
+            ),
+            Self::Rejected429 => es(
+                StatusCode::TOO_MANY_REQUESTS,
+                "es_rejected_execution_exception",
+                "rejected execution of a task on a full queue",
+            ),
+            Self::NoShard => es(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "no_shard_available_action_exception",
+                "no shard available for the request",
+            ),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Faults {
+    front: Mutex<Option<Front>>,
     delay_ms: AtomicU64,
     unavailable: AtomicBool,
     reject_auth: AtomicBool,
@@ -30,6 +161,16 @@ pub struct Faults {
 }
 
 impl Faults {
+    /// Answers EVERY request (any method, any path, authentication skipped) with `front` while it
+    /// is set, except the mock's own `/_ap_mock/...` helpers. `None` is the normal mock.
+    pub fn set_front(&self, front: Option<Front>) {
+        *self.front.lock().unwrap_or_else(|e| e.into_inner()) = front;
+    }
+
+    pub(super) fn front(&self) -> Option<Front> {
+        *self.front.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Delays every write request by `delay` before it is handled.
     pub fn set_delay(&self, delay: Duration) {
         self.delay_ms.store(
