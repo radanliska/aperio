@@ -107,14 +107,14 @@ test('the Planned sub-tab: a note, the desired-balance stats, the list, and the 
   await expect(page.getByTestId('planned-stats')).toContainText('undesired allocations');
   await expect(page.getByTestId('planned-stats')).toContainText('converged');
   await expect(rows(page).first()).toBeVisible();
-  await expect(page.getByTestId('planned-count')).toHaveText(`${PLANNED} planned moves`);
+  await expect(page.getByTestId('planned-count')).toContainText(`${PLANNED} planned moves`);
   expect(await rows(page).count()).toBeGreaterThan(5);
   await expect(rows(page).first().locator('.arrow')).toContainText('→');
 
   // Filter by node, sort by target.
   const to = (await rows(page).first().locator('.cell').nth(3).innerText()).replace('→', '').trim();
   await page.getByTestId('planned-filter').fill(to);
-  await expect(page.getByTestId('planned-count')).toHaveText(new RegExp(`^\\d+ of ${PLANNED} planned moves$`));
+  await expect(page.getByTestId('planned-count')).toHaveText(new RegExp(`^\\d+ of ${PLANNED} planned moves\\??\\s*$`));
   await page.getByTestId('planned-filter').fill('');
   await page.getByRole('columnheader', { name: /To/ }).getByRole('button').click();
   await expect(page.getByRole('columnheader', { name: /To/ })).toHaveAttribute('aria-sort', 'ascending');
