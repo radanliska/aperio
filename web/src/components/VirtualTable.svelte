@@ -13,6 +13,12 @@
     /** CSS grid track, e.g. `90px` or `minmax(240px, 1fr)`. */
     width: string;
     align?: 'right';
+    /**
+     * The column grows to the widest value on screen, so a value is never cut with an ellipsis. On by default for
+     * right-aligned (numeric) columns; set it for a column of chips or of short text that must stay whole. A column of
+     * names or identifiers leaves it off and keeps the ellipsis with the full value in a `title`.
+     */
+    fit?: boolean;
     /** A "?" help icon after the header label (it is a sibling of the sort button, so sorting is untouched). */
     help?: { text: string; label: string };
   }
@@ -138,6 +144,44 @@
     });
     if (changed) grow = next;
   }
+  // Values stay whole too: a column that is `fit` (numbers by default) is widened to the widest value that is drawn,
+  // including a chip or a text inside the cell that is cut by its own ellipsis. Rows are measured once their data is in.
+  function fits(c: Column): boolean {
+    return c.fit ?? c.align === 'right';
+  }
+  function measureCells() {
+    if (!scroller) return;
+    const offset = selection ? 1 : 0;
+    const next = { ...untrack(() => grow) };
+    let changed = false;
+    for (const row of Array.from(scroller.querySelectorAll<HTMLElement>('.body > .row'))) {
+      const cells = row.children;
+      columns.forEach((c, i) => {
+        if (!fits(c)) return;
+        const el = cells[offset + i] as HTMLElement | undefined;
+        if (!el || el.classList.contains('skeleton')) return;
+        let extra = el.scrollWidth - el.clientWidth;
+        for (const d of Array.from(el.querySelectorAll<HTMLElement>('*'))) {
+          if (d.scrollWidth > d.clientWidth && getComputedStyle(d).overflowX !== 'visible') extra = Math.max(extra, d.scrollWidth - d.clientWidth);
+        }
+        if (extra <= 0) return;
+        const need = Math.ceil(el.clientWidth + extra) + 1;
+        if (need > (next[c.key] ?? 0)) {
+          next[c.key] = need;
+          changed = true;
+        }
+      });
+    }
+    if (changed) grow = next;
+  }
+  $effect(() => {
+    // Re-measure when other rows scroll in or their data arrives.
+    for (const it of items) void list.getRow(it.index);
+    void columns;
+    void scroller;
+    untrack(() => void tick().then(measureCells));
+  });
+
   $effect(() => {
     void columns;
     void headerEl;
@@ -150,7 +194,10 @@
   // The header may not fit the width of its track after a resize either: measure again when the scroller changes size.
   $effect(() => {
     if (!scroller || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => measureHeaders());
+    const ro = new ResizeObserver(() => {
+      measureHeaders();
+      measureCells();
+    });
     ro.observe(scroller);
     return () => ro.disconnect();
   });
