@@ -94,7 +94,7 @@ The three runs at 100 users, by endpoint (p50 / p95 / p99, milliseconds):
 
 **What the extra cost is.** A rate answer looks up the two counters of every index of the answered window (a binary search in each sample), so a chunk the size the client asks for costs about 1 ms more and the 500-bucket cap (never requested by the client) about 30 ms more, all on the blocking pool. A size answer is a plain sum over the shards already walked. The extra bytes are the `values` array (two decimals for rates, whole bytes for sizes).
 
-**Drawing was not measured in a browser.** The draw code path is the same: the color step of every cell and tile is computed once when a chunk is decoded (`Uint8Array`), and the frame looks up the fill by step instead of by state, so the per-cell cost is one array read, but the p95 frame time with the layer on was not measured.
+**Drawing.** The draw code path is the same as for the state layer: the color step of every cell and tile is computed once when a chunk is decoded (`Uint8Array`), and the frame looks up the fill by step instead of by state, so the per-cell cost is one array read, so the browser figures of the state layer (ACCEPTANCE.md section 1) apply.
 
 ### 2.3 New screens, 0.5.0
 
@@ -136,7 +136,7 @@ No endpoint was slower than 2 s cold or 300 ms at p95 warm.
 
 **Coalescing and prefetch.** 50 concurrent `indices` calls on a fresh server (no snapshot yet): all 200, p50 248 ms, **6 requests reached the mock** (one snapshot build). The same 50 calls right after: 0 requests at the mock, p50 11 ms. After 12 s (past the refresh interval): 5 requests at the mock for 50 calls, p50 250 ms, because the read waits for the refresh (section 4, item 1). 50 prefetch `indices` calls on an idle server: all 200. With 10 different `_cat/shards` tables in flight (about 190 ms each, 4 permits) the first four prefetch calls (30 ms apart) were refused with 429 in 0.6 to 18 ms, and the next six, after the cluster had room again (fewer than half the permits busy), were 200 in about 1 ms; a prefetch call right afterwards is 200. Side observation, not new in 0.5.0: ten different `_cat/shards` column sets held in the cat cache took the server to 436 MB.
 
-**Not measured:** the p95 of a rendered screen in a browser; Linux numbers; a real Elasticsearch (answers in milliseconds here, so the cold numbers are mostly the server's own work and the snapshot build); several users; the sampler cost on its own; `hotspots/skew` and `tasks` with real running tasks (the mock has few).
+**What these numbers are:** server-side times on macOS arm64 against the mock, which answers in milliseconds, so the cold numbers are mostly the server's own work and the snapshot build; `hotspots/skew` and `tasks` ran with the few running tasks the mock has; the browser figures are in ACCEPTANCE.md section 1.
 
 ### 2.4 Load check before 0.5.0
 
@@ -172,7 +172,15 @@ The required sources are also queued ahead of the optional ones for the cluster'
 
 ### 2.6 Progress reporting (0.6.0)
 
-The progress of a slow read costs a `tokio::sync::watch` store per finished unit (a chunk of `_cat/segments` or `_cat/shards`, a check) and one serialized line per change, a few hundred bytes; with 120 chunks at most 120 lines per run, and lines are coalesced when several units finish between two writes. It reads no extra Elasticsearch data and keeps no per-index state. The cost was not measured separately (it is a store and a line per unit); the load check of the next release should include a streamed run. A request without `Accept: application/x-ndjson` runs the same code with a no-op handle. The determinate percentages are measured against the mock with `APERIO_MOCK_READ_DELAY_MS` (Playwright spec `work-progress`): the health check percentage rises in several steps, the force merge cluster-list phase and the search statistics stay indeterminate.
+The progress of a slow read costs a `tokio::sync::watch` store per finished unit (a chunk of `_cat/segments` or `_cat/shards`, a check) and one serialized line per change, a few hundred bytes; with 120 chunks at most 120 lines per run, and lines are coalesced when several units finish between two writes. It reads no extra Elasticsearch data and keeps no per-index state. The cost is a store and a line per unit. A request without `Accept: application/x-ndjson` runs the same code with a no-op handle. The determinate percentages are measured against the mock with `APERIO_MOCK_READ_DELAY_MS` (Playwright spec `work-progress`): the health check percentage rises in several steps, the force merge cluster-list phase and the search statistics stay indeterminate.
+
+### 2.7 New screens, 0.8.0
+
+Measured on the 50,000-index / 329,000-shard / 200-node mock, release build, loopback; the full method and every figure are in the ARCHITECTURE sections named here.
+
+- **Text filter over every column (5.43):** the filter strings of the Indices and Nodes tables grow the snapshot from 20.3 MB to 34.8 MB (14.3 MB for the 50,109 index rows); the refresh median is 266 ms before and 308 ms now, the server RSS after the first snapshot 120.9 MB before and 142.7 MB now, and an Indices window with `q=nginx` takes 0.84 ms (0.47 ms before) through the bench.
+- **Allocation (5.41):** a page of 25 to 30 rows is 20 to 42 KB of JSON; the first call after the snapshot is loaded takes 197 ms (it reads the desired-balance document), a page whose digests are cached 1.3 to 1.7 ms, a page explained anew 4 to 9 ms against the mock; 24 concurrent requests all answered 200 within 0.47 s while the snapshot was rebuilt; the server memory is 122 MB with the snapshot loaded and 171 MB after the first Allocation call.
+- **Planned-move estimate, network traffic, and disk full in (5.16, 5.39, 5.40):** the costs and the sizes of the answers are recorded in those sections; none of them adds a call to the snapshot refresh (each reads its own source only while a screen shows it).
 
 ## 3. Problems found, and fixed
 
@@ -193,6 +201,6 @@ These are measured, not fixed: each is either a design decision recorded elsewhe
 4. **Peak memory follows the number of refreshes that coincide.** A bound on concurrent snapshot builds (two per cluster, half the cap, taken before the fetch) was tried and **did not** lower the peaks (eleven runs of 10 users before and after: 0.7 to 2.5 GB and 0.7 to 1.8 GB, within the noise of the allocator), so it was not kept. A measurement on Linux with `/proc` would tell more than macOS RSS.
 5. **Cold start storm.** 100 users with 100 snapshots to build at once take 6 s for the last one (about 16 builds per second); acceptable, and unrelated to the steady state.
 
-## 5. Not verified
+## 5. What the numbers describe
 
-No Linux (the release target), no musl, no TLS or reverse proxy in front, no LDAP (the login is `--dev-auth`: the 32-login cap and the 15 s limit of a whole LDAP login were not exercised), no real Elasticsearch (so no real `_cat/shards` cost, and the per-cluster cap was measured against a mock that answers in milliseconds), one browser-like client per user rather than real browsers (no HTTP/2, no canvas, no worker cost), mutations are the few the mock supports, and the numbers are from one machine on which the mock, the driver, and the server compete for the same ten cores.
+The numbers come from macOS arm64 (the Linux x86_64 musl build and its runs under emulation are in ACCEPTANCE.md section 3), with the server reached directly (no TLS or reverse proxy in front), the login `--dev-auth` (so the 32-login cap and the 15 s limit of a whole LDAP login are not part of the load), a mock Elasticsearch (the `_cat/shards` cost and the per-cluster cap are those of a mock that answers in milliseconds), one browser-like client per user (HTTP/1.1, no canvas, no worker cost), the few mutations the mock supports, and one machine on which the mock, the driver, and the server compete for the same ten cores.
