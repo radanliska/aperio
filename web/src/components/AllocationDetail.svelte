@@ -4,7 +4,6 @@
   import type { AllocationRow } from '../api-types/AllocationRow';
   import {
     UNCERTAINTY_HELP,
-    UNCERTAINTY_LABEL,
     VERDICT_HELP,
     VERDICT_LABEL,
     findingDetail,
@@ -84,7 +83,7 @@
       {#if f.raw}
         <p class="rawtext"><strong>{TEXT.raw}:</strong> <span class="mono">{f.raw}</span></p>
       {/if}
-      <p class="muted sure">{UNCERTAINTY_LABEL[f.uncertainty]}: {UNCERTAINTY_HELP[f.uncertainty]}</p>
+      <p class="muted sure">{UNCERTAINTY_HELP[f.uncertainty]}</p>
     </section>
   {/each}
 

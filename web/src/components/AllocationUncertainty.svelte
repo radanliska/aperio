@@ -6,10 +6,10 @@
   let { level }: { level: Uncertainty } = $props();
 </script>
 
-<span class="badge {level.toLowerCase()}" title={UNCERTAINTY_HELP[level]} data-testid="alloc-certainty" data-level={level}>{level} {UNCERTAINTY_LABEL[level]}</span>
+<span class="cert {level.toLowerCase()}" title={UNCERTAINTY_HELP[level]} data-testid="alloc-certainty" data-level={level}>{level} {UNCERTAINTY_LABEL[level]}</span>
 
 <style>
-  .badge {
+  .cert {
     display: inline-block;
     padding: 1px 8px;
     border-radius: 10px;

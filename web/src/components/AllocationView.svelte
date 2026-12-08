@@ -144,8 +144,17 @@
 
   const keyOf = (r: AllocationRow): string => `${r.index}/${r.shard}/${r.primary ? 'p' : 'r'}`;
   const label = (r: AllocationRow): string => `${r.index} shard ${r.shard} ${r.primary ? 'primary' : 'replica'}`;
-  function toggle(r: AllocationRow): void {
-    const k = keyOf(r);
+  // Two copies of one shard can look the same (two unassigned replicas), so a repeated key gets a number.
+  const keyed = $derived.by(() => {
+    const seen = new Map<string, number>();
+    return sortedRows.map((r) => {
+      const base = keyOf(r);
+      const n = (seen.get(base) ?? 0) + 1;
+      seen.set(base, n);
+      return { r, key: n === 1 ? base : `${base}#${n}` };
+    });
+  });
+  function toggle(k: string): void {
     const next = new Set(open);
     if (next.has(k)) next.delete(k);
     else next.add(k);
@@ -155,7 +164,7 @@
 </script>
 
 {#snippet summaryCells(r: AllocationRow)}
-  <td class="mono" data-label="State">{r.state}{#if r.kind === 'undesired'} <span class="muted">(move planned)</span>{/if}</td>
+  <td class="mono keep" data-label="State">{r.state}{#if r.kind === 'undesired'} <span class="muted">(move planned)</span>{/if}</td>
   <td class="mono" data-label="Current node">{dash(r.node)}</td>
   <td class="mono" data-label="Desired node">{dash(r.desired)}</td>
   <td class="reason" data-label="Reason">{reasonText(r)}</td>
@@ -261,8 +270,8 @@
             </tr>
           </thead>
           <tbody>
-            {#each sortedRows as r (keyOf(r))}
-              {@const shown = open.has(keyOf(r))}
+            {#each keyed as { r, key } (key)}
+              {@const shown = open.has(key)}
               <tr class="shard" data-testid="alloc-row" data-kind={r.kind} data-open={shown}>
                 <th scope="row" class="name" data-label="Index">
                   <button
@@ -270,13 +279,13 @@
                     class="expander"
                     aria-expanded={shown}
                     aria-label={(shown ? TEXT.collapse : TEXT.expand).replace('{shard}', label(r))}
-                    onclick={() => toggle(r)}
+                    onclick={() => toggle(key)}
                     data-testid="alloc-expand"><span aria-hidden="true">{shown ? '▾' : '▸'}</span></button
                   >
                   <span class="mono">{r.index}</span>
                 </th>
                 <td class="num" data-label="Shard">{r.shard}</td>
-                <td data-label="Copy">{r.primary ? TEXT.primary : TEXT.replica}</td>
+                <td class="keep" data-label="Copy">{r.primary ? TEXT.primary : TEXT.replica}</td>
                 {@render summaryCells(r)}
               </tr>
               {#if shown}
@@ -316,9 +325,16 @@
   .pick {
     padding-top: 0;
   }
+  .search {
+    flex: 1 1 220px;
+    max-width: 320px;
+  }
   .search input {
     min-width: 0;
-    width: min(280px, 100%);
+    width: 100%;
+  }
+  td.keep {
+    white-space: nowrap;
   }
   .pick input[type='text'] {
     min-width: 0;
