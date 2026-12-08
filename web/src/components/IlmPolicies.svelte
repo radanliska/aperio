@@ -192,14 +192,14 @@
       ? [nameColumn, phasesColumn, ...usageColumns, actionsColumn]
       : [
           nameColumn,
-          { key: 'version', label: TEXT.columns.version, sort: 'version', width: '72px', align: 'right' },
+          { key: 'version', label: TEXT.columns.version, sort: 'version', width: '88px', align: 'right' },
           { key: 'modified', label: TEXT.columns.modified, sort: 'modified', width: '148px' },
           phasesColumn,
           ...(retentionView === 'bar' ? retentionColumns : tierColumns),
           actionsColumn,
         ],
   );
-  const tableMinWidth = $derived(policyView === 'usage' ? 1106 : retentionView === 'bar' ? 1226 : 1316);
+  const tableMinWidth = $derived(policyView === 'usage' ? 1056 : retentionView === 'bar' ? 1152 : 1244);
   $effect(() => {
     // The sizes are asked for only in the Usage view (the retention view never waits for them).
     const usage = policyView === 'usage';
@@ -520,7 +520,7 @@
   }
   .bar {
     display: flex;
-    flex: 0 0 110px;
+    flex: 0 0 90px;
     height: 10px;
     border: 1px solid var(--border);
     border-radius: 3px;

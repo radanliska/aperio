@@ -114,6 +114,15 @@
   let headerEl = $state<HTMLDivElement>();
   let grow = $state<Record<string, number>>({});
 
+  // A different set of columns (a screen with views) starts from the base widths again.
+  let columnSet = '';
+  $effect.pre(() => {
+    const set = columns.map((c) => c.key).join('|');
+    if (set === columnSet) return;
+    columnSet = set;
+    untrack(() => (grow = {}));
+  });
+
   function widened(c: Column): string {
     const need = grow[c.key];
     if (need === undefined) return c.width;
@@ -149,11 +158,21 @@
   function fits(c: Column): boolean {
     return c.fit ?? c.align === 'right';
   }
-  function measureCells() {
+  // Widening one column changes the room of the others (the flexible tracks share what is left), so measure again after
+  // a change, a few times at most.
+  function measureCells(round = 0) {
     if (!scroller) return;
+    // The headers first: the room a value may take is what the headers leave.
+    measureHeaders();
     const offset = selection ? 1 : 0;
     const next = { ...untrack(() => grow) };
     let changed = false;
+    // A table that fits the window with the base widths keeps fitting it: a value may take the room that is left, no
+    // more, so the table does not start to scroll sideways for one long chip. A table that already scrolls grows freely.
+    const lead = selection ? 36 : 0;
+    const baseTotal = columns.reduce((sum, c) => sum + baseMin(c), lead);
+    const capped = baseTotal <= scroller.clientWidth;
+    const room = (c: Column) => scroller!.clientWidth - columns.reduce((sum, o) => (o === c ? sum : sum + Math.max(baseMin(o), next[o.key] ?? 0)), lead);
     for (const row of Array.from(scroller.querySelectorAll<HTMLElement>('.body > .row'))) {
       const cells = row.children;
       columns.forEach((c, i) => {
@@ -165,21 +184,28 @@
           if (d.scrollWidth > d.clientWidth && getComputedStyle(d).overflowX !== 'visible') extra = Math.max(extra, d.scrollWidth - d.clientWidth);
         }
         if (extra <= 0) return;
-        const need = Math.ceil(el.clientWidth + extra) + 1;
-        if (need > (next[c.key] ?? 0)) {
+        let need = Math.ceil(el.clientWidth + extra) + 1;
+        if (capped) need = Math.min(need, Math.floor(room(c)));
+        if (need > Math.max(baseMin(c), next[c.key] ?? 0)) {
           next[c.key] = need;
           changed = true;
         }
       });
     }
-    if (changed) grow = next;
+    if (changed) {
+      grow = next;
+      if (round < 4) void tick().then(() => measureCells(round + 1));
+    }
   }
   $effect(() => {
     // Re-measure when other rows scroll in or their data arrives.
     for (const it of items) void list.getRow(it.index);
     void columns;
     void scroller;
-    untrack(() => void tick().then(measureCells));
+    untrack(() => {
+      void tick().then(() => measureCells());
+      void document.fonts?.ready.then(() => measureCells());
+    });
   });
 
   $effect(() => {
