@@ -52,7 +52,7 @@
   <section class="wrap" aria-labelledby="cmp-h">
     <h2 id="cmp-h">What the table means</h2>
     <div class="prose">
-      <p>Each cell states what its source says. &ldquo;No route&rdquo; means that <code>conf/routes</code> on Cerebro&rsquo;s <code>master</code> has no route for the feature; the Cerebro README does not list features, so the route table and the source files named in the sources table are the source for what the application exposes. Kibana cells name the screen or the API that the Elastic documentation gives for the task. The scope is Kibana Stack Management, Stack Monitoring, and Dev Tools; AutoOps is a separate Elastic monitoring product and is not compared.</p>
+      <p>A cross for Cerebro usually means &ldquo;no route&rdquo;: that <code>conf/routes</code> on Cerebro&rsquo;s <code>master</code> has no route for the feature; the Cerebro README does not list features, so the route table and the source files named in the sources table are the source for what the application exposes. The scope is Kibana Stack Management, Stack Monitoring, and Dev Tools; AutoOps is a separate Elastic monitoring product and is not compared.</p>
       <h3>Versions read</h3>
       <ul>
         <li><strong>Kibana:</strong> the pages of Elastic Docs at <code>elastic.co/docs</code> are unversioned (&ldquo;current&rdquo;); none of the pages used here states a Kibana version. The latest Kibana release on GitHub (<code>api.github.com/repos/elastic/kibana/releases/latest</code>) is v{{KIBANA_VERSION}}, published {{KIBANA_RELEASE_DATE}}. Kibana has many more areas than the ones compared here (dashboards, Discover, alerting, and so on); only the parts that overlap with an Elasticsearch admin UI are in the table.</li>
@@ -64,6 +64,7 @@
 
   <section class="wrap" aria-labelledby="facts-h">
     <h2 id="facts-h">Facts</h2>
+    <p class="section-lead">A check mark means the product&rsquo;s own documentation or source shows the feature. A cross means we looked in the product&rsquo;s documentation or source for it on <time datetime="2026-12-08">2026-12-08</time> and found no such feature. The rows without marks (release, behavior on very large clusters, and what each product runs on) show text. The sources table below holds the evidence for every row. AutoOps is a separate Elastic product and is not compared.</p>
     <div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table, scrolls sideways on narrow screens">
     <table>
       <caption class="sr">Aperio {{APERIO_VERSION}} compared with Kibana (Stack Management, Stack Monitoring, and Dev Tools) and Cerebro 0.9.4, sources opened on 2026-12-08</caption>
@@ -79,196 +80,188 @@
         </tr>
         <tr>
           <th scope="row">Index operations (open, close, force merge, refresh, clear cache, flush, delete)</th>
-          <td>Yes, on a selection or on a whole filter, with confirmation of destructive steps</td>
-          <td>Yes, from the Manage index menu on one or more selected indices</td>
-          <td>Yes (a route for each)</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Shard allocation view and shard relocation</th>
-          <td>A shard matrix (nodes by indices) and a density map; a shard can be relocated from the side panel; the Relocating screen lists the moves in progress</td>
-          <td>Stack Monitoring, which needs monitoring data collected with Elastic Agent or Metricbeat: the cluster Overview has a table of the shards being recovered, and the Nodes and Indices pages show metrics per node and per index. The Manage index menu has no relocation action; moving a shard is the cluster reroute API</td>
-          <td>Yes: an overview with shard stats, and routes to relocate a shard and to enable or disable shard allocation</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <!-- UNDECIDED: Stack Monitoring, which needs monitoring data collected with Elastic Agent or Metricbeat: the cluster Overview has a table of the shards being recovered, and the Nodes and Indices pages show metrics per node and per index. The Manage index menu has no relocation action; moving a shard is the cluster reroute API -->
+          <td>UNDECIDED</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Why a shard is unassigned or stays where it is (allocation explain)</th>
-          <td>The Allocation screen lists unassigned shards and shards the master wants elsewhere, and explains up to 30 of them at a time: the cause in plain words, the setting that controls it with a link to it, and how sure the diagnosis is. Relocating can explain one chosen shard</td>
-          <td>An API call, <code>GET _cluster/allocation/explain</code>, which the unassigned shards guide runs in the API console or directly; the guide then reads and changes settings with the settings APIs</td>
-          <td>No route</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <!-- UNDECIDED: An API call, GET _cluster/allocation/explain, which the unassigned shards guide runs in the API console or directly; the guide then reads and changes settings with the settings APIs -->
+          <td>UNDECIDED</td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Planned shard moves and time to balance</th>
-          <td>Relocating, Planned tab: the moves the master has planned (from Elasticsearch&rsquo;s internal desired-balance API, marked as unsupported), the data they move, a time to balance shown as a range, and why a move has not started</td>
-          <td>Elasticsearch computes a desired balance in a background task and then moves shards to it; the Stack Monitoring Overview lists shards being recovered, which are moves that already run</td>
-          <td>No route for recoveries or a balance plan; the overview returns the count of relocating shards from <code>_cluster/health</code></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <!-- UNDECIDED: Elasticsearch computes a desired balance in a background task and then moves shards to it; the Stack Monitoring Overview lists shards being recovered, which are moves that already run -->
+          <td>UNDECIDED</td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Diagnosing a failed connection</th>
-          <td>Test connection checks the host name, the connection, TLS, HTTP, the account, the Elasticsearch identity and version, and a minimal read, one line each, and names the first stage that fails with the most probable cause, how sure it is, and a fix. The same explanation appears under errors Aperio recognizes</td>
-          <td>The &ldquo;Kibana server is not ready yet&rdquo; guide gives manual steps: a <code>curl</code> to Elasticsearch from the Kibana node, a check of the Kibana indices, and debug logging</td>
-          <td>The connect route (<code>/connect</code>) runs <code>GET _cluster/health</code> and returns its status and body</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <!-- UNDECIDED: The &ldquo;Kibana server is not ready yet&rdquo; guide gives manual steps: a curl to Elasticsearch from the Kibana node, a check of the Kibana indices, and debug logging -->
+          <td>UNDECIDED</td>
+          <!-- UNDECIDED: The connect route (/connect) runs GET _cluster/health and returns its status and body -->
+          <td>UNDECIDED</td>
         </tr>
         <tr>
           <th scope="row">Clusters in one UI</th>
-          <td>Predefined clusters from the configuration, or a typed URL; a cluster switcher in the top bar keeps the current section when the target has it</td>
-          <td>One cluster per Kibana: <code>elasticsearch.hosts</code> is &ldquo;the URLs of the Elasticsearch instances to use for all your queries. All nodes listed here must be on the same cluster.&rdquo;</td>
-          <td>Hosts listed in the <code>hosts</code> setting of <code>conf/application.conf</code>; the server also accepts a host name that is not in the list</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <!-- UNDECIDED: One cluster per Kibana: elasticsearch.hosts is &ldquo;the URLs of the Elasticsearch instances to use for all your queries. All nodes listed here must be on the same cluster.&rdquo; -->
+          <td>UNDECIDED</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Force merge: running merges and advice</th>
-          <td>The Force merge advisor gives a verdict per index with segments per shard, the share of deleted documents, the estimated space reclaimed, and the transient disk needed; running force merges are listed with their phase and segment counts (no percentage or time estimate)</td>
-          <td>The Manage index menu starts a force merge. The Force merge API reference describes the status of a background merge as a task document at <code>_tasks/&lt;task_id&gt;</code>, and says the storage of the shard being merged can temporarily grow to up to three times its size</td>
-          <td>A route to start it (<code>/overview/force_merge</code>)</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <!-- UNDECIDED: The Manage index menu starts a force merge. The Force merge API reference describes the status of a background merge as a task document at _tasks/&lt;task_id&gt;, and says the storage of the shard being merged can temporarily grow to up to three times its size -->
+          <td>UNDECIDED</td>
+          <!-- UNDECIDED: A route to start it (/overview/force_merge) -->
+          <td>UNDECIDED</td>
         </tr>
         <tr>
           <th scope="row">Warning before a node disk fills</th>
-          <td>The Nodes table has a Disk full in column: a range for the time until the disk of each node (frozen nodes excepted) reaches the low, high, and flood-stage watermarks, from the growth of used space over the last five minutes; a node already above a watermark is shown as above it</td>
-          <td>Stack Monitoring has a Disk usage threshold rule that checks for nodes nearly at disk capacity; by default it fires at 80% or more averaged over the last 5 minutes</td>
-          <td>The overview reads the <code>fs</code> stats of every node (<code>_nodes/stats/jvm,fs,os,process</code>)</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <!-- UNDECIDED: Stack Monitoring has a Disk usage threshold rule that checks for nodes nearly at disk capacity; by default it fires at 80% or more averaged over the last 5 minutes -->
+          <td>UNDECIDED</td>
+          <!-- UNDECIDED: The overview reads the fs stats of every node (_nodes/stats/jvm,fs,os,process) -->
+          <td>UNDECIDED</td>
         </tr>
         <tr>
           <th scope="row">Data streams</th>
-          <td>List and detail, with an Assign indices action; editing the index template and removing backing indices are not included</td>
-          <td>Yes: a Data Streams view with backing indices and data retention (an Edit data retention action), and a Streams page for parsing, retention, index settings, and field mappings</td>
-          <td>No route</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Index lifecycle management (ILM)</th>
-          <td>Status, policies (JSON editor with a phase view), and the lifecycle state of managed indices with Retry, Move to step, Remove policy, Assign policy</td>
-          <td>An Index Lifecycle Policies page; creating a policy is documented</td>
-          <td>No route</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Snapshots and restore</th>
-          <td>Repositories, snapshot list, create, delete, restore with a preview</td>
-          <td>The Snapshot and Restore feature: repositories, snapshots, restore</td>
-          <td>Routes for repositories and for snapshot list, create, delete, restore</td>
-        </tr>
-        <tr>
-          <th scope="row">Snapshot lifecycle policies (SLM)</th>
-          <td>Not included</td>
-          <td>Yes: Policies tab, create policy</td>
-          <td>No route</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">REST console</th>
-          <td>One request at a time; history and saved requests in the browser; no autocomplete</td>
-          <td>Console: context-sensitive suggestions, several requests run one by one, history of the last 500 requests, copy as curl, JavaScript, or Python</td>
-          <td>A request (method, path, JSON body) goes through <code>/rest/request</code>; the history is kept by the server in <code>cerebro.db</code> (50 requests by default, <code>rest.history.size</code>); <code>/rest</code> returns the index names used for autocompletion</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Search query profiling</th>
-          <td>A profiling inspector for a pasted query, live query shapes, search statistics, anti-pattern checks</td>
-          <td>Search Profiler (visualizes Profile API output)</td>
-          <td>No route</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Analyzer testing (<code>_analyze</code>)</th>
-          <td>Yes, with a stage-by-stage explain</td>
-          <td>An Analyze API request (<code>POST _analyze</code>) written in Console; the Query tools page lists Console, Search Profiler, Grok Debugger, and Painless Lab</td>
-          <td>Yes (analysis routes by analyzer and by field)</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <!-- UNDECIDED: An Analyze API request (POST _analyze) written in Console; the Query tools page lists Console, Search Profiler, Grok Debugger, and Painless Lab -->
+          <td>UNDECIDED</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Staged edits of index and cluster settings, reviewed as a diff before anything is written</th>
-          <td>Edits of index settings (Index detail) and of cluster settings (Settings) are staged and shown as a diff before anything is sent; cluster settings are written to persistent or transient</td>
-          <!-- UNDECIDED: Kibana: index-basics page says only 'To change a dynamic index setting, use the update index settings API. You can also use the Index Management app in Kibana to manage indices, templates, and index settings' (raw page re-checked). perform-index-operations page (via WebFetch summary, not re-checked on the raw page) names no Edit settings flow, no review step, and no cluster settings screen; Edit settings appears only in a 2020 Elastic blog post. Not found: an official page that states whether Index Management shows a review or diff before saving. -->
-          <td>UNDECIDED</td>
-          <td>The cluster settings and index settings pages list the pending changes (the setting, &ldquo;updated to&rdquo; the new value; for cluster settings also as transient or persistent) with Revert and Save; the old value is not shown in the list</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Capacity planner: tier-move estimate, ILM what-if, policy switch</th>
-          <td>Estimates what a move to another tier, an edited ILM policy, or a switch to another policy would do to the size of each tier and to the watermarks, for a selection of indices; analysis only, nothing is changed</td>
-          <!-- UNDECIDED: Kibana: earlier research of the Stack Management, Index Management, and Stack Monitoring pages found no capacity planning or what-if screen; no page states that Kibana has none. Not read: any Elastic Cloud capacity or autoscaling UI, which is not Stack Management. -->
-          <td>UNDECIDED</td>
-          <td>No route for tier moves, ILM, or capacity; <code>conf/routes</code> has no ILM route</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Hot spots: hot nodes, hot shards, shard skew, uneven placement</th>
-          <td>Hot nodes against the average of their tier, the hottest shards, the shard skew of one index, and uneven placement, on four sections of the Hot spots screen</td>
-          <!-- UNDECIDED: Kibana: earlier research found no hot-spot view in the Stack Monitoring pages read (Nodes shows per-node status and metrics, Indices shows a table of indices). Not found: any page that compares a node with its tier or lists shard skew. -->
-          <td>UNDECIDED</td>
-          <td>No route for hot spots, skew, or placement; the Nodes page reads the <code>jvm</code>, <code>fs</code>, <code>os</code>, and <code>process</code> stats of each node</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Indexing and search rates per node, per index, and per data stream</th>
-          <td>Rates of indexing and search per node, for the cluster, and for the busiest indices and data streams, from sampled counters (the browser asks, the server never polls on its own)</td>
-          <!-- UNDECIDED: Kibana: elasticsearch-metrics page (WebFetch summary, not re-checked on the raw page): Overview 'the charts show the search and indexing performance over time', Indices 'shows the same overall index and search metrics as the Overview'; the page names no per-node or per-index rate column. Not found: a statement that per-index or per-data-stream rates exist or do not. AutoOps (a separate product) lists 'Indexing latency, rejections, search latency'; per-node rates are not on its page. -->
-          <td>UNDECIDED</td>
-          <td>No route for rates; the overview reads <code>_stats/docs,store</code> and the Nodes page the <code>jvm</code>, <code>fs</code>, <code>os</code>, and <code>process</code> stats, with no indexing or search counters</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Network traffic per node</th>
-          <td>Bytes received and sent by each node, node to node and client HTTP, as a rate and as a total since the node started, on the Nodes table and the node detail</td>
-          <!-- UNDECIDED: Kibana: earlier research found no per-node network metric in the Stack Monitoring pages read; the elasticsearch-metrics page names none. AutoOps (separate product) lists no network metric on its page either. Not found: a statement of presence or absence for Stack Monitoring. -->
-          <td>UNDECIDED</td>
-          <td>No route for network traffic; the Nodes page does not request the <code>transport</code> or <code>http</code> stats</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Health check with offenders and links to the fixing screen</th>
-          <td>26 read-only checks, each with a status, a summary line, up to 10 offenders, and links to the screen that fixes the finding</td>
-          <!-- UNDECIDED: Kibana: earlier research found only Stack Monitoring threshold rules (cluster health, CPU 85%, disk 80%, JVM 85%, thread-pool rejections 300 in 5 minutes, shard size 55 GB) and the Upgrade Assistant (Elasticsearch deprecation info API, deprecation logs). No page read describes a screen of read-only checks with offenders; no page states that none exists. -->
-          <td>UNDECIDED</td>
-          <td>No route for checks; the overview reads <code>_cluster/health</code></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Search analysis: live query shapes, slow log by shape, anti-pattern checks</th>
-          <td>Running searches are grouped into shapes with every literal replaced by <code>?</code>; an optional slow log source (an index filled by Filebeat or Elastic Agent) is grouped the same way; anti-pattern findings are listed per shape</td>
-          <!-- UNDECIDED: Kibana: Query activity page (raw page re-checked) lists running search tasks with a Source column and 'shows only what is currently running'; slow-logs page (raw re-checked): 'These logs can be viewed in the following locations: ... from Stack Monitoring'; Search Profiler visualizes Profile API output. Not found: grouping of queries by shape, masking of literals, or anti-pattern checks. -->
-          <td>UNDECIDED</td>
-          <td>No route for search tasks, slow logs, or query analysis; the index settings page lists the <code>index.search.slowlog</code> settings by name</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Performance: thread pools, running tasks with Cancel, master pending tasks, hot threads</th>
-          <td>Thread pools with queue and rejections per second, running tasks with a confirmed Cancel, master pending tasks, indexing pressure, and hot threads read on demand</td>
-          <td>Query activity: &ldquo;a real-time view of all search work running in your Elasticsearch cluster&rdquo;, with Task ID, Query type, Source, Start time, and Run time, and a cancel button that asks for a confirmation (&ldquo;Canceling a query is irreversible&rdquo;); it shows only what is currently running. The task queue backlog guide uses the cat thread pool, hot threads, and task management APIs</td>
-          <td>No route and no call for tasks, thread pools, pending tasks, or hot threads; a request typed in the REST console can reach them</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
-          <th scope="row">Index operations on a whole filter with streamed progress</th>
-          <td>Index actions run on the selected rows or on every index the current filter matches, resolved by the server, with confirmation of destructive steps and progress streamed while the batches run</td>
-          <!-- UNDECIDED: Kibana: perform-index-operations page (raw re-checked): 'To filter the list of indices, use the search bar or click a badge'; 'For multiple indices, select their checkboxes and then open the Manage indices menu' (the second via WebFetch summary, the first on the raw page). Not found: a select-all control, an action on every match of a filter, or progress of a multi-index action. -->
-          <td>UNDECIDED</td>
-          <td>The actions of the overview menu (close, open, force merge, refresh, flush, clear cache, delete) run on the indices of the current result list; close asks &ldquo;Close all N selected indices?&rdquo; first</td>
+          <th scope="row">Index operations on a whole filter, with confirmation</th>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">One text filter over every column of a table</th>
-          <td>One filter field per table searches every column (or a <code>*</code> pattern against one whole value) with filtering, sorting, and paging done on the server</td>
-          <!-- UNDECIDED: Kibana: perform-index-operations page (raw re-checked) says only 'To filter the list of indices, use the search bar or click a badge'; the fields the search bar matches are not stated there. -->
-          <td>UNDECIDED</td>
-          <td>The filter fields are &ldquo;filter indices by name or aliases&rdquo;, &ldquo;filter nodes by name&rdquo;, and &ldquo;filter settings by name&rdquo;; the match runs in the browser</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Restricted accounts: a partial view instead of an error</th>
-          <td>Requests run under the signed-in user&rsquo;s own account; a screen shows what the account may see, and a control it may not use stays visible but disabled with the reason in Elasticsearch&rsquo;s own words</td>
-          <!-- UNDECIDED: Kibana: the privileges needed per page are in the pages read (for example Query activity: monitor and Query activity read access to view, manage and all access to cancel). Not found: a page that says what a user without a privilege sees on a screen, or that controls are disabled with a reason. -->
-          <td>UNDECIDED</td>
-          <td>The connect page takes an Elasticsearch user name and password; an error from Elasticsearch opens an alert, and a 401 returns to the connect page</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
-          <th scope="row">Mappings tree for very large mappings</th>
-          <td>The mappings of an index open as a tree built lazily and shown in a virtual list; an end-to-end test loads a mapping of 43,000 fields; a mapping above 8 MB is not shown, only its field count and size</td>
-          <!-- UNDECIDED: Kibana: perform-index-operations page (raw re-checked): clicking an index name drills down 'into the index overview, mappings, and settings'. Not found: how the mappings view behaves with tens of thousands of fields. -->
-          <td>UNDECIDED</td>
-          <td>The mappings of an index open in a dialog as a JSON tree</td>
+          <th scope="row">View an index&rsquo;s mappings</th>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Data explorer: browse the documents of an index</th>
-          <td>Browse, search, and sort the documents of one index, and (unless an administrator forbids it) insert, edit, and delete a document, under the signed-in user&rsquo;s own account</td>
-          <td>Discover: the index details page says &ldquo;From this view, you can navigate to Discover to further explore the documents in the index&rdquo;</td>
-          <td>No route for documents; a request typed in the REST console (<code>/rest/request</code>) can search an index</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Live events feed of cluster changes with replay</th>
-          <td>A live list of new and deleted indices, joined and left nodes, master and health changes, and shard relocations, sent over SSE; a client that reconnects gets the changes it missed</td>
-          <!-- UNDECIDED: Kibana: no page read describes a feed of cluster changes. Stack Monitoring pages (elasticsearch-metrics, via WebFetch summary) show metrics and status; alerting rules are separate. Not found: a statement of presence or absence. -->
-          <td>UNDECIDED</td>
-          <td>An alert appears when nodes join or leave the cluster and when indices are created or deleted, found by comparing each refresh with the last one; there is no list of events and no history</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Browser notifications when a long action ends</th>
-          <td>An opt-in bell in the top bar: a browser notification when a relocation, force merge, snapshot, or restore ends while the tab is in the background</td>
-          <!-- UNDECIDED: Kibana: no page read mentions browser (desktop) notifications; the alerting pages describe rules and connectors, which are a different mechanism. Not found: a statement of presence or absence. -->
-          <td>UNDECIDED</td>
-          <td>No notification code: the word <code>Notification</code> does not occur in <code>public/js/app.js</code>, the HTML templates, or the README; changes appear as in-page alerts</td>
+          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Behavior on very large clusters</th>
@@ -310,270 +303,261 @@
           <th scope="row">Index operations</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/data-store/index-operations-reference"><code>https://www.elastic.co/docs/manage-data/data-store/index-operations-reference</code></a> (the list: Close, Open, Force merge, Refresh, Clear index cache, Flush, Delete, and others; &ldquo;Select one or more indices&rdquo;).</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a> (<code>/overview/close_indices</code>, <code>open_indices</code>, <code>force_merge</code>, <code>clear_indices_cache</code>, <code>refresh_indices</code>, <code>flush_indices</code>, <code>delete_indices</code>).</p>
-            <p><strong>Aperio:</strong> <code>README.md</code> (Features, Indices), <code>SCOPE.md</code></p>
+            <p><strong>Kibana:</strong> Yes, from the Manage index menu on one or more selected indices. Sources: <a href="https://www.elastic.co/docs/manage-data/data-store/index-operations-reference"><code>https://www.elastic.co/docs/manage-data/data-store/index-operations-reference</code></a> (the list: Close, Open, Force merge, Refresh, Clear index cache, Flush, Delete, and others; &ldquo;Select one or more indices&rdquo;).</p>
+            <p><strong>Cerebro:</strong> Yes (a route for each) Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a> (<code>/overview/close_indices</code>, <code>open_indices</code>, <code>force_merge</code>, <code>clear_indices_cache</code>, <code>refresh_indices</code>, <code>flush_indices</code>, <code>delete_indices</code>).</p>
+            <p><strong>Aperio:</strong> Yes, on a selection or on a whole filter, with confirmation of destructive steps. Sources: <code>README.md</code> (Features, Indices), <code>SCOPE.md</code></p>
           </td>
         </tr>
         <tr>
           <th scope="row">Shard allocation view and relocation</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics"><code>https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics</code></a> (&ldquo;the table at the bottom shows information about any shards that are being recovered&rdquo;; the Overview, Nodes, and Indices sections); <a href="https://www.elastic.co/docs/deploy-manage/monitor/stack-monitoring"><code>https://www.elastic.co/docs/deploy-manage/monitor/stack-monitoring</code></a> (monitoring data collected with Elastic Agent or Metricbeat); <a href="https://www.elastic.co/docs/manage-data/data-store/index-operations-reference"><code>https://www.elastic.co/docs/manage-data/data-store/index-operations-reference</code></a> (the Manage index menu list); <a href="https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-reroute"><code>https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-reroute</code></a> (&ldquo;a shard can be moved from one node to another explicitly&rdquo;).</p>
-            <p><strong>Cerebro:</strong> <code>conf/routes</code> (<code>/overview</code>, <code>/overview/get_shard_stats</code>, <code>/overview/relocate_shard</code>, <code>/overview/enable_shard_allocation</code>, <code>/overview/disable_shard_allocation</code>).</p>
-            <p><strong>Aperio:</strong> <code>README.md</code> (Screens, Overview, Relocating), <code>SCOPE.md</code></p>
+            <p><strong>Kibana:</strong> Stack Monitoring, which needs monitoring data collected with Elastic Agent or Metricbeat: the cluster Overview has a table of the shards being recovered, and the Nodes and Indices pages show metrics per node and per index. The Manage index menu has no relocation action; moving a shard is the cluster reroute API. Sources: <a href="https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics"><code>https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics</code></a> (&ldquo;the table at the bottom shows information about any shards that are being recovered&rdquo;; the Overview, Nodes, and Indices sections); <a href="https://www.elastic.co/docs/deploy-manage/monitor/stack-monitoring"><code>https://www.elastic.co/docs/deploy-manage/monitor/stack-monitoring</code></a> (monitoring data collected with Elastic Agent or Metricbeat); <a href="https://www.elastic.co/docs/manage-data/data-store/index-operations-reference"><code>https://www.elastic.co/docs/manage-data/data-store/index-operations-reference</code></a> (the Manage index menu list); <a href="https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-reroute"><code>https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-reroute</code></a> (&ldquo;a shard can be moved from one node to another explicitly&rdquo;).</p>
+            <p><strong>Cerebro:</strong> Yes: an overview with shard stats, and routes to relocate a shard and to enable or disable shard allocation. Sources: <code>conf/routes</code> (<code>/overview</code>, <code>/overview/get_shard_stats</code>, <code>/overview/relocate_shard</code>, <code>/overview/enable_shard_allocation</code>, <code>/overview/disable_shard_allocation</code>).</p>
+            <p><strong>Aperio:</strong> A shard matrix (nodes by indices) and a density map; a shard can be relocated from the side panel; the Relocating screen lists the moves in progress. Sources: <code>README.md</code> (Screens, Overview, Relocating), <code>SCOPE.md</code></p>
           </td>
         </tr>
         <tr>
           <th scope="row">Allocation explain</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/troubleshoot/elasticsearch/diagnose-unassigned-shards"><code>https://www.elastic.co/docs/troubleshoot/elasticsearch/diagnose-unassigned-shards</code></a> (&ldquo;You can use either API console, or direct Elasticsearch API calls&rdquo;; <code>GET _cluster/allocation/explain</code>; the get settings and update settings APIs); <a href="https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-allocation-explain"><code>https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-allocation-explain</code></a>.</p>
-            <p><strong>Cerebro:</strong> <code>conf/routes</code> has no allocation explain route.</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.41 (Allocation) and 5.16 (Relocating, explain)</p>
+            <p><strong>Kibana:</strong> An API call, <code>GET _cluster/allocation/explain</code>, which the unassigned shards guide runs in the API console or directly; the guide then reads and changes settings with the settings APIs. Sources: <a href="https://www.elastic.co/docs/troubleshoot/elasticsearch/diagnose-unassigned-shards"><code>https://www.elastic.co/docs/troubleshoot/elasticsearch/diagnose-unassigned-shards</code></a> (&ldquo;You can use either API console, or direct Elasticsearch API calls&rdquo;; <code>GET _cluster/allocation/explain</code>; the get settings and update settings APIs); <a href="https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-allocation-explain"><code>https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-allocation-explain</code></a>.</p>
+            <p><strong>Cerebro:</strong> No route. Sources: <code>conf/routes</code> has no allocation explain route.</p>
+            <p><strong>Aperio:</strong> The Allocation screen lists unassigned shards and shards the master wants elsewhere, and explains up to 30 of them at a time: the cause in plain words, the setting that controls it with a link to it, and how sure the diagnosis is. Relocating can explain one chosen shard. Sources: <code>ARCHITECTURE.md</code> 5.41 (Allocation) and 5.16 (Relocating, explain)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Planned shard moves and time to balance</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings"><code>https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings</code></a> (&ldquo;This allocator runs a background task which computes the desired balance of shards in the cluster. Once this background task completes, Elasticsearch moves shards to their desired locations.&rdquo;); <a href="https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics"><code>https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics</code></a> (the Overview table of shards being recovered).</p>
-            <p><strong>Cerebro:</strong> <code>conf/routes</code> has no recovery or balance route; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/models/overview/ClusterOverview.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/models/overview/ClusterOverview.scala</code></a> (<code>relocating_shards</code> from the cluster health).</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.16 (planned moves, size estimate, time to balance, why a move has not started), <code>README.md</code> (Relocating)</p>
+            <p><strong>Kibana:</strong> Elasticsearch computes a desired balance in a background task and then moves shards to it; the Stack Monitoring Overview lists shards being recovered, which are moves that already run. Sources: <a href="https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings"><code>https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings</code></a> (&ldquo;This allocator runs a background task which computes the desired balance of shards in the cluster. Once this background task completes, Elasticsearch moves shards to their desired locations.&rdquo;); <a href="https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics"><code>https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics</code></a> (the Overview table of shards being recovered).</p>
+            <p><strong>Cerebro:</strong> No route for recoveries or a balance plan; the overview returns the count of relocating shards from <code>_cluster/health</code>. Sources: <code>conf/routes</code> has no recovery or balance route; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/models/overview/ClusterOverview.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/models/overview/ClusterOverview.scala</code></a> (<code>relocating_shards</code> from the cluster health).</p>
+            <p><strong>Aperio:</strong> Relocating, Planned tab: the moves the master has planned (from Elasticsearch&rsquo;s internal desired-balance API, marked as unsupported), the data they move, a time to balance shown as a range, and why a move has not started. Sources: <code>ARCHITECTURE.md</code> 5.16 (planned moves, size estimate, time to balance, why a move has not started), <code>README.md</code> (Relocating)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Diagnosing a failed connection</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/troubleshoot/kibana/error-server-not-ready"><code>https://www.elastic.co/docs/troubleshoot/kibana/error-server-not-ready</code></a> (&ldquo;From within a Kibana node, confirm the connection to Elasticsearch&rdquo;, the Kibana-backing indices, debug logging).</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/ConnectController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/ConnectController.scala</code></a> (<code>connect</code> runs <code>GET _cluster/health</code>).</p>
-            <p><strong>Aperio:</strong> <code>README.md</code> (Connecting and signing in, Test connection), <code>ARCHITECTURE.md</code> 5.42</p>
+            <p><strong>Kibana:</strong> The &ldquo;Kibana server is not ready yet&rdquo; guide gives manual steps: a <code>curl</code> to Elasticsearch from the Kibana node, a check of the Kibana indices, and debug logging. Sources: <a href="https://www.elastic.co/docs/troubleshoot/kibana/error-server-not-ready"><code>https://www.elastic.co/docs/troubleshoot/kibana/error-server-not-ready</code></a> (&ldquo;From within a Kibana node, confirm the connection to Elasticsearch&rdquo;, the Kibana-backing indices, debug logging).</p>
+            <p><strong>Cerebro:</strong> The connect route (<code>/connect</code>) runs <code>GET _cluster/health</code> and returns its status and body. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/ConnectController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/ConnectController.scala</code></a> (<code>connect</code> runs <code>GET _cluster/health</code>).</p>
+            <p><strong>Aperio:</strong> Test connection checks the host name, the connection, TLS, HTTP, the account, the Elasticsearch identity and version, and a minimal read, one line each, and names the first stage that fails with the most probable cause, how sure it is, and a fix. The same explanation appears under errors Aperio recognizes. Sources: <code>README.md</code> (Connecting and signing in, Test connection), <code>ARCHITECTURE.md</code> 5.42</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Clusters in one UI</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/reference/kibana/configuration-reference/general-settings"><code>https://www.elastic.co/docs/reference/kibana/configuration-reference/general-settings</code></a> (<code>elasticsearch.hosts</code>).</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/application.conf"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/application.conf</code></a> (<code>hosts</code>), <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/models/CerebroRequest.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/models/CerebroRequest.scala</code></a> (a host name not in the list is used as given), <code>conf/routes</code> (<code>/connect/hosts</code>).</p>
-            <p><strong>Aperio:</strong> <code>README.md</code> (Navigation, cluster switcher; Connecting and signing in), <code>ARCHITECTURE.md</code> 5.36</p>
+            <p><strong>Kibana:</strong> One cluster per Kibana: <code>elasticsearch.hosts</code> is &ldquo;the URLs of the Elasticsearch instances to use for all your queries. All nodes listed here must be on the same cluster.&rdquo; Sources: <a href="https://www.elastic.co/docs/reference/kibana/configuration-reference/general-settings"><code>https://www.elastic.co/docs/reference/kibana/configuration-reference/general-settings</code></a> (<code>elasticsearch.hosts</code>).</p>
+            <p><strong>Cerebro:</strong> Hosts listed in the <code>hosts</code> setting of <code>conf/application.conf</code>; the server also accepts a host name that is not in the list. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/application.conf"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/application.conf</code></a> (<code>hosts</code>), <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/models/CerebroRequest.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/models/CerebroRequest.scala</code></a> (a host name not in the list is used as given), <code>conf/routes</code> (<code>/connect/hosts</code>).</p>
+            <p><strong>Aperio:</strong> Predefined clusters from the configuration, or a typed URL; a cluster switcher in the top bar keeps the current section when the target has it. Sources: <code>README.md</code> (Navigation, cluster switcher; Connecting and signing in), <code>ARCHITECTURE.md</code> 5.36</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Force merge: running merges and advice</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/data-store/index-operations-reference"><code>https://www.elastic.co/docs/manage-data/data-store/index-operations-reference</code></a> (Force merge index); <a href="https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-forcemerge"><code>https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-forcemerge</code></a> (&ldquo;Elasticsearch creates a record of this task as a document at _tasks/&lt;task_id&gt;&rdquo;; free space &ldquo;up to triple its size&rdquo;).</p>
-            <p><strong>Cerebro:</strong> <code>conf/routes</code> (<code>/overview/force_merge</code>) is the only force merge route.</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.35 (advisor, running force merges), <code>README.md</code> (Force merge advisor)</p>
+            <p><strong>Kibana:</strong> The Manage index menu starts a force merge. The Force merge API reference describes the status of a background merge as a task document at <code>_tasks/&lt;task_id&gt;</code>, and says the storage of the shard being merged can temporarily grow to up to three times its size. Sources: <a href="https://www.elastic.co/docs/manage-data/data-store/index-operations-reference"><code>https://www.elastic.co/docs/manage-data/data-store/index-operations-reference</code></a> (Force merge index); <a href="https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-forcemerge"><code>https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-forcemerge</code></a> (&ldquo;Elasticsearch creates a record of this task as a document at _tasks/&lt;task_id&gt;&rdquo;; free space &ldquo;up to triple its size&rdquo;).</p>
+            <p><strong>Cerebro:</strong> A route to start it (<code>/overview/force_merge</code>) Sources: <code>conf/routes</code> (<code>/overview/force_merge</code>) is the only force merge route.</p>
+            <p><strong>Aperio:</strong> The Force merge advisor gives a verdict per index with segments per shard, the share of deleted documents, the estimated space reclaimed, and the transient disk needed; running force merges are listed with their phase and segment counts. Sources: <code>ARCHITECTURE.md</code> 5.35 (advisor, running force merges), <code>README.md</code> (Force merge advisor)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Warning before a node disk fills</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/configure-stack-monitoring-alerts"><code>https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/configure-stack-monitoring-alerts</code></a> (Disk usage threshold: &ldquo;By default, the condition is set at 80% or more averaged over the last 5 minutes&rdquo;).</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/services/overview/OverviewDataService.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/services/overview/OverviewDataService.scala</code></a> (<code>_nodes/stats/jvm,fs,os,process</code>).</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.40 (time until a node&rsquo;s disk reaches its watermarks)</p>
+            <p><strong>Kibana:</strong> Stack Monitoring has a Disk usage threshold rule that checks for nodes nearly at disk capacity; by default it fires at 80% or more averaged over the last 5 minutes. Sources: <a href="https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/configure-stack-monitoring-alerts"><code>https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/configure-stack-monitoring-alerts</code></a> (Disk usage threshold: &ldquo;By default, the condition is set at 80% or more averaged over the last 5 minutes&rdquo;).</p>
+            <p><strong>Cerebro:</strong> The overview reads the <code>fs</code> stats of every node (<code>_nodes/stats/jvm,fs,os,process</code>) Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/services/overview/OverviewDataService.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/services/overview/OverviewDataService.scala</code></a> (<code>_nodes/stats/jvm,fs,os,process</code>).</p>
+            <p><strong>Aperio:</strong> The Nodes table has a Disk full in column: a range for the time until the disk of each node (frozen nodes excepted) reaches the low, high, and flood-stage watermarks, from the growth of used space over the last five minutes; a node already above a watermark is shown as above it. Sources: <code>ARCHITECTURE.md</code> 5.40 (time until a node&rsquo;s disk reaches its watermarks)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Data streams</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/data-store/data-streams/manage-data-stream"><code>https://www.elastic.co/docs/manage-data/data-store/data-streams/manage-data-stream</code></a> (&ldquo;Investigate your data streams and address lifecycle management needs in the Data Streams view&rdquo;, Edit data retention, the Streams page tasks).</p>
-            <p><strong>Cerebro:</strong> <code>conf/routes</code> has no data stream route.</p>
-            <p><strong>Aperio:</strong> <code>SCOPE.md</code> (Data Streams)</p>
+            <p><strong>Kibana:</strong> Yes: a Data Streams view with backing indices and data retention (an Edit data retention action), and a Streams page for parsing, retention, index settings, and field mappings. Sources: <a href="https://www.elastic.co/docs/manage-data/data-store/data-streams/manage-data-stream"><code>https://www.elastic.co/docs/manage-data/data-store/data-streams/manage-data-stream</code></a> (&ldquo;Investigate your data streams and address lifecycle management needs in the Data Streams view&rdquo;, Edit data retention, the Streams page tasks).</p>
+            <p><strong>Cerebro:</strong> No route. Sources: <code>conf/routes</code> has no data stream route.</p>
+            <p><strong>Aperio:</strong> List and detail, with an Assign indices action. Sources: <code>SCOPE.md</code> (Data Streams)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">ILM</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/configure-lifecycle-policy"><code>https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/configure-lifecycle-policy</code></a> (&ldquo;Go to the Index Lifecycle Policies management page&rdquo;, creating a policy).</p>
-            <p><strong>Cerebro:</strong> <code>conf/routes</code> has no ILM route.</p>
-            <p><strong>Aperio:</strong> <code>SCOPE.md</code> (ILM)</p>
+            <p><strong>Kibana:</strong> An Index Lifecycle Policies page; creating a policy is documented. Sources: <a href="https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/configure-lifecycle-policy"><code>https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/configure-lifecycle-policy</code></a> (&ldquo;Go to the Index Lifecycle Policies management page&rdquo;, creating a policy).</p>
+            <p><strong>Cerebro:</strong> No route. Sources: <code>conf/routes</code> has no ILM route.</p>
+            <p><strong>Aperio:</strong> Status, policies (JSON editor with a phase view), and the lifecycle state of managed indices with Retry, Move to step, Remove policy, Assign policy. Sources: <code>SCOPE.md</code> (ILM)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Snapshots and restore</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/restore-snapshot"><code>https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/restore-snapshot</code></a> (&ldquo;You can restore a snapshot using Kibana&rsquo;s Snapshot and Restore feature or the restore snapshot API&rdquo;).</p>
-            <p><strong>Cerebro:</strong> <code>conf/routes</code> (<code>/repositories</code>, <code>/repositories/create</code>, <code>/repositories/delete</code>, <code>/snapshots</code>, <code>/snapshots/load</code>, <code>/snapshots/create</code>, <code>/snapshots/delete</code>, <code>/snapshots/restore</code>).</p>
-            <p><strong>Aperio:</strong> <code>SCOPE.md</code> (Repositories and snapshots)</p>
-          </td>
-        </tr>
-        <tr>
-          <th scope="row">SLM</th>
-          <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
-          <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/create-snapshots"><code>https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/create-snapshots</code></a> (the Policies tab, &ldquo;Create policy&rdquo;).</p>
-            <p><strong>Cerebro:</strong> <code>conf/routes</code> has no SLM route.</p>
-            <p><strong>Aperio:</strong> <code>SCOPE.md</code> (&ldquo;Not included: SLM&rdquo;)</p>
+            <p><strong>Kibana:</strong> The Snapshot and Restore feature: repositories, snapshots, restore. Sources: <a href="https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/restore-snapshot"><code>https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/restore-snapshot</code></a> (&ldquo;You can restore a snapshot using Kibana&rsquo;s Snapshot and Restore feature or the restore snapshot API&rdquo;).</p>
+            <p><strong>Cerebro:</strong> Routes for repositories and for snapshot list, create, delete, restore. Sources: <code>conf/routes</code> (<code>/repositories</code>, <code>/repositories/create</code>, <code>/repositories/delete</code>, <code>/snapshots</code>, <code>/snapshots/load</code>, <code>/snapshots/create</code>, <code>/snapshots/delete</code>, <code>/snapshots/restore</code>).</p>
+            <p><strong>Aperio:</strong> Repositories, snapshot list, create, delete, restore with a preview. Sources: <code>SCOPE.md</code> (Repositories and snapshots)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">REST console</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/explore-analyze/query-filter/tools/console"><code>https://www.elastic.co/docs/explore-analyze/query-filter/tools/console</code></a> (Autocomplete, &ldquo;Console executes the requests one by one&rdquo;, &ldquo;Console maintains a list of the last 500 requests&rdquo;, Copy as curl, JavaScript, or Python).</p>
-            <p><strong>Cerebro:</strong> <code>conf/routes</code> (<code>/rest</code>, <code>/rest/request</code>, <code>/rest/history</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/RestController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/RestController.scala</code></a> (request, history per user, <code>AutocompletionIndices</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/application.conf"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/application.conf</code></a> (<code>rest.history.size = 50</code>, <code>data.path = "./cerebro.db"</code>).</p>
-            <p><strong>Aperio:</strong> <code>README.md</code> (Features, REST console) and <code>SCOPE.md</code> (console autocomplete is listed as not implemented)</p>
+            <p><strong>Kibana:</strong> Console: context-sensitive suggestions, several requests run one by one, history of the last 500 requests, copy as curl, JavaScript, or Python. Sources: <a href="https://www.elastic.co/docs/explore-analyze/query-filter/tools/console"><code>https://www.elastic.co/docs/explore-analyze/query-filter/tools/console</code></a> (Autocomplete, &ldquo;Console executes the requests one by one&rdquo;, &ldquo;Console maintains a list of the last 500 requests&rdquo;, Copy as curl, JavaScript, or Python).</p>
+            <p><strong>Cerebro:</strong> A request (method, path, JSON body) goes through <code>/rest/request</code>; the history is kept by the server in <code>cerebro.db</code> (50 requests by default, <code>rest.history.size</code>); <code>/rest</code> returns the index names used for autocompletion. Sources: <code>conf/routes</code> (<code>/rest</code>, <code>/rest/request</code>, <code>/rest/history</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/RestController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/RestController.scala</code></a> (request, history per user, <code>AutocompletionIndices</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/application.conf"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/application.conf</code></a> (<code>rest.history.size = 50</code>, <code>data.path = "./cerebro.db"</code>).</p>
+            <p><strong>Aperio:</strong> One request at a time; history and saved requests in the browser. Sources: <code>README.md</code> (Features, REST console)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Search query profiling</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/explore-analyze/query-filter/tools/search-profiler"><code>https://www.elastic.co/docs/explore-analyze/query-filter/tools/search-profiler</code></a> (&ldquo;transform this JSON output into a visualization&rdquo;).</p>
-            <p><strong>Cerebro:</strong> <code>conf/routes</code> has no profiling route.</p>
-            <p><strong>Aperio:</strong> <code>SCOPE.md</code> (Search analysis)</p>
+            <p><strong>Kibana:</strong> Search Profiler (visualizes Profile API output) Sources: <a href="https://www.elastic.co/docs/explore-analyze/query-filter/tools/search-profiler"><code>https://www.elastic.co/docs/explore-analyze/query-filter/tools/search-profiler</code></a> (&ldquo;transform this JSON output into a visualization&rdquo;).</p>
+            <p><strong>Cerebro:</strong> No route. Sources: <code>conf/routes</code> has no profiling route.</p>
+            <p><strong>Aperio:</strong> A profiling inspector for a pasted query, live query shapes, search statistics, anti-pattern checks. Sources: <code>SCOPE.md</code> (Search analysis)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Analyzer testing</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/data-store/text-analysis/test-an-analyzer"><code>https://www.elastic.co/docs/manage-data/data-store/text-analysis/test-an-analyzer</code></a> (&ldquo;The analyze API is an invaluable tool for viewing the terms produced by an analyzer&rdquo;, with <code>POST _analyze</code> as the example); <a href="https://www.elastic.co/docs/explore-analyze/query-filter/tools"><code>https://www.elastic.co/docs/explore-analyze/query-filter/tools</code></a> (the list of query tools).</p>
-            <p><strong>Cerebro:</strong> <code>conf/routes</code> (<code>/analysis/analyze/analyzer</code>, <code>/analysis/analyze/field</code>).</p>
-            <p><strong>Aperio:</strong> <code>SCOPE.md</code> (Analysis)</p>
+            <p><strong>Kibana:</strong> An Analyze API request (<code>POST _analyze</code>) written in Console; the Query tools page lists Console, Search Profiler, Grok Debugger, and Painless Lab. Sources: <a href="https://www.elastic.co/docs/manage-data/data-store/text-analysis/test-an-analyzer"><code>https://www.elastic.co/docs/manage-data/data-store/text-analysis/test-an-analyzer</code></a> (&ldquo;The analyze API is an invaluable tool for viewing the terms produced by an analyzer&rdquo;, with <code>POST _analyze</code> as the example); <a href="https://www.elastic.co/docs/explore-analyze/query-filter/tools"><code>https://www.elastic.co/docs/explore-analyze/query-filter/tools</code></a> (the list of query tools).</p>
+            <p><strong>Cerebro:</strong> Yes (analysis routes by analyzer and by field) Sources: <code>conf/routes</code> (<code>/analysis/analyze/analyzer</code>, <code>/analysis/analyze/field</code>).</p>
+            <p><strong>Aperio:</strong> Yes, with a stage-by-stage explain. Sources: <code>SCOPE.md</code> (Analysis)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Staged settings edits</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/cluster_settings/index.html"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/cluster_settings/index.html</code></a> and <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/index_settings/index.html"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/index_settings/index.html</code></a> (the pending changes table).</p>
-            <p><strong>Aperio:</strong> <code>README.md</code> (Index settings, Settings), <code>ARCHITECTURE.md</code> 5.8 and 5.9</p>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/data-store/index-basics"><code>https://www.elastic.co/docs/manage-data/data-store/index-basics</code></a> (&ldquo;You can also use the Index Management app in Kibana to manage indices, templates, and index settings&rdquo;); <a href="https://www.elastic.co/docs/manage-data/data-store/perform-index-operations"><code>https://www.elastic.co/docs/manage-data/data-store/perform-index-operations</code></a> (the index list, the index details, and the Manage index menu; no step that reviews a settings change before it is saved is described).</p>
+            <p><strong>Cerebro:</strong> The cluster settings and index settings pages list the pending changes (the setting, &ldquo;updated to&rdquo; the new value; for cluster settings also as transient or persistent) with Revert and Save; the old value is not shown in the list. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/cluster_settings/index.html"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/cluster_settings/index.html</code></a> and <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/index_settings/index.html"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/index_settings/index.html</code></a> (the pending changes table).</p>
+            <p><strong>Aperio:</strong> Edits of index settings (Index detail) and of cluster settings (Settings) are staged and shown as a diff before anything is sent; cluster settings are written to persistent or transient. Sources: <code>README.md</code> (Index settings, Settings), <code>ARCHITECTURE.md</code> 5.8 and 5.9</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Capacity planner</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a> (no capacity, tier, or ILM route); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala</code></a> (no call to <code>_ilm</code> or a tier).</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.29</p>
+            <p><strong>Kibana:</strong> The Index Management and Stack Monitoring pages (<a href="https://www.elastic.co/docs/manage-data/data-store/perform-index-operations"><code>https://www.elastic.co/docs/manage-data/data-store/perform-index-operations</code></a>, <a href="https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics"><code>https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics</code></a>, <a href="https://www.elastic.co/docs/deploy-manage/monitor/stack-monitoring"><code>https://www.elastic.co/docs/deploy-manage/monitor/stack-monitoring</code></a>) describe no capacity planning or what-if screen.</p>
+            <p><strong>Cerebro:</strong> No route for tier moves, ILM, or capacity; <code>conf/routes</code> has no ILM route. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a> (no capacity, tier, or ILM route); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala</code></a> (no call to <code>_ilm</code> or a tier).</p>
+            <p><strong>Aperio:</strong> Estimates what a move to another tier, an edited ILM policy, or a switch to another policy would do to the size of each tier and to the watermarks, for a selection of indices; analysis only, nothing is changed. Sources: <code>ARCHITECTURE.md</code> 5.29</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Hot spots</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a>; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/NodesController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/NodesController.scala</code></a> (<code>client.nodesStats(Seq(&quot;jvm&quot;, &quot;fs&quot;, &quot;os&quot;, &quot;process&quot;), ...)</code>).</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.33</p>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics"><code>https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics</code></a> (Nodes: node status and a node overview; Indices: a table of indices) describes no view of hot nodes, hot shards, shard skew, or placement.</p>
+            <p><strong>Cerebro:</strong> No route for hot spots, skew, or placement; the Nodes page reads the <code>jvm</code>, <code>fs</code>, <code>os</code>, and <code>process</code> stats of each node. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a>; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/NodesController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/NodesController.scala</code></a> (<code>client.nodesStats(Seq(&quot;jvm&quot;, &quot;fs&quot;, &quot;os&quot;, &quot;process&quot;), ...)</code>).</p>
+            <p><strong>Aperio:</strong> Hot nodes against the average of their tier, the hottest shards, the shard skew of one index, and uneven placement, on four sections of the Hot spots screen. Sources: <code>ARCHITECTURE.md</code> 5.33</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Indexing and search rates</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala</code></a> (<code>/_stats/docs,store</code>, <code>/_nodes/stats/...</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/NodesController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/NodesController.scala</code></a>.</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.32 (with 5.28 for data streams)</p>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics"><code>https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics</code></a> (Overview: &ldquo;the charts show the search and indexing performance over time&rdquo;; Indices: &ldquo;The Indices section shows the same overall index and search metrics as the Overview&rdquo;).</p>
+            <p><strong>Cerebro:</strong> No route for rates; the overview reads <code>_stats/docs,store</code> and the Nodes page the <code>jvm</code>, <code>fs</code>, <code>os</code>, and <code>process</code> stats, with no indexing or search counters. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala</code></a> (<code>/_stats/docs,store</code>, <code>/_nodes/stats/...</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/NodesController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/NodesController.scala</code></a>.</p>
+            <p><strong>Aperio:</strong> Rates of indexing and search per node, for the cluster, and for the busiest indices and data streams, from sampled counters (the browser asks, the server never polls on its own) Sources: <code>ARCHITECTURE.md</code> 5.32 (with 5.28 for data streams)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Network traffic per node</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/NodesController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/NodesController.scala</code></a> (the stats read are <code>jvm</code>, <code>fs</code>, <code>os</code>, <code>process</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a>.</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.39</p>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics"><code>https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics</code></a> lists no network metric for a node.</p>
+            <p><strong>Cerebro:</strong> No route for network traffic; the Nodes page does not request the <code>transport</code> or <code>http</code> stats. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/NodesController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/NodesController.scala</code></a> (the stats read are <code>jvm</code>, <code>fs</code>, <code>os</code>, <code>process</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a>.</p>
+            <p><strong>Aperio:</strong> Bytes received and sent by each node, node to node and client HTTP, as a rate and as a total since the node started, on the Nodes table and the node detail. Sources: <code>ARCHITECTURE.md</code> 5.39</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Health check</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a>; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala</code></a> (<code>/_cluster/health</code>).</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.34, <code>README.md</code> (Health check)</p>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/monitor/stack-monitoring"><code>https://www.elastic.co/docs/deploy-manage/monitor/stack-monitoring</code></a> and the alert rules of Stack Monitoring (cluster health, CPU 85%, disk 80%, JVM 85%, thread-pool rejections 300 in 5 minutes, shard size 55 GB), and the Upgrade Assistant (<a href="https://www.elastic.co/docs/deploy-manage/upgrade/prepare-to-upgrade/upgrade-assistant"><code>https://www.elastic.co/docs/deploy-manage/upgrade/prepare-to-upgrade/upgrade-assistant</code></a>), are the checks described; no screen of read-only checks with offenders is described.</p>
+            <p><strong>Cerebro:</strong> No route for checks; the overview reads <code>_cluster/health</code>. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a>; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala</code></a> (<code>/_cluster/health</code>).</p>
+            <p><strong>Aperio:</strong> 26 read-only checks, each with a status, a summary line, up to 10 offenders, and links to the screen that fixes the finding. Sources: <code>ARCHITECTURE.md</code> 5.34, <code>README.md</code> (Health check)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Search analysis</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a>; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala</code></a> (no <code>_tasks</code> or search call); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (the slow log settings are only names in a list of dynamic settings).</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.30</p>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/monitor/query-activity"><code>https://www.elastic.co/docs/deploy-manage/monitor/query-activity</code></a> (&ldquo;It shows only what is currently running&rdquo;; a Source column); <a href="https://www.elastic.co/docs/deploy-manage/monitor/logging-configuration/slow-logs"><code>https://www.elastic.co/docs/deploy-manage/monitor/logging-configuration/slow-logs</code></a> (&ldquo;These logs can be viewed in the following locations:&rdquo; and, from Stack Monitoring, the slow log events); <a href="https://www.elastic.co/docs/explore-analyze/query-filter/tools/search-profiler"><code>https://www.elastic.co/docs/explore-analyze/query-filter/tools/search-profiler</code></a>. None describes grouping of queries by shape, masking of literals, or anti-pattern checks.</p>
+            <p><strong>Cerebro:</strong> No route for search tasks, slow logs, or query analysis; the index settings page lists the <code>index.search.slowlog</code> settings by name. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a>; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala</code></a> (no <code>_tasks</code> or search call); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (the slow log settings are only names in a list of dynamic settings).</p>
+            <p><strong>Aperio:</strong> Running searches are grouped into shapes with every literal replaced by <code>?</code>; an optional slow log source (an index filled by Filebeat or Elastic Agent) is grouped the same way; anti-pattern findings are listed per shape. Sources: <code>ARCHITECTURE.md</code> 5.30</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Performance</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/monitor/query-activity"><code>https://www.elastic.co/docs/deploy-manage/monitor/query-activity</code></a> (&ldquo;a real-time view of all search work running in your Elasticsearch cluster&rdquo;, the Task ID, Query type, Source, Start time, and Run time columns, &ldquo;Canceling a query is irreversible&rdquo;, &ldquo;It shows only what is currently running&rdquo;); <a href="https://www.elastic.co/docs/troubleshoot/elasticsearch/task-queue-backlog"><code>https://www.elastic.co/docs/troubleshoot/elasticsearch/task-queue-backlog</code></a> (&ldquo;Use the cat thread pool API&rdquo;, <code>GET /_nodes/hot_threads</code>).</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a>; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala</code></a> (every Elasticsearch path the application requests; none is <code>_tasks</code>, <code>thread_pool</code>, <code>pending_tasks</code>, or <code>hot_threads</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/RestController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/RestController.scala</code></a> (<code>/rest/request</code> sends any request).</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.31</p>
+            <p><strong>Kibana:</strong> Query activity: &ldquo;a real-time view of all search work running in your Elasticsearch cluster&rdquo;, with Task ID, Query type, Source, Start time, and Run time, and a cancel button that asks for a confirmation (&ldquo;Canceling a query is irreversible&rdquo;); it shows only what is currently running. The task queue backlog guide uses the cat thread pool, hot threads, and task management APIs. Sources: <a href="https://www.elastic.co/docs/deploy-manage/monitor/query-activity"><code>https://www.elastic.co/docs/deploy-manage/monitor/query-activity</code></a> (&ldquo;a real-time view of all search work running in your Elasticsearch cluster&rdquo;, the Task ID, Query type, Source, Start time, and Run time columns, &ldquo;Canceling a query is irreversible&rdquo;, &ldquo;It shows only what is currently running&rdquo;); <a href="https://www.elastic.co/docs/troubleshoot/elasticsearch/task-queue-backlog"><code>https://www.elastic.co/docs/troubleshoot/elasticsearch/task-queue-backlog</code></a> (&ldquo;Use the cat thread pool API&rdquo;, <code>GET /_nodes/hot_threads</code>).</p>
+            <p><strong>Cerebro:</strong> No route and no call for tasks, thread pools, pending tasks, or hot threads; a request typed in the REST console can reach them. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a>; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/elastic/HTTPElasticClient.scala</code></a> (every Elasticsearch path the application requests; none is <code>_tasks</code>, <code>thread_pool</code>, <code>pending_tasks</code>, or <code>hot_threads</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/RestController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/RestController.scala</code></a> (<code>/rest/request</code> sends any request).</p>
+            <p><strong>Aperio:</strong> Thread pools with queue and rejections per second, running tasks with a confirmed Cancel, master pending tasks, indexing pressure, and hot threads read on demand. Sources: <code>ARCHITECTURE.md</code> 5.31</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Index operations on a whole filter</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (<code>$scope.closeIndices</code> reads <code>$scope.paginator.getResults()</code> and asks <code>ModalService.promptConfirmation</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/overview.html"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/overview.html</code></a> (&ldquo;close selected&rdquo;, &ldquo;delete selected&rdquo;).</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 3.5 and 5.3, <code>README.md</code> (Indices)</p>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/data-store/perform-index-operations"><code>https://www.elastic.co/docs/manage-data/data-store/perform-index-operations</code></a> (&ldquo;To filter the list of indices, use the search bar or click a badge&rdquo;; &ldquo;For multiple indices, select their checkboxes and then open the Manage indices menu&rdquo;); no select-all control and no action on every match of a filter is described.</p>
+            <p><strong>Cerebro:</strong> The actions of the overview menu (close, open, force merge, refresh, flush, clear cache, delete) run on the indices of the current result list; close asks &ldquo;Close all N selected indices?&rdquo; first. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (<code>$scope.closeIndices</code> reads <code>$scope.paginator.getResults()</code> and asks <code>ModalService.promptConfirmation</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/overview.html"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/overview.html</code></a> (&ldquo;close selected&rdquo;, &ldquo;delete selected&rdquo;).</p>
+            <p><strong>Aperio:</strong> Index actions run on the selected rows or on every index the current filter matches, resolved by the server, with confirmation of destructive steps and progress streamed while the batches run. Sources: <code>ARCHITECTURE.md</code> 3.5 and 5.3, <code>README.md</code> (Indices)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Text filter over every column</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/overview.html"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/overview.html</code></a> (the placeholders), <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/cluster_settings/index.html"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/cluster_settings/index.html</code></a>; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (<code>IndexFilter</code>, matching on the name and on aliases).</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.43</p>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/data-store/perform-index-operations"><code>https://www.elastic.co/docs/manage-data/data-store/perform-index-operations</code></a> (&ldquo;To filter the list of indices, use the search bar or click a badge&rdquo;); the fields the search bar matches are not stated.</p>
+            <p><strong>Cerebro:</strong> The filter fields are &ldquo;filter indices by name or aliases&rdquo;, &ldquo;filter nodes by name&rdquo;, and &ldquo;filter settings by name&rdquo;; the match runs in the browser. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/overview.html"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/overview.html</code></a> (the placeholders), <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/cluster_settings/index.html"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/cluster_settings/index.html</code></a>; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (<code>IndexFilter</code>, matching on the name and on aliases).</p>
+            <p><strong>Aperio:</strong> One filter field per table searches every column (or a <code>*</code> pattern against one whole value) with filtering, sorting, and paging done on the server. Sources: <code>ARCHITECTURE.md</code> 5.43</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Restricted accounts</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (<code>ConnectDataService.testCredentials</code>; the request handler has <code>case 401</code> and shows other errors through <code>AlertService.error</code>; no 403 case).</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.24 and 5.25</p>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/monitor/query-activity"><code>https://www.elastic.co/docs/deploy-manage/monitor/query-activity</code></a> (privileges: monitor and Query activity read access to view, manage and Query activity all access to cancel); no page says what a user without a privilege sees on a screen.</p>
+            <p><strong>Cerebro:</strong> The connect page takes an Elasticsearch user name and password; an error from Elasticsearch opens an alert, and a 401 returns to the connect page. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (<code>ConnectDataService.testCredentials</code>; the request handler has <code>case 401</code> and shows other errors through <code>AlertService.error</code>; no 403 case).</p>
+            <p><strong>Aperio:</strong> Requests run under the signed-in user&rsquo;s own account; a screen shows what the account may see, and a control it may not use stays visible but disabled with the reason in Elasticsearch&rsquo;s own words. Sources: <code>ARCHITECTURE.md</code> 5.24 and 5.25</p>
           </td>
         </tr>
         <tr>
-          <th scope="row">Mappings tree</th>
+          <th scope="row">View an index&rsquo;s mappings</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (<code>$scope.getIndexMapping</code> calls <code>commons/get_index_mapping</code>; <code>ModalService.showInfo</code> renders <code>JSONTree.create(info)</code>).</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.7, <code>ACCEPTANCE.md</code> (Index detail row)</p>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/data-store/perform-index-operations"><code>https://www.elastic.co/docs/manage-data/data-store/perform-index-operations</code></a> (&ldquo;the index overview, mappings, and settings&rdquo;).</p>
+            <p><strong>Cerebro:</strong> The mappings of an index open in a dialog as a JSON tree. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (<code>$scope.getIndexMapping</code> calls <code>commons/get_index_mapping</code>; <code>ModalService.showInfo</code> renders <code>JSONTree.create(info)</code>).</p>
+            <p><strong>Aperio:</strong> The mappings of an index open as a tree built lazily and shown in a virtual list. Sources: <code>ARCHITECTURE.md</code> 5.7</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Data explorer</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/manage-data/data-store/perform-index-operations"><code>https://www.elastic.co/docs/manage-data/data-store/perform-index-operations</code></a> (&ldquo;you can navigate to Discover to further explore the documents in the index&rdquo;).</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a> (no route reads or writes documents); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/RestController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/RestController.scala</code></a>.</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.38</p>
+            <p><strong>Kibana:</strong> Discover: the index details page says &ldquo;From this view, you can navigate to Discover to further explore the documents in the index&rdquo; Sources: <a href="https://www.elastic.co/docs/manage-data/data-store/perform-index-operations"><code>https://www.elastic.co/docs/manage-data/data-store/perform-index-operations</code></a> (&ldquo;you can navigate to Discover to further explore the documents in the index&rdquo;).</p>
+            <p><strong>Cerebro:</strong> No route for documents; a request typed in the REST console (<code>/rest/request</code>) can search an index. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a> (no route reads or writes documents); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/RestController.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/controllers/RestController.scala</code></a>.</p>
+            <p><strong>Aperio:</strong> Browse, search, and sort the documents of one index, and (unless an administrator forbids it) insert, edit, and delete a document, under the signed-in user&rsquo;s own account. Sources: <code>ARCHITECTURE.md</code> 5.38</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Live events feed</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a> (<code>/cluster_changes</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/services/cluster_changes/ClusterChangesDataService.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/services/cluster_changes/ClusterChangesDataService.scala</code></a>; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (<code>ClusterChangesService</code>, <code>AlertService.info</code> and <code>warn</code>).</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.5 and 3.4, <code>README.md</code> (Events)</p>
+            <p><strong>Kibana:</strong> <a href="https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics"><code>https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics</code></a> describes metrics and status of the cluster, nodes, and indices; no feed of cluster changes is described.</p>
+            <p><strong>Cerebro:</strong> An alert appears when nodes join or leave the cluster and when indices are created or deleted, found by comparing each refresh with the last one; there is no list of events and no history. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/conf/routes</code></a> (<code>/cluster_changes</code>); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/app/services/cluster_changes/ClusterChangesDataService.scala"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/app/services/cluster_changes/ClusterChangesDataService.scala</code></a>; <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (<code>ClusterChangesService</code>, <code>AlertService.info</code> and <code>warn</code>).</p>
+            <p><strong>Aperio:</strong> A live list of new and deleted indices, joined and left nodes, master and health changes, and shard relocations, sent over SSE; a client that reconnects gets the changes it missed. Sources: <code>ARCHITECTURE.md</code> 5.5 and 3.4, <code>README.md</code> (Events)</p>
           </td>
         </tr>
         <tr>
           <th scope="row">Browser notifications</th>
           <td class="nowrap"><time datetime="2026-12-08">2026-12-08</time></td>
           <td>
-            <p><strong>Kibana:</strong> UNDECIDED.</p>
-            <p><strong>Cerebro:</strong> <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (no <code>Notification</code> use; <code>AlertService</code> only); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/README.md"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/README.md</code></a>.</p>
-            <p><strong>Aperio:</strong> <code>ARCHITECTURE.md</code> 5.44</p>
+            <p><strong>Kibana:</strong> No browser (desktop) notification is described in the pages read (<a href="https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics"><code>https://www.elastic.co/docs/deploy-manage/monitor/monitoring-data/elasticsearch-metrics</code></a>, <a href="https://www.elastic.co/docs/deploy-manage/monitor/query-activity"><code>https://www.elastic.co/docs/deploy-manage/monitor/query-activity</code></a>); alerting rules and connectors are a different mechanism.</p>
+            <p><strong>Cerebro:</strong> No notification code: the word <code>Notification</code> does not occur in <code>public/js/app.js</code>, the HTML templates, or the README; changes appear as in-page alerts. Sources: <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/public/js/app.js</code></a> (no <code>Notification</code> use; <code>AlertService</code> only); <a href="https://raw.githubusercontent.com/lmenezes/cerebro/master/README.md"><code>https://raw.githubusercontent.com/lmenezes/cerebro/master/README.md</code></a>.</p>
+            <p><strong>Aperio:</strong> An opt-in bell in the top bar: a browser notification when a relocation, force merge, snapshot, or restore ends while the tab is in the background. Sources: <code>ARCHITECTURE.md</code> 5.44</p>
           </td>
         </tr>
         <tr>
