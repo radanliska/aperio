@@ -72,7 +72,7 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 \
 
 Open <http://localhost:9000>, click the cluster, and sign in with your Elasticsearch account. Add one `[[clusters]]` block per cluster; `auth_check = "root"` is for ReadonlyREST or a proxy without the `_security` API. Use `safeguards.allow_insecure = false` to forbid skipping certificate checks everywhere (the defaults allow it). Every key is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
-The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.7.1`); on Apple Silicon Docker runs it under emulation. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Not tested here: Docker Desktop and Windows. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
+The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.8.0`); on Apple Silicon Docker runs it under emulation. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Not tested here: Docker Desktop and Windows. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
 
 ## Why Aperio
 
