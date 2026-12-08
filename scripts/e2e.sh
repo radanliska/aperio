@@ -522,6 +522,9 @@ for mode in denied no-security broken; do
     group_variant "relocating-edit-perm-${mode}" relocating-edit-perm 10s APERIO_E2E_PERM="${mode}"
 done
 MOCK_EXTRA="--relocating 0 --planned 5500" group relocating-planned-size 10s
+# The time to balance of the planned moves: a range from the recovery limits, and the refused desired balance naming the privilege.
+MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --planned 300" group relocating-planned-eta 10s
+MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --desired-balance forbidden" group relocating-planned-forbidden 10s
 # The Performance screen: the broken mock has queues, rejections and a long master queue, so every findings source reports something.
 MOCK_EXTRA="--indices 300 --nodes 12 --broken" group performance 2s
 # Rates and Hot spots, the rate chips, and the density map layers: growing counters, 12 nodes, 600 indices.

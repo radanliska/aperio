@@ -80,7 +80,7 @@ export function rangeFromSamples(samplesMs: readonly number[]): EstimateRange | 
  * stays wide.
  */
 export class EstimateTracker {
-  private ends: { at: number; end: number }[] = [];
+  private ends: { at: number; end: number; half: number }[] = [];
 
   constructor(
     /** Samples older than this are dropped. */
@@ -92,10 +92,26 @@ export class EstimateTracker {
   /** Adds an estimate taken at `takenAtMs` (epoch ms) that says `remainingMs` are left; null is ignored. */
   push(takenAtMs: number, remainingMs: number | null | undefined): void {
     if (remainingMs === null || remainingMs === undefined) return;
-    if (!Number.isFinite(takenAtMs) || !Number.isFinite(remainingMs) || remainingMs < 0) return;
+    this.pushRange(takenAtMs, remainingMs, remainingMs);
+  }
+
+  /**
+   * Adds an estimate that carries its own margin: between `lowMs` and `highMs` are left, so the
+   * estimate is their middle and the margin is half their distance. The range shown applies the
+   * margin of the LATEST sample (it shrinks with the remaining time) to the spread of the middles of
+   * all recent samples, so an old wide margin does not keep the range wide.
+   */
+  pushRange(takenAtMs: number, lowMs: number | null | undefined, highMs: number | null | undefined): void {
+    if (lowMs === null || lowMs === undefined || highMs === null || highMs === undefined) return;
+    if (!Number.isFinite(takenAtMs) || !Number.isFinite(lowMs) || !Number.isFinite(highMs)) return;
+    if (lowMs < 0 || highMs < 0) return;
     const last = this.ends[this.ends.length - 1];
     if (last && takenAtMs <= last.at) return;
-    this.ends.push({ at: takenAtMs, end: takenAtMs + remainingMs });
+    this.ends.push({
+      at: takenAtMs,
+      end: takenAtMs + (lowMs + highMs) / 2,
+      half: Math.abs(highMs - lowMs) / 2,
+    });
     while (this.ends.length > this.maxSamples) this.ends.shift();
   }
 
@@ -103,10 +119,11 @@ export class EstimateTracker {
   range(nowMs: number): EstimateRange | null {
     const recent = this.ends.filter((s) => nowMs - s.at <= this.windowMs);
     if (recent.length < MIN_SAMPLES) return null;
-    const lows = recent.map((s) => s.end);
+    const half = recent[recent.length - 1]!.half;
+    const ends = recent.map((s) => s.end);
     return {
-      lowMs: Math.max(0, Math.min(...lows) - nowMs),
-      highMs: Math.max(0, Math.max(...lows) - nowMs),
+      lowMs: Math.max(0, Math.min(...ends) - half - nowMs),
+      highMs: Math.max(0, Math.max(...ends) + half - nowMs),
     };
   }
 

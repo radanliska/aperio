@@ -83,4 +83,28 @@ describe('EstimateTracker', () => {
     // After the window the samples are stale.
     expect(t.range(20 * MIN)).toBeNull();
   });
+
+  it('applies the margin of the latest sample to the spread of the successive estimates', () => {
+    const t = new EstimateTracker();
+    // Every sample is "100 min left, +-10 %", all agreeing on the end: the range is the margin.
+    for (let i = 0; i < 3; i++) t.pushRange(i * 30_000, 90 * MIN - i * 30_000, 110 * MIN - i * 30_000);
+    const r = t.range(60_000)!;
+    expect(r.lowMs).toBe(90 * MIN - 60_000);
+    expect(r.highMs).toBe(110 * MIN - 60_000);
+    // A later sample predicts a later end (110 min left, +-15) and has the latest margin: the spread of
+    // the ends (100 to 110 min) is widened by 15 min on each side.
+    t.pushRange(90_000, 95 * MIN, 125 * MIN);
+    const w = t.range(90_000)!;
+    expect(w.lowMs).toBe(85 * MIN - 90_000);
+    expect(w.highMs).toBe(125 * MIN);
+    // An old wide margin does not keep the range wide: a narrow latest margin replaces it.
+    for (let i = 0; i < 3; i++) t.pushRange(120_000 + i * 30_000, 109.5 * MIN - i * 30_000, 110.5 * MIN - i * 30_000);
+    const n = t.range(180_000)!;
+    expect(n.highMs - n.lowMs).toBeLessThan(15 * MIN + MIN);
+    // Swapped or invalid ends are normalized or dropped.
+    t.pushRange(200_000, 50 * MIN, 40 * MIN);
+    t.pushRange(210_000, Number.NaN, 1);
+    t.pushRange(220_000, -1, 1);
+    expect(t.range(200_000)!.lowMs).toBeLessThanOrEqual(t.range(200_000)!.highMs);
+  });
 });

@@ -1,8 +1,10 @@
 import type { PlannedMove } from '../api-types/PlannedMove';
 import type { PlannedResponse } from '../api-types/PlannedResponse';
+import type { PlannedSourceNode } from '../api-types/PlannedSourceNode';
 import type { PlannedTargetNode } from '../api-types/PlannedTargetNode';
 import type { RelocationNode } from '../api-types/RelocationNode';
 import type { RelocationRow } from '../api-types/RelocationRow';
+import type { RelocationSetting } from '../api-types/RelocationSetting';
 import type { RelocationSummary } from '../api-types/RelocationSummary';
 import type { RelocationsResponse } from '../api-types/RelocationsResponse';
 import { api } from './api';
@@ -82,6 +84,15 @@ export class PlannedSource {
   /** Target nodes with the most bytes first (at most 100) and the number of the rest. */
   targetNodes = $state.raw<PlannedTargetNode[]>([]);
   targetMore = $state(0);
+  /** What the planned moves take from each source node (the input of the time estimate). */
+  sourceNodes = $state.raw<PlannedSourceNode[]>([]);
+  /**
+   * The totals of the active recoveries, fetched next to every planned answer (the estimate counts
+   * the running moves and measures their speed). Null when they could not be read; `activeAt` is
+   * their `taken_at`.
+   */
+  active = $state.raw<RelocationSummary | null>(null);
+  activeAt = $state<number | null>(null);
   readonly list: WindowedList<PlannedMove, MoveQuery>;
 
   private readonly apiBase: string;
@@ -108,7 +119,12 @@ export class PlannedSource {
   }
 
   private async fetchPage(query: MoveQuery, offset: number, limit: number, signal: AbortSignal): Promise<WindowResult<PlannedMove>> {
-    const w = await this.get<PlannedResponse>(`${this.apiBase}/relocations/planned`, moveParams(query, offset, limit), signal);
+    // The active totals are best effort: an account that may not read recoveries still sees the plan.
+    const active = this.get<RelocationsResponse>(`${this.apiBase}/relocations`, { offset: 0, limit: 1 }, signal).catch(() => null);
+    const [w, a] = await Promise.all([
+      this.get<PlannedResponse>(`${this.apiBase}/relocations/planned`, moveParams(query, offset, limit), signal),
+      active,
+    ]);
     if (!signal.aborted) {
       this.available = w.available;
       this.reason = w.reason;
@@ -116,11 +132,15 @@ export class PlannedSource {
       this.stats = w.stats;
       this.totalMoves = w.total_moves;
       this.truncated = w.truncated;
-      this.takenAt = w.taken_at;
       this.movesBytesTotal = w.moves_bytes_total;
       this.movesUnknown = w.moves_unknown_size;
       this.targetNodes = w.target_nodes;
       this.targetMore = w.target_nodes_more;
+      this.sourceNodes = w.source_nodes;
+      this.active = a ? a.summary : null;
+      this.activeAt = a ? a.taken_at : null;
+      // Last, so a reader that waits for the time of the answer sees all of the above.
+      this.takenAt = w.taken_at;
       this.onAvailable?.(w.available);
     }
     return w;
@@ -133,6 +153,8 @@ export interface RelocatingView {
   planned: MoveQuery;
   /** False once the server said the internal API is missing; null while unknown. */
   plannedAvailable: boolean | null;
+  /** The throttling settings the strip last read (the time estimate of the planned moves uses them); null until read. */
+  settings: RelocationSetting[] | null;
 }
 
 const views = new WeakMap<ClusterContext, RelocatingView>();
@@ -144,6 +166,7 @@ export function relocatingViewFor(ctx: ClusterContext): RelocatingView {
     active: { sort: 'index', dir: 'asc', q: '' },
     planned: { sort: 'index', dir: 'asc', q: '' },
     plannedAvailable: null,
+    settings: null,
   });
   views.set(ctx, created);
   return created;

@@ -16,8 +16,9 @@ use std::time::Duration;
 
 use ap_api::{
     ExplainDecider, ExplainFact, ExplainNode, ExplainResponse, PlannedMove, PlannedQuery,
-    PlannedResponse, PlannedStats, PlannedTargetNode, RelocationNode, RelocationQuery,
-    RelocationRow, RelocationSetting, RelocationSettings, RelocationSummary, RelocationsResponse,
+    PlannedResponse, PlannedSourceNode, PlannedStats, PlannedTargetNode, RelocationNode,
+    RelocationQuery, RelocationRow, RelocationSetting, RelocationSettings, RelocationSummary,
+    RelocationsResponse,
 };
 use bytes::Bytes;
 use serde::Deserialize;
@@ -42,6 +43,9 @@ pub const MAX_PLANNED_MOVES: usize = 5_000;
 pub const MAX_NODES: usize = 100;
 /// Target nodes listed in the planned summary (the rest is only counted).
 pub const MAX_TARGET_NODES: usize = 100;
+/// Source nodes listed in the planned summary (the rest is only counted). Generous because the
+/// time estimate takes the maximum over them; a 200-node cluster fits.
+pub const MAX_SOURCE_NODES: usize = 300;
 /// Rows per page when the client does not say.
 pub const DEFAULT_PAGE: u32 = 100;
 /// Candidate nodes kept in an explain digest.
@@ -1078,6 +1082,9 @@ pub struct PlannedData {
     /// Target nodes with the most bytes first, at most [`MAX_TARGET_NODES`].
     pub target_nodes: Vec<PlannedTargetNode>,
     pub target_nodes_more: u32,
+    /// Source nodes with the most bytes first, at most [`MAX_SOURCE_NODES`].
+    pub source_nodes: Vec<PlannedSourceNode>,
+    pub source_nodes_more: u32,
 }
 
 impl PlannedData {
@@ -1095,6 +1102,8 @@ impl PlannedData {
             moves_unknown_size: 0,
             target_nodes: Vec::new(),
             target_nodes_more: 0,
+            source_nodes: Vec::new(),
+            source_nodes_more: 0,
         }
     }
 }
@@ -1231,8 +1240,9 @@ pub fn planned_from_balance(
             .unwrap_or_else(|| id.to_owned())
     };
     let node_names: Vec<String> = balance.node_ids.iter().map(|id| name_of(id)).collect();
-    // Per interned target node: (moves, bytes).
+    // Per interned node: (moves, bytes), as target and as source.
     let mut per_target: Vec<(u64, u64)> = vec![(0, 0); node_names.len()];
+    let mut per_source: Vec<(u64, u64)> = vec![(0, 0); node_names.len()];
     let (mut bytes_total, mut unknown) = (0u64, 0u64);
     let mut moves = Vec::with_capacity(balance.moves.len());
     for (i, r) in balance.refs.iter().enumerate() {
@@ -1243,9 +1253,13 @@ pub fn planned_from_balance(
             Some(b) => bytes_total = bytes_total.saturating_add(b),
             None => unknown += 1,
         }
-        let slot = &mut per_target[r.to as usize];
-        slot.0 += 1;
-        slot.1 = slot.1.saturating_add(bytes.unwrap_or(0));
+        for slot in [
+            &mut per_target[r.to as usize],
+            &mut per_source[r.from as usize],
+        ] {
+            slot.0 += 1;
+            slot.1 = slot.1.saturating_add(bytes.unwrap_or(0));
+        }
         if let Some(m) = balance.moves.get(i) {
             moves.push(PlannedMove {
                 index: m.index.clone(),
@@ -1257,31 +1271,8 @@ pub fn planned_from_balance(
             });
         }
     }
-    // Two ids with one name (it happens in odd clusters) are one target.
-    let mut by_name: HashMap<&str, (u64, u64)> = HashMap::new();
-    for (id, &(n, b)) in per_target.iter().enumerate() {
-        if n > 0 {
-            let e = by_name.entry(node_names[id].as_str()).or_default();
-            e.0 += n;
-            e.1 = e.1.saturating_add(b);
-        }
-    }
-    let mut targets: Vec<PlannedTargetNode> = by_name
-        .into_iter()
-        .map(|(name, (moves, bytes))| PlannedTargetNode {
-            name: name.to_owned(),
-            moves,
-            bytes,
-        })
-        .collect();
-    targets.sort_by(|a, b| {
-        b.bytes
-            .cmp(&a.bytes)
-            .then(b.moves.cmp(&a.moves))
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    let more = targets.len().saturating_sub(MAX_TARGET_NODES);
-    targets.truncate(MAX_TARGET_NODES);
+    let (targets, targets_more) = summarize_nodes(&node_names, &per_target, MAX_TARGET_NODES);
+    let (sources, sources_more) = summarize_nodes(&node_names, &per_source, MAX_SOURCE_NODES);
     PlannedData {
         taken_at: now_ms(),
         available: true,
@@ -1293,9 +1284,47 @@ pub fn planned_from_balance(
         truncated: balance.total_moves > MAX_PLANNED_MOVES as u64,
         moves_bytes_total: bytes_total,
         moves_unknown_size: unknown,
-        target_nodes: targets,
-        target_nodes_more: clamp(more),
+        target_nodes: targets
+            .into_iter()
+            .map(|(name, moves, bytes)| PlannedTargetNode { name, moves, bytes })
+            .collect(),
+        target_nodes_more: targets_more,
+        source_nodes: sources
+            .into_iter()
+            .map(|(name, moves, bytes)| PlannedSourceNode { name, moves, bytes })
+            .collect(),
+        source_nodes_more: sources_more,
     }
+}
+
+/// `(name, moves, bytes)` per node with at least one move, the most bytes first (then moves, then
+/// name), at most `cap`; the second value counts the nodes left out. Two ids with one name (it
+/// happens in odd clusters) are one node.
+fn summarize_nodes(
+    names: &[String],
+    per_node: &[(u64, u64)],
+    cap: usize,
+) -> (Vec<(String, u64, u64)>, u32) {
+    let mut by_name: HashMap<&str, (u64, u64)> = HashMap::new();
+    for (id, &(n, b)) in per_node.iter().enumerate() {
+        if n > 0 {
+            let e = by_name.entry(names[id].as_str()).or_default();
+            e.0 += n;
+            e.1 = e.1.saturating_add(b);
+        }
+    }
+    let mut nodes: Vec<(String, u64, u64)> = by_name
+        .into_iter()
+        .map(|(name, (moves, bytes))| (name.to_owned(), moves, bytes))
+        .collect();
+    nodes.sort_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then(b.1.cmp(&a.1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let more = nodes.len().saturating_sub(cap);
+    nodes.truncate(cap);
+    (nodes, clamp(more))
 }
 
 /// True for the answers that mean "this Elasticsearch has no such API for you": 404, 403, and the
@@ -1305,6 +1334,25 @@ fn unavailable_status(e: &EsError) -> Option<u16> {
         EsError::NotFound(f) | EsError::Forbidden(f) => Some(f.status),
         EsError::Es(f) if matches!(f.status, 400 | 405 | 501) => Some(f.status),
         _ => None,
+    }
+}
+
+/// The sentence shown when `_internal/desired_balance` answered `status` (see [`unavailable_status`]).
+/// The privilege is the one a real 403 named on ES 8.19 and 9.3: `monitor` does not grant it.
+pub fn unavailable_reason(status: u16) -> String {
+    match status {
+        403 => "This account may not read the internal desired-balance API: \
+                _internal/desired_balance needs the cluster privilege \"manage\" \
+                (ReadonlyREST action cluster:admin/desired_balance/get); \
+                \"monitor\" is not enough"
+            .to_owned(),
+        404 => "This Elasticsearch has no internal desired-balance API \
+                (_internal/desired_balance answered 404)"
+            .to_owned(),
+        s => format!(
+            "This Elasticsearch does not serve the internal desired-balance API \
+             (_internal/desired_balance answered {s})"
+        ),
     }
 }
 
@@ -1329,18 +1377,7 @@ pub async fn fetch_planned(
         Err(e) => {
             return match unavailable_status(&e) {
                 Some(status) => Ok(PlannedData::unavailable(
-                    match status {
-                        403 => "This account may not read the internal desired-balance API \
-                                (_internal/desired_balance needs a cluster monitor privilege)"
-                            .to_owned(),
-                        404 => "This Elasticsearch has no internal desired-balance API \
-                                (_internal/desired_balance answered 404)"
-                            .to_owned(),
-                        s => format!(
-                            "This Elasticsearch does not serve the internal desired-balance API \
-                             (_internal/desired_balance answered {s})"
-                        ),
-                    },
+                    unavailable_reason(status),
                     Some(status),
                 )),
                 None => Err(e),
@@ -1471,6 +1508,8 @@ pub fn planned_window(data: &PlannedData, q: &PlannedWindowQuery) -> PlannedResp
         moves_unknown_size: data.moves_unknown_size,
         target_nodes: data.target_nodes.clone(),
         target_nodes_more: data.target_nodes_more,
+        source_nodes: data.source_nodes.clone(),
+        source_nodes_more: data.source_nodes_more,
         rows,
     }
 }
@@ -2610,6 +2649,82 @@ mod tests {
         );
         let order: Vec<&str> = tie.target_nodes.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(order, ["n1", "n2"]);
+    }
+
+    #[test]
+    fn source_nodes_sum_what_leaves_each_node_over_all_moves() {
+        // a loses 3 shards (100 + 200 + unknown), b loses 1 (50); targets are irrelevant here.
+        let sizer = |index: &str, _: u32, from: &str| match (index, from) {
+            ("i0", "a") => Some(100u64),
+            ("i1", "a") => Some(200),
+            ("i3", "b") => Some(50),
+            _ => None,
+        };
+        let data = planned_from_balance(
+            balance_of(&[
+                ("i0", 0, "a", "x"),
+                ("i1", 0, "a", "y"),
+                ("i2", 0, "a", "x"),
+                ("i3", 0, "b", "y"),
+            ]),
+            &HashMap::new(),
+            Some(&sizer),
+        );
+        let s: Vec<(&str, u64, u64)> = data
+            .source_nodes
+            .iter()
+            .map(|n| (n.name.as_str(), n.moves, n.bytes))
+            .collect();
+        assert_eq!(s, [("a", 3, 300), ("b", 1, 50)]);
+        assert_eq!(data.source_nodes_more, 0);
+        // The sources agree with the totals.
+        assert_eq!(
+            data.source_nodes.iter().map(|n| n.bytes).sum::<u64>(),
+            data.moves_bytes_total
+        );
+        assert_eq!(
+            data.source_nodes.iter().map(|n| n.moves).sum::<u64>(),
+            data.total_moves
+        );
+    }
+
+    #[test]
+    fn source_nodes_cover_moves_beyond_the_list_cap_and_are_capped_themselves() {
+        // MAX + 7 moves, one per source node: the node summary is not capped at the list cap,
+        // only at MAX_SOURCE_NODES, and the rest is counted.
+        let n = MAX_SOURCE_NODES + 7;
+        let list: Vec<(String, String)> = (0..n)
+            .map(|i| (format!("i{i}"), format!("s{i:04}")))
+            .collect();
+        let refs: Vec<(&str, u32, &str, &str)> = list
+            .iter()
+            .map(|(i, s)| (i.as_str(), 0u32, s.as_str(), "t"))
+            .collect();
+        let sizer = |index: &str, _: u32, _: &str| Some(index[1..].parse::<u64>().expect("number"));
+        let data = planned_from_balance(balance_of(&refs), &HashMap::new(), Some(&sizer));
+        assert_eq!(data.source_nodes.len(), MAX_SOURCE_NODES);
+        assert_eq!(data.source_nodes_more, 7);
+        assert_eq!(data.source_nodes[0].name, format!("s{:04}", n - 1));
+        assert!(
+            data.source_nodes
+                .windows(2)
+                .all(|w| w[0].bytes >= w[1].bytes)
+        );
+        let w = planned_window(
+            &data,
+            &PlannedWindowQuery::parse(&PlannedQuery::default()).expect("query"),
+        );
+        assert_eq!(w.source_nodes.len(), MAX_SOURCE_NODES);
+        assert_eq!(w.source_nodes_more, 7);
+    }
+
+    #[test]
+    fn the_refused_desired_balance_names_the_manage_privilege() {
+        let r = unavailable_reason(403);
+        assert!(r.contains("\"manage\"") && r.contains("cluster:admin/desired_balance/get"));
+        assert!(r.contains("\"monitor\" is not enough"));
+        assert!(unavailable_reason(404).contains("404"));
+        assert!(unavailable_reason(501).contains("501"));
     }
 
     #[test]

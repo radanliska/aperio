@@ -348,6 +348,13 @@ describe('PlannedSource', () => {
           ]
         : [],
       target_nodes_more: available ? 3 : 0,
+      source_nodes: available
+        ? [
+            { name: 'n1', moves: 1, bytes: 3_000_000_000 },
+            { name: 'n3', moves: 1, bytes: 0 },
+          ]
+        : [],
+      source_nodes_more: 0,
       rows: available
         ? [
             { index: 'a', shard: 0, primary: true, from: 'n1', to: 'n2', bytes: 3_000_000_000 },
@@ -370,7 +377,35 @@ describe('PlannedSource', () => {
     expect(src.movesUnknown).toBe(1);
     expect(src.targetNodes.map((n) => n.name)).toEqual(['n2', 'n4']);
     expect(src.targetMore).toBe(3);
+    expect(src.sourceNodes.map((n) => n.name)).toEqual(['n1', 'n3']);
     expect(seen).toEqual([true]);
+    src.destroy();
+  });
+
+  it('reads the active totals next to the plan, and a refusal of them leaves the plan intact', async () => {
+    const summary = { relocating: 2, other: 1, bytes_recovered: 100, bytes_to_copy: 400, bytes_remaining: 300 };
+    const paths: string[] = [];
+    let refuse = false;
+    const get = (async (path: string) => {
+      paths.push(path);
+      if (path.endsWith('/relocations')) {
+        if (refuse) throw new Error('403');
+        return { summary, taken_at: 777 };
+      }
+      return planned(true);
+    }) as unknown as ConstructorParameters<typeof PlannedSource>[2];
+    const src = new PlannedSource('api/c/x', { sort: 'index', dir: 'asc', q: '' }, get);
+    src.list.ensureRange(0, 0);
+    await flush();
+    expect(paths.sort()).toEqual(['api/c/x/relocations', 'api/c/x/relocations/planned']);
+    expect(src.active).toEqual(summary);
+    expect(src.activeAt).toBe(777);
+    refuse = true;
+    src.list.refresh();
+    await flush();
+    expect(src.available).toBe(true);
+    expect(src.active).toBeNull();
+    expect(src.activeAt).toBeNull();
     src.destroy();
   });
 
@@ -395,6 +430,7 @@ describe('view state', () => {
     expect(relocatingViewFor(ctx).active.q).toBe('x');
     expect(relocatingViewFor({} as never).active.q).toBe('');
     expect(a.plannedAvailable).toBeNull();
+    expect(a.settings).toBeNull();
   });
 });
 
