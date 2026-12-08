@@ -398,7 +398,7 @@ pub async fn start_mock_state(
 
 // ---- real-stack capabilities (the native dev stack and the ReadonlyREST stacks, scripts/stack.sh)
 
-/// Which real stack the run targets: `APERIO_REAL_STACK` (`native`, `ror8`, `ror9`; set by
+/// Which real stack the run targets: `APERIO_REAL_STACK` (`es8`, `es9`, `native`, `ror8`, `ror9`; set by
 /// `scripts/real-matrix.sh`), `unspecified` when unset. Only for messages: tests decide by capability.
 pub fn real_stack() -> String {
     std::env::var("APERIO_REAL_STACK").unwrap_or_else(|_| "unspecified".to_owned())

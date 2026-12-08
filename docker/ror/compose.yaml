@@ -6,7 +6,7 @@
 # elastic / changeme (everything), reader / secret (read only), limited / secret (indices aplimited-*), dataadmin / secret (indices apda-a-* and apda-b-*, almost no cluster action).
 #
 # MEMORY: never run two stacks at once (the Docker VM has 11 GB). Use scripts/stack.sh, which stops
-# every other stack first: `scripts/stack.sh ror8|ror9|native|down|status`.
+# every other stack first: `scripts/stack.sh es8|es9|ror8|ror9|native|down|status`.
 # The plugin archives are not in the repository: put readonlyrest-1.59.0_es8.15.1.zip and
 # readonlyrest-1.72.0_es9.4.8.zip into docker/ror/zips/ (git-ignored). The services are behind
 # profiles; the images are built on the first start.

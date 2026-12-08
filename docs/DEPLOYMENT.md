@@ -158,19 +158,21 @@ Each is one node (1 GB heap, HTTPS with a self-signed certificate made at image 
 
 The plugin archives are not in the repository (`docker/ror/zips/` is git-ignored): download `readonlyrest-1.59.0_es8.15.1.zip` and `readonlyrest-1.72.0_es9.4.8.zip` from the vendor into it. The Dockerfile installs the plugin, applies the patch the plugin needs in the Elasticsearch libraries (`ror-tools patch`, checked with `verify`; the confirmation is given as an option or on stdin, depending on the plugin version), and enables HTTPS (`http.type: ssl_netty4`, the keystore settings must be in `elasticsearch.yml`; X-Pack security is switched off there too).
 
-**Only one complete stack may run at a time** (the Docker VM has 11 GB). `scripts/stack.sh` stops every other stack's Elasticsearch containers (containers and volumes stay) before it starts the wanted one and waits until it answers:
+**Only one Elasticsearch cluster runs at a time** (the Docker VM has 11 GB): the native ES 8 and the native ES 9 are separate turns (`es8`, `es9`), as is every ReadonlyREST cluster; `native` starts both together and is not part of the normal sequence. `scripts/stack.sh` stops every other stack's Elasticsearch containers (containers and volumes stay) before it starts the wanted one and waits until it answers:
 
 ```bash
 scripts/stack.sh ror8        # or ror9; builds the image on the first start
-scripts/stack.sh native      # the original dev stack again (ES 9 needs a few minutes to allocate its shards)
+scripts/stack.sh es8         # the native ES 8 alone (https://localhost:9201)
+scripts/stack.sh es9         # the native ES 9 alone (https://localhost:9202; needs a few minutes to allocate its shards)
+scripts/stack.sh native      # both native clusters together (about 10 GB of the Docker VM; only for checks that need both)
 scripts/stack.sh down        # stop every Elasticsearch container (ldap and app stay)
 scripts/stack.sh status
-scripts/real-matrix.sh ror8 ror9 [ror8m ror9m] [native]   # the whole real test set per stack, one result table; ends with no ES container running
+scripts/real-matrix.sh [es8 es9 ror8 ror9] [ror8m ror9m] [native]   # the whole real test set, one stack (cluster) per turn, one result table; ends with no ES container running
 ```
 
-`scripts/test-all-stacks.sh [--full] [--dry-run] [stack ...]` is the short pre-release gate: for `native`, `ror8`, `ror9` (plus `ror8m`, `ror9m` with `--full`, or the stacks named as arguments) it switches with `scripts/stack.sh`, waits until the stack is healthy, runs the real Playwright specs (`detail-real`, `overview-real`, `events`, `cluster-auth-real`, `real-screens`, with `scripts/e2e.sh --real --skip-build`, so build once before) and the real Rust tests (`cargo test -p ap-server --tests real_ -- --test-threads=1`), and prints one table of passed / failed / skipped per stack and suite. It never runs two stacks at once, stops at the first failure without switching again, and leaves the last stack it started running (it restores nothing). `--dry-run` prints the plan only. Logs are in `target/test-all-stacks/<stack>/`.
+`scripts/test-all-stacks.sh [--full] [--dry-run] [stack ...]` is the short pre-release gate: for `es8`, `es9`, `ror8`, `ror9` (plus `ror8m`, `ror9m` with `--full`, or the stacks named as arguments) it switches with `scripts/stack.sh`, waits until the stack is healthy, runs the real Playwright specs (`detail-real`, `overview-real`, `events`, `cluster-auth-real`, `real-screens`, with `scripts/e2e.sh --real --skip-build`, so build once before) and the real Rust tests (`cargo test -p ap-server --tests real_ -- --test-threads=1`), and prints one table of passed / failed / skipped per stack and suite. It never runs two stacks at once, stops at the first failure without switching again, and stops every Elasticsearch container at the end (it restores nothing). `--dry-run` prints the plan only. Logs are in `target/test-all-stacks/<stack>/`.
 
-`scripts/real-matrix.sh` runs, per stack, the real Rust tests (`APERIO_REAL_STACK` is set for the messages) and the real Playwright specs (`scripts/e2e.sh --real`, including `real-screens`, which visits every screen), and prints rows = tests, columns = stacks. A test that needs something the stack does not have (several nodes or tiers, the `_security` API, an LDAP realm, the 1,000 `demo-*` indices) prints `SKIPPED: <reason>` and is shown as SKIP.
+`scripts/real-matrix.sh` runs, per stack, the real Rust tests (`APERIO_REAL_STACK` is set for the messages) and the real Playwright specs (`scripts/e2e.sh --real`, including `real-screens`, which visits every screen), and prints rows = tests, columns = stacks. It takes `es8`, `es9`, `ror8`, `ror9`, `ror8m`, `ror9m` and `native`; its default is `es8 es9 ror8 ror9`, one cluster per turn, and every ES container is stopped at the end. A test or spec that needs the cluster that is not running (or something the stack does not have: several nodes or tiers, the `_security` API, an LDAP realm, the 1,000 `demo-*` indices) prints `SKIPPED: <reason>` and is shown as SKIP.
 
 ### 3.2.2 Multi-node ReadonlyREST stacks (two zones)
 
