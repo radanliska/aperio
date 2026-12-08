@@ -416,6 +416,11 @@ Accounts do not have to be administrators. The application runs every request as
 | Aliases (list; add, edit, remove, move) | index `view_index_metadata`; writes index `manage` on every index touched | `indices:admin/aliases/get`; `indices:admin/aliases` |
 | Analysis | index `read` or `view_index_metadata` for an index analyzer; the cluster-level analyzer test needs cluster `monitor` (`cluster:admin/analyze`) | `indices:admin/analyze` |
 | Relocating (active moves, planned moves, explain) | cluster `monitor` (`_cat/recovery` also works with index `monitor`) | `cluster:monitor/*`, `indices:monitor/recovery` |
+| Planned moves: why a move has not started | cluster `monitor` | `cluster:monitor/allocation/explain` |
+| Allocation screen | cluster `monitor` and index `monitor` (`_cluster/allocation/explain`, the snapshot reads); the shards the master wants to move also need cluster `manage` (`_internal/desired_balance`), and without it only unassigned shards are listed | `cluster:monitor/allocation/explain`, `cluster:monitor/health`, `cluster:monitor/state`, `indices:monitor/settings/get`, `indices:monitor/stats`; for the moves `cluster:admin/desired_balance/get` |
+| Network traffic per node, Disk full in | cluster `monitor` (`_nodes/stats/transport`, `http`, `fs`) | `cluster:monitor/nodes/stats` |
+| Running force merges | cluster `monitor` and index `monitor` (`_tasks`, `_stats`) | `cluster:monitor/tasks/lists`, `indices:monitor/stats` |
+| Test connection | none for the name, connection, TLS, and HTTP stages; cluster `monitor` for the identity and the minimal read | `cluster:monitor/main`, `cluster:monitor/health` |
 | Relocating limits, Settings editing, allocation, shard relocation | cluster `manage` | `cluster:admin/settings/update`, `cluster:admin/reroute` |
 | Cat (each API) | cluster `monitor` for most; the API's own privilege for the others | `cluster:monitor/*`, `indices:monitor/*` |
 | Settings (read) | cluster `monitor` | `cluster:monitor/settings` |
@@ -434,8 +439,8 @@ Accounts do not have to be administrators. The application runs every request as
 - `auth.ldap.user_dn_template` is one template, while an LDAP tree with users in different OUs (glauth groups, many AD layouts) needs several candidates; ES's own realm accepts a list. On Active Directory a UPN template (`{username}@example.com`) avoids the problem (CONFIGURATION section 6; the form is covered by a unit test, a bind against a real AD has not been tried).
 - LDAP StartTLS is not available; use `ldaps://`.
 - Builds are not bit-reproducible until `rust-embed` gets `deterministic-timestamps` (section 2).
-- The Linux x86_64 binary and image have been run under QEMU emulation on an Apple Silicon Mac only; no native x86_64 host was available.
-- Windows is not supported and nothing was tried there; Linux arm64 and Intel Mac have no builds.
+- The Linux x86_64 binary and image have been run under QEMU emulation on an Apple Silicon Mac.
+- Windows is not a target; Linux arm64 and Intel Mac release builds are not published yet.
 
 ## 12. Kubernetes and Argo CD
 

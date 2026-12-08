@@ -25,7 +25,7 @@ aperio/
   Cargo.toml              workspace (release profile: fat LTO, strip, panic = "abort")
   crates/
     ap-api/               API request and response types (serde + ts-rs), no logic; one module per screen
-                          (aliases, analysis, catalog, console, create, capacity, datastreams, detail, events, grid, ilm, relocating, snapshots, templates)
+                          (aliases, allocation, analysis, capacity, catalog, console, create, datastreams, detail, diagnosis, docs, events, forcemerge, grid, healthcheck, hotspots, ilm, nodemetrics, nodeshards, opsinsight, rates, relocating, searchanalysis, snapshots, templates, ui)
     ap-config/            TOML configuration, validation, safeguards (tests/docs.rs checks docs/CONFIGURATION.md)
     ap-debug/             the extended debug mode (5.26): process-wide level, events, redaction layer, ring buffers, bundle summary; no heavy dependencies
     ap-auth/              AuthProvider trait, LDAP provider (ldap.rs), session codec (session.rs, encrypted cookie)
