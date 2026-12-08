@@ -5,8 +5,8 @@
 # matrix.
 #
 # Usage: scripts/test-all-stacks.sh [--full] [--dry-run] [stack ...]
-#   stack      native, ror8, ror9, ror8m, ror9m; named stacks run in the order given
-#   (none)     native ror8 ror9
+#   stack      es8, es9, native (both together), ror8, ror9, ror8m, ror9m; named stacks run in the order given
+#   (none)     es8 es9 ror8 ror9
 #   --full     also ror8m and ror9m (10-node clusters) when no stack is named
 #   --dry-run  print the plan (stacks, commands, log directory) and run nothing
 #
@@ -16,9 +16,9 @@
 #                                 --only cluster-auth-real --only real-screens
 #      (build once beforehand: scripts/e2e.sh --real, or npm run build and cargo build --release)
 #   3. cargo test -p ap-server --tests real_ -- --test-threads=1   (APERIO_REAL_STACK=<stack>)
-# The run stops at the first failing step and never switches stacks again after that. The LAST
-# stack that was started stays running: nothing is restored or stopped at the end (no
-# `stack.sh down`, no return to the stack that ran before). Logs: target/test-all-stacks/<stack>/.
+# The run stops at the first failing step and never switches stacks again after that. Only ONE
+# Elasticsearch cluster runs at a time; at the end every ES container is stopped (`stack.sh down`)
+# and nothing is restored. Logs: target/test-all-stacks/<stack>/.
 # Exit status 0 when every suite of every stack passed, 1 when something failed, 2 for bad usage.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -31,8 +31,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --full) FULL=1 ;;
     --dry-run) DRY=1 ;;
-    -h | --help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    native | ror8 | ror9 | ror8m | ror9m) NAMED+=("$1") ;;
+    -h | --help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    es8 | es9 | native | ror8 | ror9 | ror8m | ror9m) NAMED+=("$1") ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -41,7 +41,7 @@ done
 if [ ${#NAMED[@]} -gt 0 ]; then
   STACKS=("${NAMED[@]}")
 else
-  STACKS=(native ror8 ror9)
+  STACKS=(es8 es9 ror8 ror9)
   if [ "$FULL" = 1 ]; then STACKS+=(ror8m ror9m); fi
 fi
 
@@ -58,7 +58,7 @@ if [ "$DRY" = 1 ]; then
     echo "    2. ${E2E_CMD[*]}   (log: target/test-all-stacks/$s/e2e.log)"
     echo "    3. APERIO_REAL_STACK=$s ${RUST_CMD[*]}   (log: target/test-all-stacks/$s/rust.log)"
   done
-  echo "Stops at the first failure; the last started stack is left running."
+  echo "Stops at the first failure; every ES container is stopped at the end."
   exit 0
 fi
 
@@ -151,6 +151,7 @@ while [ $i -lt ${#R_STACK[@]} ]; do
 done
 echo "=========================================================="
 if [ "$STOP" = 1 ]; then FAIL=1; fi
-echo "The last started stack is left running (scripts/stack.sh status)."
+scripts/stack.sh down >/dev/null 2>&1 || true
+echo "Every Elasticsearch container is stopped (scripts/stack.sh status)."
 if [ "$FAIL" = 1 ]; then echo "RESULT: FAILED"; exit 1; fi
 echo "RESULT: ALL GREEN"
