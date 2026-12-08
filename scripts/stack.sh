@@ -83,7 +83,10 @@ case "${1:-}" in
     stack=$1
     stop_native
     stop_ror
-    docker compose "${ROR[@]}" --profile "$stack" up -d --build "$stack"
+    # STACK_NO_BUILD=1 starts the image that already exists (no registry access is needed).
+    build_flag=--build
+    [ -z "${STACK_NO_BUILD:-}" ] || build_flag=--no-build
+    docker compose "${ROR[@]}" --profile "$stack" up -d "$build_flag" "$stack"
     wait_es "$([ "$stack" = ror8 ] && echo 9201 || echo 9202)" "$stack" '"status":"(green|yellow)"'
     echo "Accounts: elastic/changeme (all), reader/secret (read only), limited/secret (aplimited-* only), dataadmin/secret (apda-a-* and apda-b-* only)"
     ;;
@@ -92,7 +95,7 @@ case "${1:-}" in
     stop_native
     stop_ror
     multi_env "$stack"
-    docker compose -p "aperio-${stack}" -f docker/ror/compose-multi.yaml build master-1
+    [ -n "${STACK_NO_BUILD:-}" ] || docker compose -p "aperio-${stack}" -f docker/ror/compose-multi.yaml build master-1
     docker compose -p "aperio-${stack}" -f docker/ror/compose-multi.yaml up -d
     port=$HOST_PORT
     wait_multi "$port" "$stack" green

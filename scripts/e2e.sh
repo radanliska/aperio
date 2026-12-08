@@ -986,7 +986,9 @@ listen = "127.0.0.1:${REAL_AUTH_PORT}"
 [cache]
 refresh_interval = "2s"
 EOF
-  local id
+  local id check=""
+  # ReadonlyREST has no _security API, so its accounts are verified with GET / (auth_check = "root").
+  case "${APERIO_REAL_STACK:-}" in ror*) check='auth_check = "root"' ;; esac
   for id in "$@"; do
     case "${id}" in
       es8) cat >> "${WORK}/real-auth.toml" <<EOF
@@ -997,6 +999,7 @@ name = "ES 8 basic"
 url = "https://localhost:9201"
 insecure = true
 auth = "basic"
+${check}
 EOF
         ;;
       es9) cat >> "${WORK}/real-auth.toml" <<EOF
@@ -1007,6 +1010,7 @@ name = "ES 9 basic"
 url = "https://localhost:9202"
 insecure = true
 auth = "basic"
+${check}
 EOF
         ;;
     esac
