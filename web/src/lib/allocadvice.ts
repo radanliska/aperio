@@ -7,7 +7,6 @@
  */
 import type { Advice } from '../api-types/Advice';
 import type { AdviceVerdict } from '../api-types/AdviceVerdict';
-import type { AllocationQuery } from '../api-types/AllocationQuery';
 import type { AllocationRow } from '../api-types/AllocationRow';
 import type { Finding } from '../api-types/Finding';
 import type { Uncertainty } from '../api-types/Uncertainty';
@@ -355,7 +354,7 @@ export interface AllocationView {
 }
 
 /** The query string of `GET allocation-problems`; the browser-sorted columns ask the server for its default order. */
-export function allocationParams(v: AllocationView): AllocationQuery & Record<string, string | number | boolean | undefined> {
+export function allocationParams(v: AllocationView): Record<string, string | number | boolean | undefined> {
   const out: Record<string, string | number | boolean | undefined> = { limit: PAGE_SIZE };
   if (v.offset > 0) out['offset'] = v.offset;
   if (v.index.trim()) out['index'] = v.index.trim();

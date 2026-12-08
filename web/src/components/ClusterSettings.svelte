@@ -9,6 +9,7 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { followRefresh } from '../lib/autorefresh';
   import { Section } from '../lib/detail.svelte';
+  import { router } from '../lib/router.svelte';
   import { SettingsEdits, type ClusterTarget, type SettingValue } from '../lib/settingsedit.svelte';
   import { compileCatalog, majorOf } from '../lib/settingscat';
   import ClusterSettingsEditor from './ClusterSettingsEditor.svelte';
@@ -27,6 +28,8 @@
     data: await api.get<SettingsCatalog>(`${base}/catalog`, untrack(() => major) === undefined ? undefined : { major: untrack(() => major) }, signal),
   }));
   const edits = new SettingsEdits();
+  // A `?q=` in the route (a link from the Allocation screen) is what the filter starts with.
+  const routeQ = untrack(() => (router.route.name === 'cluster' && router.route.tab === 'settings' ? (router.route.q ?? '') : ''));
 
   const catalog = $derived(catalogSection.data ? compileCatalog(catalogSection.data) : null);
 
@@ -104,6 +107,7 @@
       catalogError={catalogSection.status === 'error' ? catalogSection.error : null}
       {edits}
       {apply}
+      initialSearch={routeQ}
     />
   {/if}
 </div>

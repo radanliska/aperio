@@ -1,6 +1,6 @@
 <script lang="ts">
   import Loading from './Loading.svelte';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { access } from '../lib/access.svelte';
   import { formatInt } from '../lib/format';
   import {
@@ -45,14 +45,16 @@
     edits: SettingsEdits;
     /** Sends the PUT to the target and reloads; throws the ApiError. */
     apply: (target: ClusterTarget, payload: Record<string, SettingValue>) => Promise<void>;
+    /** Text the filter starts with (the `?q=` of the route: the Allocation screen links a setting by its key). */
+    initialSearch?: string;
   }
 
-  let { entity, persistent, transient, defaults, defaultsError, catalog, catalogError, edits, apply }: Props = $props();
+  let { entity, persistent, transient, defaults, defaultsError, catalog, catalogError, edits, apply, initialSearch = '' }: Props = $props();
 
   /** A known refusal of cluster settings changes greys every control that stages or applies one. */
   const gate = $derived(access.gate('settings.write'));
 
-  let search = $state('');
+  let search = $state(untrack(() => initialSearch));
   let onlyOverridden = $state(false);
   let showNonDynamic = $state(false);
   let tryAnyway = $state(false);
