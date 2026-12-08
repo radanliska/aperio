@@ -51,6 +51,9 @@ spec:
                 - secretName: aperio-tls
                   hosts:
                     - "{{.host}}"
+              annotations:
+                nginx.ingress.kubernetes.io/proxy-buffering: "off"
+                nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
       destination:
         server: "{{.server}}"
         namespace: aperio
