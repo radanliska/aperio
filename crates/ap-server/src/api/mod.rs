@@ -122,6 +122,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/c/{c}/forcemerge/advice", get(forcemerge::advice))
         .route("/c/{c}/forcemerge/ilm", get(forcemerge::ilm))
+        .route("/c/{c}/forcemerge/running", get(forcemerge::running))
         .route("/c/{c}/threadpools", get(opsinsight::thread_pools))
         .route("/c/{c}/tasks", get(opsinsight::tasks))
         .route("/c/{c}/tasks/{task_id}/cancel", post(opsinsight::cancel))

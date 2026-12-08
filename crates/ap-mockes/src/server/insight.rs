@@ -298,6 +298,92 @@ pub(super) fn file_descriptors(c: &Cluster, i: usize, broken: bool) -> (u64, u64
     }
 }
 
+// ---- the force merge scenario -------------------------------------------------------------
+
+/// The index whose force merge the task list shows (see `build_tasks`).
+pub(super) fn forcemerge_target(c: &Cluster) -> Option<&str> {
+    let names: Vec<&str> = c
+        .indices
+        .iter()
+        .filter(|i| !i.closed && !i.name.starts_with('.'))
+        .take(12)
+        .map(|i| i.name.as_str())
+        .collect();
+    names.get(4 % names.len().max(1)).copied()
+}
+
+/// How the force merge of the mock looks in `_stats` of its index: the figures of one cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ForceMergeFigures {
+    pub segments: u64,
+    pub merges: u64,
+    pub merge_docs: u64,
+    pub merge_bytes: u64,
+    pub store: u64,
+}
+
+/// Length of one cycle of the mock's force merge, and the share of it that is the first phase.
+const FM_CYCLE_MS: u64 = 240_000;
+const FM_PREPARE_MS: u64 = 100_000;
+const FM_FINAL_MS: u64 = 120_000;
+/// Elasticsearch refreshes the store size only about every ten seconds.
+const FM_STORE_STEP_MS: u64 = 10_000;
+
+/// The figures `elapsed_ms` into a cycle, for an index of `docs` documents and `store` bytes:
+/// merges that combine segments (the count falls from 400 to 40), then the final merge over every
+/// document (the store grows in steps and reaches about 88 % of the input at 77 % of the time,
+/// then stays flat), then a short wait with one segment. Pure.
+pub(super) fn forcemerge_figures(elapsed_ms: u64, docs: u64, store: u64) -> ForceMergeFigures {
+    let t = elapsed_ms % FM_CYCLE_MS;
+    if t < FM_PREPARE_MS {
+        let segments = 400 - 360 * t / FM_PREPARE_MS;
+        let grown = t / FM_STORE_STEP_MS;
+        return ForceMergeFigures {
+            segments,
+            merges: 2,
+            merge_docs: docs / 7,
+            merge_bytes: store / 7,
+            store: store + store / 50 * grown,
+        };
+    }
+    let u = t - FM_PREPARE_MS;
+    if u < FM_FINAL_MS {
+        let stepped = u / FM_STORE_STEP_MS * FM_STORE_STEP_MS;
+        let reached = (stepped * 100 / (FM_FINAL_MS * 77 / 100)).min(100);
+        return ForceMergeFigures {
+            segments: 40,
+            merges: 1,
+            merge_docs: docs,
+            merge_bytes: store,
+            store: store + store * 88 / 100 * reached / 100,
+        };
+    }
+    ForceMergeFigures {
+        segments: 1,
+        merges: 0,
+        merge_docs: 0,
+        merge_bytes: 0,
+        store,
+    }
+}
+
+/// Puts the cycle figures into one `primaries` or `total` object of an index's `_stats`
+/// (only the metrics that were asked for).
+pub(super) fn apply_forcemerge(group: &mut Value, docs: u64, store: u64) {
+    let f = forcemerge_figures(95_000 + uptime_ms(), docs, store);
+    if let Some(m) = group.get_mut("merges") {
+        m["current"] = json!(f.merges);
+        m["current_docs"] = json!(f.merge_docs);
+        m["current_size_in_bytes"] = json!(f.merge_bytes);
+    }
+    if let Some(s) = group.get_mut("segments") {
+        s["count"] = json!(f.segments);
+    }
+    if let Some(s) = group.get_mut("store") {
+        s["size_in_bytes"] = json!(f.store);
+    }
+}
+
 // ---- tasks --------------------------------------------------------------------------------
 
 struct Task {
@@ -939,4 +1025,36 @@ async fn hot_threads(State(st): Shared, Path(node): Path<String>, q: Params) -> 
 
 async fn hot_threads_all(State(st): Shared, q: Params) -> Response {
     hot_threads_text(&st.snapshot_full(), "_all", &q)
+}
+
+#[cfg(test)]
+mod forcemerge_tests {
+    use super::*;
+
+    #[test]
+    fn the_cycle_goes_from_many_segments_to_the_final_merge_to_one_segment() {
+        let (docs, store) = (1_000_000, 2_000_000_000);
+        let first = forcemerge_figures(0, docs, store);
+        assert_eq!((first.segments, first.merges), (400, 2));
+        assert!(first.merge_docs < docs / 2);
+        let late = forcemerge_figures(FM_PREPARE_MS - 1, docs, store);
+        assert!(late.segments < 50 && late.segments >= 40);
+        let start = forcemerge_figures(FM_PREPARE_MS, docs, store);
+        assert_eq!(
+            (start.merges, start.merge_docs, start.merge_bytes),
+            (1, docs, store)
+        );
+        assert_eq!(start.store, store);
+        // The store grows in steps and stops at 88 % of the input, a little after 77 % of the time.
+        let step = forcemerge_figures(FM_PREPARE_MS + 90_000, docs, store);
+        let at100 = forcemerge_figures(FM_PREPARE_MS + 100_000, docs, store);
+        assert!((step.store - store) * 100 / store >= 85);
+        assert_eq!((at100.store - store) * 100 / store, 88);
+        let end = forcemerge_figures(FM_PREPARE_MS + FM_FINAL_MS - 1, docs, store);
+        assert_eq!(end.store, at100.store);
+        let done = forcemerge_figures(FM_PREPARE_MS + FM_FINAL_MS + 1, docs, store);
+        assert_eq!((done.segments, done.merges, done.store), (1, 0, store));
+        // And it starts again.
+        assert_eq!(forcemerge_figures(FM_CYCLE_MS, docs, store).segments, 400);
+    }
 }

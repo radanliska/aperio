@@ -700,6 +700,13 @@
   },
   {
    "method": "GET",
+   "path": "/c/{c}/forcemerge/running",
+   "access": [
+    "forcemerge.running"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/c/{c}/threadpools",
    "access": [
     "nodestats.read"

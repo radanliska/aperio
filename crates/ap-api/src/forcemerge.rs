@@ -181,3 +181,119 @@ pub struct ForceMergeIlmResponse {
     /// `min_age_days` in effect (a suggested `min_age` of a new warm phase).
     pub min_age_days: u32,
 }
+
+/// Query string of `GET /api/c/{c}/forcemerge/running`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "RunningMergesQuery.ts")]
+pub struct RunningMergesQuery {
+    /// `index`, `phase`, `running`, `segments`, `merges`, `input`, or `output`. Defaults to
+    /// `running` (the longest first).
+    pub sort: Option<String>,
+    /// `asc` or `desc`.
+    pub dir: Option<String>,
+    pub offset: Option<u32>,
+    /// Defaults to 50, capped at 200.
+    pub limit: Option<u32>,
+}
+
+/// Where a running force merge of one index stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "MergePhase.ts")]
+pub enum MergePhase {
+    /// The task runs but no merge of this index is in flight (queued behind other indices of the
+    /// same request, or finishing up).
+    Waiting,
+    /// Merges are in flight but do not cover the whole index yet: segments are being combined.
+    Preparing,
+    /// The merges in flight cover (nearly) every document of the index: the large merge that
+    /// leaves the final segments.
+    Final,
+    /// The task is gone: the numbers are from the last observation, the segment count is current.
+    Ended,
+    /// No index numbers were read (a pattern, an index over the read cap, or the stats call failed).
+    Unknown,
+}
+
+/// What is known about the output of the final merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "MergeOutput.ts")]
+pub enum MergeOutput {
+    /// Not in the final merge: there is nothing to measure.
+    NotFinal,
+    /// In the final merge, but Elasticsearch has not reported any output yet.
+    Pending,
+    /// `output_bytes` and `output_percent` are set.
+    Known,
+    /// In the final merge, but watching started after it began: the store size at its start was
+    /// never seen, so no output can be told.
+    UnknownBaseline,
+}
+
+/// One index with a force merge running (or one that ended while the screen was being watched).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "RunningMergeRow.ts")]
+pub struct RunningMergeRow {
+    /// An index name, or the pattern the request names (`pattern` is then true).
+    pub index: String,
+    pub pattern: bool,
+    pub phase: MergePhase,
+    /// How long the force merge task has run (the last observed value once it ended).
+    #[ts(type = "number")]
+    pub running_ms: u64,
+    /// `max_num_segments` of the request, when it names one.
+    pub target_segments: Option<u32>,
+    /// Segments in the primary shards now.
+    #[ts(type = "number | null")]
+    pub segments: Option<u64>,
+    /// Segments in the primary shards when the task was first seen.
+    #[ts(type = "number | null")]
+    pub segments_first: Option<u64>,
+    /// Merges in flight (primary shards).
+    #[ts(type = "number")]
+    pub in_flight: u64,
+    /// Documents and bytes the merges in flight read (the INPUT, not the output).
+    #[ts(type = "number")]
+    pub input_docs: u64,
+    #[ts(type = "number")]
+    pub input_bytes: u64,
+    pub output: MergeOutput,
+    /// Bytes written by the final merge so far (store size now minus the store size when it began).
+    #[ts(type = "number | null")]
+    pub output_bytes: Option<u64>,
+    /// `output_bytes` over `input_bytes` in percent, held below 100 until the task ends.
+    pub output_percent: Option<f64>,
+    /// Milliseconds since the task was last seen (set only when `phase` is `ended`).
+    #[ts(type = "number | null")]
+    pub ended_ago_ms: Option<u64>,
+}
+
+/// Why the index numbers are missing from an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "MergeStatsProblem.ts")]
+pub enum MergeStatsProblem {
+    /// The account may not read index stats (`indices:monitor/stats`).
+    Forbidden,
+    Failed,
+}
+
+/// Answer of `GET /api/c/{c}/forcemerge/running`.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "RunningMergesResponse.ts")]
+pub struct RunningMergesResponse {
+    #[ts(type = "number")]
+    pub taken_at: i64,
+    /// Rows before the window (running merges plus recently ended ones).
+    pub total: u32,
+    /// Of those, the ones whose task is gone (`phase` `ended`).
+    pub ended: u32,
+    pub offset: u32,
+    pub rows: Vec<RunningMergeRow>,
+    /// More indices were merging than the number whose stats are read: the rest are listed with
+    /// the phase `unknown`.
+    pub capped: bool,
+    /// Set when the index stats could not be read: the rows then carry the running time only.
+    pub stats_problem: Option<MergeStatsProblem>,
+}

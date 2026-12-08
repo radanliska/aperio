@@ -103,6 +103,8 @@ pub struct AppState {
     pub health_check: ap_es::healthcheck::HealthCheckCache,
     /// The advice of the force merge advisor, 10 seconds per (cluster, user, query).
     pub force_merge: ap_es::forcemerge::ForceMergeCache,
+    /// The monitor of running force merges, 2 seconds per (cluster, user).
+    pub merge_monitor: ap_es::mergewatch::MergeMonitor,
     /// What the account may do at cluster level, one answer per (cluster, user), a minute (ARCHITECTURE 5.25).
     pub capability_cache: ap_es::capabilities::CapabilityCache,
     pub throttle: LoginThrottle,
@@ -234,6 +236,7 @@ impl AppState {
             progress: ap_es::workprogress::Registry::default(),
             health_check: ap_es::healthcheck::HealthCheckCache::default(),
             force_merge: ap_es::forcemerge::ForceMergeCache::default(),
+            merge_monitor: ap_es::mergewatch::MergeMonitor::default(),
             capability_cache: ap_es::capabilities::CapabilityCache::default(),
             cache_classes: classes,
             tokens: TokenSigner::new(&master),
@@ -593,6 +596,7 @@ pub fn spawn_background_tasks(state: &Arc<AppState>) {
             state.ops_insight.sweep();
             state.health_check.sweep();
             state.force_merge.sweep();
+            state.merge_monitor.sweep();
             state.capability_cache.sweep();
             if stats.released + stats.removed > 0 {
                 tracing::debug!(

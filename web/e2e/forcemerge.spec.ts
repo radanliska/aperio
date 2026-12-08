@@ -171,6 +171,49 @@ test('ILM policies: the policies with a forcemerge action and no findings with t
   await expect(page.getByTestId('fm-table')).toBeVisible();
 });
 
+test('running force merges: one row per index with a phase and segments, every column sortable, no overall percent', async ({ page }) => {
+  // The mock keeps one force merge running (its figures cycle: merging segments, the final merge, a short wait).
+  await openAdvisor(page);
+  const monitor = page.getByTestId('fm-running');
+  await expect(monitor.getByRole('heading', { name: 'Running force merges' })).toBeVisible();
+  const rows = page.getByTestId('fm-running-row');
+  await expect(rows.first()).toBeVisible();
+  await expect(page.getByTestId('fm-running-summary')).toContainText(/being force merged/);
+  const first = rows.first();
+  await expect(first.locator('.phase')).toHaveText(/Preparing|Final merge|Waiting|Not running any more/);
+  await expect(first).toContainText(/\d+ segments?/);
+  await expect(first).toContainText(/target 1 per shard/);
+  // Only the final merge shows an output, and then in words with the bytes, never as 100 %.
+  const output = first.locator('td').nth(3);
+  await expect(output).toHaveText(/(\u2014|No output reported yet|Watching started after the merge began|(\d+|<1) % written \(.+ of .+ read\))\s*$/);
+  expect(await monitor.innerText()).not.toMatch(/\b100 %/);
+  // Every column sorts on the server: the header says so and the table stays intact.
+  for (const key of ['index', 'phase', 'segments', 'merges', 'output', 'running']) {
+    const th = monitor.locator(`th:has(button[data-sort-key="${key}"])`);
+    await th.locator(`button[data-sort-key="${key}"]`).click();
+    await expect(th).not.toHaveAttribute('aria-sort', 'none');
+    await expect(rows.first()).toBeVisible();
+  }
+  // The explanations are hints.
+  await monitor.getByRole('button', { name: 'About the output of the final merge' }).focus();
+  await expect(page.getByRole('tooltip').filter({ hasText: 'not linear in time' })).toBeVisible();
+});
+
+test('the Force merge preset of the running tasks shows the monitor above the task list', async ({ page }) => {
+  await login(page);
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await goToTab(page, 'Performance');
+  await page.getByTestId('sub-tasks').click();
+  await expect(page.getByTestId('tasks-panel')).toBeVisible();
+  await expect(page.getByTestId('fm-running')).toHaveCount(0);
+  await page.getByTestId('preset-merge').click();
+  await expect(page.getByTestId('fm-running')).toBeVisible();
+  await expect(page.getByTestId('fm-running-row').first()).toBeVisible();
+  await expect(page.getByTestId('tasks-row').first()).toContainText('forcemerge');
+  await page.getByTestId('preset-all').click();
+  await expect(page.getByTestId('fm-running')).toHaveCount(0);
+});
+
 test.describe('ILM findings', () => {
   test.skip(!ILM_URL, 'needs the server with lowered [force_merge] thresholds');
   test.use({ baseURL: ILM_URL || undefined });

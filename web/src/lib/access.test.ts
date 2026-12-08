@@ -134,6 +134,7 @@ describe('the read families', () => {
       ['healthcheck/dated-streams', 'GET', 'healthcheck.dated'],
       ['forcemerge/advice', 'GET', 'forcemerge.read'],
       ['forcemerge/ilm', 'GET', 'ilm.read'],
+      ['forcemerge/running', 'GET', 'forcemerge.running'],
       ['relocations', 'GET', 'relocations.read'],
       ['relocations/planned', 'GET', 'relocations.read'],
       ['relocations/explain', 'GET', 'cluster.read'],

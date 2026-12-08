@@ -317,6 +317,7 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/healthcheck/dated-streams", &["GET"]),
     ("/c/{c}/forcemerge/advice", &["GET"]),
     ("/c/{c}/forcemerge/ilm", &["GET"]),
+    ("/c/{c}/forcemerge/running", &["GET"]),
     ("/c/{c}/threadpools", &["GET"]),
     ("/c/{c}/tasks", &["GET"]),
     ("/c/{c}/tasks/{task_id}/cancel", &["POST"]),

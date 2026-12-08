@@ -38,6 +38,7 @@
   import ErrorView from './ErrorView.svelte';
   import LoadProgress from './LoadProgress.svelte';
   import Hint from './Hint.svelte';
+  import ForceMergeRunning from './ForceMergeRunning.svelte';
   import OpFlow from './OpFlow.svelte';
   import SortTh from './SortTh.svelte';
 
@@ -164,6 +165,7 @@
 </script>
 
 <div class="panel" data-testid="fm-indices">
+  <ForceMergeRunning {ctx} {apiBase} />
   <div class="toolbar">
     <label class="search">
       <span class="sr">{TEXT.filterName}</span>

@@ -715,12 +715,21 @@ async fn stats_common(
                 acc.shards += g.shards;
                 acc.salt ^= g.salt;
             }
+            let (mut primaries, mut total) = (
+                group_stats(&p, metrics.as_deref()),
+                group_stats(&t, metrics.as_deref()),
+            );
+            if insight::forcemerge_target(&c) == Some(idx.name.as_str()) {
+                // The index with a running force merge: figures that move with the clock.
+                insight::apply_forcemerge(&mut primaries, p.docs, p.store);
+                insight::apply_forcemerge(&mut total, t.docs, t.store);
+            }
             indices.insert(
                 idx.name.clone(),
                 json!({
                     "uuid": uuid_string(idx.uuid),
-                    "primaries": group_stats(&p, metrics.as_deref()),
-                    "total": group_stats(&t, metrics.as_deref()),
+                    "primaries": primaries,
+                    "total": total,
                 }),
             );
         }
