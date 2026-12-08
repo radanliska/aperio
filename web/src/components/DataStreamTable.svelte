@@ -140,20 +140,20 @@
 
   const columns = $derived.by((): Column[] => {
     const cols: Column[] = [
-      { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(220px, 2fr)' },
-      { key: 'status', label: TEXT.columns.status, sort: 'status', width: '96px' },
+      { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(180px, 2fr)' },
+      { key: 'status', label: TEXT.columns.status, sort: 'status', width: '88px' },
       { key: 'generation', label: TEXT.columns.generation, sort: 'generation', width: '104px', align: 'right' },
       { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '124px', align: 'right' },
-      { key: 'size', label: TEXT.columns.size, sort: 'size', width: '96px', align: 'right' },
-      { key: 'docs', label: TEXT.columns.docs, sort: 'docs', width: '104px', align: 'right' },
+      { key: 'size', label: TEXT.columns.size, sort: 'size', width: '88px', align: 'right' },
+      { key: 'docs', label: TEXT.columns.docs, sort: 'docs', width: '124px', align: 'right' },
       ...(ratesLoaded
         ? [
             { key: 'indexing', label: TEXT.columns.indexing, sort: 'indexing', width: '104px', align: 'right' as const },
             { key: 'search', label: TEXT.columns.search, sort: 'search', width: '96px', align: 'right' as const },
           ]
         : []),
-      { key: 'template', label: TEXT.columns.template, sort: 'template', width: 'minmax(150px, 1.2fr)' },
-      { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(150px, 1.2fr)' },
+      { key: 'template', label: TEXT.columns.template, sort: 'template', width: 'minmax(130px, 1.2fr)' },
+      { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(210px, 1.2fr)', fit: true },
     ];
     if (query.lastWrite) cols.push({ key: 'last_write', label: TEXT.columns.last_write, sort: 'last_write', width: '120px' });
     cols.push({ key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '140px' });

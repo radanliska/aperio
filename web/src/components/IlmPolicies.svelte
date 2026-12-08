@@ -167,7 +167,7 @@
   }
 
   const retentionColumns: Column[] = [
-    { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(300px, 2fr)' },
+    { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(300px, 2fr)', fit: true },
   ];
   const tierColumns: Column[] = [
     { key: 'hot', label: TEXT.columns.hot, sort: 'hot', width: '72px', align: 'right' },
@@ -177,7 +177,7 @@
     { key: 'delete', label: TEXT.columns.delete, sort: 'delete', width: '104px', align: 'right' },
   ];
   const nameColumn: Column = { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(180px, 1.4fr)' };
-  const phasesColumn: Column = { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)' };
+  const phasesColumn: Column = { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)', fit: true };
   const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '256px' };
   const usageColumns: Column[] = [
     { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '100px', align: 'right' },
