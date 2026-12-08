@@ -2,7 +2,9 @@
 # Switch the real Elasticsearch test stack. Only ONE complete ES stack may run at a time (the
 # Docker VM is small): every other stack is stopped first, then the wanted one is started and
 # awaited. Containers and volumes are kept (never removed).
-#   scripts/stack.sh native   the dev stack of docker/compose.yaml (ES 8.19 + ES 9.3 with 8 nodes, LDAP)
+#   scripts/stack.sh es8      ES 8.19 alone (single node, LDAP), https://localhost:9201
+#   scripts/stack.sh es9      ES 9.3 alone (8 nodes in hot/warm/cold tiers, LDAP), https://localhost:9202
+#   scripts/stack.sh native   both of the above together (the dev stack of docker/compose.yaml; needs about 10 GB of the Docker VM)
 #   scripts/stack.sh ror8     Elasticsearch 8.15.1 + ReadonlyREST 1.59.0 on https://localhost:9201
 #   scripts/stack.sh ror9     Elasticsearch 9.4.8 + ReadonlyREST 1.72.0 on https://localhost:9202
 #   scripts/stack.sh ror8m    ror8 as a 10-node cluster (3 masters, one voting-only; 2 hot, 2 warm, 2 cold in zones dc1/dc2; coordinating node), https://localhost:9201
@@ -98,6 +100,20 @@ case "${1:-}" in
     wait_multi "$port" "$stack" green
     echo "Accounts: elastic/changeme (all), reader/secret (read only), limited/secret (aplimited-* only), dataadmin/secret (apda-a-* and apda-b-* only)"
     ;;
+  es8)
+    # ES 8 alone: every other Elasticsearch container is stopped first.
+    stop_ror
+    stop_native
+    docker compose "${NATIVE[@]}" up -d es8
+    wait_es 9201 "ES 8 (native)" '"status":"(green|yellow)"'
+    ;;
+  es9)
+    # ES 9 alone (the 8 nodes of the tiered cluster).
+    stop_ror
+    stop_native
+    docker compose "${NATIVE[@]}" up -d es9 es9b es9c es9d es9warm1 es9warm2 es9cold1 es9cold2
+    wait_es 9202 "ES 9 (native)" '"status":"green".*"number_of_nodes":8|"number_of_nodes":8.*"status":"green"'
+    ;;
   native)
     stop_ror
     docker compose "${NATIVE[@]}" up -d
@@ -113,7 +129,7 @@ case "${1:-}" in
     docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
     ;;
   *)
-    echo "usage: scripts/stack.sh <native|ror8|ror9|ror8m|ror9m|down|status>" >&2
+    echo "usage: scripts/stack.sh <es8|es9|native|ror8|ror9|ror8m|ror9m|down|status>" >&2
     exit 2
     ;;
 esac
