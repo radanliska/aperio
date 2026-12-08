@@ -50,6 +50,7 @@ export type ActionId =
   | 'healthcheck.read'
   | 'healthcheck.dated'
   | 'forcemerge.read'
+  | 'forcemerge.running'
   | 'relocations.read'
   | 'ilm.explain.read'
   | 'searchstats.read'
@@ -198,6 +199,16 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
     parts: [
       { call: 'GET _cat/segments', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state and indices:monitor/segments' },
       { call: 'GET _nodes/stats', need: MON, ror: 'cluster:monitor/nodes/stats' },
+    ],
+  },
+  'forcemerge.running': {
+    what: 'watch running force merges',
+    need: `${MON} and ${IDX_MON}`,
+    ror: 'cluster:monitor/tasks/lists and indices:monitor/stats',
+    indexScoped: false,
+    parts: [
+      { call: 'GET _tasks?actions=*forcemerge*', need: MON, ror: 'cluster:monitor/tasks/lists' },
+      { call: 'GET <index>/_stats/docs,store,segments,merge', need: IDX_MON, ror: 'indices:monitor/stats' },
     ],
   },
   'relocations.read': {
@@ -462,7 +473,7 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
       case 'healthcheck':
         return read(b === 'dated-streams' ? 'healthcheck.dated' : 'healthcheck.read');
       case 'forcemerge':
-        return read(b === 'ilm' ? 'ilm.read' : 'forcemerge.read');
+        return read(b === 'ilm' ? 'ilm.read' : b === 'running' ? 'forcemerge.running' : 'forcemerge.read');
       case 'threadpools':
       case 'indexing-pressure':
         return read('nodestats.read');

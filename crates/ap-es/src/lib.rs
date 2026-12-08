@@ -31,6 +31,7 @@ pub mod gridrate;
 pub mod healthcheck;
 pub mod hotspots;
 pub mod ilm;
+pub mod mergewatch;
 pub mod nodeshards;
 pub mod nodestats;
 pub mod ops;

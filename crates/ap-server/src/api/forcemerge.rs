@@ -4,8 +4,9 @@
 
 use std::sync::Arc;
 
-use ap_api::ForceMergeQuery;
+use ap_api::{ForceMergeQuery, RunningMergesQuery};
 use ap_es::forcemerge::{Inputs, ParsedQuery, Sources, add_pile_up_findings, build_ilm};
+use ap_es::mergewatch::{self, RunningParsed};
 use ap_es::snapshot::now_ms;
 use ap_es::workprogress::Progress;
 use axum::Json;
@@ -125,4 +126,21 @@ pub async fn ilm(
     .await
     .map_err(|e| ApiErr::internal(format!("force merge ilm task failed: {e}")))?;
     Ok(private_json(body))
+}
+
+/// `GET /c/{c}/forcemerge/running?sort=&dir=&offset=&limit=`: the force merges running now (one
+/// row per index) with their phase, segment count, and merges in flight, plus the ones that ended
+/// while this user was watching. One task list and one stats call per two seconds per user.
+pub async fn running(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<RunningMergesQuery>,
+) -> Result<Response, ApiErr> {
+    let parsed = RunningParsed::parse(&query)?;
+    let (client, auth) = es_context(&creds)?;
+    let observed = state
+        .merge_monitor
+        .running(&client, &auth, &creds.cluster, &creds.cache_key)
+        .await?;
+    Ok(private_json(mergewatch::build(&observed, &parsed)))
 }
