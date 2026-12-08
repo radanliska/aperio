@@ -767,6 +767,8 @@ MOCK_EXTRA="--indices 300 --nodes 12" group branding 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group menu-groups 10s
 # Every table of every screen has sortable headers or an explicit exemption (needs ILM-managed indices and moving shards for those tables).
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --relocating 50 --planned 60" group sortable-headers 10s
+# No data cell of the windowed tables is cut (numbers, chips, the widest role set), light and dark, 1440 and 1000 px.
+MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --relocating 50 --planned 60" group clipped-cells 10s
 
 # ---------------------------------------------------------------- accounts with partial rights (ARCHITECTURE 5.24, 5.25)
 # Four small mocks model the accounts of the restricted.spec.ts clusters (the first three see only the

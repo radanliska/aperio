@@ -176,9 +176,9 @@
     { key: 'frozen', label: TEXT.columns.frozen, sort: 'frozen', width: '72px', align: 'right' },
     { key: 'delete', label: TEXT.columns.delete, sort: 'delete', width: '104px', align: 'right' },
   ];
-  const nameColumn: Column = { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(180px, 1.4fr)' };
+  const nameColumn: Column = { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(160px, 1.4fr)' };
   const phasesColumn: Column = { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)', fit: true };
-  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '256px' };
+  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '236px' };
   const usageColumns: Column[] = [
     { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '100px', align: 'right' },
     { key: 'data', label: TEXT.columns.data, sort: 'data', width: '120px', align: 'right' },
@@ -192,8 +192,8 @@
       ? [nameColumn, phasesColumn, ...usageColumns, actionsColumn]
       : [
           nameColumn,
-          { key: 'version', label: TEXT.columns.version, sort: 'version', width: '84px', align: 'right' },
-          { key: 'modified', label: TEXT.columns.modified, sort: 'modified', width: '168px' },
+          { key: 'version', label: TEXT.columns.version, sort: 'version', width: '72px', align: 'right' },
+          { key: 'modified', label: TEXT.columns.modified, sort: 'modified', width: '148px' },
           phasesColumn,
           ...(retentionView === 'bar' ? retentionColumns : tierColumns),
           actionsColumn,
