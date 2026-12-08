@@ -72,7 +72,7 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 \
 
 Open <http://localhost:9000>, click the cluster, and sign in with your Elasticsearch account. Add one `[[clusters]]` block per cluster; `auth_check = "root"` is for ReadonlyREST or a proxy without the `_security` API. Use `safeguards.allow_insecure = false` to forbid skipping certificate checks everywhere (the defaults allow it). Every key is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
-The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.8.0`); on Apple Silicon Docker runs it under emulation. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
+The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.8.0`); on Apple Silicon Docker runs it under emulation, and on a native x86_64 host it runs without emulation. With Docker Desktop (macOS or Windows) use the same two commands in its terminal. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
 
 ## Why Aperio
 
@@ -230,10 +230,10 @@ Not implemented: SLM, console autocomplete, several requests in one console edit
 
 | Platform | Status |
 |---|---|
-| Linux x86_64 | Primary target. Runs as the Docker image or the static binary (`scripts/build-linux.sh`, `docs/DEPLOYMENT.md`). Built and run under emulation on Apple Silicon (colima). |
+| Linux x86_64 | Primary target. Runs as the Docker image or the static binary (`scripts/build-linux.sh`, `docs/DEPLOYMENT.md`). Built and run under emulation on Apple Silicon (colima). On a native x86_64 host the `linux/amd64` image and the static binary are used as they are. |
 | macOS arm64 | Where Aperio is developed and tested: run it from source or with Docker (for example colima). |
 | Linux arm64, Intel Mac | Release binaries and images are not published yet. The code uses no OpenSSL and no OS-specific APIs; build from source with `cargo build --release -p ap-server`. |
-| Windows | Not a target. The scripts assume a POSIX shell. |
+| Windows | Not a target. The scripts assume a POSIX shell. To use the Linux image on Windows, run `docker run` from Docker Desktop (WSL2 backend) or from a WSL2 distribution with a Docker engine. |
 
 Commands in this document that mention `brew` or `colima` are the macOS way to get Rust and a Docker engine; on Linux install the tools with your package manager and see `docs/DEPLOYMENT.md` section 2.1.
 
@@ -296,7 +296,7 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 -p 127
 
 Put it behind a TLS-terminating reverse proxy (the session cookie is `Secure`). The full guide, with the proxy settings for SSE, sub-path hosting, sizing, and key rotation, is [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Build without Docker: `npm --prefix web ci && npm --prefix web run build && cargo build --release -p ap-server`.
 
-**Kubernetes and Argo CD.** A Helm chart is in [charts/aperio](charts/aperio/README.md). [deploy/argocd/README.md](deploy/argocd/README.md) describes delivering it with Argo CD and a private OCI registry (the route with Harbor as the registry was run in a local kind cluster; its last section lists what was run). The chart was installed and run in a local kind cluster. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) section 12.
+**Kubernetes and Argo CD.** A Helm chart is in [charts/aperio](charts/aperio/README.md). [deploy/argocd/README.md](deploy/argocd/README.md) has Argo CD examples (a Git source, the chart on `ghcr.io`, an `ApplicationSet`) and describes delivering the chart with Argo CD and a private OCI registry (the route with Harbor as the registry was run in a local kind cluster; its last section lists what was run). The chart was installed and run in a local kind cluster. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) section 12.
 
 ### Troubleshooting: sign-in works, then every request is 401
 

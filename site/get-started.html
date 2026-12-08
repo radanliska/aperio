@@ -108,7 +108,7 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 \
       <li><strong>Docker, compose, and the standalone binary</strong>: <a href="https://github.com/radanliska/aperio/blob/main/docs/DEPLOYMENT.md">DEPLOYMENT.md</a> covers the Docker image and compose, the hand-over recipe, test stacks, the standalone binary, reverse proxy, sub-path, sizing, key rotation, and shutdown.</li>
       <li><strong>Configuration</strong>: <a href="https://github.com/radanliska/aperio/blob/main/docs/CONFIGURATION.md">CONFIGURATION.md</a> lists every config key, CLI flag, and environment variable, the safeguards, and the LDAP and AD templates. An annotated example is <a href="https://github.com/radanliska/aperio/blob/main/config/aperio.example.toml">config/aperio.example.toml</a>.</li>
       <li><strong>Helm chart</strong> in <a href="https://github.com/radanliska/aperio/tree/main/charts/aperio"><code>charts/aperio</code></a>; the values are described in <a href="https://github.com/radanliska/aperio/blob/main/charts/aperio/README.md">charts/aperio/README.md</a>.</li>
-      <li><strong>Argo CD with a private OCI registry</strong>: <a href="https://github.com/radanliska/aperio/blob/main/deploy/argocd/README.md">deploy/argocd/README.md</a> has the delivery procedure and what was tested.</li>
+      <li><strong>Argo CD</strong>: examples with a Git source, a <code>ghcr.io</code> OCI chart source, an <code>ApplicationSet</code>, and a private OCI registry, in <a href="https://github.com/radanliska/aperio/blob/main/deploy/argocd/README.md">deploy/argocd/README.md</a>.</li>
     </ul>
   </section>
 
@@ -116,10 +116,10 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 \
     <div class="wrap">
       <h2 id="nt-h">What was run</h2>
       <div class="prose">
-        <p>The image is <code>linux/amd64</code> only (tags <code>latest</code> and the exact version, for example <code>{{APERIO_VERSION}}</code>); on Apple Silicon Docker runs it under emulation.</p>
+        <p>The image is <code>linux/amd64</code> only (tags <code>latest</code> and the exact version, for example <code>{{APERIO_VERSION}}</code>); on Apple Silicon Docker runs it under emulation, and on a native x86_64 host it runs without emulation. With Docker Desktop (macOS or Windows) use the same commands in its terminal.</p>
         <ul>
           <li><strong>Tested:</strong> this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the <code>elastic</code> account, in Chrome.</li>
-          <li><strong>Platforms</strong> (<a href="https://github.com/radanliska/aperio#platforms">README</a>): Linux x86_64 is the primary target and was built and run under emulation on Apple Silicon. macOS arm64 is where Aperio is developed and tested. Release binaries and images for Linux arm64 and Intel Mac are not published yet. Windows is not a target.</li>
+          <li><strong>Platforms</strong> (<a href="https://github.com/radanliska/aperio#platforms">README</a>): Linux x86_64 is the primary target and was built and run under emulation on Apple Silicon; on a native x86_64 host the <code>linux/amd64</code> image and the static binary are used as they are. macOS arm64 is where Aperio is developed and tested. Release binaries and images for Linux arm64 and Intel Mac are not published yet. Windows is not a target; to use the Linux image there, run <code>docker run</code> from Docker Desktop (WSL2 backend) or from a WSL2 distribution with a Docker engine.</li>
           <li><strong>Kubernetes:</strong> the Helm chart was installed and run in kind. The Argo CD route with a private OCI registry (Harbor) was run in kind with Argo CD v3.6.4, Harbor 2.15.4 behind a private CA, ingress-nginx, and containerd 2.3.4 (<a href="https://github.com/radanliska/aperio/blob/main/docs/DEPLOYMENT.md">DEPLOYMENT.md</a>).</li>
           <li><strong>Browsers:</strong> the test suite runs in Chrome.</li>
           <li><strong>Size:</strong> Aperio was measured against a synthetic cluster of 50,000 indices and 200 nodes. The LDAP tests run against glauth.</li>
