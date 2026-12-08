@@ -27,6 +27,8 @@
     statsProblemText,
     summaryText,
   } from '../lib/mergewatch';
+  import { mergesEnded } from '../lib/notify';
+  import { clusterLabel, notifyEnded } from '../lib/notifyBrowser';
   import { formatDuration } from '../lib/opsinsight';
   import { TableSort } from '../lib/tablesort.svelte';
   import ErrorView from './ErrorView.svelte';
@@ -72,6 +74,9 @@
     try {
       const r = await api.get<RunningMergesResponse>(`${apiBase}/forcemerge/running`, buildRunningQuery({ sort: ts.sort, dir: ts.dir, offset, limit: PAGE }), mine.signal);
       if (controller !== mine) return;
+      // A merge that ended since the last answer: a notification (only if the user opted in and the tab is not in front).
+      const ended = mergesEnded(data?.rows ?? null, r.rows, r.offset === 0 && r.total === r.rows.length);
+      if (ended.length > 0) notifyEnded({ kind: 'forcemerge', cluster: clusterLabel(ctx), names: ended });
       data = r;
       error = null;
       // A page that no longer exists (rows ended) goes back to the first one.

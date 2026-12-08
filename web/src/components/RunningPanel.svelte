@@ -7,6 +7,8 @@
   import { followRefresh } from '../lib/autorefresh';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
+  import { keysGone } from '../lib/notify';
+  import { clusterLabel, notifyEnded } from '../lib/notifyBrowser';
   import { formatElapsed, snapshotPercent } from '../lib/snapshots';
   import { TableSort } from '../lib/tablesort.svelte';
   import ErrorView from './ErrorView.svelte';
@@ -49,11 +51,21 @@
   let snapError = $state<unknown>(null);
   let restoreError = $state<unknown>(null);
 
+  // A snapshot is told apart by repository and name; the names shown in a notification are kept from the answer before.
+  const snapKey = (s: { repository: string; snapshot: string }): string => `${s.repository}/${s.snapshot}`;
+  let snapNames = new Map<string, string>();
+  function rememberSnaps(r: SnapshotStatusResponse): void {
+    snapNames = new Map(r.snapshots.map((s) => [snapKey(s), `${s.snapshot} in ${s.repository}`]));
+  }
+
   async function load(): Promise<void> {
     await Promise.all([
       api
         .get<SnapshotStatusResponse>(`${apiBase}/snapshot-status`)
         .then((r) => {
+          const gone = keysGone(snaps?.snapshots.map(snapKey) ?? null, r.snapshots.map(snapKey), true);
+          if (gone.length > 0) notifyEnded({ kind: 'snapshot', cluster: clusterLabel(ctx), names: gone.map((k) => snapNames.get(k) ?? k) });
+          rememberSnaps(r);
           snaps = r;
           snapError = null;
         })
@@ -63,6 +75,9 @@
       api
         .get<RestoresResponse>(`${apiBase}/restores`)
         .then((r) => {
+          // The list is capped, so a missing index proves nothing unless the cap was not reached.
+          const gone = keysGone(restores?.indices.map((i) => i.index) ?? null, r.indices.map((i) => i.index), r.indices_total === r.indices.length);
+          if (gone.length > 0) notifyEnded({ kind: 'restore', cluster: clusterLabel(ctx), names: gone });
           restores = r;
           restoreError = null;
         })

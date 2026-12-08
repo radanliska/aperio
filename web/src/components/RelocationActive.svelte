@@ -26,6 +26,8 @@
     type PanelTarget,
   } from '../lib/relocating';
   import { RelocationSource, relocatingViewFor } from '../lib/relocating.svelte';
+  import { relocationEnded } from '../lib/notify';
+  import { clusterLabel, notifyEnded } from '../lib/notifyBrowser';
   import { clusterHash } from '../lib/route';
   import Hint from './Hint.svelte';
   import ProgressBar from './ProgressBar.svelte';
@@ -143,6 +145,17 @@
     const at = source.takenAt;
     const done = summary.bytes_recovered;
     if (at !== null) rate = untrack(() => tracker.push(at, done));
+  });
+  // A notification when the last active recovery ends (only while the tab is not in front, and only when the user opted in).
+  let lastActive: number | null = null;
+  $effect(() => {
+    const at = source.takenAt;
+    const active = summary.relocating + summary.other;
+    if (at === null) return;
+    untrack(() => {
+      if (relocationEnded(lastActive, active)) notifyEnded({ kind: 'relocation', cluster: clusterLabel(ctx), names: [] });
+      lastActive = active;
+    });
   });
   const overallEta = $derived(overallEstimateMs(summary.bytes_remaining, rate));
   const bars = $derived(nodeBars(source.nodes));
