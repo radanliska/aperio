@@ -465,6 +465,8 @@ MOCK_EXTRA="${SMALL} --relocating 300 --planned 400" group relocating 10s
 MOCK_EXTRA="--relocating 3000 --planned 4000" group relocating-perf 10s
 MOCK_EXTRA="--relocating 300 --planned 400" group summary-strip 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group nav 10s
+# Test connection on the Connect page (stages, the connection doctor's cause and its certainty badge); needs the mock's base URL.
+MOCK_EXTRA="--indices 300 --nodes 12" group connection-test 10s APERIO_E2E_MOCK="${MOCK_URL}"
 MOCK_EXTRA="--indices 300 --nodes 12" group ui-polish 10s
 # The theme switch: default `system`, then the same spec against a server started with --ui-theme dark.
 MOCK_EXTRA="--indices 300 --nodes 12" group theme 10s
