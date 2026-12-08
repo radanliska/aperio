@@ -206,9 +206,18 @@ test('health check: the dated data stream groups', async ({ page }) => {
   const panel = check.getByTestId('dated-panel');
   await expect(panel.getByTestId('dated-row').first()).toBeVisible();
   await noBanner(page);
-  // bring the group list under the sticky bars, so the picture is a plain viewport like the others
-  await panel.getByText('All groups').scrollIntoViewIfNeeded();
-  await page.evaluate(() => window.scrollBy(0, -20));
+  // the card of the check starts 12 px below the sticky bars (they end at 120 px), so no row of the check above peeks out under them
+  // the group list starts 60 px below the top bars (they end at 120 px), so no line of the text above is cut under them
+  const heading = panel.getByText('All groups');
+  await heading.scrollIntoViewIfNeeded();
+  // (the page scrolls inside the shell below the bars: move that scroller, not the window)
+  await heading.evaluate((el) => {
+    let box: HTMLElement | null = el.parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    const scroller = box ?? document.scrollingElement!;
+    scroller.scrollTop += el.getBoundingClientRect().top - 180;
+  });
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await shot(page, 'health-check-dated');
 });
 

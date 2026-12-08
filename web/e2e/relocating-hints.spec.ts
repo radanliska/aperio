@@ -15,7 +15,7 @@ test('the node strip explains itself: legend, header hint, byte hint, card toolt
   await expect(page.getByTestId('reloc-nodes-legend')).toContainText('bars: number of recoveries');
   await expect(strip.locator('.card').first()).toHaveAttribute('title', /Bars show counts, not bytes/);
 
-  await page.getByTestId('reloc-nodes-legend').getByTestId('hint').focus();
+  await page.getByTestId('reloc-nodes-legend').getByTestId('hint').first().focus();
   const text = page.getByTestId('hint-text');
   await expect(text).toContainText('count recoveries, not bytes');
   await expect(text).toContainText('TO this node');

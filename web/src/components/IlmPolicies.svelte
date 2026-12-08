@@ -178,7 +178,7 @@
   ];
   const nameColumn: Column = { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(180px, 1.4fr)' };
   const phasesColumn: Column = { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)' };
-  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '210px' };
+  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '256px' };
   const usageColumns: Column[] = [
     { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '100px', align: 'right' },
     { key: 'data', label: TEXT.columns.data, sort: 'data', width: '120px', align: 'right' },
@@ -199,7 +199,7 @@
           actionsColumn,
         ],
   );
-  const tableMinWidth = $derived(policyView === 'usage' ? 1060 : retentionView === 'bar' ? 1180 : 1270);
+  const tableMinWidth = $derived(policyView === 'usage' ? 1106 : retentionView === 'bar' ? 1226 : 1316);
   $effect(() => {
     // The sizes are asked for only in the Usage view (the retention view never waits for them).
     const usage = policyView === 'usage';
