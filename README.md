@@ -141,6 +141,9 @@ The backend is a single static Rust binary (axum, rustls, 8.4 MB on macOS arm64 
 | ![ILM: policies with phases and retention](docs/img/ilm-policies.png) | ![Capacity planner: the ILM what-if](docs/img/ilm-what-if.png) |
 | ![Snapshots of a repository](docs/img/snapshots.png) | ![Data Streams list](docs/img/data-streams.png) |
 | ![Node detail](docs/img/node-detail.png) | ![Cluster settings filtered to shard allocation](docs/img/cluster-settings.png) |
+| ![Allocation: why shards are unassigned or stay put](docs/img/allocation.png) | ![Relocating, Planned: the master's planned moves with a time to balance](docs/img/relocating-planned.png) |
+| ![Force merge: running merges above the advisor](docs/img/force-merge-running.png) | ![Nodes: network traffic columns](docs/img/nodes-network.png) |
+| ![Test connection: a failed sign-in with the diagnosis](docs/img/connect-test.png) | |
 
 Left to right, top to bottom:
 
@@ -168,6 +171,11 @@ Left to right, top to bottom:
 22. Data Streams: backing indices, size, template, and retention (ILM policy or data stream lifecycle).
 23. Node detail: heap, CPU, load, disk, thread pools with rejections, garbage collection, and circuit breakers.
 24. Cluster settings: every setting with its default and source; dynamic ones are edited through a reviewed change.
+25. Allocation: the shards that are unassigned or that the master wants elsewhere, each with a cause in plain words, the controlling setting, and how sure the explanation is.
+26. Relocating, Planned: the moves the master plans, with the time to balance.
+27. Force merge: the running merges shown above the advisor.
+28. Nodes: node-to-node traffic as rates and totals.
+29. Test connection: a failed sign-in, with the diagnosis and what to try.
 
 ## Features
 
