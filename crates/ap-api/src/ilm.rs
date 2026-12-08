@@ -227,8 +227,8 @@ pub struct IlmIndexWindow {
     pub version: u64,
     #[ts(type = "number")]
     pub taken_at: i64,
-    /// Indices Elasticsearch returned for the name filter, `only_managed`, and `only_errors`
-    /// (at most 50000 are kept).
+    /// Indices Elasticsearch returned for `only_managed` and `only_errors` (at most 50000 are
+    /// kept); the free-text filter `q` runs on this table and shows in `matched`.
     pub total: u32,
     /// Rows after the phase and policy filters.
     pub matched: u32,
