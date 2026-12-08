@@ -12,6 +12,7 @@
   import ClusterSwitcher from './ClusterSwitcher.svelte';
   import HealthDot from './HealthDot.svelte';
   import LimitsIndicator from './LimitsIndicator.svelte';
+  import NotifyToggle from './NotifyToggle.svelte';
   import StreamIndicator from './StreamIndicator.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
 
@@ -135,6 +136,7 @@
     </div>
   {/if}
 
+  {#if ctx}<NotifyToggle />{/if}
   <ThemeSwitch />
 </header>
 

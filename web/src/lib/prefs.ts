@@ -160,3 +160,14 @@ export function loadPolicyView(): PolicyView {
 export function savePolicyView(view: PolicyView): void {
   storage.setJson(KEY_POLICY_VIEW, view);
 }
+
+// --- Browser notifications when a long action ends (opt-in, off by default) ---
+const KEY_NOTIFY = 'ap.notifyEnded';
+
+export function loadNotifyEnabled(): boolean {
+  return storage.getJson<unknown>(KEY_NOTIFY, false) === true;
+}
+
+export function saveNotifyEnabled(on: boolean): void {
+  storage.setJson(KEY_NOTIFY, on);
+}
