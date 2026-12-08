@@ -164,7 +164,8 @@ pub struct Page {
     offset: usize,
     limit: usize,
     desc: bool,
-    matcher: Matcher,
+    /// The free-text filter: every word has to match a column of the row.
+    terms: crate::search::Terms,
 }
 
 impl Page {
@@ -193,7 +194,11 @@ impl Page {
             offset: offset.unwrap_or(0) as usize,
             limit: limit as usize,
             desc,
-            matcher: Matcher::new(q)?,
+            terms: {
+                // Validates the text (no control characters).
+                Matcher::new(q)?;
+                crate::search::Terms::new(q)
+            },
         })
     }
 }
@@ -643,21 +648,23 @@ pub fn active_window(
     let page = &q.page;
     let mut keep: Vec<u32> = (0..raw.rows.len() as u32)
         .filter(|&i| {
-            if page.matcher.is_any() {
+            if page.terms.is_any() {
                 return true;
             }
-            let m = &raw.rows[i as usize];
-            [
-                Some(m.index.as_str()),
-                sources[i as usize],
-                m.target.as_deref(),
-                Some(reasons[i as usize]),
-                Some(m.recovery_type.as_str()),
-                Some(m.stage.as_str()),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|f| page.matcher.matches(f))
+            // The row as the screen shows it, plus the estimated time left.
+            let (m, reason) = (&raw.rows[i as usize], reasons[i as usize]);
+            let primary = primary_of(m, reason, relocations);
+            let row = to_row(m, reason, primary, sources[i as usize]);
+            let mut text = crate::search::values_lower(&row);
+            if primary == Some(false) {
+                text.push(crate::search::SEP);
+                text.push_str("replica");
+            }
+            if let Some(ms) = remaining_ms(m.bytes_recovered, m.bytes_to_copy, m.time_ms) {
+                text.push(crate::search::SEP);
+                text.push_str(&crate::search::format_duration(ms));
+            }
+            page.terms.matches(&text)
         })
         .collect();
     let desc = page.desc;
@@ -1455,14 +1462,16 @@ pub fn planned_window(data: &PlannedData, q: &PlannedWindowQuery) -> PlannedResp
     let page = &q.page;
     let mut keep: Vec<u32> = (0..data.moves.len() as u32)
         .filter(|&i| {
-            if page.matcher.is_any() {
+            if page.terms.is_any() {
                 return true;
             }
             let m = &data.moves[i as usize];
-            [Some(m.index.as_str()), m.from.as_deref(), m.to.as_deref()]
-                .into_iter()
-                .flatten()
-                .any(|f| page.matcher.matches(f))
+            let mut text = crate::search::values_lower(m);
+            if m.primary == Some(false) {
+                text.push(crate::search::SEP);
+                text.push_str("replica");
+            }
+            page.terms.matches(&text)
         })
         .collect();
     let desc = page.desc;
@@ -2095,6 +2104,30 @@ mod tests {
     }
 
     #[test]
+    fn active_free_text_searches_every_column() {
+        let raw = raw();
+        let known = reloc(&[("a", 0, "n2"), ("b", 3, "n3")]);
+        let run = |text: &str| {
+            let q = ActiveQuery::parse(&RelocationQuery {
+                q: Some(text.to_owned()),
+                ..Default::default()
+            })
+            .expect("query");
+            active_window(&raw, &known, &q)
+                .rows
+                .into_iter()
+                .map(|r| r.index)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(run("relocation"), ["a", "b"]);
+        // The percent, the byte figures, and the words of each row.
+        assert_eq!(run("42.5"), ["a"]);
+        assert_eq!(run("425"), ["a"]);
+        assert_eq!(run("relocation 42.5"), ["a"]);
+        assert!(run("relocation zzz").is_empty());
+    }
+
+    #[test]
     fn the_estimate_matches_the_screen_and_sorts_with_unknowns_last() {
         // Half done after 10 s: 10 s left; a quarter after 6 s: 18 s left; too young: no estimate.
         assert_eq!(
@@ -2364,6 +2397,29 @@ mod tests {
         let w = planned_window(&data, &q(&|q| q.offset = Some(5)));
         assert!(w.rows.is_empty());
         assert_eq!(w.matched, 2);
+    }
+
+    #[test]
+    fn planned_free_text_searches_every_column() {
+        let b = parse_balance(BALANCE.as_bytes()).expect("parse");
+        let data = planned_from_balance(b, &HashMap::new(), None);
+        let run = |text: &str| {
+            let q = PlannedWindowQuery::parse(&PlannedQuery {
+                q: Some(text.to_owned()),
+                ..Default::default()
+            })
+            .expect("query");
+            planned_window(&data, &q)
+                .rows
+                .into_iter()
+                .map(|r| r.index)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(run("warm-1"), ["idx-a", "idxAb"]);
+        assert_eq!(run("hot-1 warm-1 primary"), ["idx-a"]);
+        assert_eq!(run("replica"), ["idxAb"]);
+        assert!(run("hot-1 hot-3").is_empty());
+        assert!(run("zzz").is_empty());
     }
 
     #[test]

@@ -316,6 +316,30 @@ pub struct Counts {
 }
 
 impl Cluster {
+    /// Makes the nodes differ the way a cluster in the middle of an upgrade or spread over
+    /// networks does, for tests that filter the Nodes table by version or address: every fifth
+    /// node reports `8.14.2`, every seventh (of the rest) `8.15.1`, the others keep the version of
+    /// the cluster; the nodes on a position of 1 and 2 modulo 3 move to `10.1.x.y` and
+    /// `172.16.x.y`, the rest stay in `10.0.x.y`. The elected master and the first node keep
+    /// theirs, so the cluster version and the first row do not change.
+    pub fn mix_nodes(&mut self) {
+        for (i, node) in self.nodes.iter_mut().enumerate() {
+            if i == 0 || node.elected_master {
+                continue;
+            }
+            if i % 5 == 3 {
+                node.version = "8.14.2".to_owned();
+            } else if i % 7 == 5 {
+                node.version = "8.15.1".to_owned();
+            }
+            match i % 3 {
+                1 => node.ip = format!("10.1.{}.{}", i / 250, i % 250 + 1),
+                2 => node.ip = format!("172.16.{}.{}", i / 250, i % 250 + 1),
+                _ => {}
+            }
+        }
+    }
+
     /// Rows of `shards` that belong to `index`.
     pub fn index_shards(&self, index: u32) -> Range<usize> {
         let lo = self.shards.partition_point(|s| s.index < index);

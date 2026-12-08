@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   // The paged, searchable, sortable list of data streams.
   import { untrack } from 'svelte';
   import type { DataStreamRow } from '../api-types/DataStreamRow';
@@ -27,7 +28,6 @@
 
   const TEXT = {
     search: 'Filter data streams',
-    searchPlaceholder: 'Filter by name, template, or policy (text, or a pattern with *)',
     hidden: 'Show hidden and system streams',
     lastWrite: 'Load last write',
     lastWriteHint:
@@ -175,13 +175,14 @@
     <span class="sr">{TEXT.search}</span>
     <input
       type="search"
-      placeholder={TEXT.searchPlaceholder}
+      placeholder={filterPlaceholder('dataStreams')}
       bind:value={query.q}
       autocomplete="off"
       spellcheck="false"
       data-testid="ds-search"
     />
   </label>
+  <Hint text={filterHint('dataStreams')} label={FILTER_HINT_LABEL} />
   <label class="switch">
     <input type="checkbox" bind:checked={query.hidden} data-testid="ds-hidden" />
     <span>{TEXT.hidden}</span>

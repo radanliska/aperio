@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import { untrack } from 'svelte';
   import type { IlmIndexRow } from '../api-types/IlmIndexRow';
   import type { IlmIndexWindow } from '../api-types/IlmIndexWindow';
@@ -20,7 +21,6 @@
       'The lifecycle state of indices: which policy manages each, the phase, action, and step it is on, its age, and whether a step failed. By default only indices that have a policy are listed; the name filter is sent to Elasticsearch, so a huge cluster is never read in full.',
     introLabel: 'About the lifecycle state of indices',
     searchName: 'Filter indices by name',
-    namePlaceholder: 'Index name (text, or a pattern with *)',
     policy: 'Policy',
     policyPlaceholder: 'Any policy',
     phase: 'Phase',
@@ -154,13 +154,14 @@
       <span class="sr">{TEXT.searchName}</span>
       <input
         type="search"
-        placeholder={TEXT.namePlaceholder}
+        placeholder={filterPlaceholder('ilmIndices')}
         bind:value={query.q}
         autocomplete="off"
         spellcheck="false"
         data-testid="ilm-index-search"
       />
     </label>
+    <Hint text={filterHint('ilmIndices')} label={FILTER_HINT_LABEL} />
     <div class="pol">
       <IndexCombobox bind:value={query.policy} {apiBase} fixed={policyNames} label={TEXT.policy} placeholder={TEXT.policyPlaceholder} testid="ilm-index-policy" />
     </div>

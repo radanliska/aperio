@@ -460,7 +460,7 @@ async fn filters_sort_and_paging_run_on_the_server() {
     assert_eq!(joined, sorted);
     joined.dedup();
     assert_eq!(joined.len(), 78);
-    // A name filter goes to Elasticsearch as the index expression.
+    // A name filter runs on the cached table.
     let some = names(&all, "index")[3].clone();
     let w = ok(
         &h,
@@ -483,7 +483,7 @@ async fn filters_sort_and_paging_run_on_the_server() {
             .all(|r| r["index"].as_str().unwrap().starts_with(&some))
     );
     assert_eq!(
-        ok(&h, "/api/c/mock/ilm/indices?q=zzzz-none").await["total"],
+        ok(&h, "/api/c/mock/ilm/indices?q=zzzz-none").await["matched"],
         0
     );
 }
@@ -497,10 +497,7 @@ async fn bad_table_queries_are_refused_without_asking_elasticsearch() {
         "dir=up",
         "phase=lukewarm",
         "policy=a%20b",
-        "q=a%2Cb",
-        "q=a%2Fb",
         "q=a%01",
-        "q=-x*",
         "only_errors=maybe",
     ] {
         let r = h.get(&format!("/api/c/mock/ilm/indices?{q}")).await;
@@ -539,10 +536,11 @@ async fn one_table_is_fetched_once_for_every_view_of_it_and_filtered_by_the_fetc
         ok(&h, &format!("/api/c/mock/ilm/indices?{q}")).await;
     }
     assert_eq!(explains(&mock), 1);
-    // Another fetch key (the flags or the name filter) is another table.
+    // Another fetch key (the flags) is another table; a text filter is not part of the key.
     ok(&h, "/api/c/mock/ilm/indices?only_errors=true").await;
+    assert_eq!(explains(&mock), 2);
     ok(&h, "/api/c/mock/ilm/indices?q=logs").await;
-    assert_eq!(explains(&mock), 3);
+    assert_eq!(explains(&mock), 2);
     // The request Elasticsearch saw is filtered and carries the flags.
     let seen = mock.faults().requests_seen();
     assert!(

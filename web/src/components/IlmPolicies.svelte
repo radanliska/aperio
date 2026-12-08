@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import { untrack } from 'svelte';
   import type { IlmPolicyDetail } from '../api-types/IlmPolicyDetail';
   import type { IlmPolicyRow } from '../api-types/IlmPolicyRow';
@@ -35,7 +36,6 @@
       'A lifecycle policy says how an index ages: which phases it goes through (hot, warm, cold, frozen, delete), when each starts, and what runs there (rollover, shrink, force merge, delete, and so on). Every change opens a review of the exact request first.',
     introLabel: 'About policies',
     search: 'Filter policies',
-    searchPlaceholder: 'Filter by name (text, or a pattern with *)',
     create: 'New policy',
     refresh: 'Refresh',
     checked: 'Checked',
@@ -270,13 +270,14 @@
       <span class="sr">{TEXT.search}</span>
       <input
         type="search"
-        placeholder={TEXT.searchPlaceholder}
+        placeholder={filterPlaceholder('ilmPolicies')}
         bind:value={query.q}
         autocomplete="off"
         spellcheck="false"
         data-testid="ilm-policy-search"
       />
     </label>
+    <Hint text={filterHint('ilmPolicies')} label={FILTER_HINT_LABEL} />
     <button
       type="button"
       class="primary"

@@ -25,7 +25,8 @@ use serde_json::{Map, Value, json};
 use crate::client::{BasicAuth, EsClient, WriteMethod};
 use crate::detail::{path_segment, validate_index_name};
 use crate::error::EsError;
-use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, NameMatcher, QueryError};
+use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, QueryError};
+use crate::search::{Flags, SearchIndex, Terms, values_lower};
 use crate::snapshot::{ClusterSnapshot, now_ms};
 use crate::ttlcache::TtlCache;
 
@@ -257,33 +258,6 @@ fn validate_phase(what: &str, value: &str) -> Result<(), QueryError> {
     } else {
         Err(bad(format!("{what} must be one of {}", PHASES.join(", "))))
     }
-}
-
-/// The index expression of the explain call from the name filter: nothing is `*`, a text
-/// without `*` is a substring (`*text*`), anything with `*` is used as typed. Lower-cased
-/// (index names are), and checked so it cannot change the meaning of the URL.
-pub fn explain_pattern(q: Option<&str>) -> Result<String, QueryError> {
-    let q = q.map(str::trim).unwrap_or("");
-    if q.is_empty() {
-        return Ok("*".to_owned());
-    }
-    check_q(q)?;
-    if q.len() > 255 {
-        return Err(bad("the name filter is longer than 255 bytes"));
-    }
-    if q.chars()
-        .any(|c| c.is_whitespace() || FORBIDDEN.contains(c))
-    {
-        return Err(bad(
-            "the name filter must not contain spaces or any of \\ / , ? \" < > | # : %",
-        ));
-    }
-    let q = q.to_lowercase();
-    let pattern = if q.contains('*') { q } else { format!("*{q}*") };
-    if pattern.starts_with(['_', '-', '+']) {
-        return Err(bad("the name filter must not start with _, - or +"));
-    }
-    Ok(pattern)
 }
 
 // ---- phase summary ----
@@ -546,6 +520,7 @@ pub struct PolicyTable {
     /// index (`warm: shrink`), for the capacity planner. Policies without any are absent.
     unmodelled: HashMap<String, Vec<String>>,
     pub taken_at: i64,
+    search: SearchIndex,
 }
 
 impl std::fmt::Debug for PolicyTable {
@@ -604,13 +579,16 @@ pub fn parse_policies(bytes: &[u8], taken_at: i64) -> Result<PolicyTable, EsErro
         .collect();
     rows.sort_by(|(a, _), (b, _)| cmp_ci(&a.name, &b.name).then_with(|| a.name.cmp(&b.name)));
     let (rows, index_hashes) = rows.into_iter().unzip();
-    Ok(PolicyTable {
+    let table = PolicyTable {
         rows,
         index_hashes,
         data_bytes: std::sync::OnceLock::new(),
         unmodelled,
         taken_at,
-    })
+        search: SearchIndex::default(),
+    };
+    table.search_text();
+    Ok(table)
 }
 
 /// The actions of the warm, cold, and frozen phases that change what an index occupies: shrink,
@@ -755,6 +733,12 @@ impl PolicyTable {
         })
     }
 
+    /// The text the free-text filter searches, one lowercase string per policy: every column as
+    /// the screen shows it. Built once per table.
+    pub fn search_text(&self) -> &crate::search::RowText {
+        self.search.of(&self.rows, Flags::Plain)
+    }
+
     /// Search, sort and cut one window. Pure CPU: see [`policy_window`].
     pub fn window(&self, query: &IlmPolicyQuery) -> Result<IlmPolicyWindow, QueryError> {
         self.window_with(query, None)
@@ -776,10 +760,16 @@ impl PolicyTable {
         };
         let q = query.q.as_deref().unwrap_or("");
         check_q(q)?;
-        let matcher = NameMatcher::new(Some(q));
+        let terms = Terms::new(Some(q));
+        let text = self.search_text();
         let mut ids: Vec<u32> = (0..self.rows.len() as u32)
             .filter(|&i| {
-                matcher.is_any() || matcher.matches(&self.rows[i as usize].name.to_lowercase())
+                // The size of the data is a column of the request (`usage`); it is tried for a
+                // row whose cached text did not match.
+                terms.matches_with(text.get(i as usize), || {
+                    let bytes = sizes?.get(i as usize).copied()?;
+                    Some(values_lower(&serde_json::json!({ "data_bytes": bytes })))
+                })
             })
             .collect();
         if let Some(column) = sort {
@@ -1000,7 +990,12 @@ impl ExplainFetch {
     /// From the query of the endpoint; validates the name filter.
     pub fn from_query(query: &IlmIndexQuery) -> Result<Self, QueryError> {
         Ok(Self {
-            pattern: explain_pattern(query.q.as_deref())?,
+            // The text filter runs on the table, over every column; Elasticsearch is always asked
+            // for all the indices, so one cached table serves every search text.
+            pattern: {
+                check_q(query.q.as_deref().unwrap_or(""))?;
+                "*".to_owned()
+            },
             only_managed: query.only_managed.unwrap_or(true),
             only_errors: query.only_errors.unwrap_or(false),
         })
@@ -1137,6 +1132,7 @@ pub struct ExplainTable {
     rows: Vec<IlmIndexRow>,
     pub truncated: bool,
     pub taken_at: i64,
+    search: SearchIndex,
 }
 
 impl std::fmt::Debug for ExplainTable {
@@ -1229,11 +1225,14 @@ pub fn parse_explain_sized(
     // The natural order, and the one the cap cuts at: by name.
     rows.sort_by(|a, b| cmp_ci(&a.index, &b.index).then_with(|| a.index.cmp(&b.index)));
     rows.truncate(MAX_ROWS);
-    Ok(ExplainTable {
+    let table = ExplainTable {
         rows,
         truncated,
         taken_at,
-    })
+        search: SearchIndex::default(),
+    };
+    table.search_text();
+    Ok(table)
 }
 
 /// Fetches and parses the explain table of one fetch (no caching). The sizes come from a
@@ -1341,7 +1340,13 @@ impl ExplainTable {
         self.rows.is_empty()
     }
 
-    /// Phase and policy filter, sort and cut one window. Pure CPU: see [`index_window`].
+    /// The text the free-text filter searches, one lowercase string per index: every column as
+    /// the screen shows it. Built once per table.
+    pub fn search_text(&self) -> &crate::search::RowText {
+        self.search.of(&self.rows, Flags::Plain)
+    }
+
+    /// Text, phase and policy filter, sort and cut one window. Pure CPU: see [`index_window`].
     pub fn window(&self, query: &IlmIndexQuery) -> Result<IlmIndexWindow, QueryError> {
         validate_index_query(query)?;
         let offset = query.offset.unwrap_or(0) as usize;
@@ -1353,11 +1358,14 @@ impl ExplainTable {
         };
         let phase = query.phase.as_deref().filter(|s| !s.is_empty());
         let policy = query.policy.as_deref().filter(|s| !s.is_empty());
+        let terms = Terms::new(query.q.as_deref());
+        let text = self.search_text();
         let mut ids: Vec<u32> = (0..self.rows.len() as u32)
             .filter(|&i| {
                 let r = &self.rows[i as usize];
                 phase.is_none_or(|p| r.phase.as_deref() == Some(p))
                     && policy.is_none_or(|p| r.policy.as_deref() == Some(p))
+                    && (terms.is_any() || terms.matches(text.get(i as usize)))
             })
             .collect();
         if let Some(column) = sort {

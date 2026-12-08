@@ -7,6 +7,8 @@
     type IndexQuery,
     type NodeQuery,
   } from '../lib/windows';
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
+  import Hint from './Hint.svelte';
   import IndexChips from './IndexChips.svelte';
 
   /**
@@ -35,21 +37,22 @@
     <span class="sr">Filter indices by name</span>
     <input
       type="search"
-      placeholder="Filter by name (substring or * glob)"
+      placeholder={filterPlaceholder('grid')}
       bind:value={view.q}
       autocomplete="off"
       spellcheck="false"
       data-testid="grid-filter"
     />
   </label>
+  <Hint text={filterHint('grid')} label={FILTER_HINT_LABEL} />
   <IndexChips {view} />
   {#if nodes}
     <label class="search nodes">
       <span class="sr">Filter nodes by name</span>
       <input
         type="search"
-        placeholder="Filter nodes by name"
-        title="Narrows the node rows only. Substring or * glob."
+        placeholder="Filter nodes by name, or any column"
+        title="Narrows the node rows only. Searches every node column (name, IP, zone, roles, master, heap, RAM, CPU, load, disk, shards, version, uptime). Text, or a pattern with *."
         bind:value={nodes.q}
         autocomplete="off"
         spellcheck="false"

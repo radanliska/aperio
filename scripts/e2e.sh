@@ -449,6 +449,7 @@ MOCK_EXTRA="${SMALL}" group nodes-units 10s
 MOCK_EXTRA="${SMALL}" group nodes-uptime 10s
 # Node-type filter on the density map and the shard matrix (backlog items 11 and 16); the perf spec needs the pristine 50k / 200 mock.
 group node-type-filter 10s
+MOCK_EXTRA="${SMALL} --mixed-nodes" group filter-all-columns 10s
 MOCK_EXTRA="${SMALL}" group zone-filter 10s
 group node-type-perf 10s
 MOCK_EXTRA="${SMALL}" group cat-recovery 10s

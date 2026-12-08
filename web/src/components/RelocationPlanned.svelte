@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { PlannedMove } from '../api-types/PlannedMove';
@@ -199,13 +200,14 @@
           <span class="sr">Filter planned moves</span>
           <input
             type="search"
-            placeholder="Filter by index or node"
+            placeholder={filterPlaceholder('planned')}
             bind:value={view.q}
             autocomplete="off"
             spellcheck="false"
             data-testid="planned-filter"
           />
         </label>
+        <Hint text={filterHint('planned')} label={FILTER_HINT_LABEL} />
         <button type="button" onclick={() => void ctx.refreshNow()}>Refresh</button>
         <span class="count" data-testid="planned-count">{countText}<Hint text={WHY.columnHint} label="About why a move has not started" align="end" /></span>
         {#if asOf}<span class="asof" title="Elasticsearch is asked at most every 5 seconds">as of {asOf}</span>{/if}

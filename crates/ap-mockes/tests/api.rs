@@ -203,6 +203,30 @@ fn invariants_hold() {
 }
 
 #[tokio::test]
+async fn mixed_nodes_differ_in_version_and_address_range() {
+    let mut cluster = small(1);
+    cluster.mix_nodes();
+    let (app, _) = router(cluster, None);
+    let (status, v) = get_json(&app, "/_cat/nodes?format=json&h=name,ip,version").await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = v.as_array().unwrap();
+    assert_eq!(rows.len(), 40);
+    let count = |pred: &dyn Fn(&Value) -> bool| rows.iter().filter(|r| pred(r)).count();
+    let version = |r: &Value, want: &str| r["version"] == want;
+    assert!(count(&|r| version(r, "8.15.0")) > 20);
+    assert!(count(&|r| version(r, "8.14.2")) >= 5);
+    assert!(count(&|r| version(r, "8.15.1")) >= 2);
+    let ip = |r: &Value, prefix: &str| r["ip"].as_str().unwrap().starts_with(prefix);
+    assert!(count(&|r| ip(r, "10.0.")) >= 10);
+    assert!(count(&|r| ip(r, "10.1.")) >= 10);
+    assert!(count(&|r| ip(r, "172.16.")) >= 10);
+    // The cluster version (the elected master) and the first row are unchanged.
+    let (_, root) = get_json(&app, "/").await;
+    assert_eq!(root["version"]["number"], "8.15.0");
+    assert_eq!(rows[0]["ip"], "10.0.0.1");
+}
+
+#[tokio::test]
 async fn root_and_authenticate() {
     let (app, _) = router(small(1), None);
     let (status, v) = get_json(&app, "/").await;

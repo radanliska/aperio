@@ -124,6 +124,10 @@ struct Args {
     /// start after the cluster is made green, so only they are in flight.
     #[arg(long, conflicts_with = "broken")]
     healthy: bool,
+    /// Give the nodes mixed versions (8.14.2, 8.15.1) and three address ranges (10.0.x.y,
+    /// 10.1.x.y, 172.16.x.y), for tests that filter the Nodes table by them.
+    #[arg(long)]
+    mixed_nodes: bool,
 }
 
 fn csv(list: &str) -> Vec<&str> {
@@ -153,8 +157,12 @@ async fn main() -> std::io::Result<()> {
     let relocating = args.relocating;
     let broken = args.broken;
     let healthy = args.healthy;
+    let mixed_nodes = args.mixed_nodes;
     let cluster = tokio::task::spawn_blocking(move || {
         let mut cluster = generate(&opts);
+        if mixed_nodes {
+            cluster.mix_nodes();
+        }
         ap_mockes::dated::add_dated_streams(&mut cluster, broken);
         if healthy {
             cluster.make_healthy();

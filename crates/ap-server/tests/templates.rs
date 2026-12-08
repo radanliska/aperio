@@ -95,8 +95,10 @@ async fn paging_sort_and_search() {
     // Components are searched too.
     let by_component = list(&h, "composable", "q=mock-app-mappings").await;
     assert_eq!(names(&by_component), ["mock-app"]);
-    let glob = list(&h, "composable", "q=mock-m*").await;
-    assert_eq!(names(&glob), ["mock-metrics"]);
+    // A pattern matches one whole value of any column: the name of `mock-metrics`, and the
+    // overlaps column of the low catch-all, which lists it.
+    let glob = list(&h, "composable", "q=mock-met*").await;
+    assert_eq!(names(&glob), ["mock-catchall-low", "mock-metrics"]);
     let r = h.get("/api/c/mock/templates/composable?sort=nope").await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     let r = h.get("/api/c/mock/templates/strange").await;

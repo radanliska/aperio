@@ -9,6 +9,7 @@ use ap_api::{IndexRow, NodeAttr, NodeRow};
 use rustc_hash::FxHashMap;
 
 use crate::parse::{RowSink, Val};
+use crate::search::{RowText, row_values};
 use crate::sort::{
     IndexSort, NameOrder, NodeSort, SortCache, SortDir, f64_key, i64_key, perm_by_key,
 };
@@ -66,6 +67,19 @@ impl StrArena {
             self.data.push_str(s);
         }
         self.close();
+    }
+
+    /// Appends every string of `other`.
+    pub fn extend_from(&mut self, other: &StrArena) {
+        let base = u32::try_from(self.data.len()).unwrap_or(u32::MAX);
+        self.data.push_str(&other.data);
+        self.offsets.extend(
+            other
+                .offsets
+                .iter()
+                .skip(1)
+                .map(|&o| base.saturating_add(o)),
+        );
     }
 
     fn close(&mut self) {
@@ -170,6 +184,8 @@ pub struct IndexTable {
     pub pri_store_total: u64,
     name_order: NameOrder,
     sorts: SortCache,
+    /// The free-text search string of every row (see [`crate::search`]); built on first use.
+    search: OnceLock<RowText>,
 }
 
 impl Default for IndexTable {
@@ -193,6 +209,7 @@ impl Default for IndexTable {
             pri_store_total: 0,
             name_order: NameOrder::default(),
             sorts: SortCache::new(IndexSort::ALL.len()),
+            search: OnceLock::new(),
         }
     }
 }
@@ -235,6 +252,21 @@ impl IndexTable {
 
     pub fn created_of(&self, i: usize) -> Option<i64> {
         self.created.get(i).copied().filter(|&c| c != NULL_I64)
+    }
+
+    /// What the free-text filter of the Indices screen searches: the values of every column of
+    /// the row, one lowercase string per index. Built once per table, on first use.
+    pub fn search_text(&self) -> &RowText {
+        self.search.get_or_init(|| {
+            RowText::build(self.len(), |i| {
+                let mut t = row_values(&self.row(i));
+                if self.closed.get(i).copied().unwrap_or(false) {
+                    t.push('\n');
+                    t.push_str("closed");
+                }
+                t
+            })
+        })
     }
 
     pub fn row(&self, i: usize) -> IndexRow {
@@ -310,6 +342,7 @@ impl IndexTable {
             + (self.shard_count.capacity() + self.unassigned_count.capacity()) * 4
             + self.name_order.order.len() * 8
             + self.sorts.heap_bytes()
+            + self.search.get().map_or(0, RowText::heap_bytes)
     }
 }
 
@@ -411,6 +444,8 @@ pub struct NodeTable {
     pub attrs: NodeAttrs,
     name_order: NameOrder,
     sorts: SortCache,
+    /// The free-text search string of every row (see [`crate::search`]); built on first use.
+    search: OnceLock<RowText>,
 }
 
 impl Default for NodeTable {
@@ -441,6 +476,7 @@ impl Default for NodeTable {
             attrs: NodeAttrs::default(),
             name_order: NameOrder::default(),
             sorts: SortCache::new(NodeSort::ALL.len()),
+            search: OnceLock::new(),
         }
     }
 }
@@ -499,6 +535,28 @@ impl NodeTable {
 
     pub fn name(&self, i: usize) -> &str {
         self.names.get(i)
+    }
+
+    /// What the free-text filter of the Nodes screen searches: the values of every column of the
+    /// row plus the name of each role, one lowercase string per node. Built once per table, on
+    /// first use (after the attributes, processor and shard counts are set).
+    pub fn search_text(&self) -> &RowText {
+        self.search.get_or_init(|| {
+            RowText::build(self.len(), |i| {
+                let mut t = row_values(&self.row(i));
+                for word in role_words(self.roles.get(i)) {
+                    t.push('\n');
+                    t.push_str(word);
+                }
+                t
+            })
+        })
+    }
+
+    /// Forgets the search strings, for tests that change the table after the snapshot was built.
+    #[cfg(test)]
+    pub(crate) fn reset_search(&mut self) {
+        self.search = OnceLock::new();
     }
 
     pub fn row(&self, i: usize) -> NodeRow {
@@ -716,6 +774,7 @@ impl NodeTable {
             + self.attrs.heap_bytes()
             + self.name_order.order.len() * 8
             + self.sorts.heap_bytes()
+            + self.search.get().map_or(0, RowText::heap_bytes)
     }
 }
 
@@ -849,6 +908,33 @@ pub mod role {
             _ => return None,
         })
     }
+}
+
+/// The names of the roles in a `node.role` string (`hs`, `-`): the role name with and without its
+/// `data_` prefix, and the words the screen's tooltips use.
+pub fn role_words(letters: &str) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for c in letters.chars() {
+        out.extend_from_slice(match c {
+            'c' => &["data_cold", "cold", "data cold"][..],
+            'd' => &["data"],
+            'f' => &["data_frozen", "frozen", "data frozen"],
+            'h' => &["data_hot", "hot", "data hot"],
+            'i' => &["ingest"],
+            'l' => &["ml", "machine learning"],
+            'm' => &["master", "master-eligible"],
+            'r' => &["remote_cluster_client", "remote", "remote cluster client"],
+            's' => &["data_content", "content", "data content"],
+            't' => &["transform"],
+            'v' => &["voting_only", "voting only"],
+            'w' => &["data_warm", "warm", "data warm"],
+            _ => &[],
+        });
+    }
+    if role_bits(letters) & role::COORDINATING != 0 {
+        out.extend_from_slice(&["coordinating", "coordinating only"]);
+    }
+    out
 }
 
 /// The role bits of a `node.role` string (`dim`, `hs`, `-`), including the virtual coordinating bit.

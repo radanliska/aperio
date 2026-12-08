@@ -111,15 +111,20 @@ async fn bad_input_is_refused_before_elasticsearch() {
         assert_eq!(kind(&r), "bad_request", "{name}");
     }
     let r = h
-        .put("/api/c/mock/indices/ok", &json!({"settings": []}))
+        .put("/api/c/mock/indices/zz-bad-body", &json!({"settings": []}))
         .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    let r = h.put("/api/c/mock/indices/ok", &json!({"extra": {}})).await;
+    let r = h
+        .put("/api/c/mock/indices/zz-bad-body", &json!({"extra": {}}))
+        .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    let r = h.put("/api/c/mock/indices/ok", &json!([1])).await;
+    let r = h.put("/api/c/mock/indices/zz-bad-body", &json!([1])).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     // Nothing was created.
-    let list = h.get("/api/c/mock/indices?q=ok&limit=5").await.value();
+    let list = h
+        .get("/api/c/mock/indices?q=zz-bad-body&limit=5")
+        .await
+        .value();
     assert_eq!(list["matched"], 0, "{list}");
 }
 

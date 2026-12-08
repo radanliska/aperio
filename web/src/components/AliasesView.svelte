@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import { untrack } from 'svelte';
   import type { AliasRow } from '../api-types/AliasRow';
   import type { AliasWindow } from '../api-types/AliasWindow';
@@ -29,7 +30,6 @@
       'Aliases are other names for indices: an application searches or writes through an alias and you decide which indices stand behind it. Every change opens a review of the exact request first.',
     introLabel: 'About aliases',
     search: 'Filter aliases',
-    searchPlaceholder: 'Filter by alias or index (text, or a pattern with *)',
     add: 'Add alias',
     move: 'Move alias',
     actions: 'Edit actions',
@@ -178,13 +178,14 @@
       <span class="sr">{TEXT.search}</span>
       <input
         type="search"
-        placeholder={TEXT.searchPlaceholder}
+        placeholder={filterPlaceholder('aliases')}
         bind:value={query.q}
         autocomplete="off"
         spellcheck="false"
         data-testid="alias-search"
       />
     </label>
+    <Hint text={filterHint('aliases')} label={FILTER_HINT_LABEL} />
     <button
       type="button"
       class="primary"

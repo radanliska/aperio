@@ -18,8 +18,9 @@ sort: string | null,
  */
 dir: string | null, 
 /**
- * Index name filter: a substring, or a pattern over the whole name when it contains `*`.
- * Sent to Elasticsearch as the index expression, so only matching indices are fetched.
+ * Free text over every column of the table: whitespace separated words that all have to be
+ * found (case-insensitive substrings), or `*` patterns that match one value whole. Runs on
+ * the cached table; Elasticsearch is always asked for all the indices.
  */
 q: string | null, 
 /**

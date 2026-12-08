@@ -50,6 +50,7 @@ pub mod rates;
 pub mod relocating;
 pub mod routing;
 pub mod sampling;
+pub mod search;
 pub mod searchanalysis;
 pub mod snapshot;
 pub mod snapshots;
@@ -73,8 +74,8 @@ pub use progress::{BuildProgress, Phase, ProgressView};
 pub use query::{
     DEFAULT_LIMIT, MAX_LIMIT, NodeRates, NodeSortValues, QueryError, count_filter, etag,
     etag_matches, index_window_needs_rates, indices_window, indices_window_rated,
-    node_sort_needs_values, nodes_window, nodes_window_rated, nodes_window_sorted,
-    nodes_window_with, resolve_filter, summary,
+    node_sort_needs_values, nodes_window, nodes_window_full, nodes_window_rated,
+    nodes_window_sorted, nodes_window_with, resolve_filter, summary,
 };
 pub use snapshot::{ClusterSnapshot, fetch_snapshot, fetch_snapshot_tracked, now_ms};
 pub use sort::{IndexSort, NodeSort, SortDir};

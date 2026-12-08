@@ -133,6 +133,14 @@ async fn main() {
         rss_mb()
     );
 
+    println!(
+        "text filter strings: indices {:.1} MB ({} rows), nodes {:.3} MB ({} rows)",
+        snap.indices.search_text().heap_bytes() as f64 / 1e6,
+        snap.indices.search_text().len(),
+        snap.nodes.search_text().heap_bytes() as f64 / 1e6,
+        snap.nodes.search_text().len()
+    );
+
     // ---- CPU cost of decoding and parsing alone (bodies fetched once, parsed on this thread)
     {
         use ap_es::snapshot::{HEALTH_PATH, INDICES_PATH, NODES_PATH, SHARDS_PATH};

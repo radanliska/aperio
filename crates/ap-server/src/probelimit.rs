@@ -84,7 +84,7 @@ mod tests {
         assert!(l.try_acquire("erin").is_none(), "four in total");
         // A refused caller is not remembered as running.
         drop(a);
-        assert!(l.try_acquire("erin").is_some());
+        let _e = l.try_acquire("erin").expect("a slot is free again");
         assert!(l.try_acquire("alice").is_none(), "four again");
     }
 
