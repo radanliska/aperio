@@ -6,6 +6,7 @@
 //! (cluster, user) with single-flight refresh, and [`query`] cuts windows out of it.
 
 pub mod aliases;
+pub mod allocadvice;
 pub mod analysis;
 pub mod cache;
 pub mod capabilities;

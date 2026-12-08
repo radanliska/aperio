@@ -270,6 +270,7 @@ export const FACT_LABELS: Record<string, string> = {
   can_remain_on_current_node: 'May it stay on its node?',
   can_rebalance_cluster: 'Is the cluster allowed to rebalance?',
   can_rebalance_to_other_node: 'Would a move to another node help?',
+  can_move_to_other_node: 'May it move to another node?',
 };
 
 /** CSS class of a decision chip: yes is fine, throttled and awaiting are waiting, the rest is a no. */

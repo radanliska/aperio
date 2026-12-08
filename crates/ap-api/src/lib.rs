@@ -35,6 +35,9 @@ pub use searchanalysis::*;
 pub mod relocating;
 pub use relocating::*;
 
+pub mod allocation;
+pub use allocation::*;
+
 pub mod console;
 pub use console::*;
 
