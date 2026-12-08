@@ -61,6 +61,7 @@ const ENTRIES: Record<string, Text | { text: Text }> = {
   auth_ok: { text: 'The cluster accepted the account.' },
   auth_open: { text: 'The cluster answered without credentials: security is off, or anonymous access is allowed.' },
   auth_failed: { text: 'The cluster did not accept the account.' },
+  front_refused: { text: (s) => `Something in front of the cluster answered HTTP ${p(s, 'status')} itself, not Elasticsearch, so the account was not tested.` },
   auth_unknown: { text: 'Not tested: the answer was not an Elasticsearch login answer.' },
   needs_credentials: { text: 'The cluster asks for credentials (HTTP 401). It is reachable; type an account to test the rest.' },
   identity_ok: { text: (s) => `Elasticsearch ${p(s, 'version')}, cluster ${p(s, 'cluster_name')}.` },

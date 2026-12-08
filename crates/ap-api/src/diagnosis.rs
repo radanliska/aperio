@@ -17,9 +17,6 @@ pub struct DiagnosisCause {
     pub code: String,
     /// How sure the diagnosis is (`U1` confirmed ... `U5` guess; see [`Uncertainty`]).
     pub uncertainty: Uncertainty,
-    /// False when the text this cause is recognized by was never captured on a live cluster (it
-    /// comes from the documentation or is inferred), so the level is never better than `U3`.
-    pub seen_live: bool,
     pub params: Vec<AdviceParam>,
 }
 

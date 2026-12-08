@@ -11,3 +11,9 @@ Reset | https to a listener that closes at once | connection failed: Connection 
 Reset | http to a listener that resets | request failed: Connection reset by peer (os error 54)
 EmptyReply | http to the https port of ES 8.19 | request failed: connection closed before message completed
 EmptyReply | http to the https port of ES 9.3 | request failed: connection closed before message completed
+TlsHostname | certificate for another host name (own CA, local TLS listener) | connection failed: invalid peer certificate: NotValidForName
+TlsExpired | expired certificate (own CA, local TLS listener) | connection failed: invalid peer certificate: Other(OtherError("“<cluster>” certificate is expired: -67818"))
+TlsUntrusted | certificate of a private CA that is not trusted (local TLS listener) | connection failed: invalid peer certificate: UnknownIssuer
+BodyBroke | answer cut short by the server | connection broke while reading the response: end of file before message length reached
+Unreachable | IPv6 link-local address with no route (TCP stage) | No route to host (os error 65)
+Refused | IPv6 address while the listener is bound to IPv4 only (TCP stage) | Connection refused (os error 61)

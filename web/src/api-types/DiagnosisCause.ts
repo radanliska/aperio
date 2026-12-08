@@ -14,9 +14,4 @@ code: string,
 /**
  * How sure the diagnosis is (`U1` confirmed ... `U5` guess; see [`Uncertainty`]).
  */
-uncertainty: Uncertainty, 
-/**
- * False when the text this cause is recognized by was never captured on a live cluster (it
- * comes from the documentation or is inferred), so the level is never better than `U3`.
- */
-seen_live: boolean, params: Array<AdviceParam>, };
+uncertainty: Uncertainty, params: Array<AdviceParam>, };

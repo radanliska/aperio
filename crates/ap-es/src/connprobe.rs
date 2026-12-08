@@ -46,6 +46,7 @@ pub const CODES: &[&str] = &[
     "auth_ok",
     "auth_open",
     "auth_failed",
+    "front_refused",
     "auth_unknown",
     "needs_credentials",
     "identity_ok",
@@ -416,6 +417,22 @@ pub fn interpret_root(
             let f = failure.expect("a failure");
             let diagnosis = diagnose_failure(&f);
             let raw = es_shaped.then(|| f.reason.clone().unwrap_or_default());
+            if !es_shaped {
+                // A 401 or 403 that is not Elasticsearch's (a proxy, a firewall, a web server in
+                // front of it): the account was never tested, and the cluster did not ask.
+                let mut refused = failed(ProbeStageId::Auth, "front_refused", diagnosis, None);
+                refused.params = vec![
+                    param("status", status.to_string()),
+                    param("body", f.shape.name()),
+                ];
+                stages.push(refused);
+                stages.push(skipped(ProbeStageId::Identity, "not_reached"));
+                return RootStages {
+                    stages,
+                    account: AccountOutcome::NotTested,
+                    can_read: false,
+                };
+            }
             if !account {
                 // Reachable and asking for credentials: as far as the test can go without an account.
                 stages.push(skipped(ProbeStageId::Auth, "needs_credentials"));
@@ -783,12 +800,15 @@ pub async fn run(client: &EsClient, auth: &BasicAuth, facts: &Facts, limits: &Li
             stages.push(interpret_health(reply, sent.elapsed()));
         }
     } else {
+        // "Needs credentials" only where the cluster said so (a 401 on `GET /`); any other stop,
+        // a wrong scheme or a page that is not Elasticsearch, is just not reached.
+        let asked = stages.iter().any(|s| s.code == "needs_credentials");
         fill_rest(
             &mut stages,
-            if account || root.account == AccountOutcome::Rejected {
-                "not_reached"
-            } else {
+            if asked && !account && root.account != AccountOutcome::Rejected {
                 "needs_credentials"
+            } else {
+                "not_reached"
             },
         );
     }
@@ -957,15 +977,44 @@ mod tests {
     }
 
     #[test]
-    fn a_readonlyrest_403_is_not_taken_for_an_accepted_account() {
-        let body = br#"{"error":{"type":"forbidden_response","reason":"Forbidden by ReadonlyREST plugin"},"status":403}"#;
+    fn a_403_that_is_not_the_native_privilege_refusal_is_not_an_accepted_account() {
+        // The text of an access layer other than Elasticsearch's own security (it has no entry in
+        // the catalog, so the raw text is shown and no cause is guessed).
+        let body = br#"{"error":{"type":"forbidden_response","reason":"Forbidden by an access layer"},"status":403}"#;
         let r = root(reply(403, body), true, false, true);
         assert_eq!(r.stages[2].status, Failed);
         assert_eq!(
             r.stages[2].diagnosis.as_ref().unwrap().primary.code,
-            "forbidden_ror"
+            "unknown"
+        );
+        assert_eq!(
+            r.stages[2].raw.as_deref(),
+            Some("Forbidden by an access layer")
         );
         assert_eq!(r.account, AccountOutcome::Rejected);
+    }
+
+    #[test]
+    fn a_401_or_403_of_a_proxy_is_not_the_cluster_asking_for_credentials() {
+        for (status, body, code) in [
+            (
+                401,
+                "<html>401 Authorization Required</html>",
+                "unauthorized_front",
+            ),
+            (403, "<html>403 Forbidden</html>", "forbidden_front"),
+            (403, "", "forbidden_front"),
+        ] {
+            for account in [false, true] {
+                let r = root(reply(status, body.as_bytes()), true, false, account);
+                assert_eq!(r.stages[2].status, Failed, "{status} {account}");
+                assert_eq!(r.stages[2].code, "front_refused");
+                assert_eq!(r.stages[2].diagnosis.as_ref().unwrap().primary.code, code);
+                assert!(r.stages[2].raw.is_none(), "no raw text of a foreign answer");
+                assert_eq!(r.account, AccountOutcome::NotTested);
+                assert!(!r.can_read);
+            }
+        }
     }
 
     #[test]
@@ -1062,15 +1111,16 @@ mod tests {
 
     #[test]
     fn an_es_native_503_is_not_a_proxy_failure() {
-        let body =
-            br#"{"error":{"type":"master_not_discovered_exception","reason":"x"},"status":503}"#;
+        let body = br#"{"error":{"type":"some_new_exception","reason":"x"},"status":503}"#;
         let r = root(reply(503, body), true, false, true);
         assert_eq!(r.stages[1].status, Pass);
         assert_eq!(r.stages[3].status, Failed);
+        // Elasticsearch said it, so it is shown as it came, with no specific diagnosis.
         assert_eq!(
             r.stages[3].diagnosis.as_ref().unwrap().primary.code,
-            "master_not_discovered"
+            "unknown"
         );
+        assert_eq!(r.stages[3].raw.as_deref(), Some("x"));
     }
 
     #[test]
@@ -1202,18 +1252,15 @@ mod tests {
                 .iter()
                 .any(|p| p.value == "monitor,manage,all")
         );
-        // A timeout and a 503 from Elasticsearch.
+        // A timeout and a 503 from Elasticsearch that has no entry.
         let s = interpret_health(
             Err(EsError::Unavailable("request timed out".into())),
             Duration::ZERO,
         );
         assert_eq!(s.diagnosis.unwrap().primary.code, "timeout");
-        let body = br#"{"error":{"type":"cluster_block_exception","reason":"blocked by: [SERVICE_UNAVAILABLE/1/state not recovered / initialized];"},"status":503}"#;
+        let body = br#"{"error":{"type":"some_new_exception","reason":"x"},"status":503}"#;
         let s = interpret_health(reply(503, body), Duration::ZERO);
-        assert_eq!(
-            s.diagnosis.unwrap().primary.code,
-            "cluster_block_not_recovered"
-        );
+        assert_eq!(s.diagnosis.unwrap().primary.code, "unknown");
         // Something that is not Elasticsearch answered 200.
         let s = interpret_health(reply(200, b"<html>"), Duration::ZERO);
         assert_eq!(s.diagnosis.unwrap().primary.code, "not_elasticsearch");

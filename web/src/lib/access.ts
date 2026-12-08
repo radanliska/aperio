@@ -98,7 +98,7 @@ const IDX_MON = 'the index privilege "monitor"';
 export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   // The connection test (5.42): the first stages (name, connection, TLS, HTTP) need no privilege; GET / and the minimal read need
   // the cluster privilege "monitor". `cluster:monitor/main` is the action that refuses a native account without cluster privileges
-  // (the sign-in check of 5.15 relies on it); it was not read from a new 403 for this screen.
+  // (the sign-in check of 5.15 relies on it) and `cluster:monitor/health` is the one a real 403 of `GET _cluster/health` names.
   'connection.test': {
     what: 'test the connection to a cluster',
     need: `${MON} (the name, connection, TLS and HTTP stages need no privilege at all)`,

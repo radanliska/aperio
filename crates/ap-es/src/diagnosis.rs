@@ -5,31 +5,27 @@
 //! The module is pure (error in, [`Diagnosis`] out; no I/O, no state), like the allocation advice
 //! catalog (`allocadvice.rs`), whose pattern it copies: the code strings are here, the wording is in
 //! the frontend (`web/src/lib/diagnosis.ts`), and the test `every_code_has_wording` keeps the two
-//! in step. A failure whose text the catalog does not know is `unknown` (`U5`, "not in the
-//! catalog"): the raw text stays visible and no advice is made up.
+//! in step. A failure the catalog has no entry for is `unknown` (`U5`): the raw text stays visible
+//! and no advice is made up.
+//!
+//! Every entry is one whose signature was reproduced on a live Elasticsearch 8.19.12 and 9.3.4
+//! (the 401 and 403 bodies, the root and health answers), against local listeners that behave like
+//! the failure (a closed port, a name that does not resolve, a silent port, a plain http port that
+//! gets TLS, a certificate for another name, an expired one, a connection that breaks in the
+//! middle of an answer, the statuses and bodies of gateways and proxies), or in the restart of a
+//! live node. A failure whose signature could not be reproduced is not in the catalog.
 //!
 //! # Uncertainty
 //!
 //! - `U1` Confirmed: the observation names the cause (the connection was refused, the certificate
 //!   is not trusted, Elasticsearch said "missing authentication credentials").
-//! - `U2` Very likely: the signature was captured live and one cause dominates, but it is not
-//!   proven (an https request that gets an answer which is not TLS almost surely meets a plain
-//!   http port).
-//! - `U3` Likely: the signature was captured live but several causes fit, or the text comes from
-//!   the documentation and was never captured live.
+//! - `U2` Very likely: one cause dominates but it is not proven (an https request that gets an
+//!   answer which is not TLS almost surely meets a plain http port).
+//! - `U3` Likely: several causes fit the signature.
 //! - `U4` Possible: inferred from more than the text says.
-//! - `U5` Guess: not in the catalog.
+//! - `U5` Guess: no specific diagnosis is available.
 //!
-//! Every entry carries `seen_live`. A text known only from the documentation (`seen_live = false`)
-//! is never rated better than `U3`: [`TABLE`] is the only place a level is chosen and the
-//! constructor enforces that.
-//!
-//! What the catalog was built from: the transport texts and the 401 texts of
-//! `fixtures/connection/` were captured on a live Elasticsearch 8.19.12 and 9.3.4 (and local
-//! listeners for the wrong-scheme cases); `no_shard_available_action_exception` and the restart
-//! behavior (connection reset for about twelve seconds, then one 401, then 200) were captured the
-//! same day. `master_not_discovered_exception`, `cluster_block_exception`, the rejection and
-//! circuit breaker errors, and the proxy statuses come from the documentation.
+//! The levels are chosen in one place, [`TABLE`].
 
 use ap_api::{AdviceParam, Diagnosis, DiagnosisCause, Uncertainty};
 
@@ -42,7 +38,6 @@ pub const CODES: &[&str] = &[
     "refused_bind",
     "dns_not_found",
     "dns_vpn",
-    "dns_temporary",
     "tcp_timeout",
     "timeout",
     "timeout_overloaded",
@@ -57,100 +52,71 @@ pub const CODES: &[&str] = &[
     "gateway_bad",
     "gateway_unavailable",
     "gateway_timeout",
-    "master_not_discovered",
-    "cluster_block_no_master",
-    "cluster_block_not_recovered",
-    "disk_flood_block",
-    "no_shard_available",
-    "search_all_failed",
-    "cluster_event_timeout",
-    "rejected_execution",
-    "circuit_breaking",
-    "rate_limited",
     "redirect",
-    "auth_missing",
-    "auth_rejected",
-    "auth_after_restart",
-    "security_other",
-    "forbidden_privilege",
-    "forbidden_ror",
+    "rate_limited",
     "forbidden_front",
     "unauthorized_front",
     "not_elasticsearch",
+    "auth_missing",
+    "auth_rejected",
+    "auth_after_restart",
+    "forbidden_privilege",
     "unknown",
 ];
 
 use Uncertainty::{U1, U2, U3, U4, U5};
 
-/// `(code, the level of the cause when its signature matches, seen on a live cluster)`. The one
-/// place where a level is chosen; see the module docs.
-const TABLE: &[(&str, Uncertainty, bool)] = &[
+/// `(code, the level of the cause when its signature matches)`. The one place where a level is
+/// chosen; see the module docs.
+const TABLE: &[(&str, Uncertainty)] = &[
     // Transport.
-    ("refused", U1, true),
-    ("refused_bind", U4, false),
-    ("dns_not_found", U1, true),
-    ("dns_vpn", U4, false),
-    ("dns_temporary", U3, false),
-    ("tcp_timeout", U2, true),
-    ("timeout", U3, true),
-    ("timeout_overloaded", U4, false),
-    ("unreachable", U4, false),
-    ("tls_untrusted", U1, true),
-    ("tls_hostname", U3, false),
-    ("tls_expired", U3, false),
-    ("https_to_http", U2, true),
-    ("empty_reply", U3, true),
-    ("connection_reset", U3, true),
-    ("body_broke", U4, false),
+    ("refused", U1),
+    ("refused_bind", U4),
+    ("dns_not_found", U1),
+    ("dns_vpn", U4),
+    ("tcp_timeout", U2),
+    ("timeout", U3),
+    ("timeout_overloaded", U4),
+    ("unreachable", U4),
+    ("tls_untrusted", U1),
+    ("tls_hostname", U1),
+    ("tls_expired", U1),
+    ("https_to_http", U2),
+    ("empty_reply", U3),
+    ("connection_reset", U3),
+    ("body_broke", U4),
     // Proxies and gateways (the body is not Elasticsearch's).
-    ("gateway_bad", U3, false),
-    ("gateway_unavailable", U3, false),
-    ("gateway_timeout", U3, false),
-    ("redirect", U3, false),
-    ("rate_limited", U4, false),
-    ("forbidden_front", U4, false),
-    ("unauthorized_front", U3, false),
-    ("not_elasticsearch", U4, false),
-    // Elasticsearch's own errors.
-    ("master_not_discovered", U3, false),
-    ("cluster_block_no_master", U3, false),
-    ("cluster_block_not_recovered", U3, false),
-    ("disk_flood_block", U3, false),
-    ("no_shard_available", U1, true),
-    ("search_all_failed", U3, false),
-    ("cluster_event_timeout", U3, false),
-    ("rejected_execution", U3, false),
-    ("circuit_breaking", U3, false),
+    ("gateway_bad", U3),
+    ("gateway_unavailable", U3),
+    ("gateway_timeout", U3),
+    ("redirect", U3),
+    ("rate_limited", U4),
+    ("forbidden_front", U4),
+    ("unauthorized_front", U3),
+    ("not_elasticsearch", U4),
     // Security.
-    ("auth_missing", U1, true),
-    ("auth_rejected", U1, true),
-    ("auth_after_restart", U4, true),
-    ("security_other", U4, false),
-    ("forbidden_privilege", U1, true),
-    ("forbidden_ror", U3, false),
-    // Not in the catalog.
-    ("unknown", U5, false),
+    ("auth_missing", U1),
+    ("auth_rejected", U1),
+    ("auth_after_restart", U4),
+    ("forbidden_privilege", U1),
+    // No specific diagnosis.
+    ("unknown", U5),
 ];
 
 /// The entry of `code` at its own level (or at `level` where the context makes it more or less
-/// certain). A cause that was never seen live is never better than `U3`, whatever is asked.
+/// certain).
 fn build(
     code: &'static str,
     level: Option<Uncertainty>,
     params: Vec<AdviceParam>,
 ) -> DiagnosisCause {
-    let (base, seen_live) = TABLE
+    let base = TABLE
         .iter()
-        .find(|(c, _, _)| *c == code)
-        .map_or((U5, false), |(_, level, live)| (*level, *live));
-    let mut uncertainty = level.unwrap_or(base);
-    if !seen_live && uncertainty < U3 {
-        uncertainty = U3;
-    }
+        .find(|(c, _)| *c == code)
+        .map_or(U5, |(_, level)| *level);
     DiagnosisCause {
         code: code.to_owned(),
-        uncertainty,
-        seen_live,
+        uncertainty: level.unwrap_or(base),
         params,
     }
 }
@@ -184,7 +150,7 @@ fn with_also(primary: DiagnosisCause, also: Vec<DiagnosisCause>) -> Diagnosis {
     }
 }
 
-/// The diagnosis of a failure that is not in the catalog: the raw text stays visible where the
+/// The diagnosis of a failure the catalog has no entry for: the raw text stays visible where the
 /// error is shown, so this carries no advice.
 pub fn unknown() -> Diagnosis {
     one(cause("unknown"))
@@ -200,8 +166,6 @@ pub enum Transport {
     Refused,
     /// The host name does not resolve.
     Dns,
-    /// The name server did not answer (a temporary failure).
-    DnsTemporary,
     /// No answer within the time limit.
     Timeout,
     /// The network or the host cannot be reached at all.
@@ -224,16 +188,18 @@ pub enum Transport {
 }
 
 /// Classifies a transport failure by its text. The texts were captured live (see
-/// `fixtures/connection/transport_texts.txt`); the TLS variants for a wrong host name and an
-/// expired certificate, the OS texts of an unreachable network, and the Linux wording of an
-/// untrusted CA (`UnknownIssuer`) come from the libraries' documentation.
+/// `fixtures/connection/transport_texts.txt`), on macOS (rustls with the platform verifier). The
+/// Linux wording of the TLS failures differs (`UnknownIssuer`, `NotValidForName`, `Expired`) and is
+/// matched too.
 pub fn classify_transport(message: &str) -> Transport {
     let m = message.to_ascii_lowercase();
     if m.starts_with("connection broke while reading the response") {
         return Transport::BodyBroke;
     }
+    // A name server that did not answer says something else than a name that does not exist;
+    // that text was not reproduced, so it is not classified.
     if m.contains("temporary failure in name resolution") {
-        return Transport::DnsTemporary;
+        return Transport::Other;
     }
     if m.contains("failed to lookup address information")
         || m.contains("dns error")
@@ -320,10 +286,8 @@ pub fn diagnose_tcp(failure: TcpFailure) -> Diagnosis {
 /// empty when the lookup did not finish in time).
 pub fn diagnose_dns(message: &str) -> Diagnosis {
     match classify_transport(message) {
-        Transport::DnsTemporary => one(cause("dns_temporary")),
         Transport::Dns => with_also(cause("dns_not_found"), vec![cause("dns_vpn")]),
         // The lookup did not finish in time, or the resolver said something else.
-        _ if message.is_empty() => one(cause("dns_temporary")),
         _ => unknown(),
     }
 }
@@ -335,7 +299,6 @@ pub fn diagnose_transport(message: &str, https: Option<bool>) -> Diagnosis {
     match classify_transport(message) {
         Transport::Refused => with_also(cause("refused"), vec![cause("refused_bind")]),
         Transport::Dns => with_also(cause("dns_not_found"), vec![cause("dns_vpn")]),
-        Transport::DnsTemporary => one(cause("dns_temporary")),
         Transport::Timeout => with_also(cause("timeout"), vec![cause("timeout_overloaded")]),
         Transport::Unreachable => one(cause("unreachable")),
         Transport::TlsUntrusted => one(cause("tls_untrusted")),
@@ -384,28 +347,8 @@ pub fn diagnose_failure(f: &EsFailure) -> Option<Diagnosis> {
         return diagnose_foreign(f);
     }
     let kind = f.kind.as_deref().unwrap_or("");
-    let by_type = match kind {
-        "master_not_discovered_exception" => Some(with_also(
-            cause("master_not_discovered"),
-            vec![cause("cluster_block_no_master")],
-        )),
-        "cluster_block_exception" => Some(cluster_block(&lower)),
-        "no_shard_available_action_exception" => Some(one(cause("no_shard_available"))),
-        "search_phase_execution_exception"
-            if lower.contains("all shards failed") && status >= 500 =>
-        {
-            Some(one(cause("search_all_failed")))
-        }
-        "process_cluster_event_timeout_exception" => Some(one(cause("cluster_event_timeout"))),
-        "es_rejected_execution_exception" => Some(one(cause("rejected_execution"))),
-        "circuit_breaking_exception" => Some(one(cause("circuit_breaking"))),
-        _ => None,
-    };
-    if by_type.is_some() {
-        return by_type;
-    }
     match status {
-        401 => Some(unauthorized(kind, &lower)),
+        401 => Some(unauthorized(&lower)),
         403 => Some(forbidden(f, kind, &lower, reason)),
         429 => Some(one(cause_with("rate_limited", vec![status_param(f)]))),
         s if s >= 500 => Some(unknown()),
@@ -413,54 +356,17 @@ pub fn diagnose_failure(f: &EsFailure) -> Option<Diagnosis> {
     }
 }
 
-fn cluster_block(lower: &str) -> Diagnosis {
-    if lower.contains("state not recovered") {
-        with_also(
-            cause("cluster_block_not_recovered"),
-            vec![cause("master_not_discovered")],
-        )
-    } else if lower.contains("no master") {
-        with_also(
-            cause("cluster_block_no_master"),
-            vec![cause("master_not_discovered")],
-        )
-    } else if lower.contains("read-only-allow-delete")
-        || lower.contains("flood-stage")
-        || lower.contains("flood stage")
-        || lower.contains("disk usage exceeded")
-    {
-        one(cause("disk_flood_block"))
+fn unauthorized(lower: &str) -> Diagnosis {
+    if lower.contains("missing authentication credentials") {
+        one(cause("auth_missing"))
+    } else if lower.contains("unable to authenticate") {
+        with_also(cause("auth_rejected"), vec![cause("auth_after_restart")])
     } else {
         unknown()
     }
 }
 
-fn unauthorized(kind: &str, lower: &str) -> Diagnosis {
-    if kind == "forbidden_response" || lower.contains("readonlyrest") {
-        // ReadonlyREST 1.59 refuses an action no rule allows with 401: the body does not tell a
-        // refusal from a wrong password.
-        with_also(
-            cause("forbidden_ror"),
-            vec![build("auth_rejected", Some(U4), Vec::new())],
-        )
-    } else if lower.contains("missing authentication credentials") {
-        one(cause("auth_missing"))
-    } else if lower.contains("unable to authenticate") {
-        with_also(cause("auth_rejected"), vec![cause("auth_after_restart")])
-    } else if kind == "security_exception" {
-        one(cause("security_other"))
-    } else {
-        one(cause("unknown"))
-    }
-}
-
 fn forbidden(f: &EsFailure, kind: &str, lower: &str, reason: &str) -> Diagnosis {
-    if kind == "forbidden_response" || lower.contains("readonlyrest") {
-        return with_also(
-            cause("forbidden_ror"),
-            vec![build("auth_rejected", Some(U4), Vec::new())],
-        );
-    }
     if kind == "security_exception" && lower.contains("is unauthorized for") {
         let mut params = Vec::new();
         if let Some(p) = &f.privilege {
@@ -471,10 +377,7 @@ fn forbidden(f: &EsFailure, kind: &str, lower: &str, reason: &str) -> Diagnosis 
         }
         return one(cause_with("forbidden_privilege", params));
     }
-    if kind == "security_exception" {
-        return one(cause("security_other"));
-    }
-    one(cause("unknown"))
+    unknown()
 }
 
 /// An answer whose body is not Elasticsearch's error envelope: an HTML page, an empty body, or
@@ -574,7 +477,7 @@ mod tests {
 
     #[test]
     fn the_table_and_the_code_list_agree() {
-        let table: Vec<&str> = TABLE.iter().map(|(c, _, _)| *c).collect();
+        let table: Vec<&str> = TABLE.iter().map(|(c, _)| *c).collect();
         let mut sorted = table.clone();
         sorted.sort_unstable();
         sorted.dedup();
@@ -583,28 +486,16 @@ mod tests {
         codes.sort_unstable();
         assert_eq!(codes, sorted, "CODES and TABLE differ");
         assert!(
-            CODES.len() <= 45,
+            CODES.len() <= 40,
             "the catalog stays small: {}",
             CODES.len()
         );
     }
 
     #[test]
-    fn a_cause_never_seen_live_is_never_better_than_u3() {
-        for (code, level, seen_live) in TABLE {
-            if !seen_live {
-                assert!(*level >= U3, "{code} is documentation only, so U3 at best");
-            }
-            // The constructor enforces it even when a caller asks for more.
-            let c = build(code, Some(U1), Vec::new());
-            if !seen_live {
-                assert!(c.uncertainty >= U3, "{code}");
-            }
-            assert_eq!(c.seen_live, *seen_live, "{code}");
-        }
-        // Only the unknown entry is a guess.
+    fn only_the_unknown_entry_is_a_guess() {
         assert_eq!(cause("unknown").uncertainty, U5);
-        for (code, level, _) in TABLE {
+        for (code, level) in TABLE {
             assert!(
                 (*code == "unknown") == (*level == U5),
                 "{code} is the only U5 entry"
@@ -613,13 +504,13 @@ mod tests {
     }
 
     #[test]
-    fn the_levels_of_the_live_entries_are_the_ones_the_captures_justify() {
-        // Captured live: curl exit codes 7, 6, 35, 52, 28, 60, the 401 texts, the 403 privilege
-        // list, the restart behavior, `no_shard_available_action_exception`.
+    fn the_levels_are_the_ones_the_reproductions_justify() {
         for (code, level) in [
             ("refused", U1),
             ("dns_not_found", U1),
             ("tls_untrusted", U1),
+            ("tls_hostname", U1),
+            ("tls_expired", U1),
             ("https_to_http", U2),
             ("empty_reply", U3),
             ("connection_reset", U3),
@@ -629,29 +520,14 @@ mod tests {
             ("auth_rejected", U1),
             ("auth_after_restart", U4),
             ("forbidden_privilege", U1),
-            ("no_shard_available", U1),
+            ("gateway_bad", U3),
+            ("gateway_unavailable", U3),
+            ("gateway_timeout", U3),
+            ("redirect", U3),
+            ("rate_limited", U4),
+            ("not_elasticsearch", U4),
         ] {
-            let c = cause(code);
-            assert!(c.seen_live, "{code}");
-            assert_eq!(c.uncertainty, level, "{code}");
-        }
-        // Known only from the documentation.
-        for code in [
-            "master_not_discovered",
-            "cluster_block_no_master",
-            "cluster_block_not_recovered",
-            "gateway_bad",
-            "gateway_unavailable",
-            "gateway_timeout",
-            "rejected_execution",
-            "circuit_breaking",
-            "cluster_event_timeout",
-            "tls_hostname",
-            "tls_expired",
-        ] {
-            let c = cause(code);
-            assert!(!c.seen_live, "{code}");
-            assert!(c.uncertainty >= U3, "{code}");
+            assert_eq!(cause(code).uncertainty, level, "{code}");
         }
     }
 
@@ -699,8 +575,8 @@ mod tests {
             None,
         );
         assert_eq!(
-            (d.primary.code.as_str(), d.primary.seen_live),
-            ("tls_hostname", false)
+            (d.primary.code.as_str(), d.primary.uncertainty),
+            ("tls_hostname", U1)
         );
         let d = diagnose_transport("connection failed: invalid peer certificate: Expired", None);
         assert_eq!(d.primary.code, "tls_expired");
@@ -746,7 +622,6 @@ mod tests {
                 ("auth_missing", U1),
                 "{name}"
             );
-            assert!(d.primary.seen_live);
         }
         for name in ["es8_401_unable.json", "es9_401_unable.json"] {
             let d = diag(401, &fixture(name));
@@ -778,56 +653,33 @@ mod tests {
     }
 
     #[test]
-    fn es_native_503_bodies() {
-        let d = diag(503, &es("master_not_discovered_exception", "null", 503));
-        assert_eq!(d.primary.code, "master_not_discovered");
-        assert!(!d.primary.seen_live && d.primary.uncertainty >= U3);
-        assert_eq!(d.also_possible[0].code, "cluster_block_no_master");
-        let d = diag(
-            503,
-            &es(
-                "cluster_block_exception",
-                "blocked by: [SERVICE_UNAVAILABLE/1/state not recovered / initialized];",
-                503,
-            ),
-        );
-        assert_eq!(d.primary.code, "cluster_block_not_recovered");
-        let d = diag(
-            503,
-            &es(
+    fn es_native_errors_without_an_entry_get_no_specific_diagnosis() {
+        // Their signatures could not be reproduced on a live cluster, so the raw text is shown
+        // and nothing is guessed.
+        for (kind, reason, status) in [
+            ("master_not_discovered_exception", "null", 503),
+            (
                 "cluster_block_exception",
                 "blocked by: [SERVICE_UNAVAILABLE/2/no master];",
                 503,
             ),
-        );
-        assert_eq!(d.primary.code, "cluster_block_no_master");
-        let d = diag(
-            429,
-            &es(
-                "cluster_block_exception",
-                "index [x] blocked by: [TOO_MANY_REQUESTS/12/disk usage exceeded flood-stage watermark, index has read-only-allow-delete block];",
-                429,
+            (
+                "process_cluster_event_timeout_exception",
+                "failed to process cluster event (put-mapping) within 30s",
+                503,
             ),
-        );
-        assert_eq!(d.primary.code, "disk_flood_block");
-        let d = diag(
-            503,
-            &es(
+            (
                 "no_shard_available_action_exception",
                 "[idx][0] no shard available",
                 503,
             ),
-        );
-        assert_eq!(
-            (d.primary.code.as_str(), d.primary.uncertainty),
-            ("no_shard_available", U1)
-        );
-        assert!(d.primary.seen_live);
-        let d = diag(
-            503,
-            &es("search_phase_execution_exception", "all shards failed", 503),
-        );
-        assert_eq!(d.primary.code, "search_all_failed");
+            ("search_phase_execution_exception", "all shards failed", 503),
+        ] {
+            let d = diag(status, &es(kind, reason, status));
+            assert_eq!(d.primary.code, "unknown", "{kind}");
+            assert_eq!(d.primary.uncertainty, U5);
+            assert!(d.primary.params.is_empty() && d.also_possible.is_empty());
+        }
         // A 400 search error with the same type is the user's query, not an outage.
         assert!(
             diagnose_failure(&failure(
@@ -836,29 +688,6 @@ mod tests {
             ))
             .is_none()
         );
-        let d = diag(
-            503,
-            &es(
-                "process_cluster_event_timeout_exception",
-                "failed to process cluster event (put-mapping) within 30s",
-                503,
-            ),
-        );
-        assert_eq!(d.primary.code, "cluster_event_timeout");
-        let d = diag(
-            429,
-            &es(
-                "es_rejected_execution_exception",
-                "rejected execution of x on y",
-                429,
-            ),
-        );
-        assert_eq!(d.primary.code, "rejected_execution");
-        let d = diag(
-            429,
-            &es("circuit_breaking_exception", "[parent] Data too large", 429),
-        );
-        assert_eq!(d.primary.code, "circuit_breaking");
     }
 
     #[test]
@@ -897,7 +726,6 @@ mod tests {
                 "{status} {body}: {:?}",
                 d.primary.params
             );
-            assert!(!d.primary.seen_live);
         }
         // A 404 from a web server that is not Elasticsearch: wrong address or path.
         let e = EsError::from_response(404, b"<html>Not Found</html>");
@@ -911,40 +739,30 @@ mod tests {
     }
 
     #[test]
-    fn readonlyrest_and_security_variants() {
-        let d = diag(
-            403,
-            &es(
-                "forbidden_response",
-                "Forbidden by ReadonlyREST plugin",
+    fn other_security_answers_get_no_specific_diagnosis() {
+        // ReadonlyREST, a token that expired, and a license problem were not reproduced.
+        for (status, kind, reason) in [
+            (
                 403,
-            ),
-        );
-        assert_eq!(d.primary.code, "forbidden_ror");
-        assert_eq!(d.also_possible[0].code, "auth_rejected");
-        assert_eq!(d.also_possible[0].uncertainty, U4);
-        let d = diag(
-            401,
-            &es(
                 "forbidden_response",
                 "Forbidden by ReadonlyREST plugin",
-                401,
             ),
-        );
-        // ReadonlyREST 1.59 refuses with 401 and cannot be told from a wrong password.
-        assert_eq!(d.primary.code, "forbidden_ror");
-        assert_eq!(d.also_possible[0].code, "auth_rejected");
-        let d = diag(401, &es("security_exception", "token expired", 401));
-        assert_eq!(d.primary.code, "security_other");
-        let d = diag(
-            403,
-            &es(
+            (
+                401,
+                "forbidden_response",
+                "Forbidden by ReadonlyREST plugin",
+            ),
+            (401, "security_exception", "token expired"),
+            (
+                403,
                 "security_exception",
                 "current license is non-compliant for [security]",
-                403,
             ),
-        );
-        assert_eq!(d.primary.code, "security_other");
+        ] {
+            let d = diag(status, &es(kind, reason, status));
+            assert_eq!(d.primary.code, "unknown", "{status} {kind}");
+            assert_eq!(d.primary.uncertainty, U5);
+        }
     }
 
     #[test]
@@ -1000,14 +818,15 @@ mod tests {
         );
         assert_eq!(d.primary.code, "dns_not_found");
         assert_eq!(d.also_possible[0].code, "dns_vpn");
-        assert_eq!(diagnose_dns("").primary.code, "dns_temporary");
+        // A lookup that did not finish, or a resolver text nobody reproduced: no specific diagnosis.
+        assert_eq!(diagnose_dns("").primary.code, "unknown");
         assert_eq!(
             diagnose_dns(
                 "failed to lookup address information: Temporary failure in name resolution"
             )
             .primary
             .code,
-            "dns_temporary"
+            "unknown"
         );
     }
 

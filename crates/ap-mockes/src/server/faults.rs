@@ -29,6 +29,8 @@ pub enum Front {
     NotEsHtml,
     /// 401 with an HTML page and no Elasticsearch error: a proxy that wants its own login.
     ProxyAuth401Html,
+    /// 403 with an HTML page: a proxy or firewall that refuses the request.
+    Forbidden403Html,
     /// 503 `master_not_discovered_exception`.
     MasterNotDiscovered,
     /// 503 `cluster_block_exception`: state not recovered.
@@ -51,6 +53,7 @@ impl Front {
             "redirect" => Self::Redirect,
             "html-200" => Self::NotEsHtml,
             "401-html" => Self::ProxyAuth401Html,
+            "403-html" => Self::Forbidden403Html,
             "master-not-discovered" => Self::MasterNotDiscovered,
             "not-recovered" => Self::NotRecovered,
             "no-master" => Self::NoMaster,
@@ -61,13 +64,14 @@ impl Front {
     }
 
     /// The names `--front` accepts.
-    pub const NAMES: [&'static str; 11] = [
+    pub const NAMES: [&'static str; 12] = [
         "503-html",
         "502-empty",
         "504-text",
         "redirect",
         "html-200",
         "401-html",
+        "403-html",
         "master-not-discovered",
         "not-recovered",
         "no-master",
@@ -111,6 +115,12 @@ impl Front {
                 StatusCode::UNAUTHORIZED,
                 [(CONTENT_TYPE, "text/html")],
                 "<html><body>401 Authorization Required</body></html>",
+            )
+                .into_response(),
+            Self::Forbidden403Html => (
+                StatusCode::FORBIDDEN,
+                [(CONTENT_TYPE, "text/html")],
+                "<html><body>403 Forbidden</body></html>",
             )
                 .into_response(),
             Self::MasterNotDiscovered => es(

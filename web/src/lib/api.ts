@@ -135,7 +135,7 @@ function parseDiagnosis(v: unknown): Diagnosis | undefined {
     const params = Array.isArray(c['params'])
       ? c['params'].filter((x): x is { name: string; value: string } => isRecord(x) && typeof x['name'] === 'string' && typeof x['value'] === 'string')
       : [];
-    return { code: c['code'], uncertainty: c['uncertainty'] as Diagnosis['primary']['uncertainty'], seen_live: c['seen_live'] === true, params };
+    return { code: c['code'], uncertainty: c['uncertainty'] as Diagnosis['primary']['uncertainty'], params };
   };
   if (!isRecord(v)) return undefined;
   const primary = cause(v['primary']);

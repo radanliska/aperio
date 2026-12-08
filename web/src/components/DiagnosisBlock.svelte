@@ -1,21 +1,20 @@
 <script lang="ts">
   // What the connection doctor made of a failure: the cause in plain words with how sure it is, the
   // most probable fix, and the other causes that fit. The raw message stays visible next to it (the
-  // caller shows it); an unknown failure is labeled U5 "not in the catalog" and gets no advice.
+  // caller shows it); a failure without a specific diagnosis is labeled U5 and gets no advice.
   import type { Diagnosis } from '../api-types/Diagnosis';
-  import { DIAGNOSIS_LEVEL_HELP, DIAGNOSIS_LEVEL_HINT, causeText, fixText, seenLiveNote } from '../lib/diagnosis';
+  import { DIAGNOSIS_LEVEL_HELP, DIAGNOSIS_LEVEL_HINT, causeText, fixText } from '../lib/diagnosis';
   import Hint from './Hint.svelte';
   import UncertaintyBadge from './UncertaintyBadge.svelte';
 
   let { diagnosis }: { diagnosis: Diagnosis } = $props();
 
   const unknown = $derived(diagnosis.primary.code === 'unknown');
-  const note = $derived(seenLiveNote(diagnosis.primary));
 </script>
 
 <div class="diagnosis" data-testid="diagnosis" data-code={diagnosis.primary.code}>
   <div class="head">
-    <strong>{unknown ? 'Not in the catalog' : 'Probable cause'}</strong>
+    <strong>{unknown ? 'Diagnosis' : 'Probable cause'}</strong>
     <UncertaintyBadge level={diagnosis.primary.uncertainty} help={DIAGNOSIS_LEVEL_HELP} testid="diagnosis-certainty" />
     <Hint text={DIAGNOSIS_LEVEL_HINT} label="About the certainty levels" />
   </div>
@@ -23,7 +22,6 @@
   {#if !unknown}
     <p class="fix" data-testid="diagnosis-fix"><span class="label">What to try:</span> {fixText(diagnosis.primary)}</p>
   {/if}
-  {#if note}<p class="note">{note}</p>{/if}
   {#if diagnosis.also_possible.length > 0}
     <div class="also" data-testid="diagnosis-also">
       <span class="label">Also possible:</span>
@@ -66,10 +64,6 @@
   .label {
     color: var(--text-muted);
     font-weight: 600;
-  }
-  .note {
-    color: var(--text-muted);
-    font-size: 12px;
   }
   .also ul {
     margin: 2px 0 0;

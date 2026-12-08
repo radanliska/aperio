@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DiagnosisCause } from '../api-types/DiagnosisCause';
 import type { Uncertainty } from '../api-types/Uncertainty';
-import { DIAGNOSIS_CODES, DIAGNOSIS_LEVEL_HELP, DIAGNOSIS_LEVEL_HINT, causeText, fixText, seenLiveNote } from './diagnosis';
+import { DIAGNOSIS_CODES, DIAGNOSIS_LEVEL_HELP, DIAGNOSIS_LEVEL_HINT, causeText, fixText } from './diagnosis';
 import { ApiError, parseErrorBody, request, setRequestObserver } from './api';
 
 function cause(code: string, params: Array<[string, string]> = [], over: Partial<DiagnosisCause> = {}): DiagnosisCause {
-  return { code, uncertainty: 'U1', seen_live: true, params: params.map(([name, value]) => ({ name, value })), ...over };
+  return { code, uncertainty: 'U1', params: params.map(([name, value]) => ({ name, value })), ...over };
 }
 
 describe('the wording of the connection doctor', () => {
   it('words every code with a cause and a fix', () => {
-    expect(DIAGNOSIS_CODES.length).toBeGreaterThanOrEqual(35);
+    expect(DIAGNOSIS_CODES.length).toBeGreaterThanOrEqual(28);
     for (const code of DIAGNOSIS_CODES) {
       const c = cause(code, [
         ['status', '503'],
@@ -28,7 +28,7 @@ describe('the wording of the connection doctor', () => {
   it('keeps a code the catalog has no wording for as the unknown text', () => {
     const c = cause('a_code_from_the_future');
     expect(causeText(c)).toBe(causeText(cause('unknown')));
-    expect(causeText(c)).toContain('not in the catalog');
+    expect(causeText(c)).toContain('No specific diagnosis');
   });
 
   it('puts the facts of the failure into the text', () => {
@@ -52,12 +52,7 @@ describe('the wording of the connection doctor', () => {
       expect(DIAGNOSIS_LEVEL_HELP[level].length).toBeGreaterThan(20);
       expect(DIAGNOSIS_LEVEL_HINT).toContain(level);
     }
-    expect(DIAGNOSIS_LEVEL_HELP.U5).toContain('not in the catalog');
-  });
-
-  it('notes a cause that was never seen on a live cluster', () => {
-    expect(seenLiveNote(cause('gateway_bad', [], { seen_live: false }))).toContain('never seen on a live cluster');
-    expect(seenLiveNote(cause('refused'))).toBeNull();
+    expect(DIAGNOSIS_LEVEL_HELP.U5).toContain('no specific diagnosis');
   });
 });
 
@@ -67,9 +62,9 @@ describe('the diagnosis in an error body', () => {
       kind: 'unavailable',
       message: 'connection failed',
       diagnosis: {
-        primary: { code: 'refused', uncertainty: 'U1', seen_live: true, params: [] },
+        primary: { code: 'refused', uncertainty: 'U1', params: [] },
         also_possible: [
-          { code: 'refused_bind', uncertainty: 'U4', seen_live: false, params: [{ name: 'k', value: 'v' }] },
+          { code: 'refused_bind', uncertainty: 'U4', params: [{ name: 'k', value: 'v' }] },
           { nonsense: true },
         ],
       },

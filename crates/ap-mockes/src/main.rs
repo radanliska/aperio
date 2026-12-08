@@ -115,7 +115,7 @@ struct Args {
     broken: bool,
     /// Answer EVERY request with a failure that a healthy mock never shows, as a proxy or a sick
     /// Elasticsearch would (for trying the connection doctor): 503-html, 502-empty, 504-text,
-    /// redirect, html-200, 401-html, master-not-discovered, not-recovered, no-master,
+    /// redirect, html-200, 401-html, 403-html, master-not-discovered, not-recovered, no-master,
     /// rejected-429, or no-shard. Unset (the default), the mock is unchanged.
     #[arg(long, value_parser = ap_mockes::server::Front::NAMES)]
     front: Option<String>,

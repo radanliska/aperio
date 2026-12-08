@@ -151,6 +151,8 @@ async fn https_to_a_plain_http_port_is_diagnosed_on_the_tls_stage() {
     let s = stage(&r, ProbeStageId::Tls);
     assert_eq!(s.status, ProbeStatus::Failed, "{:?}", shape(&r));
     assert_eq!(s.diagnosis.as_ref().unwrap().primary.code, "https_to_http");
+    // Nothing asked for credentials, so the lines after the stop are plainly not reached.
+    assert_eq!(stage(&r, ProbeStageId::Health).code, "not_reached");
 }
 
 #[tokio::test]
@@ -198,7 +200,7 @@ async fn proxy_and_foreign_answers_end_at_http_and_never_return_a_body() {
 }
 
 #[tokio::test]
-async fn elasticsearch_native_failures_keep_their_own_diagnosis() {
+async fn elasticsearch_native_failures_without_an_entry_show_their_raw_text() {
     let (url, mock) = start_mock_state(10, 1, None).await;
     let h = open(&url, "");
     mock.faults().set_front(Some(Front::MasterNotDiscovered));
@@ -208,12 +210,35 @@ async fn elasticsearch_native_failures_keep_their_own_diagnosis() {
         .iter()
         .find(|s| s.status == ProbeStatus::Failed)
         .expect("a failed stage");
-    assert_eq!(
-        failed.diagnosis.as_ref().unwrap().primary.code,
-        "master_not_discovered",
-        "{:?}",
-        shape(&r)
-    );
+    // No specific diagnosis is made up; the text is Elasticsearch's own.
+    let d = failed.diagnosis.as_ref().expect("a diagnosis object");
+    assert_eq!(d.primary.code, "unknown", "{:?}", shape(&r));
+    assert!(d.also_possible.is_empty());
+    assert_eq!(failed.raw.as_deref(), Some("null"));
+}
+
+#[tokio::test]
+async fn a_proxy_that_refuses_is_not_the_cluster_asking_for_credentials() {
+    let (url, mock) = start_mock_state(10, 1, None).await;
+    let h = open(&url, "");
+    for (front, code) in [
+        (Front::ProxyAuth401Html, "unauthorized_front"),
+        (Front::Forbidden403Html, "forbidden_front"),
+    ] {
+        mock.faults().set_front(Some(front));
+        for body in [
+            json!({"url": url}),
+            json!({"url": url, "username": "elastic", "password": PW}),
+        ] {
+            let r = ok(&h, body).await;
+            let auth = stage(&r, ProbeStageId::Auth);
+            assert_eq!(auth.status, ProbeStatus::Failed, "{front:?}");
+            assert_eq!(auth.code, "front_refused");
+            assert_eq!(auth.diagnosis.as_ref().unwrap().primary.code, code);
+            assert!(auth.raw.is_none());
+            assert!(!r.ok);
+        }
+    }
 }
 
 // ------------------------------------------------------------------ request validation
