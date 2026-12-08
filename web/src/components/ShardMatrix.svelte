@@ -536,7 +536,7 @@
 
 <div class="matrix g-tokens" data-testid="shard-matrix" data-page-size={store.size} data-offset={store.offset} data-matched={matched}>
   <div class="toolbar">
-    <IndexFilterBar {view} nodes={nodeView} />
+    <IndexFilterBar {view} nodes={nodeView} flow />
     <NodeRoleFilter selection={roles} hint={ROLES_HINT}>
       {#if knownZones.length > 0}
         <ZoneFilter selection={zoneSel} zones={knownZones} hint={ZONES_HINT} />

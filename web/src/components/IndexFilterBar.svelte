@@ -12,9 +12,11 @@
   /**
    * The shared filter state of the index list and the grid (`ctx.indexView`). Edits apply to both
    * views. With `nodes` (`ctx.nodeView`, shared with the Nodes tab) a "Filter nodes by name" box is
-   * shown, which narrows the node rows of the shard matrix only.
+   * shown, which narrows the node rows of the shard matrix only. With `flow` the controls join the
+   * parent toolbar's flex row (and wrap there one by one) instead of forming a block of their own, so
+   * "Order by" shares a row with the rest of the toolbar.
    */
-  let { view, nodes }: { view: IndexQuery; nodes?: NodeQuery } = $props();
+  let { view, nodes, flow = false }: { view: IndexQuery; nodes?: NodeQuery; flow?: boolean } = $props();
 
   const SORTS: ReadonlyArray<[string, string]> = [
     ['name', 'Name'],
@@ -30,7 +32,7 @@
   const hasFilter = $derived(hasIndexFilter(view) || (nodes !== undefined && hasNodeFilter(nodes)));
 </script>
 
-<div class="bar">
+<div class="bar" class:flow>
   <label class="search">
     <span class="sr">Filter indices by name</span>
     <input
@@ -90,6 +92,9 @@
     align-items: center;
     gap: 10px;
     flex-wrap: wrap;
+  }
+  .bar.flow {
+    display: contents;
   }
   .search input {
     width: 280px;
