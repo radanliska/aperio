@@ -95,6 +95,8 @@ pub struct AppState {
     pub data_stream_stats_cache: ap_es::ttlcache::TtlCache<ap_es::datastreams::LastWrites>,
     /// Active moves, planned moves, and throttling settings of the Relocating tab (ARCHITECTURE 5.16).
     pub relocation_cache: ap_es::relocating::RelocationCache,
+    /// The explain digests of the Allocation screen, per (cluster, user, shard), a few seconds (ARCHITECTURE 5.40).
+    pub allocation_cache: ap_es::allocation::AllocationCache,
     /// Thread pools, tasks, master queue, indexing pressure, and their sample rings of the Tasks and thread pools page.
     pub ops_insight: ap_es::opsinsight::OpsInsightCache,
     /// The trackers of the slow reads in flight, for the NDJSON progress of identical concurrent requests.
@@ -230,6 +232,7 @@ impl AppState {
                 std::time::Duration::from_secs(30),
             ),
             relocation_cache: ap_es::relocating::RelocationCache::default(),
+            allocation_cache: ap_es::allocation::AllocationCache::default(),
             ops_insight: ap_es::opsinsight::OpsInsightCache::default(),
             progress: ap_es::workprogress::Registry::default(),
             health_check: ap_es::healthcheck::HealthCheckCache::default(),
@@ -590,6 +593,7 @@ pub fn spawn_background_tasks(state: &Arc<AppState>) {
             state.data_stream_cache.sweep();
             state.data_stream_stats_cache.sweep();
             state.relocation_cache.sweep();
+            state.allocation_cache.sweep();
             state.ops_insight.sweep();
             state.health_check.sweep();
             state.force_merge.sweep();

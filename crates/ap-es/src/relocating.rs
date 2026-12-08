@@ -90,14 +90,14 @@ const SETTINGS_PATH: &str = "/_cluster/settings?include_defaults=true&filter_pat
 
 /// A glob (`*`) over a whole field or a case-insensitive substring.
 #[derive(Debug, Clone)]
-enum Matcher {
+pub(crate) enum Matcher {
     Any,
     Substring(String),
     Glob(Vec<String>, bool, bool),
 }
 
 impl Matcher {
-    fn new(q: Option<&str>) -> Result<Self, QueryError> {
+    pub(crate) fn new(q: Option<&str>) -> Result<Self, QueryError> {
         let q = q.map(str::trim).unwrap_or("");
         if q.is_empty() {
             return Ok(Self::Any);
@@ -122,7 +122,7 @@ impl Matcher {
         Ok(Self::Glob(parts, !q.starts_with('*'), !q.ends_with('*')))
     }
 
-    fn matches(&self, field: &str) -> bool {
+    pub(crate) fn matches(&self, field: &str) -> bool {
         match self {
             Self::Any => true,
             Self::Substring(s) => field.to_lowercase().contains(s.as_str()),
@@ -150,7 +150,7 @@ impl Matcher {
         }
     }
 
-    fn is_any(&self) -> bool {
+    pub(crate) fn is_any(&self) -> bool {
         matches!(self, Self::Any)
     }
 }
@@ -303,7 +303,7 @@ impl PlannedWindowQuery {
     }
 }
 
-fn cmp_opt<T: PartialOrd>(a: Option<T>, b: Option<T>, desc: bool) -> std::cmp::Ordering {
+pub(crate) fn cmp_opt<T: PartialOrd>(a: Option<T>, b: Option<T>, desc: bool) -> std::cmp::Ordering {
     use std::cmp::Ordering::*;
     match (a, b) {
         (Some(a), Some(b)) => {
@@ -317,7 +317,7 @@ fn cmp_opt<T: PartialOrd>(a: Option<T>, b: Option<T>, desc: bool) -> std::cmp::O
     }
 }
 
-fn cmp_text(a: &str, b: &str, desc: bool) -> std::cmp::Ordering {
+pub(crate) fn cmp_text(a: &str, b: &str, desc: bool) -> std::cmp::Ordering {
     let o = a.to_lowercase().cmp(&b.to_lowercase());
     if desc { o.reverse() } else { o }
 }

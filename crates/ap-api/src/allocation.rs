@@ -18,9 +18,7 @@ use crate::ExplainNodeGroup;
 /// - `U4` Possible: inferred from more than the decider text says (for example from the reason
 ///   code alone).
 /// - `U5` Guess: not in the catalog; only the raw Elasticsearch text is shown.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "Uncertainty.ts")]
 pub enum Uncertainty {
     U1,

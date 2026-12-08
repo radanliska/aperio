@@ -20,6 +20,7 @@ use crate::middleware;
 use crate::state::AppState;
 
 pub mod aliases;
+pub mod allocation;
 pub mod analysis;
 pub mod auth;
 pub mod capabilities;
@@ -167,6 +168,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/c/{c}/relocations/planned", get(relocating::planned))
         .route("/c/{c}/relocations/settings", get(relocating::settings))
         .route("/c/{c}/relocations/explain", get(relocating::explain))
+        .route("/c/{c}/allocation-problems", get(allocation::problems))
         .route("/c/{c}/cat", get(cat::list))
         .route("/c/{c}/cat/{api}", get(cat::table))
         .route(

@@ -7,6 +7,7 @@
 
 pub mod aliases;
 pub mod allocadvice;
+pub mod allocation;
 pub mod analysis;
 pub mod cache;
 pub mod capabilities;

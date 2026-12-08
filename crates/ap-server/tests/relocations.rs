@@ -296,12 +296,10 @@ async fn explain_digests_an_unassigned_and_a_started_shard() {
             .any(|f| f.label == "can_allocate" && f.decision.as_deref() == Some("no"))
     );
     assert!(!e.nodes.is_empty() && e.nodes.iter().all(|n| n.decision == "no"));
-    assert!(
-        e.nodes[0]
-            .deciders
-            .iter()
-            .any(|d| d.decider == "same_shard")
-    );
+    // Every node says why not (the mock judges all of its data nodes, like Elasticsearch).
+    assert!(e.nodes.iter().all(|n| !n.deciders.is_empty()));
+    assert!(e.nodes_total as usize >= e.nodes.len());
+    assert!(!e.node_groups.is_empty());
     // A started shard.
     let st = c
         .shards

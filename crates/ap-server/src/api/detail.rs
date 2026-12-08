@@ -235,6 +235,8 @@ pub async fn put_settings(
     let settings = settings_object(body, "settings")?;
     let (client, auth) = es_context(&creds)?;
     let ack = put_index_settings(&client, &auth, &name, &settings).await?;
+    // Allocation filters and limits are index settings: the explanations may differ now.
+    state.allocation_cache.changed(&creds.cluster);
     if settings_affect_snapshot(settings.keys()) {
         // The list shows replica counts and health: make the next read refetch.
         state.caches.invalidate_cluster(&creds.cluster);

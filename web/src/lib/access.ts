@@ -51,6 +51,7 @@ export type ActionId =
   | 'healthcheck.dated'
   | 'forcemerge.read'
   | 'relocations.read'
+  | 'allocation.read'
   | 'ilm.explain.read'
   | 'searchstats.read'
   | 'slowlog.read'
@@ -205,6 +206,17 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
     need: `${IDX_MON} and ${MON} (the planned moves also need the cluster privilege "manage")`,
     ror: 'indices:monitor/recovery, cluster:monitor/state and, for the planned moves, cluster:admin/desired_balance/get',
     indexScoped: false,
+  },
+  'allocation.read': {
+    what: 'find out why shards are not allocated',
+    need: `${MON} and ${IDX_MON} (the shards the master wants to move also need the cluster privilege "manage")`,
+    ror: 'cluster:monitor/allocation/explain, cluster:monitor/state, indices:monitor/stats and, for the shards the master wants to move, cluster:admin/desired_balance/get',
+    indexScoped: false,
+    parts: [
+      { call: 'GET _cat/shards', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state and indices:monitor/stats' },
+      { call: 'POST _cluster/allocation/explain', need: MON, ror: 'cluster:monitor/allocation/explain' },
+      { call: 'GET _internal/desired_balance (the shards the master wants to move; optional)', need: 'the cluster privilege "manage"', ror: 'cluster:admin/desired_balance/get' },
+    ],
   },
   'ilm.explain.read': {
     what: 'read the ILM state of indices',
@@ -454,6 +466,8 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
         return read('relocations.read');
       case 'relocations':
         return read(b === 'settings' || b === 'explain' ? 'cluster.read' : 'relocations.read');
+      case 'allocation-problems':
+        return read('allocation.read');
       case 'settings':
         return b === 'catalog' ? null : read('cluster.read');
       case 'cat':
