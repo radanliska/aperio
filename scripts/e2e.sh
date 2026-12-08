@@ -15,8 +15,9 @@
 #                 Measured peak with 3 workers: about 5.5 GB in total (Chrome and Playwright the most, mocks under 0.5 GB).
 #   --full-mock   give every spec the 50,000 index / 200 node mock (the old behavior), not only the scale specs
 #   --real        also run the real-Elasticsearch specs (detail-real, overview-real, events, cluster-auth-real) against
-#                 ES 8 and 9 of the docker dev stack (https://localhost:9201 / 9202, elastic/changeme);
-#                 skipped with a note when they are not reachable. Creates the fixtures
+#                 whichever of ES 8 / ES 9 of the docker dev stack is up (https://localhost:9201 / 9202,
+#                 elastic/changeme; only one cluster runs at a time, scripts/stack.sh es8 | es9);
+#                 the one that is not reachable is skipped with a note. Creates the fixtures
 #                 (index apdetail-test, indices ape2e-*, role ap_limited, user aplimited) there.
 #   --skip-build  do not rebuild web/dist and the binaries (use the ones that are there)
 #   --only NAME   run only the spec file(s) NAME (e.g. `--only grid --only ops`), repeatable;
@@ -930,13 +931,20 @@ fi
 # cluster-auth-real: native Elasticsearch accounts on the dev stack WITHOUT any LDAP (the server runs
 # with --auth none, every cluster signs in on its own). es8-open (an Elasticsearch without security
 # on ${OPEN_ES_URL}, started by hand) is only configured when it answers.
-write_real_auth_config() { # with-open (0|1)
+write_real_auth_config() { # with-open (0|1), then the ids of the reachable basic clusters (es8 and/or es9)
+  local with_open="$1"
+  shift
   cat > "${WORK}/real-auth.toml" <<EOF
 [server]
 listen = "127.0.0.1:${REAL_AUTH_PORT}"
 
 [cache]
 refresh_interval = "2s"
+EOF
+  local id
+  for id in "$@"; do
+    case "${id}" in
+      es8) cat >> "${WORK}/real-auth.toml" <<EOF
 
 [[clusters]]
 id = "es8-basic"
@@ -944,6 +952,9 @@ name = "ES 8 basic"
 url = "https://localhost:9201"
 insecure = true
 auth = "basic"
+EOF
+        ;;
+      es9) cat >> "${WORK}/real-auth.toml" <<EOF
 
 [[clusters]]
 id = "es9-basic"
@@ -952,7 +963,10 @@ url = "https://localhost:9202"
 insecure = true
 auth = "basic"
 EOF
-  if [[ "$1" == 1 ]]; then
+        ;;
+    esac
+  done
+  if [[ "${with_open}" == 1 ]]; then
     cat >> "${WORK}/real-auth.toml" <<EOF
 
 [[clusters]]
@@ -964,26 +978,37 @@ EOF
   fi
 }
 
+# Only one Elasticsearch cluster runs at a time (scripts/stack.sh es8 | es9 | ror8 | ...), so the
+# config holds just the reachable ones and the spec skips the tests of the others with the reason.
 run_real_auth() {
   wanted_real cluster-auth-real || return 0
-  local p open=0
-  for p in 9201 9202; do
-    if ! curl -sk -o /dev/null -u "${ES_USER}:${ES_PASS}" --max-time 5 "https://localhost:${p}/"; then
-      echo ">> cluster-auth-real: needs the native dev stack (ES 8 and ES 9 with X-Pack security); https://localhost:${p} is not reachable (scripts/stack.sh native), skipped"
-      printf '%s\t%s\t0\t0\t0\t0\t0\n' "cluster-auth-real" "SKIP" >> "${SUMMARY}"
-      return 0
+  local pair id p open=0 up=() ids=()
+  for pair in "es8 9201" "es9 9202"; do
+    read -r id p <<< "${pair}"
+    if curl -sk -o /dev/null -u "${ES_USER}:${ES_PASS}" --max-time 5 "https://localhost:${p}/"; then
+      up+=("${id}")
+      ids+=("${id}-basic")
+    else
+      echo ">> cluster-auth-real: https://localhost:${p} (${id}) is not reachable in this turn, its tests are skipped"
     fi
   done
+  if [[ ${#up[@]} -eq 0 ]]; then
+    echo ">> cluster-auth-real: no cluster of the dev stack is reachable (scripts/stack.sh es8 | es9), skipped"
+    printf '%s\t%s\t0\t0\t0\t0\t0\n' "cluster-auth-real" "SKIP" >> "${SUMMARY}"
+    return 0
+  fi
   if curl -fsS -o /dev/null --max-time 5 "${OPEN_ES_URL}/" 2>/dev/null; then
     open=1
   else
     echo ">> cluster-auth-real: no Elasticsearch without security at ${OPEN_ES_URL} (start it by hand; set APERIO_E2E_OPEN_ES_URL), the es8-open tests are skipped"
   fi
-  echo ">> cluster-auth-real.spec.ts (ap-server --auth none; es8-basic, es9-basic$([[ ${open} == 1 ]] && echo ', es8-open'))"
-  write_real_auth_config "${open}"
+  local idlist
+  idlist=$(IFS=,; echo "${ids[*]}")
+  echo ">> cluster-auth-real.spec.ts (ap-server --auth none; ${idlist}$([[ ${open} == 1 ]] && echo ', es8-open'))"
+  write_real_auth_config "${open}" "${up[@]}"
   start_server "${WORK}/real-auth.toml" "${REAL_AUTH_PORT}" real-auth "--auth none --insecure-cookies"
   run_spec cluster-auth-real cluster-auth-real.spec.ts APERIO_E2E_URL="http://127.0.0.1:${REAL_AUTH_PORT}/" \
-    APERIO_E2E_OPEN_ES="${open}" APERIO_E2E_REAL_USER="${ES_USER}" APERIO_E2E_REAL_PASS="${ES_PASS}"
+    APERIO_E2E_OPEN_ES="${open}" APERIO_E2E_REAL_CLUSTERS="${idlist}" APERIO_E2E_REAL_USER="${ES_USER}" APERIO_E2E_REAL_PASS="${ES_PASS}"
   stop_server real-auth
 }
 
