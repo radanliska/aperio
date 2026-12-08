@@ -7,6 +7,14 @@
   import { EM_DASH, formatInt } from '../lib/format';
   import { MOVE_SIZE_UNKNOWN_HELP, moveSizeText, plannedStatsLine, type PanelTarget } from '../lib/relocating';
   import { PlannedSource, relocatingViewFor } from '../lib/relocating.svelte';
+  import {
+    PlannedEstimator,
+    plannedEtaHint,
+    plannedFacts,
+    recoveryLimits,
+    type PlannedEta,
+  } from '../lib/plannedEstimate';
+  import Estimate from './Estimate.svelte';
   import Hint from './Hint.svelte';
   import PlannedTargets from './PlannedTargets.svelte';
   import RelocationPanel from './RelocationPanel.svelte';
@@ -60,6 +68,52 @@
   const onsort = (next: SortState) => Object.assign(view, next);
   const open = (move: PlannedMove) => (selected = { kind: 'planned', move });
 
+  // The time until the planned moves are done: a range from the recovery limits, replaced by the speed
+  // measured over the running recoveries, narrowing as successive estimates agree. History is per visit.
+  const estimator = new PlannedEstimator();
+  let eta = $state.raw<PlannedEta>(estimator.eta);
+  let now = $state(Date.now());
+  $effect(() => {
+    // One sample per answer (`takenAt` is assigned last): the totals, the sources, and the active
+    // recoveries of the same refresh.
+    const taken = source.takenAt;
+    if (taken === null || source.available !== true) return;
+    untrack(() => {
+      const active = source.active;
+      if (active && source.activeAt !== null) estimator.pushActive(source.activeAt, active.bytes_recovered);
+      const t = Date.now();
+      eta = estimator.update(
+        t,
+        plannedFacts({
+          total_moves: source.totalMoves,
+          moves_bytes_total: source.movesBytesTotal,
+          moves_unknown_size: source.movesUnknown,
+          source_nodes: source.sourceNodes,
+        }),
+        active ? { count: active.relocating + active.other, bytesRemaining: active.bytes_remaining } : null,
+        recoveryLimits(rv.settings),
+      );
+      now = t;
+    });
+  });
+  // The remaining time runs down between refreshes.
+  $effect(() => {
+    if (eta.kind !== 'estimate') return;
+    const id = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(id);
+  });
+  const etaRange = $derived.by(() => {
+    void eta;
+    return estimator.range(now);
+  });
+  const etaHint = $derived(
+    plannedEtaHint(eta, estimator.pace.samples) +
+      (source.active === null && source.takenAt !== null
+        ? ' The running recoveries are not visible to this account (it needs the privilege to read recoveries), so they are not counted.'
+        : ''),
+  );
+  const etaNote = $derived(eta.kind === 'estimate' ? eta.notes.join('; ') : eta.kind === 'nothing' ? '' : eta.text);
+
   const stats = $derived(
     plannedStatsLine(source.stats, source.totalMoves, {
       bytesTotal: source.movesBytesTotal,
@@ -102,6 +156,16 @@
                 ><b>{s.value}</b> {s.label}{#if s.note}<span class="note-inline muted">({s.note})</span>{/if}<Hint text={s.help} label="About {s.label}" /></span
               >
             {/each}
+            <span class="stat" data-testid="planned-eta" data-eta={eta.kind}
+              >time to balance
+              {#if eta.kind === 'nothing'}
+                <b class="eta-text">nothing planned</b>
+              {:else if eta.kind === 'blocked'}
+                <b class="eta-text blocked">nothing will move</b>
+              {:else}
+                <b class="eta-text"><Estimate range={etaRange} hint={false} /></b>
+              {/if}<Hint text={etaHint} label="About the time to balance" /></span
+            >
           {/if}
         </div>
         <label class="search">
@@ -119,6 +183,10 @@
         <span class="count" data-testid="planned-count">{countText}</span>
         {#if asOf}<span class="asof" title="Elasticsearch is asked at most every 5 seconds">as of {asOf}</span>{/if}
       </div>
+
+      {#if eta.kind === 'blocked' || (eta.kind === 'pending' && etaNote) || (eta.kind === 'estimate' && etaNote)}
+        <div class="etanote" role="status" data-testid="planned-eta-note" class:blocked={eta.kind === 'blocked'}>{etaNote}</div>
+      {/if}
 
       {#if source.truncated}
         <div class="trunc" role="status" data-testid="planned-truncated">
@@ -224,6 +292,20 @@
   .stat b {
     font-variant-numeric: tabular-nums;
     font-size: 15px;
+  }
+  .eta-text {
+    font-weight: 600;
+  }
+  .eta-text.blocked {
+    color: var(--error);
+  }
+  .etanote {
+    padding: 4px 16px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+  .etanote.blocked {
+    color: var(--error);
   }
   .stat.warn b {
     color: var(--warn-text);

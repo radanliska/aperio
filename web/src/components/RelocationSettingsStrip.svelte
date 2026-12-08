@@ -20,6 +20,8 @@
     type LimitRow,
   } from '../lib/limits';
   import { settingItems, whyNothingMoves } from '../lib/relocating';
+  import { relocatingViewFor } from '../lib/relocating.svelte';
+  import { clusterHash } from '../lib/route';
   import { SettingsEdits, toPayload, type ClusterTarget } from '../lib/settingsedit.svelte';
   import { controlFor, selectOptions, typeHint, valueHint } from '../lib/settingscat';
   import AccessReason from './AccessReason.svelte';
@@ -28,6 +30,8 @@
 
   let { ctx }: { ctx: ClusterContext } = $props();
 
+  // Shared with the Planned tab, whose time estimate needs the recovery limits.
+  const rv = untrack(() => relocatingViewFor(ctx));
   let settings = $state.raw<RelocationSettings | null>(null);
   let error = $state<string | null>(null);
 
@@ -46,6 +50,7 @@
   async function load() {
     try {
       settings = await api.get<RelocationSettings>(`${untrack(() => ctx.apiBase)}/relocations/settings`);
+      rv.settings = settings.settings;
       error = null;
     } catch (e) {
       error = refusalText(e) ?? (e instanceof Error ? e.message : 'Could not load the settings.');
@@ -172,6 +177,7 @@
     {/each}
     <span class="grow"></span>
     {#if !editing}
+      <a class="all" href={clusterHash(ctx.id, 'settings')} data-testid="limits-all-settings">All cluster settings</a>
       <span class="editwrap">
         <button
           type="button"
@@ -391,6 +397,10 @@
   }
   .grow {
     flex: 1;
+  }
+  .all {
+    font-size: 12.5px;
+    margin-right: 8px;
   }
   .editwrap {
     display: inline-flex;

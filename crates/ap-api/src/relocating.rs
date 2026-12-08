@@ -162,6 +162,19 @@ pub struct PlannedTargetNode {
     pub bytes: u64,
 }
 
+/// What the planned moves take from one source node (the input of the time estimate).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "PlannedSourceNode.ts")]
+pub struct PlannedSourceNode {
+    pub name: String,
+    /// Planned moves with this node as the source (all moves, not only the capped list).
+    #[ts(type = "number")]
+    pub moves: u64,
+    /// Estimated bytes due to leave (moves with an unknown size count as 0).
+    #[ts(type = "number")]
+    pub bytes: u64,
+}
+
 /// The `stats` of the desired balance, as ES reports them (every field optional).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "PlannedStats.ts")]
@@ -229,6 +242,11 @@ pub struct PlannedResponse {
     pub target_nodes: Vec<PlannedTargetNode>,
     /// Target nodes beyond the 100 in `target_nodes`.
     pub target_nodes_more: u32,
+    /// The source nodes with the most estimated bytes first (at most 300), over all moves. The
+    /// browser's time estimate needs them: recoveries from one node share its speed limit.
+    pub source_nodes: Vec<PlannedSourceNode>,
+    /// Source nodes beyond the 300 in `source_nodes`.
+    pub source_nodes_more: u32,
     pub rows: Vec<PlannedMove>,
 }
 
