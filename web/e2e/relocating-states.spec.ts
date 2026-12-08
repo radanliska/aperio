@@ -10,8 +10,9 @@ test('nothing relocating: the empty state explains itself and points at the limi
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/relocating`);
   await expect(page.getByTestId('reloc-moving')).toHaveText('0');
-  await expect(page.getByTestId('reloc-idle')).toContainText('Nothing is moving right now');
-  await expect(page.getByText('Nothing is relocating.')).toBeVisible();
+  await expect(page.getByTestId('reloc-idle')).toContainText('Nothing is relocating.');
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await expect(page.getByRole('grid')).toHaveCount(0);
   await expect(page.getByTestId('reloc-nodes')).toHaveCount(0);
   await expect(page.getByTestId('reloc-settings')).toContainText('recoveries per node');
   await expect(page.getByTestId('reloc-count')).toHaveText('0 recoveries');

@@ -11,7 +11,6 @@
   import { formatInt } from '../lib/format';
   import { hiddenCount, templateParams, type TemplateKind, type TemplateListQuery } from '../lib/templates';
   import { WindowedList } from '../lib/windowed.svelte';
-  import Hint from './Hint.svelte';
   import VirtualTable, { type Column } from './VirtualTable.svelte';
 
   const TEMPLATE_PAGE = { composable: 'templatesComposable', component: 'templatesComponent', legacy: 'templatesLegacy' } as const;
@@ -151,12 +150,12 @@
       return [
         { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(170px, 1.4fr)' },
         { key: 'patterns', label: TEXT.columns.patterns, sort: 'index_patterns', width: 'minmax(150px, 1.2fr)' },
-        { key: 'priority', label: TEXT.columns.priority, sort: 'priority', width: '84px', align: 'right' },
-        { key: 'composed_of', label: TEXT.columns.composed_of, sort: 'composed_of', width: 'minmax(150px, 1.2fr)' },
-        { key: 'data_stream', label: TEXT.columns.data_stream, sort: 'data_stream', width: '104px' },
+        { key: 'priority', label: TEXT.columns.priority, sort: 'priority', help: { text: TEXT.legend.priority, label: TEXT.legend.labels.priority }, width: '104px', align: 'right' },
+        { key: 'composed_of', label: TEXT.columns.composed_of, sort: 'composed_of', help: { text: TEXT.legend.composed_of, label: TEXT.legend.labels.composed_of }, width: 'minmax(150px, 1.2fr)' },
+        { key: 'data_stream', label: TEXT.columns.data_stream, sort: 'data_stream', help: { text: TEXT.legend.data_stream, label: TEXT.legend.labels.data_stream }, width: '128px' },
         { key: 'version', label: TEXT.columns.version, sort: 'version', width: '84px', align: 'right' },
-        { key: 'meta', label: TEXT.columns.meta, sort: 'has_meta', width: '72px' },
-        { key: 'overlaps', label: TEXT.columns.overlaps, sort: 'overlaps', width: '110px' },
+        { key: 'meta', label: TEXT.columns.meta, sort: 'has_meta', help: { text: TEXT.legend.meta, label: TEXT.legend.labels.meta }, width: '92px' },
+        { key: 'overlaps', label: TEXT.columns.overlaps, sort: 'overlaps', help: { text: TEXT.legend.overlaps, label: TEXT.legend.labels.overlaps }, width: '130px' },
         { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '250px' },
       ];
     }
@@ -177,7 +176,7 @@
       { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '100px' },
     ];
   });
-  const minWidth = $derived(kind === 'composable' ? 1100 : kind === 'component' ? 780 : 620);
+  const minWidth = $derived(kind === 'composable' ? 1180 : kind === 'component' ? 780 : 620);
 
   const onsort = (next: SortState) => Object.assign(query, next);
 
@@ -208,15 +207,7 @@
   <span class="count" role="status" aria-live="polite" data-testid="tpl-count">{countText}</span>
   {#if asOf}<span class="asof" title={TEXT.asOfTitle}>{TEXT.asOf(asOf)}</span>{/if}
 </div>
-{#if kind === 'composable'}
-  <div class="legend" data-testid="tpl-legend">
-    <span>{TEXT.columns.priority}<Hint text={TEXT.legend.priority} label={TEXT.legend.labels.priority} /></span>
-    <span>{TEXT.columns.composed_of}<Hint text={TEXT.legend.composed_of} label={TEXT.legend.labels.composed_of} /></span>
-    <span>{TEXT.columns.data_stream}<Hint text={TEXT.legend.data_stream} label={TEXT.legend.labels.data_stream} /></span>
-    <span>{TEXT.columns.meta}<Hint text={TEXT.legend.meta} label={TEXT.legend.labels.meta} /></span>
-    <span>{TEXT.columns.overlaps}<Hint text={TEXT.legend.overlaps} label={TEXT.legend.labels.overlaps} /></span>
-  </div>
-{:else if kind === 'legacy'}
+{#if kind === 'legacy'}
   <p class="note" data-testid="tpl-legacy-note">{TEXT.legacyNote}</p>
 {/if}
 
@@ -275,14 +266,6 @@
     font-variant-numeric: tabular-nums;
   }
   .asof {
-    color: var(--text-muted);
-    font-size: 12.5px;
-  }
-  .legend {
-    display: flex;
-    gap: 16px;
-    flex-wrap: wrap;
-    padding: 0 16px 6px;
     color: var(--text-muted);
     font-size: 12.5px;
   }

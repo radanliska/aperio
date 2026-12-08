@@ -139,6 +139,8 @@ export interface DrawInput {
   chunks: Chunk[];
   /** Columns in unit space (nodes plus pseudo). */
   totalCols: number;
+  /** Draw the header and the band of the pseudo column (false: it is empty and stays blank). Default true. */
+  showUnassigned?: boolean;
   rowInfo: (r: number) => RowInfo | undefined;
   colName: (d: number) => string | null | undefined;
   selected: Marker | null;
@@ -228,7 +230,7 @@ export function drawGrid(g: CanvasRenderingContext2D, d: DrawInput): DrawStats {
 
   const pseudoCol = L.cols - 1;
   // pseudo column band behind the cells
-  if (L.rows > 0) {
+  if (L.rows > 0 && d.showUnassigned !== false) {
     const px = lw + pseudoCol * L.colW - d.scrollLeft;
     g.fillStyle = P.pseudo;
     g.fillRect(px, hh, L.colW, h - hh);
@@ -309,7 +311,7 @@ function drawChunk(g: CanvasRenderingContext2D, chunk: Chunk, d: DrawInput): num
   g.fillStyle = P.empty;
   g.fillRect(left, top, right - left, bottom - top);
   const pseudoAt = chunk.names.indexOf(null);
-  if (pseudoAt >= 0) {
+  if (pseudoAt >= 0 && d.showUnassigned !== false) {
     g.fillStyle = P.pseudo;
     g.fillRect(left + pseudoAt * colW, top, colW, bottom - top);
   }
@@ -624,6 +626,7 @@ function drawGutters(g: CanvasRenderingContext2D, d: DrawInput): void {
     if (c % colStep !== 0 && L.colW < 13 && c !== L.cols - 1 && c !== selCol) continue;
     const name = d.colName(c);
     if (name === undefined) continue;
+    if (name === null && d.showUnassigned === false) continue;
     const cx = lw + c * L.colW - d.scrollLeft + L.colW / 2;
     if (cx < lw - 4 || cx > w + 4) continue;
     const label = name === null ? 'unassigned' : name;

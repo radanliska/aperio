@@ -294,6 +294,15 @@ export function sparkline(history: readonly ThreadPoolPoint[], width: number, he
 }
 
 /** Text alternative of a sparkline. */
+/**
+ * Whether the "rates need two samples" hint of the thread pools is shown: only while fewer than two
+ * samples exist and no pool has a rate yet. It goes away as soon as the second sample has arrived.
+ */
+export function showRatesHint(d: { sample_count: number; pools: ReadonlyArray<{ completed_per_s: number | null }> } | null): boolean {
+  if (d === null) return false;
+  return d.sample_count < 2 && !d.pools.some((p) => p.completed_per_s !== null);
+}
+
 export function sparkText(pool: string, history: readonly ThreadPoolPoint[]): string {
   if (history.length < 2) return `${pool} queue history: not enough samples yet`;
   const max = history.reduce((m, p) => Math.max(m, p.queue), 0);
