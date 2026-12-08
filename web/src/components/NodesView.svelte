@@ -1,8 +1,22 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { NodeRow } from '../api-types/NodeRow';
+  import type { NodeDiskFillResponse } from '../api-types/NodeDiskFillResponse';
+  import type { NodeNetworkResponse } from '../api-types/NodeNetworkResponse';
   import type { RatesResponse } from '../api-types/RatesResponse';
   import { followRefresh } from '../lib/autorefresh';
+  import { DiskFillTrackers, FILL_HINT, fillMap, fillView } from '../lib/diskFill';
+  import {
+    NET_HINT,
+    NET_MODES,
+    NET_SORT_KEYS,
+    netCell,
+    netColumnLabels,
+    netGroupLabel,
+    netMap,
+    netTitle,
+    type NetKind,
+  } from '../lib/nodeNetwork';
   import { nodeRateCell, nodeRateMap, nodeRateTitle, type NodeRateMap } from '../lib/nodeRates';
   import { formatBareRate } from '../lib/rates';
   import type { ClusterContext } from '../lib/cluster.svelte';
@@ -11,7 +25,7 @@
   import { resetRoleSelection } from '../lib/nodeRoleFilter';
   import { loadKnownZones, resetZoneSelection } from '../lib/nodeZones';
   import { formatCpuCores, formatUsedOfMax, pctOf } from '../lib/nodeUnits';
-  import { loadNodeUnits, saveNodeUnits, type NodeUnits } from '../lib/prefs';
+  import { loadNodeNet, loadNodeUnits, saveNodeNet, saveNodeUnits, type NodeNetMode, type NodeUnits } from '../lib/prefs';
   import type { Watermarks } from '../api-types/Watermarks';
   import { markLevel, markPositions, markTitle, nextMark, toMarkText, watermarkSource } from '../lib/watermarks';
   import { api } from '../lib/api';
@@ -35,6 +49,12 @@
   let { ctx }: { ctx: ClusterContext } = $props();
 
   const view = untrack(() => ctx.nodeView);
+  // Which network traffic the network columns and sorts use. Set before the list is built, so the
+  // first request already carries it.
+  let netMode = $state<NodeNetMode>(loadNodeNet());
+  untrack(() => {
+    view.net = netMode === 'off' ? undefined : netMode;
+  });
   // The node-type selection is per view and starts empty whenever the Nodes tab is entered (the
   // name filter and the sort are kept).
   untrack(() => {
@@ -120,6 +140,94 @@
     return () => rateController?.abort();
   });
   $effect(() => followRefresh(ctx.refreshMs, (h) => ctx.onInvalidate(h), () => void loadRates(), 2000));
+  // Network traffic per node: one `GET node-network` per refresh (all nodes, a few KB), merged by
+  // node name like the rates. The columns sort on the server (`sort=net_rx` ...; `net=` says which
+  // traffic). No right to read the counters (or no answer): the columns are hidden.
+  const netKind = $derived<NetKind | null>(netMode === 'off' ? null : netMode);
+  let netResp = $state.raw<NodeNetworkResponse | null>(null);
+  let netShown = $state(false);
+  const netRows = $derived(netMap(netResp));
+  let netController: AbortController | null = null;
+  async function loadNet(): Promise<void> {
+    netController?.abort();
+    const kind = netMode;
+    if (kind === 'off') {
+      netResp = null;
+      netShown = false;
+      return;
+    }
+    const mine = new AbortController();
+    netController = mine;
+    try {
+      const r = await api.get<NodeNetworkResponse>(`${untrack(() => ctx.apiBase)}/node-network`, { kind }, mine.signal);
+      if (netController !== mine) return;
+      netResp = r;
+      netShown = true;
+    } catch {
+      if (!mine.signal.aborted) netShown = false;
+    }
+  }
+  function chooseNet(next: NodeNetMode) {
+    netMode = next;
+    saveNodeNet(next);
+    netResp = null;
+    netShown = false;
+    view.net = next === 'off' ? undefined : next;
+    if (next === 'off' && (NET_SORT_KEYS as readonly string[]).includes(view.sort)) Object.assign(view, { sort: 'name', dir: 'asc' });
+    void loadNet();
+  }
+  // The time until the data disk reaches each watermark: one `GET node-disk-fill` per refresh. The
+  // server gives the point estimate; the trackers turn the successive ones into a range.
+  const trackers = new DiskFillTrackers();
+  let fillResp = $state.raw<NodeDiskFillResponse | null>(null);
+  let fillNow = $state(Date.now());
+  let fillShown = $state(false);
+  const fillRows = $derived(fillMap(fillResp));
+  let fillController: AbortController | null = null;
+  async function loadFill(): Promise<void> {
+    fillController?.abort();
+    const mine = new AbortController();
+    fillController = mine;
+    try {
+      const r = await api.get<NodeDiskFillResponse>(`${untrack(() => ctx.apiBase)}/node-disk-fill`, undefined, mine.signal);
+      if (fillController !== mine) return;
+      trackers.update(r);
+      fillResp = r;
+      fillNow = Date.now();
+      fillShown = true;
+    } catch {
+      if (!mine.signal.aborted) fillShown = false;
+    }
+  }
+  $effect(() => {
+    untrack(() => {
+      void loadNet();
+      void loadFill();
+    });
+    return () => {
+      netController?.abort();
+      fillController?.abort();
+    };
+  });
+  $effect(() =>
+    followRefresh(
+      ctx.refreshMs,
+      (h) => ctx.onInvalidate(h),
+      () => {
+        void loadNet();
+        void loadFill();
+      },
+      2000,
+    ),
+  );
+  // A sort whose column is not there would order by name on the server: put the sort back.
+  $effect(() => {
+    const sort = view.sort;
+    const gone = (sort === 'fill' && !fillShown) || ((NET_SORT_KEYS as readonly string[]).includes(sort) && !netShown);
+    if (gone) untrack(() => Object.assign(view, { sort: 'name', dir: 'asc' }));
+  });
+  const NET_MODE_HINT =
+    'Network traffic per node, from the node counters. Node-to-node is the traffic between the nodes of the cluster (transport layer); Client HTTP is the payload of the requests the node received and the responses it sent. Off stops reading the counters.';
   const RATES_HINT =
     'Indexing/s and Search/s are documents indexed and queries run per second on the node, from the node counters sampled while someone watches (an approximation; a dash until the second refresh). The small bar is the share of the cluster indexing the node carries. These two columns cannot be sorted.';
   const MARKS_HINT =
@@ -158,8 +266,17 @@
           { key: 'search', label: 'Search/s', sort: 'search', width: '84px', align: 'right' as const },
         ]
       : []),
+    ...(netShown && netKind
+      ? [
+          { key: 'net_rx', label: netColumnLabels(netKind).rx, sort: 'net_rx', kind: 'number' as const, width: '110px', align: 'right' as const },
+          { key: 'net_tx', label: netColumnLabels(netKind).tx, sort: 'net_tx', kind: 'number' as const, width: '110px', align: 'right' as const },
+          { key: 'net_rx_total', label: netColumnLabels(netKind).rxTotal, sort: 'net_rx_total', kind: 'number' as const, width: '120px', align: 'right' as const },
+          { key: 'net_tx_total', label: netColumnLabels(netKind).txTotal, sort: 'net_tx_total', kind: 'number' as const, width: '120px', align: 'right' as const },
+        ]
+      : []),
     { key: 'disk', label: 'Disk', sort: 'disk', kind: 'number' as const, width: absolute ? '210px' : '130px' },
     ...(watermarks?.enabled ? [{ key: 'mark', label: 'To watermark', sort: 'watermark', width: '210px' }] : []),
+    ...(fillShown ? [{ key: 'fill', label: 'Disk full in', sort: 'fill', width: '250px' }] : []),
     { key: 'shards', label: 'Shards', sort: 'shards', width: '84px', align: 'right' },
     { key: 'version', label: 'Version', sort: 'version', width: '90px' },
     { key: 'uptime', label: 'Uptime', sort: 'uptime', kind: 'number' as const, width: '84px', align: 'right' as const },
@@ -226,6 +343,19 @@
       </fieldset>
       <Hint text={UNITS_HINT} label="About percent and absolute figures" />
       </span>
+      <span class="sep" aria-hidden="true"></span>
+      <span class="units" data-testid="nodes-net-group">
+        <span class="muted">Network</span>
+        <fieldset class="seg" data-testid="nodes-net" aria-label="Network traffic to show">
+          {#each NET_MODES as m (m.id)}
+            <label class="segbtn" class:on={netMode === m.id} title={m.title}>
+              <input type="radio" name="nodes-net" value={m.id} data-net={m.id} checked={netMode === m.id} onchange={() => chooseNet(m.id)} />
+              {m.label}
+            </label>
+          {/each}
+        </fieldset>
+        <Hint text={NET_MODE_HINT} label="About the network columns" />
+      </span>
       {#if hasNodeFilter(view)}
         <button type="button" class="link" onclick={() => resetNodeFilter(view)}>Reset filters</button>
       {/if}
@@ -236,6 +366,20 @@
     <p class="marksnote" data-testid="nodes-rates-note">
       Indexing/s and Search/s are sampled approximations and appear after the second refresh.
       <Hint text={RATES_HINT} label="About the node rates" />
+    </p>
+  {/if}
+
+  {#if netShown && netKind}
+    <p class="marksnote" data-testid="nodes-net-note">
+      {netGroupLabel(netKind)} traffic: rates are sampled approximations and appear after the second refresh; a dash means the node reports no figure.
+      <Hint text={NET_HINT[netKind]} label="About the network traffic" />
+    </p>
+  {/if}
+
+  {#if fillShown}
+    <p class="marksnote" data-testid="nodes-fill-note">
+      Disk full in: the time until the data disk reaches the low, high, and flood-stage watermark, as a range (it needs a few refreshes).
+      <Hint text={FILL_HINT} label="About the disk full estimate" />
     </p>
   {/if}
 
@@ -253,7 +397,7 @@
     dir={view.dir}
     {onsort}
     label="Nodes"
-    minWidth={(watermarks?.enabled ? 1484 : 1274) + (ratesShown ? 234 : 0)}
+    minWidth={(watermarks?.enabled ? 1484 : 1274) + (ratesShown ? 234 : 0) + (netShown ? 460 : 0) + (fillShown ? 250 : 0)}
     emptyText={hasNodeFilter(view) ? 'No nodes match the filter.' : 'No nodes.'}
   >
     {#snippet cell(row: NodeRow, col: Column)}
@@ -321,6 +465,23 @@
         {:else}
           <PercentCell value={row.disk_pct} marks={ticks} levelFrom={next ? markLevel(next) : null} />
         {/if}
+      {:else if col.key === 'net_rx' || col.key === 'net_tx' || col.key === 'net_rx_total' || col.key === 'net_tx_total'}
+        {@const nc = netCell(netRows, row.name)}
+        {@const dir = col.key === 'net_rx' || col.key === 'net_rx_total' ? 'rx' : 'tx'}
+        <span
+          class="mono"
+          title={netKind ? netTitle(netKind, dir, netRows.get(row.name), netResp?.ready ?? false) : ''}
+          data-testid="node-{col.key}"
+          >{col.key === 'net_rx' ? nc.rx : col.key === 'net_tx' ? nc.tx : col.key === 'net_rx_total' ? nc.rxTotal : nc.txTotal}</span
+        >
+      {:else if col.key === 'fill'}
+        {@const fr = fillRows.get(row.name)}
+        {#if fr}
+          {@const fv = fillView(fr, trackers, fillNow)}
+          <span class="fill {fv.level}" title={fv.lines.join('\n')} data-testid="node-fill">{fv.text}</span>
+        {:else}
+          {EM_DASH}
+        {/if}
       {:else if col.key === 'mark'}
         {@const next = nextMark(row.disk_used_bytes, row.disk_marks)}
         <span class="mark-text {markLevel(next)}" data-testid="node-to-mark" title={toMarkText(next)}>{toMarkText(next)}</span>
@@ -387,6 +548,20 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .fill {
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fill.warn {
+    color: var(--warn-text);
+    font-weight: 600;
+  }
+  .fill.crit {
+    color: var(--error);
+    font-weight: 600;
   }
   .mark-text.warn {
     color: var(--warn-text);

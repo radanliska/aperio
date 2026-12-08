@@ -46,6 +46,8 @@ export type ActionId =
   | 'pending.read'
   | 'hotthreads.read'
   | 'rates.read'
+  | 'nodes.network'
+  | 'nodes.diskfill'
   | 'hotspots.read'
   | 'healthcheck.read'
   | 'healthcheck.dated'
@@ -165,6 +167,23 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
       { call: 'GET _nodes/stats', need: MON, ror: 'cluster:monitor/nodes/stats' },
       { call: 'GET _cat/indices', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats' },
     ],
+  },
+  'nodes.network': {
+    what: 'read the network traffic of the nodes',
+    need: MON,
+    ror: 'cluster:monitor/nodes/stats',
+    indexScoped: false,
+    parts: [
+      { call: 'GET _nodes/stats/transport', need: MON, ror: 'cluster:monitor/nodes/stats' },
+      { call: 'GET _nodes/stats/http', need: MON, ror: 'cluster:monitor/nodes/stats' },
+    ],
+  },
+  'nodes.diskfill': {
+    what: 'estimate when the node disks reach their watermarks',
+    need: MON,
+    ror: 'cluster:monitor/nodes/stats',
+    indexScoped: false,
+    parts: [{ call: 'GET _nodes/stats/fs', need: MON, ror: 'cluster:monitor/nodes/stats' }],
   },
   'hotspots.read': {
     what: 'find hot spots',
@@ -474,6 +493,10 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
         return read('hotthreads.read');
       case 'rates':
         return read('rates.read');
+      case 'node-network':
+        return read('nodes.network');
+      case 'node-disk-fill':
+        return read('nodes.diskfill');
       case 'hotspots':
         return read('hotspots.read');
       case 'searchanalysis':

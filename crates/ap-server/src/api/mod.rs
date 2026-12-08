@@ -131,6 +131,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(opsinsight::indexing_pressure),
         )
         .route("/c/{c}/hot-threads", get(opsinsight::hot_threads))
+        .route("/c/{c}/node-network", get(opsinsight::node_network))
+        .route("/c/{c}/node-disk-fill", get(opsinsight::node_disk_fill))
         .route("/c/{c}/rates", get(opsinsight::rates))
         .route("/c/{c}/rates/indices", get(opsinsight::index_rates))
         .route(
@@ -407,6 +409,19 @@ async fn load_snapshot(
     Ok(snapshot)
 }
 
+/// True when `If-None-Match` matches the tag of (`version`, this URL).
+fn is_not_modified(headers: &HeaderMap, uri: &Uri, version: u64) -> bool {
+    let tag = etag(
+        version,
+        &format!("{}?{}", uri.path(), uri.query().unwrap_or("")),
+    );
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|v| etag_matches(v, &tag))
+}
+
 /// Answers a read with `ETag` handling: 304 without a body when `If-None-Match` matches
 /// (the body is not even built), else 200 with the JSON of `build()`.
 fn etagged_json<T: Serialize>(
@@ -419,12 +434,7 @@ fn etagged_json<T: Serialize>(
         version,
         &format!("{}?{}", uri.path(), uri.query().unwrap_or("")),
     );
-    let not_modified = headers
-        .get_all(header::IF_NONE_MATCH)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .any(|v| etag_matches(v, &tag));
-    let mut response = if not_modified {
+    let mut response = if is_not_modified(headers, uri, version) {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
         Json(build()?).into_response()

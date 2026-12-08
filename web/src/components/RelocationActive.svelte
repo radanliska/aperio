@@ -1,10 +1,14 @@
 <script lang="ts">
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
+  import type { NodeNetworkResponse } from '../api-types/NodeNetworkResponse';
   import type { RelocationRow } from '../api-types/RelocationRow';
+  import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
+  import { NET_HINT, NET_MODES, netCell, netMap, netTitle, type NetMap, type NetMode } from '../lib/nodeNetwork';
+  import { loadNodeNet, saveNodeNet } from '../lib/prefs';
   import {
     NODE_STRIP_COLLAPSED,
     REASON_HELP,
@@ -38,6 +42,38 @@
 
   let selected = $state.raw<PanelTarget | null>(null);
   let showAllNodes = $state(false);
+
+  // Network traffic of the nodes on the cards: one `GET node-network` per refresh while cards exist
+  // and a kind is chosen (the same preference as the Nodes table; the server caches it for 2 s).
+  let netMode = $state<NetMode>(loadNodeNet());
+  let netRows = $state.raw<NetMap>(new Map());
+  let netReady = $state(false);
+  let netController: AbortController | null = null;
+  async function loadNet(kind: 'transport' | 'http'): Promise<void> {
+    netController?.abort();
+    const mine = new AbortController();
+    netController = mine;
+    try {
+      const r = await api.get<NodeNetworkResponse>(`${untrack(() => ctx.apiBase)}/node-network?kind=${kind}`, undefined, mine.signal);
+      if (netController !== mine) return;
+      netRows = netMap(r);
+      netReady = r.ready;
+    } catch {
+      if (!mine.signal.aborted) netRows = new Map();
+    }
+  }
+  function chooseNet(next: NetMode): void {
+    netMode = next;
+    saveNodeNet(next);
+    if (next === 'off') netRows = new Map();
+  }
+  $effect(() => {
+    void list.rev;
+    const kind = netMode;
+    if (kind === 'off' || untrack(() => bars.length) === 0) return;
+    untrack(() => void loadNet(kind));
+  });
+  $effect(() => () => netController?.abort());
 
   // Registered for ticks and change events: the table is refetched on every one of them, because the
   // progress of a recovery moves all the time. While the event stream is live the context only polls as
@@ -186,6 +222,13 @@
           <span class="key"><span class="dir in" aria-hidden="true">&darr;</span> incoming (this node is the target)</span>
           <span class="key"><span class="dir out" aria-hidden="true">&uarr;</span> outgoing (this node is the source)</span>
           <span class="muted">bars: number of recoveries</span>
+          <label class="netsel muted" title="Network traffic of each node, shown on its card">
+            Traffic
+            <select data-testid="reloc-net" value={netMode} onchange={(e) => chooseNet(e.currentTarget.value as NetMode)}>
+              {#each NET_MODES as m (m.id)}<option value={m.id} title={m.title}>{m.label}</option>{/each}
+            </select>
+          </label>
+          {#if netMode !== 'off'}<Hint text={NET_HINT[netMode]} label="About the traffic figures" />{/if}
         </div>
         <div class="cards">
           {#each visibleBars as n (n.name)}
@@ -204,6 +247,16 @@
                   class="n">{n.outgoing}<span class="sr"> outgoing</span></span
                 ></span
               >
+              {#if netMode !== 'off'}
+                {@const nc = netCell(netRows, n.name)}
+                {@const nr = netRows.get(n.name)}
+                <span
+                  class="net mono"
+                  data-testid="reloc-node-net"
+                  title="{nc.available ? `${netTitle(netMode, 'rx', nr, netReady)} ${netTitle(netMode, 'tx', nr, netReady)}` : 'This node reports no figure of this kind.'}"
+                  >in {nc.rx} out {nc.tx}</span
+                >
+              {/if}
             </div>
           {/each}
         </div>
@@ -346,6 +399,21 @@
     padding: 10px 16px;
     color: var(--text-muted);
     max-width: 90ch;
+  }
+  .netsel {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .netsel select {
+    font: inherit;
+  }
+  .net {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
   }
   .nodes {
     padding: 4px 16px 8px;

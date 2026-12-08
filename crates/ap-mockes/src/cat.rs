@@ -51,6 +51,8 @@ const I_FETCH_TIME: usize = 17;
 const I_SCROLL_TOTAL: usize = 18;
 const I_SCROLL_TIME: usize = 19;
 const I_OPEN_CONTEXTS: usize = 20;
+/// Indexing counter of the primary shards only: the all-copies counter divided by the copies of a document.
+const I_PRI_INDEXING_TOTAL: usize = 21;
 
 pub const INDEX_COLS: &[Col] = &[
     col("health", &["h"], false),
@@ -74,6 +76,7 @@ pub const INDEX_COLS: &[Col] = &[
     col("search.scroll_total", &["scto"], true),
     col("search.scroll_time", &["scti"], true),
     col("search.open_contexts", &["soc"], true),
+    col("pri.indexing.index_total", &["piito"], true),
 ];
 const INDEX_DEFAULT: &[&str] = &[
     "health",
@@ -480,7 +483,7 @@ fn index_cell(c: &Cluster, row: u32, col: usize, p: &CatParams, out: &mut Vec<u8
         | I_STORE_SIZE
         | I_PRI_STORE_SIZE
         | I_DATASET_SIZE
-        | I_INDEXING_TOTAL..=I_OPEN_CONTEXTS
+        | I_INDEXING_TOTAL..=I_PRI_INDEXING_TOTAL
             if idx.closed =>
         {
             return false;
@@ -491,6 +494,10 @@ fn index_cell(c: &Cluster, row: u32, col: usize, p: &CatParams, out: &mut Vec<u8
         I_CREATION_DATE_STRING => out.extend_from_slice(iso_millis(idx.created_ms).as_bytes()),
         I_STORE_SIZE | I_DATASET_SIZE => push_size(out, idx.store, p.unit),
         I_PRI_STORE_SIZE => push_size(out, idx.pri_store, p.unit),
+        I_PRI_INDEXING_TOTAL => {
+            let copies = 1 + u64::from(idx.rep);
+            push_u64(out, index_counters(idx.uuid, uptime_ms())[0] / copies);
+        }
         I_INDEXING_TOTAL..=I_OPEN_CONTEXTS => {
             let v = index_counters(idx.uuid, uptime_ms())[col - I_INDEXING_TOTAL];
             if matches!(col, I_QUERY_TIME | I_FETCH_TIME | I_SCROLL_TIME) && !p.time_ms {

@@ -4,6 +4,8 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
+  import { saveIndexRates } from '../lib/prefs';
+  import { formatBareRate } from '../lib/rates';
   import { clusterHash } from '../lib/route';
   import { MAX_SELECTED_NAMES } from '../lib/selection.svelte';
   import { WindowedList } from '../lib/windowed.svelte';
@@ -11,12 +13,14 @@
     copyIndexQuery,
     fetchIndexWindow,
     hasIndexFilter,
+    INDEX_RATE_SORTS,
     resetIndexFilter,
     type IndexQuery,
   } from '../lib/windows';
   import { navigate } from '../lib/router.svelte';
   import { TEXT as LIMIT_TEXT, refusalOf } from '../lib/restricted';
   import HealthDot from './HealthDot.svelte';
+  import Hint from './Hint.svelte';
   import IndexChips from './IndexChips.svelte';
   import OpsBar from './OpsBar.svelte';
   import RestrictedNote from './RestrictedNote.svelte';
@@ -28,7 +32,11 @@
   const sel = untrack(() => ctx.indexSelection);
   const list = new WindowedList<IndexRow, IndexQuery>({
     query: copyIndexQuery(view),
-    fetchPage: fetchIndexWindow(untrack(() => ctx.apiBase)),
+    fetchPage: async (query, offset, limit, signal) => {
+      const w = await fetchIndexWindow(untrack(() => ctx.apiBase))(query, offset, limit, signal);
+      rateState = { loaded: w.rates !== undefined, ready: w.rates?.ready ?? false, windowS: w.rates?.window_s ?? null };
+      return w;
+    },
   });
 
   $effect(() => {
@@ -47,7 +55,28 @@
     untrack(() => list.setQuery(q, q.q !== list.query.q ? 250 : 0));
   });
 
-  const columns: Column[] = [
+  // The rate columns exist while the switch is on (or "writing now" is, which needs them). Without
+  // them no counter is read on the server, which matters on clusters with tens of thousands of indices.
+  const ratesOn = $derived(view.rates === true || view.writing === true);
+  // The latest answer says whether the counters could be read and whether two samples exist yet.
+  let rateState = $state<{ loaded: boolean; ready: boolean; windowS: number | null }>({ loaded: false, ready: false, windowS: null });
+  $effect(() => {
+    // A rate sort without the columns would sort by name on the server: put the sort back.
+    if (!ratesOn && INDEX_RATE_SORTS.includes(view.sort)) untrack(() => Object.assign(view, { sort: 'name', dir: 'asc' }));
+  });
+  function setRates(on: boolean) {
+    view.rates = on;
+    if (!on) view.writing = false;
+    saveIndexRates(on);
+  }
+  const RATES_HINT =
+    'Indexing/s is documents indexed per second into the primary shards of the index (replica copies are not counted, so it is the number of documents written). Search/s is search queries per second over all shard copies (a query goes to one copy of each shard, so every copy counts). ' +
+    'Both are averaged over the last samples of the counters, which are taken while this tab is open (a dash until the second refresh). The counters belong to the shard copies and start from zero when a shard is relocated or restarted: a drop is treated as a reset and the index shows a dash for that step, and the first rate after a move can be too low. ' +
+    'Turning the rates on reads the counters of every index once per refresh; it needs the cluster privilege "monitor" and the index privilege "monitor".';
+  const WRITING_HINT =
+    'Keeps only the indices that indexed documents between the last two samples (indexing rate above zero). Until two samples exist the list is empty.';
+
+  const baseColumns: Column[] = [
     { key: 'name', label: 'Name', sort: 'name', width: 'minmax(260px, 1fr)' },
     { key: 'health', label: 'Health', sort: 'health', width: '90px' },
     { key: 'status', label: 'Status', sort: 'status', width: '80px' },
@@ -58,6 +87,17 @@
     { key: 'created', label: 'Created', sort: 'created', kind: 'number', width: '150px' },
     { key: 'actions', label: 'Actions', exempt: 'Buttons that act on one row, not data', width: '150px' },
   ];
+
+  const columns = $derived<Column[]>(
+    ratesOn
+      ? [
+          ...baseColumns.slice(0, 7),
+          { key: 'indexing', label: 'Indexing/s', sort: 'indexing', kind: 'number', width: '100px', align: 'right' },
+          { key: 'search', label: 'Search/s', sort: 'search', kind: 'number', width: '90px', align: 'right' },
+          ...baseColumns.slice(7),
+        ]
+      : baseColumns,
+  );
 
   const onsort = (next: SortState) => Object.assign(view, next);
 
@@ -153,6 +193,23 @@
     if (name) navigate(clusterHash(ctx.id, 'index', name));
   }
 
+  /** Tooltip of a rate cell: what it counts, and why it may be a dash. */
+  function rateTitle(kind: 'indexing' | 'search'): string {
+    const what = kind === 'indexing' ? 'Documents indexed per second into the primary shards' : 'Search queries per second over all shard copies';
+    if (!rateState.loaded) return `${what}: the counters could not be read (needs the monitor privileges).`;
+    if (!rateState.ready) return `${what}: not known yet. Rates appear after the second refresh.`;
+    return `${what}, averaged over about ${Math.round(rateState.windowS ?? 0)} s. A dash means no rate: the index is new or closed, or a shard of it was relocated or restarted and its counter started over.`;
+  }
+  const rateNote = $derived(
+    !ratesOn
+      ? ''
+      : !rateState.loaded
+        ? 'The rates could not be read: reading the counters of the indices needs the cluster privilege "monitor" and the index privilege "monitor" (ReadonlyREST: cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats).'
+        : !rateState.ready
+          ? 'Rates appear after the second refresh.'
+          : '',
+  );
+
   const matched = $derived(list.matched);
   const countText = $derived(
     matched === null
@@ -192,6 +249,23 @@
       />
     </label>
     <IndexChips {view} />
+    <span class="ratesw" role="group" aria-label="Rates">
+      <label class="switch" title="Show the indexing and search rate of every index">
+        <input type="checkbox" checked={ratesOn} disabled={view.writing === true} onchange={(e) => setRates(e.currentTarget.checked)} data-testid="index-rates-toggle" />
+        Rates
+      </label>
+      {#if ratesOn}
+        <button
+          type="button"
+          class="chip"
+          aria-pressed={view.writing === true}
+          data-testid="index-writing-chip"
+          onclick={() => (view.writing = !(view.writing === true))}>writing now</button
+        >
+        <Hint text={WRITING_HINT} label="About the writing now filter" />
+      {/if}
+      <Hint text={RATES_HINT} label="About the index rates" />
+    </span>
     {#if hasFilter}
       <button type="button" class="link" data-testid="reset-filters" onclick={() => resetIndexFilter(view)}>Reset filters</button>
     {/if}
@@ -199,6 +273,10 @@
       {countText}
     </span>
   </div>
+
+  {#if rateNote}
+    <p class="ratenote" role="status" data-testid="index-rates-note">{rateNote}</p>
+  {/if}
 
   <div class="selbar" aria-live="polite" data-testid="selection-bar">
     {#if sel.value.mode === 'filter'}
@@ -227,7 +305,7 @@
     dir={view.dir}
     {onsort}
     label="Indices"
-    minWidth={980}
+    minWidth={ratesOn ? 1170 : 980}
     {selection}
     emptyText={hasFilter ? 'No indices match the filter.' : 'This cluster has no indices.'}
   >
@@ -246,6 +324,10 @@
         {row.docs === null ? EM_DASH : formatInt(row.docs)}
       {:else if col.key === 'store'}
         {formatBytes(row.store_bytes)}
+      {:else if col.key === 'indexing'}
+        <span class="mono" data-testid="index-indexing" title={rateTitle('indexing')}>{formatBareRate(row.indexing_per_s ?? null)}</span>
+      {:else if col.key === 'search'}
+        <span class="mono" data-testid="index-search" title={rateTitle('search')}>{formatBareRate(row.search_per_s ?? null)}</span>
       {:else if col.key === 'created'}
         {formatDateTime(row.created)}
       {:else if col.key === 'actions'}
@@ -288,6 +370,31 @@
   }
   .muted {
     color: var(--text-muted);
+  }
+  .ratesw {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .chip {
+    padding: 2px 10px;
+    border-radius: 12px;
+  }
+  .chip[aria-pressed='true'] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+  .ratenote {
+    margin: 0;
+    padding: 0 16px 6px;
+    color: var(--text-muted);
+    font-size: 12.5px;
   }
   .openbyname {
     align-self: center;

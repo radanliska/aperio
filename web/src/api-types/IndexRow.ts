@@ -8,4 +8,14 @@ health: string | null,
 /**
  * `open` or `close`.
  */
-status: string, pri: number, rep: number, docs: number | null, store_bytes: number | null, pri_store_bytes: number | null, created: number | null, };
+status: string, pri: number, rep: number, docs: number | null, store_bytes: number | null, pri_store_bytes: number | null, created: number | null, 
+/**
+ * Documents indexed per second into the primary shards, from the sampled counters; present
+ * only when the window was asked for with `rates`, null until the second sample, after a
+ * counter reset (a shard moved or restarted), and for a closed index.
+ */
+indexing_per_s?: number, 
+/**
+ * Search queries per second over all shard copies, same rules.
+ */
+search_per_s?: number, };

@@ -132,6 +132,7 @@ mod tests {
             .map(|(n, i)| IndexRow {
                 name: (*n).to_owned(),
                 indexing: *i,
+                pri_indexing: None,
                 search: None,
                 docs: None,
                 size: None,

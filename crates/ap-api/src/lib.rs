@@ -59,6 +59,8 @@ pub mod nodeshards;
 pub use nodeshards::*;
 pub mod datastreams;
 pub use datastreams::*;
+pub mod nodemetrics;
+pub use nodemetrics::*;
 pub mod capacity;
 pub use capacity::*;
 
@@ -100,6 +102,14 @@ pub struct WindowQuery {
     /// started. Keeps the indices with at least one shard in any of them (all their shards
     /// stay). Unknown names are a 400.
     pub shard_state: Option<String>,
+    /// Indices only: attach the indexing and search rate of each row (one shared counter read on
+    /// the server) and allow `sort=indexing` and `sort=search`. Without it no counter is read.
+    pub rates: Option<bool>,
+    /// Indices only: keep the indices whose indexing rate is above zero (needs `rates`).
+    pub writing: Option<bool>,
+    /// Nodes only: `transport` or `http`, the traffic that `sort=net_rx`, `net_tx`,
+    /// `net_rx_total`, and `net_tx_total` order by (default `transport`).
+    pub net: Option<String>,
 }
 
 // ---- errors ----
@@ -482,6 +492,16 @@ pub struct IndexRow {
     pub pri_store_bytes: Option<u64>,
     #[ts(type = "number | null")]
     pub created: Option<i64>,
+    /// Documents indexed per second into the primary shards, from the sampled counters; present
+    /// only when the window was asked for with `rates`, null until the second sample, after a
+    /// counter reset (a shard moved or restarted), and for a closed index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub indexing_per_s: Option<f64>,
+    /// Search queries per second over all shard copies, same rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub search_per_s: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -614,6 +634,21 @@ pub struct Window<T: TS> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub watermarks: Option<Watermarks>,
+    /// State of the rate columns of an index window asked for with `rates`; omitted otherwise
+    /// (and when the counters could not be read).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rates: Option<WindowRates>,
+}
+
+/// Whether the rates of a window exist yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "WindowRates.ts")]
+pub struct WindowRates {
+    /// False until two samples at least a second apart exist: every rate is then null.
+    pub ready: bool,
+    /// Seconds the rates are averaged over.
+    pub window_s: Option<f64>,
 }
 
 pub type IndexWindow = Window<IndexRow>;

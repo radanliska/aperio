@@ -323,6 +323,8 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/pending-tasks", &["GET"]),
     ("/c/{c}/indexing-pressure", &["GET"]),
     ("/c/{c}/hot-threads", &["GET"]),
+    ("/c/{c}/node-network", &["GET"]),
+    ("/c/{c}/node-disk-fill", &["GET"]),
     ("/c/{c}/rates", &["GET"]),
     ("/c/{c}/rates/indices", &["GET"]),
     ("/c/{c}/rates/datastreams", &["GET"]),

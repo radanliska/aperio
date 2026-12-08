@@ -4,7 +4,7 @@ import { defaultAnalysisForm, type AnalysisForm } from './analysis';
 import { defaultCreateState, type CreateState } from './createindex';
 import { api } from './api';
 import { SelectionStore } from './selection.svelte';
-import { loadRefreshMs, saveRefreshMs } from './prefs';
+import { loadIndexRates, loadRefreshMs, saveRefreshMs } from './prefs';
 import type { WindowedList } from './windowed.svelte';
 import type { IndexQuery, NodeQuery } from './windows';
 // --- stage 5: live events (SSE) ---
@@ -38,7 +38,7 @@ export class ClusterContext {
   lastRefresh = $state<number | null>(null);
 
   readonly indexSelection = new SelectionStore();
-  indexView = $state<IndexQuery>({ sort: 'name', dir: 'asc', q: '', health: [], status: [], shardState: [] });
+  indexView = $state<IndexQuery>({ sort: 'name', dir: 'asc', q: '', health: [], status: [], shardState: [], rates: loadIndexRates(), writing: false });
   nodeView = $state<NodeQuery>({ sort: 'name', dir: 'asc', q: '', role: [], roleMode: 'or', zone: [] });
   /** The Analysis screen's form and last answer: kept while the user visits other tabs; never stored. */
   analysisForm = $state<AnalysisForm>(defaultAnalysisForm());
