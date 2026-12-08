@@ -10,7 +10,9 @@
   import TopBar from './components/TopBar.svelte';
   import { auth } from './lib/auth.svelte';
   import { debug } from './lib/debug.svelte';
+  import { clusters } from './lib/clusters.svelte';
   import { loginHash } from './lib/route';
+  import { windowTitle } from './lib/title';
   import { navigate, router } from './lib/router.svelte';
 
   $effect(() => {
@@ -28,6 +30,16 @@
   });
 
   const route = $derived(router.route);
+
+  // Window title: the cluster name on cluster routes (never before sign-in unless the cluster list is public).
+  $effect(() => {
+    const title = windowTitle({
+      route: auth.state === 'unknown' ? 'login' : route.name,
+      clusterName: route.name === 'cluster' ? clusters.nameOf(route.cluster) : undefined,
+      namesVisible: auth.state === 'authed' || (auth.state === 'anon' && auth.browse),
+    });
+    if (document.title !== title) document.title = title;
+  });
   /** The command palette (Ctrl+K) outside a cluster view: it offers the debug-mode commands only. */
   let paletteOpen = $state(false);
 
