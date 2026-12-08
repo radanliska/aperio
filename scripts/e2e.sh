@@ -525,6 +525,9 @@ MOCK_EXTRA="--relocating 0 --planned 5500" group relocating-planned-size 10s
 # The time to balance of the planned moves: a range from the recovery limits, and the refused desired balance naming the privilege.
 MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --planned 300" group relocating-planned-eta 10s
 MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --desired-balance forbidden" group relocating-planned-forbidden 10s
+# Why a planned move has not started: the explain of the moves on screen (reasons, badge, setting link, notice), and the refused explain API.
+MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --planned 300" group relocating-planned-reasons 10s
+MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --planned 300 --refuse-paths /_cluster/allocation/explain" group relocating-planned-reasons-denied 10s
 # The Performance screen: the broken mock has queues, rejections and a long master queue, so every findings source reports something.
 MOCK_EXTRA="--indices 300 --nodes 12 --broken" group performance 2s
 # Rates and Hot spots, the rate chips, and the density map layers: growing counters, 12 nodes, 600 indices.

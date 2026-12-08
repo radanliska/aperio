@@ -70,7 +70,7 @@
     { key: 'from', label: 'From', sort: 'from', width: 'minmax(180px, 1fr)' },
     { key: 'to', label: '→ To', sort: 'to', width: 'minmax(190px, 1fr)' },
     { key: 'bytes', label: 'Size (est.)', sort: 'bytes', width: '120px', align: 'right' },
-    { key: 'why', label: 'Why it has not started', exempt: WHY.columnExempt, width: 'minmax(360px, 2fr)' },
+    { key: 'why', label: 'Why it has not started', exempt: WHY.columnExempt, width: 'minmax(520px, 3fr)' },
   ];
   // Only the planned moves on screen are explained (the server explains at most 30 per request).
   function onrange(first: number, last: number): void {
@@ -243,7 +243,7 @@
         dir={view.dir}
         {onsort}
         label="Planned shard moves"
-        minWidth={1100}
+        minWidth={1260}
         {onrange}
         emptyText={view.q.trim() ? 'No planned move matches the filter.' : 'The master plans no further moves: every shard is where it should be.'}
       >
@@ -464,6 +464,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    flex: 0 1 auto;
     min-width: 0;
     text-align: left;
     text-decoration: none;
@@ -473,7 +474,11 @@
     text-decoration: underline;
   }
   .set {
-    flex: none;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-family: var(--mono);
     font-size: 12px;
     color: var(--text-muted);
