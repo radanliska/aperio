@@ -95,6 +95,18 @@ export interface NeedPart {
 const MON = 'the cluster privilege "monitor"';
 const IDX_MON = 'the index privilege "monitor"';
 
+/**
+ * The calls that load the cluster snapshot every screen is built on, as the real 403s of Elasticsearch 8.19
+ * named them for an account without roles: `_cluster/health` cluster:monitor/health, `_cat/nodes` cluster:monitor/state,
+ * `_cat/indices` indices:monitor/settings/get, `_cat/shards` indices:monitor/stats.
+ */
+const SNAPSHOT_PARTS: readonly NeedPart[] = [
+  { call: 'GET _cluster/health', need: MON, ror: 'cluster:monitor/health' },
+  { call: 'GET _cat/nodes', need: MON, ror: 'cluster:monitor/*' },
+  { call: 'GET _cat/indices', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats' },
+  { call: 'GET _cat/shards', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state and indices:monitor/stats' },
+];
+
 export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'cluster.read': { what: 'read cluster data', need: 'the cluster privilege "monitor"', ror: 'cluster:monitor/*', indexScoped: false },
   'settings.write': { what: 'change cluster settings', need: 'the cluster privilege "manage"', ror: 'cluster:admin/settings/update', indexScoped: false },
@@ -132,12 +144,7 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
     need: `${MON} and ${IDX_MON} on the indices to list`,
     ror: 'cluster:monitor/*, indices:monitor/settings/get and indices:monitor/stats',
     indexScoped: false,
-    parts: [
-      { call: 'GET _cluster/health', need: MON, ror: 'cluster:monitor/health' },
-      { call: 'GET _cat/nodes', need: MON, ror: 'cluster:monitor/*' },
-      { call: 'GET _cat/indices', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats' },
-      { call: 'GET _cat/shards', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state and indices:monitor/stats' },
-    ],
+    parts: SNAPSHOT_PARTS,
   },
   'index.read': {
     what: 'read an index (statistics, settings, mappings)',
@@ -237,6 +244,11 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
     need: `${IDX_MON} and ${MON} (the planned moves also need the cluster privilege "manage")`,
     ror: 'indices:monitor/recovery, cluster:monitor/state and, for the planned moves, cluster:admin/desired_balance/get',
     indexScoped: false,
+    parts: [
+      { call: 'GET _cat/recovery', need: IDX_MON, ror: 'indices:monitor/recovery' },
+      ...SNAPSHOT_PARTS,
+      { call: 'GET _internal/desired_balance (the planned moves)', need: 'the cluster privilege "manage"', ror: 'cluster:admin/desired_balance/get' },
+    ],
   },
   'relocations.reasons': {
     what: 'see why a planned shard move has not started',
@@ -247,10 +259,10 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'allocation.read': {
     what: 'find out why shards are not allocated',
     need: `${MON} and ${IDX_MON} (the shards the master wants to move also need the cluster privilege "manage")`,
-    ror: 'cluster:monitor/allocation/explain, cluster:monitor/state, indices:monitor/stats and, for the shards the master wants to move, cluster:admin/desired_balance/get',
+    ror: 'cluster:monitor/allocation/explain, cluster:monitor/health, cluster:monitor/state, indices:monitor/settings/get, indices:monitor/stats and, for the shards the master wants to move, cluster:admin/desired_balance/get',
     indexScoped: false,
     parts: [
-      { call: 'GET _cat/shards', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state and indices:monitor/stats' },
+      ...SNAPSHOT_PARTS,
       { call: 'POST _cluster/allocation/explain', need: MON, ror: 'cluster:monitor/allocation/explain' },
       { call: 'GET _internal/desired_balance (the shards the master wants to move; optional)', need: 'the cluster privilege "manage"', ror: 'cluster:admin/desired_balance/get' },
     ],

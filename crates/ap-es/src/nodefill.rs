@@ -17,8 +17,9 @@
 //!   estimates into a RANGE (`web/src/lib/estimate.ts`).
 //! * The nearest watermark that is not yet crossed is the headline.
 //!
-//! A node with the frozen role is reported as unsupported: its thresholds are not verified, so no
-//! figure is better than a guess. The call is `cluster:monitor/nodes/stats`.
+//! A node with the frozen role is reported as unsupported ("Not calculated for frozen nodes"): the
+//! estimate covers the data disk of the other nodes only. The call is
+//! `cluster:monitor/nodes/stats`.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -250,10 +251,7 @@ fn unsupported(n: &FsNodeRaw, reason: &str) -> NodeDiskFillRow {
 /// One node's row. Pure.
 pub fn build_row(n: &FsNodeRaw, ring: &Ring) -> NodeDiskFillRow {
     if n.frozen {
-        return unsupported(
-            n,
-            "The node has the frozen role: its disk thresholds are not verified, so no estimate is shown.",
-        );
+        return unsupported(n, "Not calculated for frozen nodes.");
     }
     let (Some(available), Some(low), Some(high), Some(flood)) =
         (n.available, n.low, n.high, n.flood)
@@ -519,7 +517,10 @@ mod tests {
         frozen.frozen = true;
         let row = build_row(&frozen, &ring);
         assert!(!row.supported);
-        assert!(row.reason.as_deref().is_some_and(|r| r.contains("frozen")));
+        assert_eq!(
+            row.reason.as_deref(),
+            Some("Not calculated for frozen nodes.")
+        );
         assert!(row.targets.is_empty() && row.headline.is_none());
         assert_eq!(sort_key(&row), None);
         let mut bare = node(200 * GB);

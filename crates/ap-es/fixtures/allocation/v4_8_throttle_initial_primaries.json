@@ -1,0 +1,31 @@
+{
+ "index": "zz-v-t05",
+ "shard": 0,
+ "primary": true,
+ "current_state": "unassigned",
+ "unassigned_info": {
+  "reason": "INDEX_REOPENED",
+  "at": "2026-12-08T18:08:01.987Z",
+  "last_allocation_status": "throttled"
+ },
+ "can_allocate": "throttled",
+ "allocate_explanation": "Elasticsearch is currently busy with other activities. It expects to be able to allocate this shard when those activities finish. Please wait.",
+ "node_allocation_decisions": [
+  {
+   "node_id": "iGLIc2ElSVuvxpqd4mdk8A",
+   "node_name": "7053bee8a0bd",
+   "node_decision": "throttled",
+   "store": {
+    "in_sync": true,
+    "allocation_id": "GnyeGU6fTJ2Jz2OuVNcCnw"
+   },
+   "deciders": [
+    {
+     "decider": "throttling",
+     "decision": "THROTTLE",
+     "explanation": "reached the limit of ongoing initial primary recoveries [1], cluster setting [cluster.routing.allocation.node_initial_primaries_recoveries=1]"
+    }
+   ]
+  }
+ ]
+}

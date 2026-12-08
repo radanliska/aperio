@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FillTarget } from '../api-types/FillTarget';
 import type { NodeDiskFillResponse } from '../api-types/NodeDiskFillResponse';
 import type { NodeDiskFillRow } from '../api-types/NodeDiskFillRow';
-import { DiskFillTrackers, fillMap, fillView, formatGrowthPerHour } from './diskFill';
+import { DiskFillTrackers, FILL_HINT, fillMap, fillView, formatGrowthPerHour } from './diskFill';
 import { NO_ESTIMATE_TEXT } from './estimate';
 import { EM_DASH } from './format';
 
@@ -107,6 +107,11 @@ describe('states that are stated instead of estimated', () => {
   it('shows a dash with the reason for an unsupported node (frozen role)', () => {
     const r = row(null, { supported: false, reason: 'The node has the frozen role.', targets: [], headline: null });
     expect(fillView(r, new DiskFillTrackers(), 0)).toEqual({ text: EM_DASH, level: 'none', lines: ['The node has the frozen role.'] });
+  });
+
+  it('states the scope for frozen nodes in the hint and carries no disclaimer', () => {
+    expect(FILL_HINT).toContain('Not calculated for frozen nodes');
+    expect(FILL_HINT).not.toMatch(/not verified|not tested|unverified/i);
   });
 });
 

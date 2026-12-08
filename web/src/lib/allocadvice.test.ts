@@ -40,7 +40,6 @@ function finding(over: Partial<Finding> = {}): Finding {
     nodes: 8,
     nodes_sole: 4,
     nodes_total: 8,
-    seen_live: true,
     raw: null,
     ...over,
   };

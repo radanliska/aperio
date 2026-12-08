@@ -124,4 +124,4 @@ export const FILL_HINT =
   'The thresholds are the ones Elasticsearch reports for the node (percentages and maximum headroom already applied), compared with the available space, as the allocation deciders do. ' +
   'The growth is the change of the used space (total minus available) over the samples of the last five minutes, using the time stamps of the node; it is taken while this screen is open, so right after opening there is no estimate ("cannot estimate yet" until three estimates agree enough to give a range). ' +
   'The growth of one node can jump when shards are relocated to or from it, and merges and recoveries need temporary extra space, so the real limit can come earlier. A node above a watermark says so instead of giving an estimate; a disk that is not growing has none. ' +
-  'Nodes with the frozen role show a dash: their thresholds are not verified.';
+  'Not calculated for frozen nodes: a node with the frozen role shows a dash.';

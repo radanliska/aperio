@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NodeNetworkRow } from '../api-types/NodeNetworkRow';
 import { EM_DASH } from './format';
-import { formatByteRate, isNetMode, isNetSort, netCell, netColumnLabels, netMap, netSortParam, netTitle, netUnavailableText } from './nodeNetwork';
+import { NET_HINT, formatByteRate, isNetMode, isNetSort, netCell, netColumnLabels, netMap, netSortParam, netTitle, netUnavailableText } from './nodeNetwork';
 
 const row = (node: string, over: Partial<NodeNetworkRow> = {}): NodeNetworkRow => ({
   node,
@@ -66,5 +66,13 @@ describe('texts and keys', () => {
     expect(isNetSort('disk')).toBe(false);
     expect(isNetMode('http') && isNetMode('off') && isNetMode('transport')).toBe(true);
     expect(isNetMode('tcp')).toBe(false);
+  });
+});
+
+describe('the figure hints', () => {
+  it('state what the HTTP counters hold (bodies only, measured) and carry no disclaimer', () => {
+    expect(NET_HINT.http).toMatch(/bodies only/);
+    expect(NET_HINT.http).toMatch(/do not include HTTP headers or TLS overhead/);
+    for (const k of ['http', 'transport'] as const) expect(NET_HINT[k]).not.toMatch(/not verified|not tested|unverified/i);
   });
 });

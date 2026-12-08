@@ -1,0 +1,138 @@
+{
+ "index": "zz-v-r1",
+ "shard": 0,
+ "primary": false,
+ "current_state": "started",
+ "current_node": {
+  "id": "5LnK3YBgQjykoKkpcwgPdQ",
+  "name": "es9-hot-2"
+ },
+ "can_remain_on_current_node": "no",
+ "can_remain_decisions": [
+  {
+   "decider": "filter",
+   "decision": "NO",
+   "explanation": "node matches index setting [index.routing.allocation.exclude.] filters [_name:\"es9-hot-2\"]"
+  }
+ ],
+ "can_move_to_other_node": "no",
+ "move_explanation": "This shard may not remain on its current node, but Elasticsearch isn't allowed to move it to another node. Choose a node to which you expect this shard to be allocated, find this node in the node-by-node explanation, and address the reasons which prevent Elasticsearch from allocating this shard there.",
+ "node_allocation_decisions": [
+  {
+   "node_id": "zPvFvCmNSxO8L-1M6x0WhQ",
+   "node_name": "es9-cold-2",
+   "node_decision": "no",
+   "weight_ranking": 1,
+   "deciders": [
+    {
+     "decider": "enable",
+     "decision": "NO",
+     "explanation": "replica allocations are forbidden due to cluster setting [cluster.routing.allocation.enable=primaries]"
+    },
+    {
+     "decider": "data_tier",
+     "decision": "NO",
+     "explanation": "index has a preference for tiers [data_content] and node does not meet the required [data_content] tier"
+    }
+   ]
+  },
+  {
+   "node_id": "PubXwX9DTpCdoGtB2eMiBw",
+   "node_name": "es9-cold-1",
+   "node_decision": "no",
+   "weight_ranking": 2,
+   "deciders": [
+    {
+     "decider": "enable",
+     "decision": "NO",
+     "explanation": "replica allocations are forbidden due to cluster setting [cluster.routing.allocation.enable=primaries]"
+    },
+    {
+     "decider": "data_tier",
+     "decision": "NO",
+     "explanation": "index has a preference for tiers [data_content] and node does not meet the required [data_content] tier"
+    }
+   ]
+  },
+  {
+   "node_id": "-aIBsfUZS-Kh3zDklYzfmw",
+   "node_name": "es9-warm-2",
+   "node_decision": "no",
+   "weight_ranking": 3,
+   "deciders": [
+    {
+     "decider": "enable",
+     "decision": "NO",
+     "explanation": "replica allocations are forbidden due to cluster setting [cluster.routing.allocation.enable=primaries]"
+    },
+    {
+     "decider": "data_tier",
+     "decision": "NO",
+     "explanation": "index has a preference for tiers [data_content] and node does not meet the required [data_content] tier"
+    }
+   ]
+  },
+  {
+   "node_id": "kZvYtByfT2GqoB0CeQwy0A",
+   "node_name": "es9-warm-1",
+   "node_decision": "no",
+   "weight_ranking": 4,
+   "deciders": [
+    {
+     "decider": "enable",
+     "decision": "NO",
+     "explanation": "replica allocations are forbidden due to cluster setting [cluster.routing.allocation.enable=primaries]"
+    },
+    {
+     "decider": "data_tier",
+     "decision": "NO",
+     "explanation": "index has a preference for tiers [data_content] and node does not meet the required [data_content] tier"
+    }
+   ]
+  },
+  {
+   "node_id": "J32vrhDYSiu1XWCeEQRWmA",
+   "node_name": "es9-hot-4",
+   "node_decision": "no",
+   "weight_ranking": 5,
+   "deciders": [
+    {
+     "decider": "enable",
+     "decision": "NO",
+     "explanation": "replica allocations are forbidden due to cluster setting [cluster.routing.allocation.enable=primaries]"
+    }
+   ]
+  },
+  {
+   "node_id": "voiWndBJSs2t5G4zqVTmDA",
+   "node_name": "es9-hot-3",
+   "node_decision": "no",
+   "weight_ranking": 6,
+   "deciders": [
+    {
+     "decider": "enable",
+     "decision": "NO",
+     "explanation": "replica allocations are forbidden due to cluster setting [cluster.routing.allocation.enable=primaries]"
+    }
+   ]
+  },
+  {
+   "node_id": "UNLLT_WNSZ6TV8hRpxDwSQ",
+   "node_name": "es9-hot-1",
+   "node_decision": "no",
+   "weight_ranking": 7,
+   "deciders": [
+    {
+     "decider": "enable",
+     "decision": "NO",
+     "explanation": "replica allocations are forbidden due to cluster setting [cluster.routing.allocation.enable=primaries]"
+    },
+    {
+     "decider": "same_shard",
+     "decision": "NO",
+     "explanation": "a copy of this shard is already allocated to this node [[zz-v-r1][0], node[UNLLT_WNSZ6TV8hRpxDwSQ], [P], s[STARTED], a[id=jg2q_k03Tbe438w_0EQDdw], failed_attempts[0]]"
+    }
+   ]
+  }
+ ]
+}

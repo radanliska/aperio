@@ -34,9 +34,26 @@ export const TEXT = {
   columnExempt: 'Known only for the moves in view (Elasticsearch explains them on demand), so the server has nothing to sort by.',
   notInCatalog: 'not in the catalog',
   blocked: '{n} of the {m} planned moves in view are blocked by {setting}.',
-  blockedHelp:
-    'While this setting stops allocation or rebalancing, the plan can still list moves that Elasticsearch will then refuse to carry out. This has not been verified on a live cluster.',
 } as const;
+
+/**
+ * What a blocked notice says about its setting. Each statement was checked on a live Elasticsearch
+ * 9.3 (docs/ARCHITECTURE.md 5.16): with `cluster.routing.allocation.enable` at `none` or
+ * `new_primaries` the desired balance kept listing forced moves and none of them started (no
+ * recovery for over 20 seconds, the shards stayed on the node they had to leave); at `primaries` a
+ * primary move ran at once while replica moves stayed planned and waiting; with
+ * `cluster.routing.rebalance.enable` at `none` forced moves ran (the plan then holds forced moves
+ * only).
+ */
+export function blockedHelp(setting: string, value: string | null): string {
+  if (setting.endsWith('rebalance.enable')) {
+    return 'This setting stops rebalancing moves only. The moves in this list are ones Elasticsearch is forced to make, and in a live check they ran with the setting at "none".';
+  }
+  if (value === 'primaries') {
+    return 'The plan lists these moves, but with "primaries" Elasticsearch moves only primary copies: in a live check a primary move ran at once and the replica moves stayed planned without starting. A replica move starts when the setting is changed.';
+  }
+  return 'The plan still lists these moves, but Elasticsearch does not carry them out while this setting is on: in a live check, forced moves stayed in the plan and no recovery started until the setting was set back to "all".';
+}
 
 /** What a row's explanation amounts to. */
 export type ReasonState = 'loading' | 'reason' | 'clean' | 'failed' | 'denied';
@@ -103,6 +120,17 @@ export function blockedNotices(groups: readonly BlockedGroup[], explained: numbe
       .replace('{m}', String(explained))
       .replace('{setting}', g.value ? `${g.setting}=${g.value}` : g.setting),
   );
+}
+
+export interface BlockedItem {
+  line: string;
+  help: string;
+}
+
+/** The notice lines with the statement about their setting. */
+export function blockedItems(groups: readonly BlockedGroup[], explained: number): BlockedItem[] {
+  const lines = blockedNotices(groups, explained);
+  return groups.map((g, i) => ({ line: lines[i] ?? '', help: blockedHelp(g.setting, g.value) }));
 }
 
 /** Rows by move key, from an answer. */

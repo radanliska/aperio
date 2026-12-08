@@ -16,7 +16,7 @@
   } from '../lib/plannedEstimate';
   import { needLines } from '../lib/access';
   import { settingLink } from '../lib/allocadvice';
-  import { TEXT as WHY, blockedByEnable, blockedNotices } from '../lib/plannedReasons';
+  import { TEXT as WHY, blockedByEnable, blockedItems } from '../lib/plannedReasons';
   import { PlannedReasons } from '../lib/plannedReasons.svelte';
   import Uncertainty from './AllocationUncertainty.svelte';
   import Estimate from './Estimate.svelte';
@@ -88,7 +88,7 @@
   const blocked = $derived.by(() => {
     void reasons.rev;
     const { groups, explained } = blockedByEnable(reasons.visibleRows());
-    return blockedNotices(groups, explained);
+    return blockedItems(groups, explained);
   });
   // The biggest copies first on the first click on the size.
   const onsort = (next: SortState) => Object.assign(view, next);
@@ -107,7 +107,7 @@
     if (taken === null || source.available !== true) return;
     untrack(() => {
       const active = source.active;
-      if (active && source.activeAt !== null) estimator.pushActive(source.activeAt, active.bytes_recovered);
+      if (active && source.activeAt !== null) estimator.pushActive(source.activeAt, active.bytes_recovered, active.relocating + active.other > 0, active.bytes_to_copy);
       const t = Date.now();
       eta = estimator.update(
         t,
@@ -222,8 +222,8 @@
         </div>
       {/if}
 
-      {#each blocked as line (line)}
-        <div class="blocked" role="status" data-testid="planned-blocked"><strong>{line}</strong> {WHY.blockedHelp}</div>
+      {#each blocked as item (item.line)}
+        <div class="blocked" role="status" data-testid="planned-blocked"><strong>{item.line}</strong> {item.help}</div>
       {/each}
       {#if reasons.denied}
         <div class="blocked denied" role="alert" data-testid="planned-reasons-denied">

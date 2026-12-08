@@ -61,11 +61,6 @@ const ENTRIES: Record<string, Entry> = {
     detail: (f) => `The index prefers the tier ${p(f, 'preferred')}; a node needs the role ${p(f, 'required')} to hold it.`,
     fix: 'Add nodes with that tier role, or change the tier preference of the index. If ILM manages the index, its migrate action sets the preference.',
   },
-  data_tier_none: {
-    short: 'No node of the preferred tiers exists',
-    detail: (f) => `The index prefers the tiers ${p(f, 'preferred')}, and the cluster has no node with any of those roles.`,
-    fix: 'Add nodes with one of those tier roles, or change the tier preference of the index.',
-  },
   same_shard: {
     short: 'A node cannot hold two copies of a shard',
     detail: 'Every node that is otherwise allowed already holds a copy of this shard. A replica never shares a node with its primary or another replica.',
@@ -105,20 +100,10 @@ const ENTRIES: Record<string, Entry> = {
         : `The node has ${p(f, 'free')} free (${p(f, 'used')} used), less than the required ${p(f, 'required')}.`,
     fix: (f) => `Free disk space or add nodes. The watermark is ${key(f)} = ${f.setting_value ?? EM_DASH}.`,
   },
-  disk_flood: {
-    short: 'Node disk is above the flood stage',
-    detail: (f) => `The node has ${p(f, 'free')} free (${p(f, 'used')} used), below the flood stage watermark, which makes its indices read-only.`,
-    fix: 'Free disk space or add nodes; the read-only block of the indices must be removed afterwards.',
-  },
   awareness_attribute_missing: {
     short: 'Nodes lack the awareness attribute',
     detail: (f) => `Allocation awareness uses the attribute "${p(f, 'attribute')}" (${key(f)}), and the node has no value for it, so it cannot hold this copy.`,
     fix: (f) => `Give the nodes the attribute (node.attr.${p(f, 'attribute')} in elasticsearch.yml, which needs a restart), or take it out of ${key(f)}.`,
-  },
-  awareness_too_many_copies: {
-    short: 'Too many copies in one awareness zone',
-    detail: (f) => `Awareness would put too many copies of the shard on the nodes that share one value of "${p(f, 'attribute')}".`,
-    fix: 'Add nodes in the other zones, or reduce the number of replicas.',
   },
   throttle_incoming: {
     short: 'Waiting for a free recovery slot (incoming)',
@@ -143,40 +128,21 @@ const ENTRIES: Record<string, Entry> = {
         : `${p(f, 'limit')} shards are rebalancing already, the limit set by ${key(f)}. This is temporary.`,
     fix: (f) => (f.setting_value === '0' ? `Raise ${key(f)} (the default is 2) if the cluster should rebalance.` : 'Usually nothing: the move starts when a rebalance finishes.'),
   },
+  rebalance_cluster_inactive: {
+    short: 'The cluster waits for all shards before rebalancing',
+    detail: (f) =>
+      `The setting ${key(f)} is "${f.setting_value ?? EM_DASH}", so Elasticsearch does not rebalance while the cluster has unassigned shards. It goes on when they are allocated.`,
+    fix: (f) => `Get the unassigned shards allocated (the list above shows them), or change ${key(f)} if rebalancing should not wait for them.`,
+  },
   rebalance_wait_active: {
     short: 'Rebalancing waits for all copies of the index',
     detail: 'Elasticsearch does not rebalance a shard of an index until every copy of that shard is active, and a copy of this shard is not.',
     fix: 'Get the unassigned copy of this shard allocated (look for it in the list with the same index); rebalancing resumes afterwards.',
   },
-  rebalance_cluster_inactive: {
-    short: 'The cluster waits for all shards before rebalancing',
-    detail: (f) => `The setting ${key(f)} disallows rebalancing while some shards are not active.`,
-    fix: (f) => `Get the inactive shards allocated, or change ${key(f)}.`,
-  },
-  max_retry: {
-    short: 'Allocation failed too many times',
-    detail: (f) => `Elasticsearch gave up after ${p(f, 'retries')} failed attempts to allocate this copy. The failure details (if any) say what went wrong.`,
-    fix: 'Fix the cause named in the failure details, then ask Elasticsearch to retry (POST _cluster/reroute?retry_failed=true, for example from the REST console).',
-  },
   replica_waits_primary: {
     short: 'The replica waits for its primary',
     detail: 'A replica is allocated only after its primary is active.',
     fix: 'Get the primary of this shard allocated first.',
-  },
-  allocation_delayed: {
-    short: 'Waiting for the node that left to return',
-    detail: 'The node that held this copy recently left the cluster. The master waits on purpose, so a node that restarts does not cause a needless copy of its data.',
-    fix: 'Wait, or start the node again. The wait is index.unassigned.node_left.delayed_timeout (default 1m).',
-  },
-  awaiting_info: {
-    short: 'Waiting for information from the nodes',
-    detail: 'Elasticsearch is still asking the nodes what copies of this shard they hold.',
-    fix: 'Wait a moment and refresh; if it stays, check that every data node is up.',
-  },
-  no_valid_shard_copy: {
-    short: 'No copy of the data in the cluster',
-    detail: 'A copy of this primary existed, but no node holds a usable one any more.',
-    fix: 'Start the node that held it, or restore the index from a snapshot. Forcing an empty or stale primary loses data and is a last resort.',
   },
   undesired_waiting: {
     short: 'Waiting its turn to move',
@@ -258,13 +224,13 @@ export const UNCERTAINTY_LABEL: Record<Uncertainty, string> = {
 export const UNCERTAINTY_HELP: Record<Uncertainty, string> = {
   U1: 'Confirmed: Elasticsearch names this cause for the shard as a whole, or lifting this one cause would open at least one node, according to its own node-by-node verdicts.',
   U2: 'Very likely: this cause stops every node, but another cause stops them too, so fixing it alone will probably not be enough.',
-  U3: 'Likely: this cause stops some of the nodes only, or it comes from the documentation and was never seen on a live cluster.',
+  U3: 'Likely: this cause stops some of the nodes only.',
   U4: 'Possible: inferred from more than Elasticsearch said, for example from the reason code alone.',
   U5: 'Guess: Aperio does not know this text (not in the catalog), so it only shows what Elasticsearch said.',
 };
 
 export const UNCERTAINTY_HINT =
-  'How sure the diagnosis is. U1 Confirmed: Elasticsearch names the cause for the shard as a whole, or lifting this one cause opens at least one node. U2 Very likely: it stops every node, but another cause does too. U3 Likely: it stops some nodes only, or it comes from the documentation and was never seen on a live cluster. U4 Possible: inferred from more than Elasticsearch said. U5 Guess: not in the catalog, shown as Elasticsearch said it. The level rates the diagnosis, not the fix.';
+  'How sure the diagnosis is. U1 Confirmed: Elasticsearch names the cause for the shard as a whole, or lifting this one cause opens at least one node. U2 Very likely: it stops every node, but another cause does too. U3 Likely: it stops some nodes only. U4 Possible: inferred from more than Elasticsearch said. U5 Guess: not in the catalog, shown as Elasticsearch said it. The level rates the diagnosis, not the fix.';
 
 // ---- verdicts ----
 
@@ -272,8 +238,6 @@ export const VERDICT_LABEL: Record<AdviceVerdict, string> = {
   will_allocate: 'Will be allocated',
   blocked: 'Cannot be allocated',
   throttled: 'Waiting for a recovery slot',
-  delayed: 'Waiting on purpose',
-  no_copy: 'No copy of the data',
   cannot_remain: 'May not stay on its node',
   stuck: 'May not stay, cannot move',
   wont_rebalance: 'Not rebalanced',
@@ -285,8 +249,6 @@ export const VERDICT_HELP: Record<AdviceVerdict, string> = {
   will_allocate: 'Elasticsearch says it can allocate this copy; it has not done so yet (it retries when the cluster changes).',
   blocked: 'No node may take this copy.',
   throttled: 'Every node that may take it is busy with other recoveries.',
-  delayed: 'The master waits on purpose, for example for a node that left to come back.',
-  no_copy: 'No node holds a usable copy of the primary.',
   cannot_remain: 'A rule forbids the copy to stay where it is; it can move.',
   stuck: 'A rule forbids the copy to stay where it is, and no node may take it.',
   wont_rebalance: 'The copy may stay, but the cluster is not allowed to rebalance it now.',
