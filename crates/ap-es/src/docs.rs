@@ -1909,6 +1909,7 @@ mod tests {
             kind: Some("version_conflict_engine_exception".into()),
             reason: Some(reason.into()),
             privilege: None,
+            ..Default::default()
         };
         let m = conflict_message(
             &f("[1]: version conflict, current version [7] is different than the one provided [3]"),

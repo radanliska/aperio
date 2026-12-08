@@ -2373,6 +2373,7 @@ mod tests {
             kind: None,
             reason: None,
             privilege: None,
+            ..Default::default()
         };
         assert_eq!(unavailable_status(&EsError::NotFound(f(404))), Some(404));
         assert_eq!(unavailable_status(&EsError::Forbidden(f(403))), Some(403));

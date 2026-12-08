@@ -22,6 +22,7 @@ pub mod datastreams;
 pub mod datedstreams;
 pub mod debug;
 pub mod detail;
+pub mod diagnosis;
 pub mod diff;
 pub mod docs;
 pub mod dsassign;

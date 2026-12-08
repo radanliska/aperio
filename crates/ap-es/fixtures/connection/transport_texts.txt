@@ -1,0 +1,13 @@
+# Transport errors of EsClient (the text after "Elasticsearch is unavailable: "), captured live on
+# macOS (rustls with the platform verifier) against the dev stack and local listeners, 2026-12-08.
+# Format: <expected Transport variant> | <label of the situation> | <message>
+Refused | closed port | connection failed: Connection refused (os error 61)
+Dns | name that does not exist | connection failed: failed to lookup address information: nodename nor servname provided, or not known
+Timeout | blackhole address 10.255.255.1 | request timed out
+Timeout | https listener that never answers | request timed out
+TlsUntrusted | self-signed CA of the dev stack | connection failed: invalid peer certificate: Other(OtherError("“Elasticsearch security auto-configuration HTTP CA” certificate is not trusted: -67843"))
+HttpsToHttp | https to a plain http port | connection failed: received corrupt message of type InvalidContentType
+Reset | https to a listener that closes at once | connection failed: Connection reset by peer (os error 54)
+Reset | http to a listener that resets | request failed: Connection reset by peer (os error 54)
+EmptyReply | http to the https port of ES 8.19 | request failed: connection closed before message completed
+EmptyReply | http to the https port of ES 9.3 | request failed: connection closed before message completed

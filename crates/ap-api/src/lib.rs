@@ -38,6 +38,9 @@ pub use relocating::*;
 pub mod allocation;
 pub use allocation::*;
 
+pub mod diagnosis;
+pub use diagnosis::*;
+
 pub mod console;
 pub use console::*;
 
@@ -169,6 +172,12 @@ pub struct ApiError {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub es: Option<EsErrorInfo>,
+    /// What the connection doctor makes of the failure (ARCHITECTURE 5.42): the most probable cause
+    /// with its certainty, and the others as "also possible". The raw `message` stays the truth;
+    /// this only helps reading it. Omitted when the catalog has nothing to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub diagnosis: Option<Diagnosis>,
 }
 
 /// Error envelope: `{"error": {...}}`.
@@ -736,6 +745,7 @@ mod tests {
                 kind: ErrorKind::Forbidden,
                 message: "no".into(),
                 es: None,
+                diagnosis: None,
             },
         };
         assert_eq!(

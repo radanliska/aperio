@@ -522,6 +522,7 @@ mod tests {
             kind: None,
             reason: None,
             privilege: None,
+            ..Default::default()
         }
     }
 

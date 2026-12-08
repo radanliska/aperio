@@ -103,6 +103,7 @@ fn sign_in_error(error: EsError, check: CredentialCheck) -> ApiErr {
         api.message,
     );
     err.set_es(api.es);
+    err.set_diagnosis(api.diagnosis);
     err
 }
 
