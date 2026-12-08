@@ -13,6 +13,8 @@
     /** CSS grid track, e.g. `90px` or `minmax(240px, 1fr)`. */
     width: string;
     align?: 'right';
+    /** A "?" help icon after the header label (it is a sibling of the sort button, so sorting is untouched). */
+    help?: { text: string; label: string };
   }
 
   export interface TableSelection<Row> {
@@ -37,6 +39,7 @@
   import { untrack } from 'svelte';
   import type { WindowedList } from '../lib/windowed.svelte';
   import ErrorView from './ErrorView.svelte';
+  import Hint from './Hint.svelte';
 
   interface Props {
     list: WindowedList<Row, Q>;
@@ -142,6 +145,7 @@
             {:else}
               {c.label}
             {/if}
+            {#if c.help}<span class="colhint"><Hint text={c.help.text} label={c.help.label} /></span>{/if}
           </div>
         {/each}
       </div>
@@ -282,6 +286,12 @@
     outline: 2px solid var(--accent);
     outline-offset: 2px;
     border-radius: 2px;
+  }
+  .colhint {
+    margin-left: 18px;
+    text-transform: none;
+    letter-spacing: normal;
+    font-weight: 400;
   }
   .arrow {
     position: absolute;
