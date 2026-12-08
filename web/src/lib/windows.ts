@@ -162,6 +162,11 @@ export interface NodeQuery {
   roleMode: RoleMode;
   /** Selected values of the `zone` node attribute (any of them); empty or absent = no zone filter. */
   zone?: string[];
+  /**
+   * The traffic the network sorts (`net_rx`, `net_tx`, `net_rx_total`, `net_tx_total`) order by:
+   * `transport` (node-to-node) or `http` (client payload). Absent while the network columns are off.
+   */
+  net?: 'transport' | 'http';
 }
 
 /** The role buttons of the Nodes tab, in display order; the names are what `GET nodes?role=` accepts. */
@@ -232,6 +237,7 @@ export function fetchNodeWindow(apiBase: string) {
         // The mode only matters with at least two roles; `or` is the server default.
         role_mode: query.role.length > 1 && query.roleMode === 'and' ? 'and' : undefined,
         ...zoneParams(query.zone),
+        net: query.net,
       },
       signal,
     );
@@ -265,5 +271,7 @@ export function copyOverviewFilter(
 }
 
 export function copyNodeQuery(v: NodeQuery): NodeQuery {
-  return { sort: v.sort, dir: v.dir, q: v.q, role: [...v.role], roleMode: v.roleMode, zone: [...(v.zone ?? [])] };
+  const out: NodeQuery = { sort: v.sort, dir: v.dir, q: v.q, role: [...v.role], roleMode: v.roleMode, zone: [...(v.zone ?? [])] };
+  if (v.net) out.net = v.net;
+  return out;
 }

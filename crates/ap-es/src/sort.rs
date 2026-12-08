@@ -115,10 +115,18 @@ pub enum NodeSort {
     /// node window sorts them itself (see `NodeTable::sorted_by_rate`).
     Indexing,
     Search,
+    /// Network traffic of the node (bytes per second and totals, received and sent): they come
+    /// from the sampled counters of `nodenet`, so the node window sorts them itself.
+    NetRx,
+    NetTx,
+    NetRxTotal,
+    NetTxTotal,
+    /// Time until the disk reaches its next watermark (from `nodefill`, sampled).
+    Fill,
 }
 
 impl NodeSort {
-    pub const ALL: [NodeSort; 16] = [
+    pub const ALL: [NodeSort; 21] = [
         Self::Name,
         Self::Ip,
         Self::Master,
@@ -135,6 +143,11 @@ impl NodeSort {
         Self::Uptime,
         Self::Indexing,
         Self::Search,
+        Self::NetRx,
+        Self::NetTx,
+        Self::NetRxTotal,
+        Self::NetTxTotal,
+        Self::Fill,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -155,6 +168,11 @@ impl NodeSort {
             Self::Uptime => "uptime",
             Self::Indexing => "indexing",
             Self::Search => "search",
+            Self::NetRx => "net_rx",
+            Self::NetTx => "net_tx",
+            Self::NetRxTotal => "net_rx_total",
+            Self::NetTxTotal => "net_tx_total",
+            Self::Fill => "fill",
         }
     }
 
@@ -166,7 +184,7 @@ impl NodeSort {
                 .find(|f| f.as_str().eq_ignore_ascii_case(v))
                 .ok_or_else(|| {
                     QueryError::BadRequest(format!(
-                        "unknown sort field {v:?} (use name, ip, master, heap, ram, cpu, load, disk, shards, watermark, version, roles, zone, uptime, indexing, search)"
+                        "unknown sort field {v:?} (use name, ip, master, heap, ram, cpu, load, disk, shards, watermark, version, roles, zone, uptime, indexing, search, net_rx, net_tx, net_rx_total, net_tx_total, fill)"
                     ))
                 }),
         }

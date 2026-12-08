@@ -131,6 +131,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(opsinsight::indexing_pressure),
         )
         .route("/c/{c}/hot-threads", get(opsinsight::hot_threads))
+        .route("/c/{c}/node-network", get(opsinsight::node_network))
+        .route("/c/{c}/node-disk-fill", get(opsinsight::node_disk_fill))
         .route("/c/{c}/rates", get(opsinsight::rates))
         .route("/c/{c}/rates/indices", get(opsinsight::index_rates))
         .route(

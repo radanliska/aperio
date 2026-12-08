@@ -8,14 +8,16 @@ use std::time::Instant;
 use ap_api::{
     CancelTaskResponse, DataStreamRatesResponse, HotNodesResponse, HotShardsQuery,
     HotShardsResponse, HotThreadsQuery, HotThreadsResponse, IndexRateResponse, IndexRatesQuery,
-    IndexRatesResponse, IndexingPressureResponse, PendingTasksQuery, PendingTasksResponse,
-    PlacementResponse, RatesQuery, RatesResponse, SkewQuery, SkewResponse, TasksQuery,
-    TasksResponse, ThreadPoolsQuery, ThreadPoolsResponse,
+    IndexRatesResponse, IndexingPressureResponse, NodeDiskFillResponse, NodeNetworkQuery,
+    NodeNetworkResponse, PendingTasksQuery, PendingTasksResponse, PlacementResponse, RatesQuery,
+    RatesResponse, SkewQuery, SkewResponse, TasksQuery, TasksResponse, ThreadPoolsQuery,
+    ThreadPoolsResponse,
 };
 use ap_es::aliases::fetch_table as fetch_aliases;
 use ap_es::datastreams::fetch_table as fetch_data_streams;
 use ap_es::detail::validate_index_name;
 use ap_es::hotspots::{CandidateLists, HotShardsParsed, build_placement, data_nodes, fetch_skew};
+use ap_es::nodenet::NetKind;
 use ap_es::nodestats::validate_node_name;
 use ap_es::opsinsight::{
     TasksParsed, ThreadPoolsParsed, cancel_task, fetch_hot_threads, parse_pending_limit,
@@ -155,6 +157,37 @@ pub async fn rates(
     let body: RatesResponse = state
         .ops_insight
         .rates_ordered(&client, &auth, &creds.cluster, &creds.cache_key, parsed)
+        .await?;
+    Ok(private_json(body))
+}
+
+/// `GET /c/{c}/node-network?kind=transport|http`: the traffic of every node, as rates and totals.
+/// One `_nodes/stats/{transport|http}` read (single-flight, 2 s). It is the only handler of the
+/// route, so the traffic of the Nodes table, the node detail, and Relocating share one source.
+pub async fn node_network(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<NodeNetworkQuery>,
+) -> Result<Response, ApiErr> {
+    let kind = NetKind::parse(query.kind.as_deref())?;
+    let (client, auth) = es_context(&creds)?;
+    let body: NodeNetworkResponse = state
+        .ops_insight
+        .node_network(&client, &auth, &creds.cluster, &creds.cache_key, kind)
+        .await?;
+    Ok(private_json(body))
+}
+
+/// `GET /c/{c}/node-disk-fill`: for every node, the margin to each disk watermark and the time
+/// until it is reached at the current growth. One `_nodes/stats/fs` read (single-flight, 2 s).
+pub async fn node_disk_fill(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+) -> Result<Response, ApiErr> {
+    let (client, auth) = es_context(&creds)?;
+    let body: NodeDiskFillResponse = state
+        .ops_insight
+        .node_disk_fill(&client, &auth, &creds.cluster, &creds.cache_key)
         .await?;
     Ok(private_json(body))
 }

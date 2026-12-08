@@ -117,17 +117,55 @@ pub async fn nodes(
         } else {
             (None, 0)
         };
+    // The network traffic is read only for the four `net_*` sorts: one `_nodes/stats/transport|http`
+    // read, shared with the columns of the screen (single-flight, 2 s). `net=http` picks the client
+    // traffic, anything else the node-to-node traffic. A refusal gives the name order.
+    let (net_values, net_taken_at): (Option<ap_es::NodeSortValues>, i64) =
+        match ap_es::NodeSort::parse(query.sort.as_deref()) {
+            Ok(ap_es::NodeSort::Fill) => match state
+                .ops_insight
+                .node_disk_fill(&creds.client, &creds.auth, &creds.cluster, &creds.cache_key)
+                .await
+            {
+                Ok(r) => (Some(ap_es::nodefill::sort_values(&r)), r.taken_at),
+                Err(_) => (None, 0),
+            },
+            Ok(sort) if ap_es::node_sort_needs_values(sort) => {
+                let kind = ap_es::nodenet::NetKind::parse(query.net.as_deref())?;
+                match state
+                    .ops_insight
+                    .node_network(
+                        &creds.client,
+                        &creds.auth,
+                        &creds.cluster,
+                        &creds.cache_key,
+                        kind,
+                    )
+                    .await
+                {
+                    Ok(r) => (Some(ap_es::nodenet::sort_values(&r, sort)), r.taken_at),
+                    Err(_) => (None, 0),
+                }
+            }
+            _ => (None, 0),
+        };
     let snapshot = load_snapshot(&state, &creds).await;
     let snapshot = snapshot?;
     // The marks are part of the answer, so a change of the watermarks changes the tag, and so does a
-    // new sample of the rates when the order depends on them.
+    // new sample of the rates or of the traffic when the order depends on them.
     let tag_version = snapshot.version
         ^ ap_es::watermarks::fingerprint(&watermarks).rotate_left(21)
-        ^ (rates_taken_at as u64).rotate_left(42);
+        ^ (rates_taken_at as u64).rotate_left(42)
+        ^ (net_taken_at as u64).rotate_left(7);
     let age = super::snapshot_age(snapshot.taken_at);
     let mut response = etagged_json(&headers, &uri, tag_version, || {
-        let window =
-            ap_es::nodes_window_rated(&snapshot, &query, Some(&watermarks), rates.as_ref())?;
+        let window = ap_es::nodes_window_sorted(
+            &snapshot,
+            &query,
+            Some(&watermarks),
+            rates.as_ref(),
+            net_values.as_ref(),
+        )?;
         note_window(window.total, window.matched, window.rows.len());
         Ok(window)
     })?;

@@ -59,6 +59,8 @@ pub mod nodeshards;
 pub use nodeshards::*;
 pub mod datastreams;
 pub use datastreams::*;
+pub mod nodemetrics;
+pub use nodemetrics::*;
 pub mod capacity;
 pub use capacity::*;
 
@@ -105,6 +107,9 @@ pub struct WindowQuery {
     pub rates: Option<bool>,
     /// Indices only: keep the indices whose indexing rate is above zero (needs `rates`).
     pub writing: Option<bool>,
+    /// Nodes only: `transport` or `http`, the traffic that `sort=net_rx`, `net_tx`,
+    /// `net_rx_total`, and `net_tx_total` order by (default `transport`).
+    pub net: Option<String>,
 }
 
 // ---- errors ----

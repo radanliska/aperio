@@ -599,6 +599,23 @@ pub fn nodes_window_with(
     nodes_window_rated(s, q, watermarks, None)
 }
 
+/// The value a node window sorts by for the sorts that come from sampled sources other than the
+/// rates (network traffic, time until the disk is full), by node name; a node without an entry
+/// is last in both directions.
+pub type NodeSortValues = std::collections::HashMap<String, f64>;
+
+/// True for the node sorts whose values come with the request in a [`NodeSortValues`].
+pub fn node_sort_needs_values(sort: NodeSort) -> bool {
+    matches!(
+        sort,
+        NodeSort::NetRx
+            | NodeSort::NetTx
+            | NodeSort::NetRxTotal
+            | NodeSort::NetTxTotal
+            | NodeSort::Fill
+    )
+}
+
 /// [`nodes_window_with`] that can also order by the rates of the nodes: `sort=indexing` and
 /// `sort=search` use `rates`, and fall back to the name order when it is `None`.
 pub fn nodes_window_rated(
@@ -606,6 +623,19 @@ pub fn nodes_window_rated(
     q: &WindowQuery,
     watermarks: Option<&ap_api::Watermarks>,
     rates: Option<&NodeRates>,
+) -> Result<NodeWindow, QueryError> {
+    nodes_window_sorted(s, q, watermarks, rates, None)
+}
+
+/// [`nodes_window_rated`] that can also order by network traffic (`sort=net_rx`, `net_tx`,
+/// `net_rx_total`, `net_tx_total`) with `values`, the figure of each node by name; without them
+/// those sorts fall back to the name order.
+pub fn nodes_window_sorted(
+    s: &ClusterSnapshot,
+    q: &WindowQuery,
+    watermarks: Option<&ap_api::Watermarks>,
+    rates: Option<&NodeRates>,
+    values: Option<&NodeSortValues>,
 ) -> Result<NodeWindow, QueryError> {
     let field = NodeSort::parse(q.sort.as_deref())?;
     let paging = Paging::new(q)?;
@@ -615,6 +645,12 @@ pub fn nodes_window_rated(
 
     let by_mark;
     let perm: &[u32] = match (field, watermarks, rates) {
+        (f, _, _) if node_sort_needs_values(f) && values.is_some() => {
+            by_mark = s
+                .nodes
+                .sorted_by_rate(paging.dir, |name| values.and_then(|v| v.get(name).copied()));
+            &by_mark
+        }
         (NodeSort::Watermark, Some(w), _) => {
             by_mark = s
                 .nodes

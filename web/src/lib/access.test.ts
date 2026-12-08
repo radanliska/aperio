@@ -121,6 +121,8 @@ describe('the read families', () => {
       ['pending-tasks', 'GET', 'pending.read'],
       ['hot-threads', 'GET', 'hotthreads.read'],
       ['rates', 'GET', 'rates.read'],
+      ['node-network', 'GET', 'nodes.network'],
+      ['node-disk-fill', 'GET', 'nodes.diskfill'],
       ['rates/indices', 'GET', 'rates.read'],
       ['rates/datastreams', 'GET', 'rates.read'],
       ['rates/index/logs-1', 'GET', 'rates.read'],

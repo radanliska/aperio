@@ -15,6 +15,7 @@
   import ErrorView from './ErrorView.svelte';
   import Gauge from './Gauge.svelte';
   import NodeShards from './NodeShards.svelte';
+  import NodeTrafficCard from './NodeTrafficCard.svelte';
   import RateChips from './RateChips.svelte';
   import SortTh from './SortTh.svelte';
 
@@ -284,6 +285,8 @@
             </dl>
           </section>
         {/if}
+
+        <NodeTrafficCard {ctx} {name} />
 
         <section class="card wide" aria-labelledby="h-info">
           <h2 id="h-info">Node information</h2>

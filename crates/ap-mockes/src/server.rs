@@ -885,6 +885,30 @@ const INDEX_METRICS: &[(&str, &str)] = &[
     ("fielddata", "fielddata"),
 ];
 
+/// How much the used space of node `i` has grown after `clock_s` seconds (negative: shrunk).
+fn disk_total_growth(i: usize, total: u64, clock_s: u64) -> i128 {
+    let per_s = i128::from(total / 40_000);
+    let t = i128::from(clock_s);
+    match i % 4 {
+        0 => per_s * t,
+        1 => per_s * t / 20,
+        2 => 0,
+        _ => -(per_s * t / 50),
+    }
+}
+
+/// Bytes received and sent over the transport layer of a node after `clock_s` seconds. A single
+/// node has no peer, so both stay at zero.
+fn transport_bytes(h: u64, clock_s: u64, nodes: usize) -> (u64, u64) {
+    if nodes < 2 {
+        return (0, 0);
+    }
+    (
+        h % 3_000_000_000 + clock_s * (400_000 + h % 300_000),
+        h % 5_000_000_000 + clock_s * (700_000 + h % 500_000),
+    )
+}
+
 fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>, broken: bool) -> Value {
     let n = c.nodes.len();
     let (mut docs, mut store, mut shards) = (vec![0u64; n], vec![0u64; n], vec![0u64; n]);
@@ -906,6 +930,20 @@ fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>, broken: bool) -> V
         let disk_free = node.disk_total - node.disk_used();
         let ctr = crate::cat::node_counters(c.seed, i, crate::cat::uptime_ms());
         let (open_fds, max_fds) = insight::file_descriptors(c, i, broken);
+        let clock_s = crate::cat::uptime_ms() / 1000;
+        let clock_ms = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis()),
+        )
+        .unwrap_or(0);
+        // Disk growth by node: every fourth node fills fast (the low watermark in a few hours),
+        // one slowly, one stays flat, one shrinks; the figure follows the clock, so estimates can
+        // be tried. The thresholds are the defaults (85%, 90%, 95% used) as free bytes.
+        let grow = disk_total_growth(i, node.disk_total, clock_s);
+        let disk_avail =
+            (i128::from(disk_free) - grow).clamp(0, i128::from(node.disk_total)) as u64;
+        let (rx_t, tx_t) = transport_bytes(h, clock_s, n);
         let mut stats = json!({
             "timestamp": NOW_MS,
             "name": node.name,
@@ -966,15 +1004,35 @@ fn nodes_stats_value(c: &Cluster, metrics: Option<&[String]>, broken: bool) -> V
             "thread_pool": insight::thread_pool_stats(c, i, broken),
             "indexing_pressure": insight::indexing_pressure(c, i, broken),
             "fs": {
-                "timestamp": NOW_MS,
+                "timestamp": clock_ms,
                 "total": {
                     "total_in_bytes": node.disk_total,
-                    "free_in_bytes": disk_free,
-                    "available_in_bytes": disk_free,
+                    "free_in_bytes": disk_avail,
+                    "available_in_bytes": disk_avail,
                 },
+                "data": [{
+                    "path": "/usr/share/elasticsearch/data",
+                    "total_in_bytes": node.disk_total,
+                    "free_in_bytes": disk_avail,
+                    "available_in_bytes": disk_avail,
+                    "low_watermark_free_space_in_bytes": node.disk_total / 100 * 15,
+                    "high_watermark_free_space_in_bytes": node.disk_total / 100 * 10,
+                    "flood_stage_free_space_in_bytes": node.disk_total / 100 * 5,
+                }],
             },
-            "transport": {"server_open": 13, "rx_count": h % 900_000_000, "tx_count": h % 900_000_000},
-            "http": {"current_open": 10 + h % 50, "total_opened": h % 1_000_000},
+            "transport": {"server_open": 13, "rx_count": rx_t / 4096, "rx_size_in_bytes": rx_t,
+                          "tx_count": tx_t / 4096, "tx_size_in_bytes": tx_t},
+            "http": {"current_open": 10 + h % 50, "total_opened": h % 1_000_000,
+                     "routes": {
+                         "/_cluster/health": {
+                             "requests": {"count": clock_s, "total_size_in_bytes": 0},
+                             "responses": {"count": clock_s, "total_size_in_bytes": clock_s * 420},
+                         },
+                         "/_bulk": {
+                             "requests": {"count": clock_s / 2, "total_size_in_bytes": h % 70_000_000 + clock_s * (90_000 + h % 40_000)},
+                             "responses": {"count": clock_s / 2, "total_size_in_bytes": clock_s * 1_800},
+                         },
+                     }},
             "breakers": insight::breakers(node, i, broken),
         });
         if let Some(extra) = insight::index_extras(c, i).as_object() {

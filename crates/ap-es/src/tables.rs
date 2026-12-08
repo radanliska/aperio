@@ -655,7 +655,14 @@ impl NodeTable {
                 }
                 // Need the watermarks (`sorted_by_watermark`) or the rates (`sorted_by_rate`); by
                 // name when asked without them.
-                NodeSort::Watermark | NodeSort::Indexing | NodeSort::Search => names.perm(dir),
+                NodeSort::Watermark
+                | NodeSort::Indexing
+                | NodeSort::Search
+                | NodeSort::NetRx
+                | NodeSort::NetTx
+                | NodeSort::NetRxTotal
+                | NodeSort::NetTxTotal
+                | NodeSort::Fill => names.perm(dir),
             }
         })
     }

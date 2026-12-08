@@ -54,4 +54,8 @@ rates: boolean | null,
  * Indices only: keep the indices whose indexing rate is above zero (needs `rates`).
  */
 writing: boolean | null, 
-};
+/**
+ * Nodes only: `transport` or `http`, the traffic that `sort=net_rx`, `net_tx`,
+ * `net_rx_total`, and `net_tx_total` order by (default `transport`).
+ */
+net: string | null, };

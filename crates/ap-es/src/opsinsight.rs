@@ -208,6 +208,10 @@ pub struct OpsInsightCache {
     pending: TtlCache<PendingTasksResponse>,
     pressure: TtlCache<PressureRaw>,
     pub(crate) rates: TtlCache<RatesRaw>,
+    /// The byte counters of the transport and of the HTTP layer of every node (single-flight, 2 s).
+    pub(crate) net_transport: TtlCache<crate::nodenet::NetRaw>,
+    pub(crate) net_http: TtlCache<crate::nodenet::NetRaw>,
+    pub(crate) node_fs: TtlCache<crate::nodefill::FsRaw>,
     pub(crate) index_counters: TtlCache<Stamped<IndexCounters>>,
     /// The latest and a reference sample of the per-index counters (the busiest indices).
     pub(crate) index_pairs: PairStore<IndexCounters>,
@@ -230,6 +234,9 @@ impl Default for OpsInsightCache {
             pending: TtlCache::new(PENDING_TTL),
             pressure: TtlCache::new(PRESSURE_TTL),
             rates: TtlCache::new(crate::rates::RATES_TTL),
+            net_transport: TtlCache::new(crate::nodenet::NET_TTL),
+            net_http: TtlCache::new(crate::nodenet::NET_TTL),
+            node_fs: TtlCache::new(crate::nodefill::FS_TTL),
             index_counters: TtlCache::new(crate::rates::INDEX_COUNTERS_TTL),
             index_pairs: PairStore::new(crate::rates::MAX_INDEX_PAIRS),
             index_one_pairs: PairStore::new(crate::rates::MAX_INDEX_ONE_PAIRS),
@@ -251,6 +258,9 @@ impl OpsInsightCache {
             + self.pending.sweep()
             + self.pressure.sweep()
             + self.rates.sweep()
+            + self.net_transport.sweep()
+            + self.net_http.sweep()
+            + self.node_fs.sweep()
             + self.index_counters.sweep()
             + self.index_pairs.sweep()
             + self.index_one_pairs.sweep()

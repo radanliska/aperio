@@ -749,6 +749,20 @@
   },
   {
    "method": "GET",
+   "path": "/c/{c}/node-disk-fill",
+   "access": [
+    "nodes.diskfill"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/node-network",
+   "access": [
+    "nodes.network"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/c/{c}/rates/indices",
    "access": [
     "rates.read"

@@ -116,6 +116,21 @@ export function saveIndexRates(on: boolean): void {
   storage.setJson(KEY_INDEX_RATES, on);
 }
 
+// --- Nodes: the network traffic columns (one extra `_nodes/stats` read per refresh) ---
+const KEY_NODE_NET = 'ap.nodeNet';
+
+/** Which network traffic the Nodes table and the Relocating node cards show: `off`, `transport` (node-to-node), or `http` (client payload). */
+export type NodeNetMode = 'off' | 'transport' | 'http';
+
+export function loadNodeNet(): NodeNetMode {
+  const v = storage.getJson<unknown>(KEY_NODE_NET, 'transport');
+  return v === 'off' || v === 'http' ? v : 'transport';
+}
+
+export function saveNodeNet(mode: NodeNetMode): void {
+  storage.setJson(KEY_NODE_NET, mode);
+}
+
 // --- ILM policies: retention as one bar column or as one column per tier ---
 const KEY_RETENTION_VIEW = 'ap.ilmRetention';
 
