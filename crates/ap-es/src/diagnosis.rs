@@ -61,6 +61,7 @@ pub const CODES: &[&str] = &[
     "auth_rejected",
     "auth_after_restart",
     "forbidden_privilege",
+    "no_shard_available",
     "unknown",
 ];
 
@@ -99,6 +100,8 @@ const TABLE: &[(&str, Uncertainty)] = &[
     ("auth_rejected", U1),
     ("auth_after_restart", U4),
     ("forbidden_privilege", U1),
+    // Shards.
+    ("no_shard_available", U1),
     // No specific diagnosis.
     ("unknown", U5),
 ];
@@ -351,6 +354,17 @@ pub fn diagnose_failure(f: &EsFailure) -> Option<Diagnosis> {
         401 => Some(unauthorized(&lower)),
         403 => Some(forbidden(f, kind, &lower, reason)),
         429 => Some(one(cause_with("rate_limited", vec![status_param(f)]))),
+        503 if kind == "no_shard_available_action_exception" => {
+            Some(one(cause("no_shard_available")))
+        }
+        // A search over an index whose shards are all unassigned answers 503 "all shards failed"
+        // (captured live on ES 9.3); the same words can have another cause, so it is one level less
+        // certain than the named exception.
+        503 if kind == "search_phase_execution_exception"
+            && lower.contains("all shards failed") =>
+        {
+            Some(one(build("no_shard_available", Some(U2), Vec::new())))
+        }
         s if s >= 500 => Some(unknown()),
         _ => None,
     }
@@ -668,12 +682,6 @@ mod tests {
                 "failed to process cluster event (put-mapping) within 30s",
                 503,
             ),
-            (
-                "no_shard_available_action_exception",
-                "[idx][0] no shard available",
-                503,
-            ),
-            ("search_phase_execution_exception", "all shards failed", 503),
         ] {
             let d = diag(status, &es(kind, reason, status));
             assert_eq!(d.primary.code, "unknown", "{kind}");
@@ -763,6 +771,24 @@ mod tests {
             assert_eq!(d.primary.code, "unknown", "{status} {kind}");
             assert_eq!(d.primary.uncertainty, U5);
         }
+    }
+
+    #[test]
+    fn an_index_without_an_assigned_primary_is_named() {
+        // Captured on ES 9.3: `GET zz-red-1/_search` and `GET zz-red-1/_doc/1` on an index whose
+        // only shard is unassigned.
+        let d = diag(503, &fixture("es9_get_no_shard_available_503.json"));
+        assert_eq!(d.primary.code, "no_shard_available");
+        assert_eq!(d.primary.uncertainty, U1);
+        let d = diag(503, &fixture("es9_search_no_shard_available_503.json"));
+        assert_eq!(d.primary.code, "no_shard_available");
+        assert_eq!(d.primary.uncertainty, U2);
+        // Another 503 with the same top-level type but other words is not named.
+        let d = diag(
+            503,
+            &es("search_phase_execution_exception", "something else", 503),
+        );
+        assert_eq!(d.primary.code, "unknown");
     }
 
     #[test]

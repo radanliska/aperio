@@ -1368,6 +1368,7 @@ Two features share one catalog. The **connection doctor** turns a failure into a
 | `auth_rejected` | U1 | "unable to authenticate user" |
 | `auth_after_restart` | U4 | also possible with `auth_rejected`: the one 401 that follows a node restart reads the same |
 | `forbidden_privilege` | U1 | `security_exception` "is unauthorized for": names the action and the privileges |
+| `no_shard_available` | U1 / U2 | 503 `no_shard_available_action_exception` (U1, a get on an index with an unassigned primary), or 503 `search_phase_execution_exception` "all shards failed" (U2, the same index searched); both captured on ES 9.3 |
 | `unknown` | U5 | no specific diagnosis |
 
 `CODES` lists them; the test `every_code_has_wording` fails when `diagnosis.ts` lacks an entry, and `web/src/lib/diagnosis.test.ts` checks the wording of every code. Fixtures (trimmed, no credentials) are in `crates/ap-es/fixtures/connection/`: the 401 and 403 bodies and the root and health answers of Elasticsearch 8.19.12 and 9.3.4, and `transport_texts.txt`, the transport texts of the reproductions with the situation each came from.

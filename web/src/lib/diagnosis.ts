@@ -137,6 +137,10 @@ const ENTRIES: Record<string, Entry> = {
         : `Ask an administrator for one of the privileges ${need}${action === EM_DASH ? '' : ` (action ${action})`}.`;
     },
   },
+  no_shard_available: {
+    cause: 'Elasticsearch has no copy of a shard that this request needs: the index has an unassigned primary shard, so it is red.',
+    fix: 'Open the Allocation screen to see why the shard is not assigned (a filter, a missing node, a full disk), fix that reason, and the index answers again.',
+  },
   forbidden_front: {
     cause: (c) => `A proxy or firewall in front of the cluster refused the request (HTTP 403, ${bodyName(c)}), not Elasticsearch.`,
     fix: 'Check the proxy or firewall rules for this path and method, and for the address of the Aperio server.',
