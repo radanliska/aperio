@@ -95,7 +95,7 @@ What was checked for 0.6.0, by the test files that exist in the repository. Ever
 
 | Feature | Criterion | Verified by |
 |---|---|---|
-| Rates sections | Nodes and Indices sections with their own addresses, the totals above both, the last section remembered, the hidden section makes no request; both tables sort on the server by every column; node name filter (substring or `*` glob) | `web/e2e/rates-hotspots.spec.ts`, `web/e2e/sortable-headers.spec.ts`; `web/src/lib/rates.test.ts`, `route.test.ts`; `crates/ap-es/src/rates.rs` unit tests |
+| Rates sections | Nodes and Indices sections with their own addresses, the totals above both, the last section remembered, the hidden section makes no request; both tables sort on the server by every column; node filter over every column (text, or a `*` pattern) | `web/e2e/rates-hotspots.spec.ts`, `web/e2e/sortable-headers.spec.ts`; `web/src/lib/rates.test.ts`, `route.test.ts`; `crates/ap-es/src/rates.rs` unit tests |
 | Hot spots and thread pools sections | Hot spots: Nodes, Shards, Skew, Placement; Performance, Thread pools: Pools and Nodes; own addresses, remembered, only the open section loads | `web/e2e/rates-hotspots.spec.ts`, `web/e2e/performance.spec.ts`; `web/src/lib/subtabs.ts` and `route.test.ts` |
 | Data Streams rates | Indexing/s and Search/s columns (sortable) and chips in the detail; hidden when the counters cannot be read | `web/e2e/datastreams.spec.ts`; `crates/ap-server/tests/datastreams.rs` |
 | Every table sortable | one shared header with `aria-sort`; windowed tables sort on the server; the only unsortable columns are buttons and checkboxes, with a stated reason | `web/e2e/sortable-headers.spec.ts`, `web/src/lib/sortableHeaders.test.ts` (fails for an unsortable header), `sorting.test.ts` |
