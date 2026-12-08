@@ -23,6 +23,16 @@ Private CA certificates (public material, no secret) can live in a Secret named 
 
 Install the secret before the first sync (or use a sync wave) so the pod does not wait for it. The namespace must exist first: `kubectl create namespace aperio` (the Application's `CreateNamespace=true` only creates it at the first sync). If the Secret is missing, the pod does not crash-loop: it sits in `CreateContainerConfigError` (`secret "aperio-session" not found`), Argo CD shows the Application as Synced and Progressing, and the pod started on its own within 25 seconds after the Secret was created (kind run).
 
+## Git, `ghcr.io`, and `ApplicationSet` examples
+
+1. Create the namespace and the session Secret as described above (`kubectl create namespace aperio`, then the Secret named in `secret.existingSecret`).
+2. Copy the example you need, replace every placeholder in angle brackets, and apply it to the `argocd` namespace: `kubectl apply -f application-git.yaml`.
+   - `application-git.yaml` renders `charts/aperio` straight from the Git repository (`repoURL`, `targetRevision`, `path`) with the values inline.
+   - `application-oci.yaml` installs the packaged chart from `ghcr.io/<owner>/charts`, which the `chart` workflow (`.github/workflows/chart.yml`) pushes on every version tag; the chart version equals the application version. Write `repoURL` without `oci://`. The package must be readable by Argo CD: public, or add a repository of type `helm` with `enableOCI` to Argo CD.
+   - `applicationset.yaml` creates one Application per entry of its list generator (`name`, `server`, `host`, `esUrl`); every target Kubernetes cluster needs its own session Secret in its `aperio` namespace.
+3. The live Events screen uses a server-sent event stream. The examples set the ingress-nginx annotations `nginx.ingress.kubernetes.io/proxy-buffering: "off"` and `nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"` on the Ingress; with another ingress controller set the equivalent (no response buffering, a long read timeout).
+4. Running more than one replica: set `replicaCount` in the values. Each replica keeps its own snapshot cache of every cluster, and all replicas share the session key from the Secret, so no sticky sessions are needed (see `charts/aperio/README.md`).
+
 ## Private OCI registry (tested with Harbor)
 
 Use this route when the Git repository and GitHub are not reachable and you have a private OCI registry (a registry that stores Helm charts as OCI artifacts and container images, such as Harbor, with a project or namespace for Aperio). Everything needed is the packaged chart (`aperio-<version>.tgz`) and the image (`aperio-image-<version>.tar`), both in the delivery zip. The procedure was run only against Harbor 2.15.4 (see "What was verified"); the Harbor-specific details (robot account name format, the Harbor chart settings for TLS) are marked as such, and the registry host and project are placeholders: `<registry-host>` and `<project>`.

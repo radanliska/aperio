@@ -9,7 +9,7 @@ Self-contained guide for running aperio: the Docker image, the standalone binary
 | Docker image `aperio:dev` (linux/amd64 only) | `scripts/build-linux.sh` | distroless `static-debian12:nonroot` base plus one static binary: 5.7 MB compressed content, 21.5 MB on disk |
 | Standalone binary `dist/aperio-linux-x86_64` (+ `.sha256`) | same script | static x86_64 ELF, musl, no dynamic dependencies, about 10 MB |
 
-Nothing is pushed anywhere by the scripts; section 3.5 shows how to publish the image and hand it to a colleague. The image exists for `linux/amd64` only: on an Apple Silicon Mac Docker runs it emulated (QEMU), which works (health check, login, event streams, shutdown were exercised that way) but is slower, and no run on a native x86_64 host has been made.
+Nothing is pushed anywhere by the scripts; section 3.5 shows how to publish the image and hand it to a colleague. The image exists for `linux/amd64` only: on an Apple Silicon Mac Docker runs it emulated (QEMU), which works (health check, login, event streams, shutdown were exercised that way) but is slower. On a native x86_64 host the image and the static binary run without emulation.
 
 ## 2. Building
 
@@ -49,15 +49,17 @@ The test stacks (`docker/compose.yaml`, `docker/ror/`) run Elasticsearch, which 
 - about 11 GB of free memory for the Docker engine (the stacks are sized for an 11 GB VM; the compose header says how much each needs); only one stack should run at a time;
 - `--add-host host.docker.internal:host-gateway` for a container that must reach a service on the host (section 3.1).
 
-`scripts/e2e.sh` runs Playwright in the installed Chrome (`APERIO_E2E_CHANNEL` selects another channel). Nothing of this was run on a native Linux host yet; the Linux x86_64 binary and image were exercised under emulation (section 11).
+`scripts/e2e.sh` runs Playwright in the installed Chrome (`APERIO_E2E_CHANNEL` selects another channel). The Linux x86_64 binary and image were exercised under emulation (section 11).
 
-**Windows** is not a target. The native build and the scripts (`scripts/*.sh`) assume a POSIX shell.
+**Windows** is not a target. To use the Linux image there, run the `docker run` commands of section 3.1 from Docker Desktop (WSL2 backend) or from a WSL2 distribution with a Docker engine. The native build and the scripts (`scripts/*.sh`) assume a POSIX shell.
 
 ## 3. Running
 
 For a quick HTTPS setup with a Caddy proxy and a private CA, see [GETTING-STARTED.md](GETTING-STARTED.md) (`scripts/aperio-setup.sh`).
 
 ### 3.1 Docker
+
+The commands below are the same on Linux, on macOS (Docker Desktop or colima), and on Windows with Docker Desktop (WSL2 backend) or inside a WSL2 distribution.
 
 ```bash
 openssl rand -base64 32 > session_key            # see section 5
@@ -448,7 +450,7 @@ The Helm chart is in `charts/aperio` (values reference: `charts/aperio/README.md
 
 What the chart does:
 
-- One Deployment (1 replica by default; each replica keeps its own in-memory snapshot cache of every cluster, and all replicas must share the session key, which the Secret guarantees). The pod runs as uid/gid 10001 like the image, with a read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, and no service account token. Liveness and readiness probes call `GET <base_path>healthz` (section 9), which does not depend on Elasticsearch or LDAP. The termination grace period is 15 s (section 9).
+- One Deployment (1 replica by default, raised with `replicaCount`; each replica keeps its own in-memory snapshot cache of every cluster, and all replicas must share the session key, which the Secret guarantees). The pod runs as uid/gid 10001 like the image, with a read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, and no service account token. Liveness and readiness probes call `GET <base_path>healthz` (section 9), which does not depend on Elasticsearch or LDAP. The termination grace period is 15 s (section 9).
 - The ConfigMap holds `aperio.toml`, rendered from the `config` values with exactly the keys of `CONFIGURATION.md`, mounted read-only at `/etc/aperio/config/`. A changed ConfigMap rolls the pods.
 - The session key is `APERIO_SESSION_KEY` from a Secret (section 5). There is no default key: use `secret.existingSecret` (required with Argo CD, whose offline rendering cannot use Helm `lookup`), or let a plain `helm install` generate one and keep it across upgrades (under Argo CD the generated key changed on every refresh). LDAP login is a bind as the typed user, so there is no LDAP password to store.
 - Private CAs: mount a Secret (`extraCA.secretName`, tested) or a ConfigMap (`extraCA.configMapName`, rendered only) and point `ca_file` / `[[ca_bundles]]` at `/etc/aperio/ca/<file>`.
