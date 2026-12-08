@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { offerCredentialSave } from '../lib/credentialstore';
   import { clusterAuth, describeSignInError, type SignInFailure } from '../lib/clusterauth.svelte';
 
   /**
@@ -38,8 +39,11 @@
     busy = true;
     failure = null;
     try {
-      await clusterAuth.signIn(cluster, username.trim(), password);
+      const typed = username;
+      const secret = password;
+      await clusterAuth.signIn(cluster, username.trim(), secret);
       password = '';
+      void offerCredentialSave(typed, secret, name);
       onsignedin?.();
     } catch (err) {
       const f = describeSignInError(err);
@@ -65,15 +69,15 @@
     {#if note}
       <p class="note" role="note" data-testid="cluster-signin-note">{note}</p>
     {/if}
-    <label>
-      Cluster username
+    <div class="field">
+      <label for="cluster-username">Cluster username</label>
       <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={username} name="cluster-username" autocomplete="username" required autofocus />
-    </label>
-    <label>
-      Cluster password
-      <input bind:value={password} name="cluster-password" type="password" autocomplete="current-password" required />
-    </label>
+      <input id="cluster-username" bind:value={username} name="cluster-username" autocomplete="username" required autofocus />
+    </div>
+    <div class="field">
+      <label for="cluster-password">Cluster password</label>
+      <input id="cluster-password" bind:value={password} name="cluster-password" type="password" autocomplete="current-password" required />
+    </div>
     {#if failure}
       <p class="err" role="alert" data-testid="cluster-signin-error" data-kind={failure.kind}>{failure.text}</p>
     {/if}
@@ -119,7 +123,7 @@
     color: var(--text);
     overflow-wrap: anywhere;
   }
-  label {
+  .field {
     display: flex;
     flex-direction: column;
     gap: 4px;

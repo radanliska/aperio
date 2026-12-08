@@ -433,6 +433,7 @@ MOCK_EXTRA="${SMALL}" group csp 10s
 MOCK_EXTRA="${SMALL}" group static-br 10s
 group flow 10s
 MOCK_EXTRA="${SMALL}" group session-return 10s
+MOCK_EXTRA="${SMALL}" group credential-save 10s
 group memory 10s
 group grid-memory 10s
 group overview-perf 10s
