@@ -39,6 +39,7 @@
     type NodeQuery,
   } from '../lib/windows';
   import { TEXT as LIMIT_TEXT, nodesView } from '../lib/restricted';
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import Hint from './Hint.svelte';
   import NodeRoleFilter from './NodeRoleFilter.svelte';
   import ZoneFilter from './ZoneFilter.svelte';
@@ -244,6 +245,14 @@
     };
   });
 
+  // The filter also searches the sampled columns the screen shows (rates, network, disk full in);
+  // the server reads them only for a filtered window, so the list is not fetched again for it
+  // while the filter is empty.
+  $effect(() => {
+    const groups = [ratesShown ? 'rates' : '', netShown ? 'net' : '', fillShown ? 'fill' : ''].filter(Boolean).join(',');
+    view.with = view.q.trim() !== '' ? groups : '';
+  });
+
   $effect(() => {
     const q = copyNodeQuery(view);
     untrack(() => list.setQuery(q, q.q !== list.query.q ? 250 : 0));
@@ -307,12 +316,13 @@
       <span class="sr">Filter nodes by name</span>
       <input
         type="search"
-        placeholder="Filter by name (substring or * glob)"
+        placeholder={filterPlaceholder('nodes')}
         bind:value={view.q}
         autocomplete="off"
         spellcheck="false"
       />
     </label>
+    <Hint text={filterHint('nodes')} label={FILTER_HINT_LABEL} />
     <span class="count" role="status" aria-live="polite">
       {countText}
     </span>

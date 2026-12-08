@@ -146,14 +146,14 @@ test('the selection starts fresh on every tab change; the other filters and the 
 
   // The Nodes tab: its roles are cleared on the way out as well, its name box is kept.
   await openNodes(page);
-  await page.getByPlaceholder('Filter by name (substring or * glob)').fill('es-warm');
+  await page.getByPlaceholder(/Filter by name/).fill('es-warm');
   await roleBtn(page, '.view', 'warm').click();
   await expect(roleBtn(page, '.view', 'warm')).toHaveAttribute('aria-pressed', 'true');
   await goToTab(page, 'Indices');
   await expect(page.getByTestId('nodes-units')).toHaveCount(0);
   await openNodes(page);
   await expect(roleBtn(page, '.view', 'warm')).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByPlaceholder('Filter by name (substring or * glob)')).toHaveValue('es-warm');
+  await expect(page.getByPlaceholder(/Filter by name/)).toHaveValue('es-warm');
 
   // Own selection per view: a role chosen on the Nodes tab does not show up on the density map.
   await roleBtn(page, '.view', 'cold').click();

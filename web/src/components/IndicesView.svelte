@@ -20,6 +20,7 @@
   import { navigate } from '../lib/router.svelte';
   import { TEXT as LIMIT_TEXT, refusalOf } from '../lib/restricted';
   import HealthDot from './HealthDot.svelte';
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import Hint from './Hint.svelte';
   import IndexChips from './IndexChips.svelte';
   import OpsBar from './OpsBar.svelte';
@@ -242,12 +243,13 @@
       <span class="sr">Filter indices by name</span>
       <input
         type="search"
-        placeholder="Filter by name (substring or * glob)"
+        placeholder={filterPlaceholder('indices')}
         bind:value={view.q}
         autocomplete="off"
         spellcheck="false"
       />
     </label>
+    <Hint text={filterHint('indices')} label={FILTER_HINT_LABEL} />
     <IndexChips {view} />
     <span class="ratesw" role="group" aria-label="Rates">
       <label class="switch" title="Show the indexing and search rate of every index">

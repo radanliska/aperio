@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   // One paged, searchable, sortable list of templates (one kind), with the row actions.
   import { untrack } from 'svelte';
   import type { TemplateRow } from '../api-types/TemplateRow';
@@ -13,13 +14,10 @@
   import Hint from './Hint.svelte';
   import VirtualTable, { type Column } from './VirtualTable.svelte';
 
+  const TEMPLATE_PAGE = { composable: 'templatesComposable', component: 'templatesComponent', legacy: 'templatesLegacy' } as const;
+
   const TEXT = {
     search: 'Filter templates',
-    searchPlaceholder: {
-      composable: 'Filter by name, index pattern, or component (text, or a pattern with *)',
-      component: 'Filter by name (text, or a pattern with *)',
-      legacy: 'Filter by name or index pattern (text, or a pattern with *)',
-    },
     count: (matched: number, total: number) =>
       `${formatInt(matched)}${matched !== total ? ` of ${formatInt(total)}` : ''} ${total === 1 ? 'template' : 'templates'}`,
     asOf: (time: string) => `as of ${time}`,
@@ -199,13 +197,14 @@
     <span class="sr">{TEXT.search}</span>
     <input
       type="search"
-      placeholder={TEXT.searchPlaceholder[kind]}
+      placeholder={filterPlaceholder(TEMPLATE_PAGE[kind])}
       bind:value={query.q}
       autocomplete="off"
       spellcheck="false"
       data-testid="tpl-search"
     />
   </label>
+  <Hint text={filterHint(TEMPLATE_PAGE[kind])} label={FILTER_HINT_LABEL} />
   <span class="count" role="status" aria-live="polite" data-testid="tpl-count">{countText}</span>
   {#if asOf}<span class="asof" title={TEXT.asOfTitle}>{TEXT.asOf(asOf)}</span>{/if}
 </div>

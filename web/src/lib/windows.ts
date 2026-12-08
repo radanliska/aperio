@@ -167,6 +167,11 @@ export interface NodeQuery {
    * `transport` (node-to-node) or `http` (client payload). Absent while the network columns are off.
    */
   net?: 'transport' | 'http';
+  /**
+   * The sampled column groups the screen shows (`rates`, `net`, `fill`), joined by commas. The free-text
+   * filter searches them too when named here. Only set while the filter text is not empty.
+   */
+  with?: string;
 }
 
 /** The role buttons of the Nodes tab, in display order; the names are what `GET nodes?role=` accepts. */
@@ -238,6 +243,7 @@ export function fetchNodeWindow(apiBase: string) {
         role_mode: query.role.length > 1 && query.roleMode === 'and' ? 'and' : undefined,
         ...zoneParams(query.zone),
         net: query.net,
+        with: query.q.trim() ? query.with || undefined : undefined,
       },
       signal,
     );
@@ -273,5 +279,6 @@ export function copyOverviewFilter(
 export function copyNodeQuery(v: NodeQuery): NodeQuery {
   const out: NodeQuery = { sort: v.sort, dir: v.dir, q: v.q, role: [...v.role], roleMode: v.roleMode, zone: [...(v.zone ?? [])] };
   if (v.net) out.net = v.net;
+  if (v.with) out.with = v.with;
   return out;
 }

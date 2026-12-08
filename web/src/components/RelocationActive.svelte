@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { NodeNetworkResponse } from '../api-types/NodeNetworkResponse';
@@ -198,13 +199,14 @@
         <span class="sr">Filter active moves</span>
         <input
           type="search"
-          placeholder="Filter by index, node, or reason"
+          placeholder={filterPlaceholder('active')}
           bind:value={view.q}
           autocomplete="off"
           spellcheck="false"
           data-testid="reloc-filter"
         />
       </label>
+      <Hint text={filterHint('active')} label={FILTER_HINT_LABEL} />
       <button type="button" onclick={() => void ctx.refreshNow()}>Refresh</button>
       <span class="count" data-testid="reloc-count">{countText}</span>
       {#if asOf}<span class="asof" title="Elasticsearch is asked at most every 2 seconds">as of {asOf}</span>{/if}

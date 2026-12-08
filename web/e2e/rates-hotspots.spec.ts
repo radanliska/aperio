@@ -178,7 +178,7 @@ test('rates: the node table sorts by every column and filters by name like the N
   }
   // the filter: substring (case-insensitive) and glob, with the same placeholder as the Nodes screen
   const filter = page.getByTestId('rates-node-filter');
-  await expect(filter).toHaveAttribute('placeholder', 'Filter nodes by name');
+  await expect(filter).toHaveAttribute('placeholder', 'Filter by name, or any column (text, or a pattern with *)');
   const first = (await names())[0]!;
   await filter.fill(first.slice(1, 4).toUpperCase());
   await expect.poll(async () => (await names()).every((n) => n.toLowerCase().includes(first.slice(1, 4).toLowerCase()))).toBe(true);

@@ -32,7 +32,7 @@ test('the Edit action of an Indices row opens the settings editor with the ILM p
   const name = await unmanagedIndex(page);
   await page.goto(`./#/c/${CLUSTER}/indices`);
   await waitForRows(page);
-  await page.getByPlaceholder('Filter by name (substring or * glob)').fill(name);
+  await page.getByPlaceholder(/Filter by name/).fill(name);
   const edit = page.getByTestId('index-edit').first();
   await expect(edit).toBeVisible();
   await expect(edit).toHaveAttribute('aria-label', `Edit settings of ${name}`);

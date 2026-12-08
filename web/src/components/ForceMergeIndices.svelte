@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import { onDestroy, untrack } from 'svelte';
   import type { ForceMergeResponse } from '../api-types/ForceMergeResponse';
   import type { ForceMergeRow } from '../api-types/ForceMergeRow';
@@ -46,7 +47,6 @@
     refresh: 'Refresh',
     loading: 'Looking at the indices…',
     filterName: 'Filter indices by name',
-    namePlaceholder: 'Filter by name',
     verdicts: 'Filter by verdict',
     list: 'Indices and the advice for each',
     empty: 'No index matches.',
@@ -169,8 +169,9 @@
   <div class="toolbar">
     <label class="search">
       <span class="sr">{TEXT.filterName}</span>
-      <input type="search" placeholder={TEXT.namePlaceholder} value={q} oninput={setQuery} autocomplete="off" data-testid="fm-q" />
+      <input type="search" placeholder={filterPlaceholder('forceMerge')} value={q} oninput={setQuery} autocomplete="off" data-testid="fm-q" />
     </label>
+    <Hint text={filterHint('forceMerge')} label={FILTER_HINT_LABEL} />
     <button type="button" onclick={() => (reloadTick += 1)} disabled={loading} data-testid="fm-refresh">{TEXT.refresh}</button>
     <Hint text={TEXT.hint} label={TEXT.hintLabel} />
     {#if data}<span class="when">{TEXT.checkedAt} {formatDateTime(data.taken_at)}</span>{/if}

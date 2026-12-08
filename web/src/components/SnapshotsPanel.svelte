@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { RepositoryRow } from '../api-types/RepositoryRow';
@@ -36,7 +37,6 @@
     introLabel: 'About snapshots',
     repository: 'Repository',
     search: 'Filter snapshots',
-    searchPlaceholder: 'Filter by name or pattern',
     states: 'State',
     statesLabel: 'Filter by state',
     create: 'Create snapshot',
@@ -257,8 +257,9 @@
       </label>
       <label class="search">
         <span class="sr">{TEXT.search}</span>
-        <input type="search" placeholder={TEXT.searchPlaceholder} bind:value={query.q} autocomplete="off" spellcheck="false" data-testid="snap-search" />
+        <input type="search" placeholder={filterPlaceholder('snapshots')} bind:value={query.q} autocomplete="off" spellcheck="false" data-testid="snap-search" />
       </label>
+      <Hint text={filterHint('snapshots')} label={FILTER_HINT_LABEL} />
       <div class="states" role="group" aria-label={TEXT.statesLabel}>
         {#each SNAPSHOT_STATES as s (s)}
           <button type="button" class="chip" aria-pressed={query.states.includes(s)} onclick={() => (query.states = toggleState(query.states, s))} data-testid="snap-state-{s}">{s.replace('_', ' ')}</button>
