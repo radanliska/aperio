@@ -2154,6 +2154,53 @@ mod tests {
         assert_eq!(moves[1].to.as_deref(), Some("warm-1"));
     }
 
+    /// A live capture of ES 9.3 (two shards of one index, trimmed to what matters, with the fields
+    /// `filter_path` drops left in): shard 3 has a STARTED primary on an undesired node, shard 4 has a
+    /// RELOCATING primary (node_is_desired false, relocating_node_is_desired true), shard 5 is where
+    /// it should be. `undesired_allocations` counts both undesired copies; only the STARTED one is a
+    /// planned move, because the relocating one is already running (and is on the Active tab).
+    const LIVE_BALANCE: &str = r#"{
+      "stats": {"computation_active": false, "computation_submitted": 68, "computation_executed": 68,
+                "computed_shard_movements": 58, "unassigned_shards": 0, "total_allocations": 6,
+                "undesired_allocations": 2, "undesired_allocations_ratio": 0.33},
+      "routing_table": {"preview-live": {
+        "3": {"current": [
+          {"index": "preview-live", "shard_id": 3, "state": "STARTED", "primary": true, "node": "n-hot3", "node_is_desired": false, "relocating_node": null, "relocating_node_is_desired": null},
+          {"index": "preview-live", "shard_id": 3, "state": "STARTED", "primary": false, "node": "n-warm1", "node_is_desired": true, "relocating_node": null, "relocating_node_is_desired": null}],
+          "desired": {"node_ids": ["n-warm1", "n-warm2"], "total": 2, "unassigned": 0, "ignored": 0}},
+        "4": {"current": [
+          {"index": "preview-live", "shard_id": 4, "state": "RELOCATING", "primary": true, "node": "n-hot3", "node_is_desired": false, "relocating_node": "n-warm2", "relocating_node_is_desired": true},
+          {"index": "preview-live", "shard_id": 4, "state": "STARTED", "primary": false, "node": "n-warm1", "node_is_desired": true, "relocating_node": null, "relocating_node_is_desired": null}],
+          "desired": {"node_ids": ["n-warm1", "n-warm2"], "total": 2, "unassigned": 0, "ignored": 0}},
+        "5": {"current": [
+          {"index": "preview-live", "shard_id": 5, "state": "STARTED", "primary": true, "node": "n-warm1", "node_is_desired": true, "relocating_node": null, "relocating_node_is_desired": null},
+          {"index": "preview-live", "shard_id": 5, "state": "STARTED", "primary": false, "node": "n-warm2", "node_is_desired": true, "relocating_node": null, "relocating_node_is_desired": null}],
+          "desired": {"node_ids": ["n-warm1", "n-warm2"], "total": 2, "unassigned": 0, "ignored": 0}}}},
+      "cluster_info": {"nodes": {"n-hot3": {"node_name": "es9-hot-3"}, "n-warm1": {"node_name": "es9-warm-1"}, "n-warm2": {"node_name": "es9-warm-2"}}}
+    }"#;
+
+    #[test]
+    fn a_running_move_is_undesired_in_the_stats_but_is_not_a_planned_move() {
+        let b = parse_balance(LIVE_BALANCE.as_bytes()).expect("parse");
+        assert_eq!(
+            b.stats.as_ref().and_then(|s| s.undesired_allocations),
+            Some(2)
+        );
+        // Every planned move is one STARTED copy off its desired node: the relocating copy is not
+        // listed, and the list has no entry that Elasticsearch would not carry out.
+        assert_eq!(b.total_moves, 1);
+        let data = planned_from_balance(b, &HashMap::new(), None);
+        assert_eq!(data.moves.len(), 1);
+        assert_eq!(
+            (
+                data.moves[0].shard,
+                data.moves[0].from.as_deref(),
+                data.moves[0].to.as_deref()
+            ),
+            (3, Some("es9-hot-3"), Some("es9-warm-2"))
+        );
+    }
+
     #[test]
     fn unexpected_shapes_are_reported_not_panicked_on() {
         assert!(parse_balance(b"[]").is_err());

@@ -16,6 +16,7 @@ import {
   moveParams,
   moveSizeText,
   nodeBars,
+  PLANNED_MOVES_HELP,
   plannedStatsLine,
   progressOf,
   reasonLabel,
@@ -153,6 +154,16 @@ describe('planned stats line', () => {
     expect(items[1]).toMatchObject({ value: '40', tone: 'warn' });
     expect(items[2]).toMatchObject({ value: '2', tone: 'crit' });
     expect(items[3]!.value).toBe('converged');
+  });
+});
+
+describe('planned moves hint', () => {
+  it('says what the list leaves out instead of offering a filter', () => {
+    const item = plannedStatsLine(null, 3)[0]!;
+    expect(item.help).toBe(PLANNED_MOVES_HELP);
+    for (const word of ['balance.threshold', 'rebalance.enable', 'cluster_concurrent_rebalance', 'unassigned copy', 'forced']) {
+      expect(item.help).toContain(word);
+    }
   });
 });
 
