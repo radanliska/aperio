@@ -516,6 +516,8 @@ group node-shards 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group snapshots 10s
 MOCK_EXTRA="${SMALL} --relocating 300 --planned 400" group relocating-hints 10s
 MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --desired-balance not-found" group relocating-states 10s
+# Browser notifications when a long action ends: the Notification API is a recording stub, the end of a relocation is the mock's answer with no active recovery.
+MOCK_EXTRA="--indices 300 --nodes 12 --relocating 30" group notifications 10s
 # Editable limits (backlog item 12): the permission pre-check answers granted, denied, no _security API, or fails;
 # a write of the outgoing-recoveries limit is refused with a 403. The size estimate of the planned moves
 # (item 14) on the full 50,000 / 200 cluster with more planned moves than the 5,000 the list keeps.
