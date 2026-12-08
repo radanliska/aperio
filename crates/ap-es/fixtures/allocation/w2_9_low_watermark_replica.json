@@ -1,0 +1,144 @@
+{
+ "index": "zz-verify-w2",
+ "shard": 0,
+ "primary": false,
+ "current_state": "unassigned",
+ "unassigned_info": {
+  "reason": "INDEX_CREATED",
+  "at": "2026-12-08T15:36:42.982Z",
+  "last_allocation_status": "no_attempt"
+ },
+ "can_allocate": "no",
+ "allocate_explanation": "Elasticsearch isn't allowed to allocate this shard to any of the nodes in the cluster. Choose a node to which you expect this shard to be allocated, find this node in the node-by-node explanation, and address the reasons which prevent Elasticsearch from allocating this shard there.",
+ "node_allocation_decisions": [
+  {
+   "node_id": "zPvFvCmNSxO8L-1M6x0WhQ",
+   "node_name": "es9-cold-2",
+   "node_decision": "no",
+   "weight_ranking": 1,
+   "deciders": [
+    {
+     "decider": "disk_threshold",
+     "decision": "NO",
+     "explanation": "the node is above the low watermark cluster setting [cluster.routing.allocation.disk.watermark.low=1%], having less than the minimum required [58.1gb] free space, actual free: [44.1gb], actual used: [24.9%]"
+    },
+    {
+     "decider": "data_tier",
+     "decision": "NO",
+     "explanation": "index has a preference for tiers [data_content] and node does not meet the required [data_content] tier"
+    }
+   ]
+  },
+  {
+   "node_id": "PubXwX9DTpCdoGtB2eMiBw",
+   "node_name": "es9-cold-1",
+   "node_decision": "no",
+   "weight_ranking": 2,
+   "deciders": [
+    {
+     "decider": "disk_threshold",
+     "decision": "NO",
+     "explanation": "the node is above the low watermark cluster setting [cluster.routing.allocation.disk.watermark.low=1%], having less than the minimum required [58.1gb] free space, actual free: [44.1gb], actual used: [24.9%]"
+    },
+    {
+     "decider": "data_tier",
+     "decision": "NO",
+     "explanation": "index has a preference for tiers [data_content] and node does not meet the required [data_content] tier"
+    }
+   ]
+  },
+  {
+   "node_id": "-aIBsfUZS-Kh3zDklYzfmw",
+   "node_name": "es9-warm-2",
+   "node_decision": "no",
+   "weight_ranking": 3,
+   "deciders": [
+    {
+     "decider": "disk_threshold",
+     "decision": "NO",
+     "explanation": "the node is above the low watermark cluster setting [cluster.routing.allocation.disk.watermark.low=1%], having less than the minimum required [58.1gb] free space, actual free: [44.1gb], actual used: [24.9%]"
+    },
+    {
+     "decider": "data_tier",
+     "decision": "NO",
+     "explanation": "index has a preference for tiers [data_content] and node does not meet the required [data_content] tier"
+    }
+   ]
+  },
+  {
+   "node_id": "kZvYtByfT2GqoB0CeQwy0A",
+   "node_name": "es9-warm-1",
+   "node_decision": "no",
+   "weight_ranking": 4,
+   "deciders": [
+    {
+     "decider": "disk_threshold",
+     "decision": "NO",
+     "explanation": "the node is above the low watermark cluster setting [cluster.routing.allocation.disk.watermark.low=1%], having less than the minimum required [58.1gb] free space, actual free: [44.1gb], actual used: [24.9%]"
+    },
+    {
+     "decider": "data_tier",
+     "decision": "NO",
+     "explanation": "index has a preference for tiers [data_content] and node does not meet the required [data_content] tier"
+    }
+   ]
+  },
+  {
+   "node_id": "5LnK3YBgQjykoKkpcwgPdQ",
+   "node_name": "es9-hot-2",
+   "node_decision": "no",
+   "weight_ranking": 5,
+   "deciders": [
+    {
+     "decider": "disk_threshold",
+     "decision": "NO",
+     "explanation": "the node is above the low watermark cluster setting [cluster.routing.allocation.disk.watermark.low=1%], having less than the minimum required [58.1gb] free space, actual free: [44.1gb], actual used: [24.9%]"
+    }
+   ]
+  },
+  {
+   "node_id": "voiWndBJSs2t5G4zqVTmDA",
+   "node_name": "es9-hot-3",
+   "node_decision": "no",
+   "weight_ranking": 6,
+   "deciders": [
+    {
+     "decider": "disk_threshold",
+     "decision": "NO",
+     "explanation": "the node is above the low watermark cluster setting [cluster.routing.allocation.disk.watermark.low=1%], having less than the minimum required [58.1gb] free space, actual free: [44.1gb], actual used: [24.9%]"
+    }
+   ]
+  },
+  {
+   "node_id": "J32vrhDYSiu1XWCeEQRWmA",
+   "node_name": "es9-hot-4",
+   "node_decision": "no",
+   "weight_ranking": 7,
+   "deciders": [
+    {
+     "decider": "disk_threshold",
+     "decision": "NO",
+     "explanation": "the node is above the low watermark cluster setting [cluster.routing.allocation.disk.watermark.low=1%], having less than the minimum required [58.1gb] free space, actual free: [44.1gb], actual used: [24.9%]"
+    }
+   ]
+  },
+  {
+   "node_id": "UNLLT_WNSZ6TV8hRpxDwSQ",
+   "node_name": "es9-hot-1",
+   "node_decision": "no",
+   "weight_ranking": 8,
+   "deciders": [
+    {
+     "decider": "same_shard",
+     "decision": "NO",
+     "explanation": "a copy of this shard is already allocated to this node [[zz-verify-w2][0], node[UNLLT_WNSZ6TV8hRpxDwSQ], [P], s[STARTED], a[id=DTpusLYrQ16lWTKoI9Gs4A], failed_attempts[0]]"
+    },
+    {
+     "decider": "disk_threshold",
+     "decision": "NO",
+     "explanation": "the node is above the low watermark cluster setting [cluster.routing.allocation.disk.watermark.low=1%], having less than the minimum required [58.1gb] free space, actual free: [44.1gb], actual used: [24.9%]"
+    }
+   ]
+  }
+ ]
+}

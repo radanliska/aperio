@@ -15,10 +15,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ap_api::{
-    ExplainDecider, ExplainFact, ExplainNode, ExplainResponse, PlannedMove, PlannedQuery,
-    PlannedResponse, PlannedSourceNode, PlannedStats, PlannedTargetNode, RelocationNode,
-    RelocationQuery, RelocationRow, RelocationSetting, RelocationSettings, RelocationSummary,
-    RelocationsResponse,
+    ExplainDecider, ExplainFact, ExplainNode, ExplainNodeGroup, ExplainResponse, PlannedMove,
+    PlannedQuery, PlannedResponse, PlannedSourceNode, PlannedStats, PlannedTargetNode,
+    RelocationNode, RelocationQuery, RelocationRow, RelocationSetting, RelocationSettings,
+    RelocationSummary, RelocationsResponse,
 };
 use bytes::Bytes;
 use serde::Deserialize;
@@ -52,6 +52,10 @@ pub const DEFAULT_PAGE: u32 = 100;
 const MAX_EXPLAIN_NODES: usize = 50;
 /// Deciders kept per node or fact in an explain digest.
 const MAX_EXPLAIN_DECIDERS: usize = 20;
+/// Node groups kept in an explain digest (nodes with the same verdict and deciders are one group).
+const MAX_EXPLAIN_GROUPS: usize = 12;
+/// Names listed per node group.
+const MAX_GROUP_NAMES: usize = 8;
 /// Longest explanation text kept in an explain digest.
 const MAX_EXPLAIN_TEXT: usize = 500;
 /// Bodies at or below this size are parsed inline.
@@ -89,14 +93,14 @@ const SETTINGS_PATH: &str = "/_cluster/settings?include_defaults=true&filter_pat
 
 /// A glob (`*`) over a whole field or a case-insensitive substring.
 #[derive(Debug, Clone)]
-enum Matcher {
+pub(crate) enum Matcher {
     Any,
     Substring(String),
     Glob(Vec<String>, bool, bool),
 }
 
 impl Matcher {
-    fn new(q: Option<&str>) -> Result<Self, QueryError> {
+    pub(crate) fn new(q: Option<&str>) -> Result<Self, QueryError> {
         let q = q.map(str::trim).unwrap_or("");
         if q.is_empty() {
             return Ok(Self::Any);
@@ -121,7 +125,7 @@ impl Matcher {
         Ok(Self::Glob(parts, !q.starts_with('*'), !q.ends_with('*')))
     }
 
-    fn matches(&self, field: &str) -> bool {
+    pub(crate) fn matches(&self, field: &str) -> bool {
         match self {
             Self::Any => true,
             Self::Substring(s) => field.to_lowercase().contains(s.as_str()),
@@ -149,7 +153,7 @@ impl Matcher {
         }
     }
 
-    fn is_any(&self) -> bool {
+    pub(crate) fn is_any(&self) -> bool {
         matches!(self, Self::Any)
     }
 }
@@ -302,7 +306,7 @@ impl PlannedWindowQuery {
     }
 }
 
-fn cmp_opt<T: PartialOrd>(a: Option<T>, b: Option<T>, desc: bool) -> std::cmp::Ordering {
+pub(crate) fn cmp_opt<T: PartialOrd>(a: Option<T>, b: Option<T>, desc: bool) -> std::cmp::Ordering {
     use std::cmp::Ordering::*;
     match (a, b) {
         (Some(a), Some(b)) => {
@@ -316,7 +320,7 @@ fn cmp_opt<T: PartialOrd>(a: Option<T>, b: Option<T>, desc: bool) -> std::cmp::O
     }
 }
 
-fn cmp_text(a: &str, b: &str, desc: bool) -> std::cmp::Ordering {
+pub(crate) fn cmp_text(a: &str, b: &str, desc: bool) -> std::cmp::Ordering {
     let o = a.to_lowercase().cmp(&b.to_lowercase());
     if desc { o.reverse() } else { o }
 }
@@ -1651,6 +1655,12 @@ pub fn digest_explain(index: &str, shard: u32, primary: bool, v: &Value) -> Expl
             "rebalance_explanation",
             None,
         ),
+        (
+            "can_move_to_other_node",
+            "can_move_to_other_node",
+            "move_explanation",
+            None,
+        ),
     ] {
         let decision = text(v, decision_key);
         let explanation = if explanation_key.is_empty() {
@@ -1691,6 +1701,7 @@ pub fn digest_explain(index: &str, shard: u32, primary: bool, v: &Value) -> Expl
             deciders: deciders_of(n.get("deciders"), &mut truncated),
         })
         .collect();
+    let (node_groups, groups_truncated) = node_groups_of(all_nodes);
     let info = v.get("unassigned_info");
     ExplainResponse {
         index: text(v, "index").unwrap_or_else(|| index.to_owned()),
@@ -1703,11 +1714,65 @@ pub fn digest_explain(index: &str, shard: u32, primary: bool, v: &Value) -> Expl
         current_state: text(v, "current_state"),
         current_node: v.get("current_node").and_then(|n| text(n, "name")),
         unassigned_reason: info.and_then(|i| text(i, "reason")),
+        unassigned_details: info.and_then(|i| text(i, "details")),
         last_allocation_status: info.and_then(|i| text(i, "last_allocation_status")),
         facts,
         nodes,
+        nodes_total: u32::try_from(all_nodes.len()).unwrap_or(u32::MAX),
+        node_groups,
+        groups_truncated,
         truncated,
     }
+}
+
+/// Collapses the node-by-node verdicts of ALL nodes into groups of the same verdict and the same
+/// non-yes deciders (the explanation text of the first node stands for the group). Counts are
+/// exact for the groups kept; the flag says that more groups than [`MAX_EXPLAIN_GROUPS`] existed.
+fn node_groups_of(all: &[Value]) -> (Vec<ExplainNodeGroup>, bool) {
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut groups: Vec<ExplainNodeGroup> = Vec::new();
+    let mut truncated = false;
+    for n in all {
+        let decision = text(n, "node_decision").unwrap_or_default();
+        let mut sink = false;
+        let deciders: Vec<ExplainDecider> = deciders_of(n.get("deciders"), &mut sink)
+            .into_iter()
+            .filter(|d| !d.decision.eq_ignore_ascii_case("yes"))
+            .collect();
+        let mut key = decision.clone();
+        for d in &deciders {
+            key.push('\u{1}');
+            key.push_str(&d.decider);
+            key.push('\u{2}');
+            key.push_str(&d.decision);
+        }
+        let name = text(n, "node_name")
+            .or_else(|| text(n, "node_id"))
+            .unwrap_or_default();
+        let at = match index.get(&key) {
+            Some(&at) => at,
+            None if groups.len() >= MAX_EXPLAIN_GROUPS => {
+                truncated = true;
+                continue;
+            }
+            None => {
+                groups.push(ExplainNodeGroup {
+                    decision,
+                    node_count: 0,
+                    names: Vec::new(),
+                    deciders,
+                });
+                index.insert(key, groups.len() - 1);
+                groups.len() - 1
+            }
+        };
+        let g = &mut groups[at];
+        g.node_count = g.node_count.saturating_add(1);
+        if g.names.len() < MAX_GROUP_NAMES {
+            g.names.push(name);
+        }
+    }
+    (groups, truncated)
 }
 
 /// Validates the explain request before anything is sent to ES.

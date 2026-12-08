@@ -157,6 +157,7 @@ pub async fn console(
                     .data_stream_stats_cache
                     .invalidate_cluster(&creds.cluster);
                 state.relocation_cache.settings_changed(&creds.cluster);
+                state.allocation_cache.changed(&creds.cluster);
             }
         }
         Err(_) => tracing::info!(

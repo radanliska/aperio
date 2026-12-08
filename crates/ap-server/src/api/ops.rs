@@ -158,6 +158,7 @@ pub async fn relocate(
     let (client, auth) = context(&creds);
     let acknowledged = routing::relocate(&client, &auth, &request).await?;
     state.caches.invalidate_cluster(&creds.cluster);
+    state.allocation_cache.changed(&creds.cluster);
     Ok(Json(RelocateResponse { acknowledged }))
 }
 
@@ -193,5 +194,6 @@ pub async fn put_allocation(
     let (client, auth) = context(&creds);
     routing::set_allocation(&client, &auth, enable.as_deref()).await?;
     state.caches.invalidate_cluster(&creds.cluster);
+    state.allocation_cache.changed(&creds.cluster);
     Ok(Json(routing::get_allocation(&client, &auth).await?))
 }

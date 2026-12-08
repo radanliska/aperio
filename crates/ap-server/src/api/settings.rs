@@ -75,6 +75,7 @@ pub async fn put_settings(
     let ack = put_cluster_settings(&client, &auth, persistent.as_ref(), transient.as_ref()).await?;
     // The limits strip of the Relocating tab reads its own cached copy of these settings.
     state.relocation_cache.settings_changed(&creds.cluster);
+    state.allocation_cache.changed(&creds.cluster);
     Ok(Json(ack))
 }
 

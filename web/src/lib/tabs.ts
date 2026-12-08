@@ -8,6 +8,7 @@ import ClusterSettings from '../components/ClusterSettings.svelte';
 import IndexDetail from '../components/IndexDetail.svelte';
 import NodeDetail from '../components/NodeDetail.svelte';
 import OverviewView from '../components/OverviewView.svelte';
+import AllocationLazy from '../components/AllocationLazy.svelte';
 import RelocatingView from '../components/RelocatingView.svelte';
 import ConsoleLazy from '../components/ConsoleLazy.svelte';
 import AliasesLazy from '../components/AliasesLazy.svelte';
@@ -65,6 +66,7 @@ export const tabs: readonly TabDef[] = [
   { id: 'indices', label: 'Indices', group: 'data', component: IndicesView, groupDefault: true },
   { id: 'snapshots', label: 'Snapshots', group: 'data', component: SnapshotsLazy },
   { id: 'templates', label: 'Templates', group: 'data', component: TemplatesLazy },
+  { id: 'allocation', label: 'Allocation', group: 'monitor', component: AllocationLazy },
   { id: 'health', label: 'Health check', group: 'monitor', component: HealthCheckLazy, groupDefault: true },
   { id: 'ops', label: 'Performance', group: 'monitor', component: OpsLazy },
   { id: 'relocating', label: 'Relocating', group: 'monitor', component: RelocatingView },

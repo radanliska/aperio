@@ -330,10 +330,39 @@ pub struct ExplainResponse {
     pub current_state: Option<String>,
     pub current_node: Option<String>,
     pub unassigned_reason: Option<String>,
+    /// `unassigned_info.details`: what went wrong when the copy was last refused or failed.
+    #[serde(default)]
+    pub unassigned_details: Option<String>,
     pub last_allocation_status: Option<String>,
     pub facts: Vec<ExplainFact>,
     /// Verdicts per candidate node (at most 50, the best ranked first as ES lists them).
     pub nodes: Vec<ExplainNode>,
+    /// Candidate nodes ES judged, all of them (`nodes` keeps at most 50).
+    #[serde(default)]
+    pub nodes_total: u32,
+    /// The same verdicts for ALL nodes, with the nodes that got the same verdict and the same
+    /// deciders collapsed into one group (at most 12 groups): the exact counts the advice needs
+    /// on a cluster of 200 nodes.
+    #[serde(default)]
+    pub node_groups: Vec<ExplainNodeGroup>,
+    /// True when there were more than 12 distinct groups; the rest are not listed.
+    #[serde(default)]
+    pub groups_truncated: bool,
     /// True when nodes or deciders were left out to keep the answer small.
     pub truncated: bool,
+}
+
+/// Nodes that received the same verdict from the same deciders.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "ExplainNodeGroup.ts")]
+pub struct ExplainNodeGroup {
+    /// `yes`, `no`, `throttled`, `worse_balance`, ...
+    pub decision: String,
+    /// Nodes in the group (all of them).
+    pub node_count: u32,
+    /// The first nodes of the group, in ES's order (at most 8).
+    pub names: Vec<String>,
+    /// The deciders that said something other than yes, with the explanation of the first node
+    /// of the group (the others differ only in numbers, such as the free space).
+    pub deciders: Vec<ExplainDecider>,
 }

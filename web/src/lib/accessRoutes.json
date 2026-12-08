@@ -258,6 +258,13 @@
   },
   {
    "method": "GET",
+   "path": "/c/{c}/allocation-problems",
+   "access": [
+    "allocation.read"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/c/{c}/cat",
    "access": [
     "cluster.read"

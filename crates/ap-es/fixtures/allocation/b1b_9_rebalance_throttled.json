@@ -1,0 +1,135 @@
+{
+ "index": "zz-verify-m1",
+ "shard": 0,
+ "primary": true,
+ "current_state": "started",
+ "current_node": {
+  "id": "UNLLT_WNSZ6TV8hRpxDwSQ",
+  "name": "es9-hot-1",
+  "weight_ranking": 5
+ },
+ "can_remain_on_current_node": "yes",
+ "can_rebalance_cluster": "throttled",
+ "can_rebalance_cluster_decisions": [
+  {
+   "decider": "concurrent_rebalance",
+   "decision": "THROTTLE",
+   "explanation": "reached the limit of concurrently rebalancing shards [2], cluster setting [cluster.routing.allocation.cluster_concurrent_rebalance=2]"
+  }
+ ],
+ "can_rebalance_to_other_node": "throttled",
+ "rebalance_explanation": "Elasticsearch is currently busy with other activities. It will rebalance this shard when those activities finish. Please wait.",
+ "node_allocation_decisions": [
+  {
+   "node_id": "zPvFvCmNSxO8L-1M6x0WhQ",
+   "node_name": "es9-cold-2",
+   "node_decision": "no",
+   "weight_ranking": 1,
+   "deciders": [
+    {
+     "decider": "filter",
+     "decision": "NO",
+     "explanation": "node does not match index setting [index.routing.allocation.require] filters [_name:\"es9-hot-1\"]"
+    },
+    {
+     "decider": "data_tier",
+     "decision": "NO",
+     "explanation": "index has a preference for tiers [data_content] and node does not meet the required [data_content] tier"
+    }
+   ]
+  },
+  {
+   "node_id": "PubXwX9DTpCdoGtB2eMiBw",
+   "node_name": "es9-cold-1",
+   "node_decision": "no",
+   "weight_ranking": 2,
+   "deciders": [
+    {
+     "decider": "filter",
+     "decision": "NO",
+     "explanation": "node does not match index setting [index.routing.allocation.require] filters [_name:\"es9-hot-1\"]"
+    },
+    {
+     "decider": "data_tier",
+     "decision": "NO",
+     "explanation": "index has a preference for tiers [data_content] and node does not meet the required [data_content] tier"
+    }
+   ]
+  },
+  {
+   "node_id": "-aIBsfUZS-Kh3zDklYzfmw",
+   "node_name": "es9-warm-2",
+   "node_decision": "no",
+   "weight_ranking": 3,
+   "deciders": [
+    {
+     "decider": "filter",
+     "decision": "NO",
+     "explanation": "node does not match index setting [index.routing.allocation.require] filters [_name:\"es9-hot-1\"]"
+    },
+    {
+     "decider": "data_tier",
+     "decision": "NO",
+     "explanation": "index has a preference for tiers [data_content] and node does not meet the required [data_content] tier"
+    }
+   ]
+  },
+  {
+   "node_id": "kZvYtByfT2GqoB0CeQwy0A",
+   "node_name": "es9-warm-1",
+   "node_decision": "no",
+   "weight_ranking": 4,
+   "deciders": [
+    {
+     "decider": "filter",
+     "decision": "NO",
+     "explanation": "node does not match index setting [index.routing.allocation.require] filters [_name:\"es9-hot-1\"]"
+    },
+    {
+     "decider": "data_tier",
+     "decision": "NO",
+     "explanation": "index has a preference for tiers [data_content] and node does not meet the required [data_content] tier"
+    }
+   ]
+  },
+  {
+   "node_id": "5LnK3YBgQjykoKkpcwgPdQ",
+   "node_name": "es9-hot-2",
+   "node_decision": "no",
+   "weight_ranking": 5,
+   "deciders": [
+    {
+     "decider": "filter",
+     "decision": "NO",
+     "explanation": "node does not match index setting [index.routing.allocation.require] filters [_name:\"es9-hot-1\"]"
+    }
+   ]
+  },
+  {
+   "node_id": "J32vrhDYSiu1XWCeEQRWmA",
+   "node_name": "es9-hot-4",
+   "node_decision": "no",
+   "weight_ranking": 5,
+   "deciders": [
+    {
+     "decider": "filter",
+     "decision": "NO",
+     "explanation": "node does not match index setting [index.routing.allocation.require] filters [_name:\"es9-hot-1\"]"
+    }
+   ]
+  },
+  {
+   "node_id": "voiWndBJSs2t5G4zqVTmDA",
+   "node_name": "es9-hot-3",
+   "node_decision": "no",
+   "weight_ranking": 5,
+   "deciders": [
+    {
+     "decider": "filter",
+     "decision": "NO",
+     "explanation": "node does not match index setting [index.routing.allocation.require] filters [_name:\"es9-hot-1\"]"
+    }
+   ]
+  }
+ ]
+}

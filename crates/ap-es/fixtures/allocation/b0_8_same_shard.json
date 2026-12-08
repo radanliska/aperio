@@ -1,0 +1,29 @@
+{
+ "note": "No shard was specified in the explain API request, so this response explains a randomly chosen unassigned shard. There may be other unassigned shards in this cluster which cannot be assigned for different reasons. It may not be possible to assign this shard until one of the other shards is assigned correctly. To explain the allocation of other shards (whether assigned or unassigned) you must specify the target shard in the request to this API. See https://www.elastic.co/guide/en/elasticsearch/reference/8.19/cluster-allocation-explain.html for more information.",
+ "index": "zz-verify-ur",
+ "shard": 0,
+ "primary": false,
+ "current_state": "unassigned",
+ "unassigned_info": {
+  "reason": "INDEX_CREATED",
+  "at": "2026-12-08T15:32:52.425Z",
+  "last_allocation_status": "no_attempt"
+ },
+ "can_allocate": "no",
+ "allocate_explanation": "Elasticsearch isn't allowed to allocate this shard to any of the nodes in the cluster. Choose a node to which you expect this shard to be allocated, find this node in the node-by-node explanation, and address the reasons which prevent Elasticsearch from allocating this shard there.",
+ "node_allocation_decisions": [
+  {
+   "node_id": "iGLIc2ElSVuvxpqd4mdk8A",
+   "node_name": "7053bee8a0bd",
+   "node_decision": "no",
+   "weight_ranking": 1,
+   "deciders": [
+    {
+     "decider": "same_shard",
+     "decision": "NO",
+     "explanation": "a copy of this shard is already allocated to this node [[zz-verify-ur][0], node[iGLIc2ElSVuvxpqd4mdk8A], [P], s[STARTED], a[id=qEztjB2XR82obWCe2fpWcQ], failed_attempts[0]]"
+    }
+   ]
+  }
+ ]
+}
