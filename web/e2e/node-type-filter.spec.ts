@@ -108,7 +108,7 @@ test('density map: role buttons narrow the node columns, hide empty rows, and "S
   const hints = page.locator(`${GRID} .rolebar [data-testid="hint"]`);
   await expect(hints).toHaveCount(3);
   await hints.first().focus();
-  await expect(page.locator(`${GRID} .rolebar [data-testid="hint-text"]`)).toContainText('column for unassigned shards always stays');
+  await expect(page.locator(`${GRID} .rolebar [data-testid="hint-text"]`)).toContainText('column for unassigned shards stays while there are unassigned shards');
   await hints.last().focus();
   await expect(page.locator(`${GRID} .rolebar [data-testid="hint-text"]`)).toContainText('no shard on the shown nodes');
   await shot(page, 'node-type-grid-hint');
