@@ -14,6 +14,11 @@
     recoveryLimits,
     type PlannedEta,
   } from '../lib/plannedEstimate';
+  import { needLines } from '../lib/access';
+  import { settingLink } from '../lib/allocadvice';
+  import { TEXT as WHY, blockedByEnable, blockedNotices } from '../lib/plannedReasons';
+  import { PlannedReasons } from '../lib/plannedReasons.svelte';
+  import Uncertainty from './AllocationUncertainty.svelte';
   import Estimate from './Estimate.svelte';
   import Hint from './Hint.svelte';
   import PlannedTargets from './PlannedTargets.svelte';
@@ -31,6 +36,7 @@
     (available) => (rv.plannedAvailable = available),
   );
   const list = source.list;
+  const reasons = new PlannedReasons(untrack(() => ctx.apiBase));
 
   let selected = $state.raw<PanelTarget | null>(null);
 
@@ -39,6 +45,7 @@
     untrack(() => list.ensureRange(0, 0));
     return () => {
       unregister();
+      reasons.destroy();
       source.destroy();
     };
   });
@@ -63,10 +70,30 @@
     { key: 'from', label: 'From', sort: 'from', width: 'minmax(180px, 1fr)' },
     { key: 'to', label: '→ To', sort: 'to', width: 'minmax(190px, 1fr)' },
     { key: 'bytes', label: 'Size (est.)', sort: 'bytes', width: '120px', align: 'right' },
+    { key: 'why', label: 'Why it has not started', exempt: WHY.columnExempt, width: 'minmax(360px, 2fr)' },
   ];
+  // Only the planned moves on screen are explained (the server explains at most 30 per request).
+  function onrange(first: number, last: number): void {
+    const moves: PlannedMove[] = [];
+    for (let i = first; i <= last && moves.length < 30; i++) {
+      const m = list.getRow(i);
+      if (m) moves.push(m);
+    }
+    reasons.setVisible(moves);
+  }
+  // A newer planned answer: explanations older than ten seconds are asked again.
+  $effect(() => {
+    if (source.takenAt !== null) untrack(() => reasons.refresh());
+  });
+  const blocked = $derived.by(() => {
+    void reasons.rev;
+    const { groups, explained } = blockedByEnable(reasons.visibleRows());
+    return blockedNotices(groups, explained);
+  });
   // The biggest copies first on the first click on the size.
   const onsort = (next: SortState) => Object.assign(view, next);
   const open = (move: PlannedMove) => (selected = { kind: 'planned', move });
+  const selectedReason = $derived(selected?.kind === 'planned' ? (reasons.rowOf(selected.move) ?? null) : null);
 
   // The time until the planned moves are done: a range from the recovery limits, replaced by the speed
   // measured over the running recoveries, narrowing as successive estimates agree. History is per visit.
@@ -180,7 +207,7 @@
           />
         </label>
         <button type="button" onclick={() => void ctx.refreshNow()}>Refresh</button>
-        <span class="count" data-testid="planned-count">{countText}</span>
+        <span class="count" data-testid="planned-count">{countText}<Hint text={WHY.columnHint} label="About why a move has not started" align="end" /></span>
         {#if asOf}<span class="asof" title="Elasticsearch is asked at most every 5 seconds">as of {asOf}</span>{/if}
       </div>
 
@@ -195,6 +222,18 @@
         </div>
       {/if}
 
+      {#each blocked as line (line)}
+        <div class="blocked" role="status" data-testid="planned-blocked"><strong>{line}</strong> {WHY.blockedHelp}</div>
+      {/each}
+      {#if reasons.denied}
+        <div class="blocked denied" role="alert" data-testid="planned-reasons-denied">
+          {WHY.denied}
+          {#each needLines('relocations.reasons') as line (line)}<span class="line">{line}</span>{/each}
+        </div>
+      {:else if reasons.failed > 0}
+        <div class="muted-note" role="status" data-testid="planned-reasons-failed">{WHY.failedNote.replace('{n}', String(reasons.failed))}</div>
+      {/if}
+
       <PlannedTargets nodes={source.targetNodes} more={source.targetMore} />
 
       <VirtualTable
@@ -204,7 +243,8 @@
         dir={view.dir}
         {onsort}
         label="Planned shard moves"
-        minWidth={760}
+        minWidth={1100}
+        {onrange}
         emptyText={view.q.trim() ? 'No planned move matches the filter.' : 'The master plans no further moves: every shard is where it should be.'}
       >
         {#snippet cell(row: PlannedMove, col: Column)}
@@ -231,6 +271,22 @@
             <span class="mono size" class:unknown={row.bytes === null} title={row.bytes === null ? MOVE_SIZE_UNKNOWN_HELP : 'Estimated size of this copy (last snapshot)'}
               >{moveSizeText(row.bytes)}</span
             >
+          {:else if col.key === 'why'}
+            {@const v = reasons.view(row)}
+            {#if v.state === 'loading'}
+              <span class="muted" data-testid="planned-why" data-state="loading">&hellip;</span>
+            {:else if v.state === 'reason' && v.finding}
+              {@const link = settingLink(ctx.id, v.finding, row.index)}
+              <span class="why" data-testid="planned-why" data-state="reason" data-code={v.finding.code}>
+                <Uncertainty level={v.finding.uncertainty} />
+                <button type="button" class="link why-text" title="{v.text}: open the move for the details" onclick={() => open(row)}>{v.text}</button>
+                {#if v.finding.setting}
+                  {#if link}<a class="mono set" href={link} title="Open {v.finding.setting}" data-testid="planned-why-setting">{v.finding.setting}</a>{:else}<code class="set">{v.finding.setting}</code>{/if}
+                {/if}
+              </span>
+            {:else}
+              <span class="muted why-text" title={v.text} data-testid="planned-why" data-state={v.state}>{v.text}</span>
+            {/if}
           {/if}
         {/snippet}
       </VirtualTable>
@@ -238,7 +294,7 @@
   </div>
 
   {#if selected}
-    <RelocationPanel {ctx} target={selected} onclose={() => (selected = null)} />
+    <RelocationPanel {ctx} target={selected} reason={selectedReason} onclose={() => (selected = null)} />
   {/if}
 </div>
 
@@ -381,6 +437,46 @@
     border-color: var(--g-started);
     color: var(--g-started);
     font-weight: 700;
+  }
+  .blocked {
+    padding: 6px 16px;
+    background: color-mix(in srgb, var(--warn) 14%, var(--surface));
+    border-top: 1px solid var(--warn);
+    border-bottom: 1px solid var(--warn);
+    font-size: 13px;
+  }
+  .blocked .line {
+    display: block;
+  }
+  .muted-note {
+    padding: 4px 16px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+  .why {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    width: 100%;
+  }
+  .why-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    text-align: left;
+    text-decoration: none;
+    color: var(--text);
+  }
+  .why-text:hover {
+    text-decoration: underline;
+  }
+  .set {
+    flex: none;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-muted);
   }
   .sr {
     position: absolute;
