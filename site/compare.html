@@ -87,54 +87,54 @@
         <tr>
           <th scope="row">Shard allocation view and shard relocation</th>
           <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <!-- UNDECIDED: Stack Monitoring, which needs monitoring data collected with Elastic Agent or Metricbeat: the cluster Overview has a table of the shards being recovered, and the Nodes and Indices pages show metrics per node and per index. The Manage index menu has no relocation action; moving a shard is the cluster reroute API -->
-          <td>UNDECIDED</td>
+          <!-- Evidence read: Stack Monitoring, which needs monitoring data collected with Elastic Agent or Metricbeat: the cluster Overview has a table of the shards being recovered, and the Nodes and Indices pages show metrics per node and per index. The Manage index menu has no relocation action; moving a shard is the cluster reroute API -->
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
           <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Why a shard is unassigned or stays where it is (allocation explain)</th>
           <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <!-- UNDECIDED: An API call, GET _cluster/allocation/explain, which the unassigned shards guide runs in the API console or directly; the guide then reads and changes settings with the settings APIs -->
-          <td>UNDECIDED</td>
+          <!-- Evidence read: An API call, GET _cluster/allocation/explain, which the unassigned shards guide runs in the API console or directly; the guide then reads and changes settings with the settings APIs -->
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
           <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Planned shard moves and time to balance</th>
           <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <!-- UNDECIDED: Elasticsearch computes a desired balance in a background task and then moves shards to it; the Stack Monitoring Overview lists shards being recovered, which are moves that already run -->
-          <td>UNDECIDED</td>
+          <!-- Evidence read: Elasticsearch computes a desired balance in a background task and then moves shards to it; the Stack Monitoring Overview lists shards being recovered, which are moves that already run -->
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
           <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Diagnosing a failed connection</th>
           <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <!-- UNDECIDED: The &ldquo;Kibana server is not ready yet&rdquo; guide gives manual steps: a curl to Elasticsearch from the Kibana node, a check of the Kibana indices, and debug logging -->
-          <td>UNDECIDED</td>
-          <!-- UNDECIDED: The connect route (/connect) runs GET _cluster/health and returns its status and body -->
-          <td>UNDECIDED</td>
+          <!-- Evidence read: The &ldquo;Kibana server is not ready yet&rdquo; guide gives manual steps: a curl to Elasticsearch from the Kibana node, a check of the Kibana indices, and debug logging -->
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <!-- Evidence read: The connect route (/connect) runs GET _cluster/health and returns its status and body -->
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Clusters in one UI</th>
           <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <!-- UNDECIDED: One cluster per Kibana: elasticsearch.hosts is &ldquo;the URLs of the Elasticsearch instances to use for all your queries. All nodes listed here must be on the same cluster.&rdquo; -->
-          <td>UNDECIDED</td>
+          <!-- Evidence read: One cluster per Kibana: elasticsearch.hosts is &ldquo;the URLs of the Elasticsearch instances to use for all your queries. All nodes listed here must be on the same cluster.&rdquo; -->
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
           <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Force merge: running merges and advice</th>
           <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <!-- UNDECIDED: The Manage index menu starts a force merge. The Force merge API reference describes the status of a background merge as a task document at _tasks/&lt;task_id&gt;, and says the storage of the shard being merged can temporarily grow to up to three times its size -->
-          <td>UNDECIDED</td>
-          <!-- UNDECIDED: A route to start it (/overview/force_merge) -->
-          <td>UNDECIDED</td>
+          <!-- Evidence read: The Manage index menu starts a force merge. The Force merge API reference describes the status of a background merge as a task document at _tasks/&lt;task_id&gt;, and says the storage of the shard being merged can temporarily grow to up to three times its size -->
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <!-- Evidence read: A route to start it (/overview/force_merge) -->
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Warning before a node disk fills</th>
           <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <!-- UNDECIDED: Stack Monitoring has a Disk usage threshold rule that checks for nodes nearly at disk capacity; by default it fires at 80% or more averaged over the last 5 minutes -->
-          <td>UNDECIDED</td>
-          <!-- UNDECIDED: The overview reads the fs stats of every node (_nodes/stats/jvm,fs,os,process) -->
-          <td>UNDECIDED</td>
+          <!-- Evidence read: Stack Monitoring has a Disk usage threshold rule that checks for nodes nearly at disk capacity; by default it fires at 80% or more averaged over the last 5 minutes -->
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <!-- Evidence read: The overview reads the fs stats of every node (_nodes/stats/jvm,fs,os,process) -->
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Data streams</th>
@@ -169,8 +169,8 @@
         <tr>
           <th scope="row">Analyzer testing (<code>_analyze</code>)</th>
           <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <!-- UNDECIDED: An Analyze API request (POST _analyze) written in Console; the Query tools page lists Console, Search Profiler, Grok Debugger, and Painless Lab -->
-          <td>UNDECIDED</td>
+          <!-- Evidence read: An Analyze API request (POST _analyze) written in Console; the Query tools page lists Console, Search Profiler, Grok Debugger, and Painless Lab -->
+          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
           <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
