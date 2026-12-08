@@ -26,6 +26,8 @@ async function open(page: Page): Promise<void> {
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/relocating`);
   await expect(view(page, K.recoveries).locator('.v')).toHaveText('2');
+  // The strip links to the full Settings tab.
+  await expect(page.getByTestId('limits-all-settings')).toHaveAttribute('href', `#/c/${CLUSTER}/settings`);
 }
 
 async function startEdit(page: Page): Promise<void> {

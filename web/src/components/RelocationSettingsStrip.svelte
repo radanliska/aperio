@@ -21,6 +21,7 @@
   } from '../lib/limits';
   import { settingItems, whyNothingMoves } from '../lib/relocating';
   import { relocatingViewFor } from '../lib/relocating.svelte';
+  import { clusterHash } from '../lib/route';
   import { SettingsEdits, toPayload, type ClusterTarget } from '../lib/settingsedit.svelte';
   import { controlFor, selectOptions, typeHint, valueHint } from '../lib/settingscat';
   import AccessReason from './AccessReason.svelte';
@@ -176,6 +177,7 @@
     {/each}
     <span class="grow"></span>
     {#if !editing}
+      <a class="all" href={clusterHash(ctx.id, 'settings')} data-testid="limits-all-settings">All cluster settings</a>
       <span class="editwrap">
         <button
           type="button"
@@ -395,6 +397,10 @@
   }
   .grow {
     flex: 1;
+  }
+  .all {
+    font-size: 12.5px;
+    margin-right: 8px;
   }
   .editwrap {
     display: inline-flex;
