@@ -199,11 +199,15 @@ fn classify(decider: &str, t: &str) -> Option<Hit> {
                 _ => return None,
             };
             let filters = brackets(t).last().copied();
-            Some(
-                Hit::new(code)
-                    .setting(Some(setting))
-                    .param("filters", filters),
-            )
+            let hit = Hit::new(code)
+                .setting(Some(setting))
+                .param("filters", filters);
+            // Only the require and exclude texts were captured on a live cluster.
+            Some(if code == "filter_include" {
+                hit.documented()
+            } else {
+                hit
+            })
         }
         "data_tier" => {
             if let (Some(pref), Some(req)) = (
@@ -250,7 +254,13 @@ fn classify(decider: &str, t: &str) -> Option<Hit> {
                 SettingScope::Cluster => "shards_limit_cluster",
             };
             let count = brackets(t).first().copied();
-            Some(Hit::new(code).setting(Some(setting)).param("count", count))
+            let hit = Hit::new(code).setting(Some(setting)).param("count", count);
+            // Only the index setting variant was captured on a live cluster.
+            Some(if code == "shards_limit_cluster" {
+                hit.documented()
+            } else {
+                hit
+            })
         }
         "enable" => {
             let setting = setting_in(t)?;
@@ -323,12 +333,16 @@ fn classify(decider: &str, t: &str) -> Option<Hit> {
                 return None;
             };
             let limit = setting.1.clone();
-            Some(
-                Hit::new(code)
-                    .setting(Some(setting))
-                    .param("limit", limit.as_deref())
-                    .param("node", after(t, "on the node [")),
-            )
+            let hit = Hit::new(code)
+                .setting(Some(setting))
+                .param("limit", limit.as_deref())
+                .param("node", after(t, "on the node ["));
+            // Only the outgoing and incoming texts were captured on a live cluster.
+            Some(if code == "throttle_initial_primaries" {
+                hit.documented()
+            } else {
+                hit
+            })
         }
         "concurrent_rebalance" => {
             if !t.starts_with("reached the limit of concurrently rebalancing shards [") {
