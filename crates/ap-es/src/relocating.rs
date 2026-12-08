@@ -1336,7 +1336,8 @@ pub async fn fetch_planned(
                 Some(status) => Ok(PlannedData::unavailable(
                     match status {
                         403 => "This account may not read the internal desired-balance API \
-                                (_internal/desired_balance needs a cluster monitor privilege)"
+                                (_internal/desired_balance needs the cluster privilege manage; \
+                                ReadonlyREST action cluster:admin/desired_balance/get)"
                             .to_owned(),
                         404 => "This Elasticsearch has no internal desired-balance API \
                                 (_internal/desired_balance answered 404)"
