@@ -36,8 +36,9 @@ use crate::opsinsight::{
     HISTORY_POINTS, OpsInsightCache, RATE_WINDOW_MS, bad, fetch_parse, json_err, len32, run_build,
     sum_opt,
 };
-use crate::query::{NameMatcher, QueryError};
+use crate::query::QueryError;
 use crate::sampling::{MIN_RATE_ELAPSED_MS, Ring, Stamped, rate_between};
+use crate::search::{Terms, values_lower};
 use crate::snapshot::now_ms;
 use crate::sort::SortDir;
 
@@ -218,7 +219,7 @@ enum NodeSort {
 pub struct RatesParsed {
     sort: NodeSort,
     dir: SortDir,
-    matcher: NameMatcher,
+    terms: Terms,
 }
 
 impl RatesParsed {
@@ -243,7 +244,7 @@ impl RatesParsed {
         Ok(Self {
             sort,
             dir,
-            matcher: NameMatcher::new(text),
+            terms: Terms::new(text),
         })
     }
 }
@@ -254,7 +255,7 @@ impl Default for RatesParsed {
         Self {
             sort: NodeSort::Indexing,
             dir: SortDir::Desc,
-            matcher: NameMatcher::Any,
+            terms: Terms::new(None),
         }
     }
 }
@@ -332,8 +333,9 @@ pub fn build_rates(raw: &RatesRaw, ring: &Ring, q: &RatesParsed) -> RatesRespons
         })
         .collect();
     let nodes_total = len32(nodes.len());
-    if !q.matcher.is_any() {
-        nodes.retain(|n| q.matcher.matches(&n.node.to_lowercase()));
+    if !q.terms.is_any() {
+        // Every column of the row: the name, the rates, the share, and the deviation.
+        nodes.retain(|n| q.terms.matches(&values_lower(n)));
     }
     nodes.sort_by(|a, b| {
         let primary = match q.sort {
@@ -495,6 +497,8 @@ pub struct IndexRatesParsed {
     limit: usize,
     /// Lower-cased: index and data stream names are lower-case in Elasticsearch.
     q: Option<String>,
+    /// The words of `q`: every one has to match some column of the row.
+    terms: Terms,
 }
 
 impl IndexRatesParsed {
@@ -537,6 +541,7 @@ impl IndexRatesParsed {
             dir,
             limit: limit as usize,
             q: text.map(str::to_lowercase),
+            terms: Terms::new(text),
         })
     }
 
@@ -695,7 +700,19 @@ pub fn build_index_rates(
             .rated
             .iter()
             .filter(|r| match &q.q {
-                Some(text) => cur.value.rows[r.row].name.contains(text.as_str()),
+                Some(_) => {
+                    let row = &cur.value.rows[r.row];
+                    // The name first; the other columns only for a row it did not satisfy.
+                    q.terms.matches_with(&row.name, || {
+                        Some(values_lower(&IndexRateRow {
+                            index: row.name.clone(),
+                            indexing_per_s: r.indexing,
+                            search_per_s: r.search,
+                            docs: row.docs,
+                            size_bytes: row.size,
+                        }))
+                    })
+                }
                 // Without a name filter only indices that are doing something are interesting.
                 None => q.is_active(r.indexing, r.search),
             })
@@ -939,7 +956,16 @@ pub fn build_data_stream_rates(
         rows = by_stream
             .into_iter()
             .filter(|(name, s)| match &q.q {
-                Some(text) => name.contains(text.as_str()),
+                Some(_) => q.terms.matches_with(name, || {
+                    Some(values_lower(&DataStreamRateRow {
+                        data_stream: (*name).to_owned(),
+                        backing_indices: s.backing,
+                        indexing_per_s: s.indexing,
+                        search_per_s: s.search,
+                        docs: s.docs,
+                        size_bytes: s.size,
+                    }))
+                }),
                 None => q.is_active(s.indexing, s.search),
             })
             .map(|(name, s)| DataStreamRateRow {
@@ -1351,6 +1377,28 @@ mod tests {
     }
 
     #[test]
+    fn node_rows_free_text_searches_every_column() {
+        // Search per second is 8, 0, 2, 5 for Hot-1, hot-2, warm-1, cold-1.
+        assert_eq!(
+            node_names(&node_query(Some("name"), None, Some("hot 11.11"))),
+            ["Hot-1"]
+        );
+        assert_eq!(
+            node_names(&node_query(Some("name"), None, Some("WARM-1 2"))),
+            ["warm-1"]
+        );
+        assert_eq!(
+            node_names(&node_query(Some("name"), None, Some("cold 5"))),
+            ["cold-1"]
+        );
+        assert!(node_names(&node_query(None, None, Some("cold 8"))).is_empty());
+        assert_eq!(
+            node_names(&node_query(Some("name"), None, Some("hot-*"))),
+            ["Hot-1", "hot-2"]
+        );
+    }
+
+    #[test]
     fn node_rows_sort_by_every_key_with_name_ties() {
         // Default: indexing descending, ties by name.
         assert_eq!(
@@ -1501,6 +1549,31 @@ mod tests {
         // The cap keeps the best rows of the chosen order.
         assert_eq!(index_rows("size", None, Some(2)), ["c", "a"]);
         assert_eq!(index_rows("size", Some("asc"), Some(1)), ["b"]);
+    }
+
+    #[test]
+    fn busiest_indices_free_text_searches_every_column() {
+        let (base, cur) = index_fixture();
+        let run = |text: &str| -> Vec<String> {
+            let parsed = IndexRatesParsed::parse(&IndexRatesQuery {
+                sort: Some("name".to_owned()),
+                q: Some(text.to_owned()),
+                ..IndexRatesQuery::default()
+            })
+            .unwrap();
+            build_index_rates(Some(&base), &cur, &parsed)
+                .rows
+                .into_iter()
+                .map(|r| r.index)
+                .collect()
+        };
+        // The name, and the figures of the row: documents, size, and the rates.
+        assert_eq!(run("c"), ["c"]);
+        assert_eq!(run("900"), ["c"]);
+        assert_eq!(run("a 3"), ["a"]);
+        assert_eq!(run("b 5 20"), ["b"]);
+        assert!(run("c 3").is_empty());
+        assert!(run("zzz").is_empty());
     }
 
     #[test]

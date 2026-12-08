@@ -29,8 +29,9 @@ use serde_json::{Map, Value};
 use crate::client::{BasicAuth, EsClient, WriteMethod};
 use crate::detail::path_segment;
 use crate::error::EsError;
-use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, NameMatcher, QueryError};
+use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, QueryError};
 use crate::relocating::ActiveRaw;
+use crate::search::{Flags, SearchIndex, Terms};
 use crate::snapshot::now_ms;
 
 /// Snapshots kept per repository; more are dropped and the window says `truncated`.
@@ -422,6 +423,7 @@ pub struct SnapshotTable {
     rows: Vec<Rec>,
     pub truncated: bool,
     pub taken_at: i64,
+    search: SearchIndex,
 }
 
 impl fmt::Debug for SnapshotTable {
@@ -524,11 +526,14 @@ pub fn parse_table(body: &[u8], taken_at: i64) -> Result<SnapshotTable, EsError>
         })
         .collect();
     rows.sort_by(|a, b| cmp_start(a, b, true));
-    Ok(SnapshotTable {
+    let table = SnapshotTable {
         rows,
         truncated,
         taken_at,
-    })
+        search: SearchIndex::default(),
+    };
+    table.search_text();
+    Ok(table)
 }
 
 /// Fetches and parses the snapshot list of `repo` (no caching).
@@ -637,7 +642,32 @@ fn parse_states(list: Option<&str>) -> Result<Vec<String>, QueryError> {
         .collect()
 }
 
+impl Rec {
+    fn row(&self) -> SnapshotRow {
+        SnapshotRow {
+            name: self.name.clone(),
+            uuid: self.uuid.clone(),
+            state: self.state.clone(),
+            start_time: self.start,
+            end_time: self.end,
+            duration_ms: self.duration,
+            indices: self.indices,
+            shards_total: self.shards_total,
+            shards_successful: self.shards_successful,
+            shards_failed: self.shards_failed,
+        }
+    }
+}
+
 impl SnapshotTable {
+    /// The text the free-text filter searches, one lowercase string per snapshot: every column as
+    /// the screen shows it. Built once per table.
+    pub fn search_text(&self) -> &crate::search::RowText {
+        self.search.build(self.rows.len(), |i| {
+            crate::search::row_values_as(&self.rows[i].row(), Flags::Plain)
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.rows.len()
     }
@@ -665,12 +695,13 @@ impl SnapshotTable {
         if q.bytes().any(|b| b.is_ascii_control()) {
             return Err(bad("q must not contain control characters"));
         }
-        let matcher = NameMatcher::new(Some(q));
+        let terms = Terms::new(Some(q));
+        let text = self.search_text();
         let mut ids: Vec<u32> = (0..self.rows.len() as u32)
             .filter(|&i| {
                 let r = &self.rows[i as usize];
                 (states.is_empty() || states.contains(&r.state))
-                    && (matcher.is_any() || matcher.matches(&r.name.to_lowercase()))
+                    && (terms.is_any() || terms.matches(text.get(i as usize)))
             })
             .collect();
         self.sort_ids(&mut ids, column, desc);
@@ -680,18 +711,7 @@ impl SnapshotTable {
             .iter()
             .map(|&i| {
                 let r = &self.rows[i as usize];
-                SnapshotRow {
-                    name: r.name.clone(),
-                    uuid: r.uuid.clone(),
-                    state: r.state.clone(),
-                    start_time: r.start,
-                    end_time: r.end,
-                    duration_ms: r.duration,
-                    indices: r.indices,
-                    shards_total: r.shards_total,
-                    shards_successful: r.shards_successful,
-                    shards_failed: r.shards_failed,
-                }
+                r.row()
             })
             .collect();
         Ok(SnapshotWindow {
@@ -2034,6 +2054,30 @@ mod tests {
         assert_eq!(w.rows[3].indices, 26 % 4);
         assert_eq!(w.rows[1].shards_failed, Some(28 % 3));
         assert_eq!(w.version, 42);
+    }
+
+    #[test]
+    fn free_text_searches_every_column() {
+        let t = parse_table(&sample_list(), 1).unwrap();
+        let run = |text: &str| {
+            let w = t
+                .window(&SnapshotQuery {
+                    q: Some(text.into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            w.rows.into_iter().map(|r| r.name).collect::<Vec<_>>()
+        };
+        // The uuid, the start date and time (UTC), the duration, and the state word.
+        assert_eq!(run("U7"), ["snap-07"]);
+        assert_eq!(run("1970-01-01 00:17").len(), 10);
+        assert_eq!(run("529"), ["snap-29"]);
+        assert_eq!(run("snap-29 529 success"), ["snap-29"]);
+        assert!(run("snap-29 529 failed").is_empty());
+        assert_eq!(run("partial").len(), 3);
+        assert!(run("snap-07 snap-08").is_empty());
+        assert!(run("zzz").is_empty());
+        assert_eq!(run("snap-*5").len(), 3);
     }
 
     #[test]

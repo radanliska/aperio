@@ -24,8 +24,9 @@ use serde_json::Value;
 use crate::client::{BasicAuth, EsClient};
 use crate::detail::path_segment;
 use crate::error::EsError;
-use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, NameMatcher, QueryError};
+use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, QueryError};
 use crate::rates::StreamRates;
+use crate::search::{Flags, SearchIndex, Terms, values_lower};
 use crate::snapshot::{ClusterSnapshot, now_ms};
 
 /// Tables with fewer streams (and a snapshot with fewer indices) are joined and sorted inline.
@@ -68,7 +69,6 @@ struct Backing {
 #[derive(Debug)]
 struct Stream {
     name: String,
-    name_lc: String,
     status: String,
     generation: u64,
     template: Option<String>,
@@ -128,6 +128,8 @@ pub struct DataStreamTable {
     joined: Mutex<Option<((i64, u64), Joined)>>,
     /// Backing index name to the position of its stream, built on first use.
     by_backing: OnceLock<FxHashMap<Box<str>, u32>>,
+    /// The free-text search strings of the columns that belong to the stream itself.
+    search: SearchIndex,
 }
 
 /// The time of the last write of every stream (`maximum_timestamp` of `_data_stream/_stats`), in
@@ -231,7 +233,6 @@ pub fn parse_table(body: &[u8], taken_at: i64) -> Result<DataStreamTable, EsErro
                 "none"
             };
             Stream {
-                name_lc: s.name.to_lowercase(),
                 hidden: s.hidden || s.system || s.name.starts_with('.'),
                 system: s.system,
                 status: s.status.unwrap_or_default().to_lowercase(),
@@ -257,12 +258,15 @@ pub fn parse_table(body: &[u8], taken_at: i64) -> Result<DataStreamTable, EsErro
         })
         .collect();
     streams.sort_by(|a, b| cmp_ci(&a.name, &b.name).then_with(|| a.name.cmp(&b.name)));
-    Ok(DataStreamTable {
+    let table = DataStreamTable {
         streams,
         taken_at,
         joined: Mutex::new(None),
         by_backing: OnceLock::new(),
-    })
+        search: SearchIndex::default(),
+    };
+    table.search_text();
+    Ok(table)
 }
 
 /// Fetches and parses the list (no caching).
@@ -334,6 +338,33 @@ fn totals_of<'a>(
 }
 
 impl DataStreamTable {
+    /// The text the free-text filter searches, one lowercase string per stream: the columns that
+    /// belong to the stream itself as the screen shows them. Built once per table.
+    pub fn search_text(&self) -> &crate::search::RowText {
+        self.search.build(self.streams.len(), |i| {
+            let s = &self.streams[i];
+            crate::search::row_values_as(
+                &DataStreamRow {
+                    name: s.name.clone(),
+                    status: s.status.clone(),
+                    generation: s.generation,
+                    indices: clamp(s.backing.len()),
+                    template: s.template.clone(),
+                    ilm_policy: s.ilm_policy.clone(),
+                    retention_kind: s.retention_kind.to_owned(),
+                    retention: s.retention.clone(),
+                    hidden: s.hidden,
+                    size_bytes: None,
+                    docs: None,
+                    last_write: None,
+                    indexing_per_s: None,
+                    search_per_s: None,
+                },
+                Flags::Yes,
+            )
+        })
+    }
+
     /// The newest backing index (the write index) of every stream that has one. The list of
     /// Elasticsearch is oldest first.
     pub fn newest_backing(&self) -> Vec<&str> {
@@ -645,24 +676,32 @@ impl DataStreamTable {
         let last = if last_loaded { last } else { None };
 
         let totals = self.joined(snapshot);
-        let matcher = NameMatcher::new(Some(q));
+        let terms = Terms::new(Some(q));
         // Rows after the hidden filter, in name order.
         let visible: Vec<u32> = (0..self.streams.len() as u32)
             .filter(|&i| show_hidden || !self.streams[i as usize].hidden)
             .collect();
         let total = visible.len();
-        let mut ids: Vec<u32> = if matcher.is_any() {
+        let mut ids: Vec<u32> = if terms.is_any() {
             visible
         } else {
+            // The columns of the stream itself come from the cached text; the figures that come
+            // with the request (size, documents, last write, rates) are tried for a row that the
+            // cached text did not match.
+            let text = self.search_text();
             visible
                 .into_iter()
                 .filter(|&i| {
-                    let s = &self.streams[i as usize];
-                    matcher.matches(&s.name_lc)
-                        || s.template
-                            .iter()
-                            .chain(&s.ilm_policy)
-                            .any(|t| matcher.matches(&t.to_lowercase()))
+                    terms.matches_with(text.get(i as usize), || {
+                        let s = &self.streams[i as usize];
+                        Some(values_lower(&serde_json::json!({
+                            "size_bytes": totals[i as usize].size,
+                            "docs": totals[i as usize].docs,
+                            "last_write": last.and_then(|l| l.get(&s.name)),
+                            "indexing_per_s": rate_of(rates, &s.name, 0),
+                            "search_per_s": rate_of(rates, &s.name, 1),
+                        })))
+                    })
                 })
                 .collect()
         };
@@ -1022,6 +1061,29 @@ mod tests {
         assert_eq!(logs.backing[2].ilm_policy, None);
         assert!(parse_table(b"nonsense", 1).is_err());
         assert_eq!(parse_table(b"{}", 1).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn free_text_searches_every_column() {
+        let t = table();
+        let snap = snapshot(&[]);
+        let run = |query: &str| {
+            let w = t
+                .window(Some(&snap), None, &q(|x| x.q = Some(query.into())))
+                .unwrap();
+            names(&w).into_iter().map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(run("yellow"), ["logs-b"]);
+        assert_eq!(run("T-METRICS"), ["metrics-a"]);
+        assert_eq!(run("p30 yellow"), ["logs-b"]);
+        assert_eq!(run("30d"), ["metrics-a"]);
+        assert_eq!(run("dsl"), ["metrics-a", "traces-c"]);
+        assert_eq!(run("ilm green"), ["plain"]);
+        // The size and document totals come with the request (the join with the snapshot).
+        assert_eq!(run("logs-b 600"), ["logs-b"]);
+        assert!(run("logs-b 601").is_empty());
+        assert!(run("zzz").is_empty());
+        assert!(!t.search_text().get(0).is_empty());
     }
 
     #[test]

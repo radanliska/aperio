@@ -145,8 +145,6 @@ pub enum Flags {
     Plain,
     /// `yes` for a set flag (the column shows `yes` or a dash).
     Yes,
-    /// `yes` and `no`.
-    YesNo,
 }
 
 fn walk(out: &mut String, key: &str, v: &Value, flags: Flags) {
@@ -155,16 +153,11 @@ fn walk(out: &mut String, key: &str, v: &Value, flags: Flags) {
         Value::Bool(true) => {
             push(out, key);
             push(out, "true");
-            if flags != Flags::Plain {
+            if flags == Flags::Yes {
                 push(out, "yes");
             }
         }
-        Value::Bool(false) => {
-            push(out, "false");
-            if flags == Flags::YesNo {
-                push(out, "no");
-            }
-        }
+        Value::Bool(false) => push(out, "false"),
         Value::Number(_) => push_number(out, key, v),
         Value::String(s) => {
             push(out, s);
