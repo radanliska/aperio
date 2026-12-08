@@ -36,7 +36,7 @@ describe('filter field text', () => {
     expect(FILTER_COLUMNS.nodes).toContain('version');
     expect(FILTER_COLUMNS.nodes).toContain('disk full in');
     expect(FILTER_COLUMNS.indices).toContain('UUID');
-    expect(FILTER_COLUMNS.indices).toContain('data stream');
+    expect(FILTER_COLUMNS.indices).toContain('primary size');
     expect(FILTER_COLUMNS.dataStreams).toContain('retention');
     expect(FILTER_COLUMNS.snapshots).toContain('duration');
   });

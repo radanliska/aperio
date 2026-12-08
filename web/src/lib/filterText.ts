@@ -21,11 +21,11 @@ export type FilterPage =
   | 'searchStats'
   | 'forceMerge';
 
-const INDEX_COLUMNS = 'name, health, status, primaries, replicas, docs, size, created, UUID, data stream, shard states, rates';
+const INDEX_COLUMNS = 'name, UUID, health, status, primaries, replicas, docs, size, primary size, created, rates';
 
 /** The columns a page's filter searches, as the headers name them. */
 export const FILTER_COLUMNS: Record<FilterPage, string> = {
-  nodes: 'name, IP, zone, roles, master, heap, RAM, CPU, load, indexing and search rate, network traffic, disk, time to watermark, disk full in, shards, version, uptime',
+  nodes: 'name, IP, zone and other attributes, roles, master, heap, RAM, CPU, load, indexing and search rate, network traffic, disk, time to watermark, disk full in, shards, version, uptime',
   indices: INDEX_COLUMNS,
   grid: INDEX_COLUMNS,
   dataStreams: 'name, status, generation, indices, size, docs, rates, template, retention, last write',
@@ -37,7 +37,7 @@ export const FILTER_COLUMNS: Record<FilterPage, string> = {
   ilmPolicies: 'name, phases, retention, indices, data size, data streams, templates, version, modified',
   ilmIndices: 'index, policy, phase, action, step, age, docs, sizes, failed, reason',
   nodeShards: 'index, shard, type, state, docs, size, relocating to',
-  planned: 'index, shard, from, to, size, why it has not started',
+  planned: 'index, shard, from, to, size, primary or replica (the reason a move has not started is worked out per row in the browser and is not searched)',
   active: 'index, shard, why, stage, from, to, bytes, files, elapsed, estimate',
   rates: 'name and every rate shown',
   searchStats: 'name and every figure shown',
