@@ -116,7 +116,7 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 \
     <div class="wrap">
       <h2 id="nt-h">What is tested and what is not</h2>
       <div class="prose">
-        <p>The image is <code>linux/amd64</code> only (tags <code>latest</code> and the exact version, for example <code>0.7.1</code>); on Apple Silicon Docker runs it under emulation.</p>
+        <p>The image is <code>linux/amd64</code> only (tags <code>latest</code> and the exact version, for example <code>{{APERIO_VERSION}}</code>); on Apple Silicon Docker runs it under emulation.</p>
         <ul>
           <li><strong>Tested:</strong> this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the <code>elastic</code> account, in Chrome.</li>
           <li><strong>Not tested here:</strong> Docker Desktop and Windows.</li>
