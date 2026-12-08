@@ -26,6 +26,9 @@
 #                 screen against the real stack on 9201 / 9202 (needs --real; X-Pack security or
 #                 ReadonlyREST, found out by probing, see scripts/stack.sh and docs/DEPLOYMENT.md)
 #
+# A guard runs first (also with --only): it fails with exit code 2 when a web/e2e/*.spec.ts file is neither run by a group nor
+# listed in NOT_IN_FULL_RUN (the screenshot generators and the --real specs), or when an --only name is not a spec file.
+#
 # Several runs at once: set APERIO_E2E_PORT_OFFSET (for example 100, 200, 300) so each run gets its own ports.
 # Ports (override with the variables): mock ES 9600 (APERIO_E2E_MOCK_PORT), ap-server 9610
 # (APERIO_E2E_SERVER_PORT), ap-server for the real-ES specs 9611 (APERIO_E2E_REAL_SERVER_PORT).
@@ -91,11 +94,45 @@ while [[ $# -gt 0 ]]; do
     --full-mock) FULL_MOCK=1 ;;
     --jobs) shift; JOBS="${1:?--jobs needs a number}" ;;
     --only) shift; ONLY+=("${1:?--only needs a spec name}") ;;
-    -h|--help) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
 done
+
+# ---------------------------------------------------------------- coverage guard
+# Every web/e2e/*.spec.ts must be run by some group of this script, or be named here on purpose. A new spec file that
+# nobody wired in would otherwise never run in the full run. The check reads this script without its comment lines and
+# looks for `group NAME`, `group_variant LABEL NAME`, `wanted NAME`, `wanted_real NAME`, or `NAME.spec.ts`; it does not
+# depend on --only, so a partial run fails for the same missing group.
+#   NOT_IN_FULL_RUN: spec files that a plain run does not execute, with the reason.
+#     readme-screenshots, site-screenshots  image generators, run only with --only (they rewrite docs/img)
+#     detail-real, overview-real, cluster-auth-real, real-screens  need the docker dev stack, run only with --real
+NOT_IN_FULL_RUN=(readme-screenshots site-screenshots detail-real overview-real cluster-auth-real real-screens)
+check_spec_coverage() {
+  local code f name missing=() x
+  code="$(grep -vE '^[[:space:]]*#' "${BASH_SOURCE[0]}")"
+  for x in ${NOT_IN_FULL_RUN[@]+"${NOT_IN_FULL_RUN[@]}"}; do
+    [[ -f "web/e2e/${x}.spec.ts" ]] || { echo "e2e guard: NOT_IN_FULL_RUN lists ${x}, but web/e2e/${x}.spec.ts does not exist: remove it from scripts/e2e.sh" >&2; return 1; }
+  done
+  for f in web/e2e/*.spec.ts; do
+    name="$(basename "${f}" .spec.ts)"
+    case " ${NOT_IN_FULL_RUN[*]} " in *" ${name} "*) continue ;; esac
+    if ! grep -qE "(^|[[:space:]])(group|wanted|wanted_real) ${name}([[:space:]]|\$)|group_variant [^[:space:]]+ ${name}[[:space:]]|${name}\.spec\.ts" <<< "${code}"; then
+      missing+=("${name}")
+    fi
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    echo "e2e guard: these spec files are not run by any group of scripts/e2e.sh and are not on NOT_IN_FULL_RUN:" >&2
+    printf '  web/e2e/%s.spec.ts\n' "${missing[@]}" >&2
+    echo "Add a group for each (mock flags and refresh interval as the other groups), or list it in NOT_IN_FULL_RUN with the reason." >&2
+    return 1
+  fi
+  for x in ${ONLY[@]+"${ONLY[@]}"}; do
+    [[ -f "web/e2e/${x}.spec.ts" ]] || { echo "e2e guard: --only ${x}: there is no web/e2e/${x}.spec.ts" >&2; return 1; }
+  done
+}
+check_spec_coverage || exit 2
 
 mkdir -p "${WORK}"
 rm -rf "${WORK}/results" "${WORK}/test-results"
@@ -534,6 +571,10 @@ MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --desired-balance forbidden"
 # Why a planned move has not started: the explain of the moves on screen (reasons, badge, setting link, notice), and the refused explain API.
 MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --planned 300" group relocating-planned-reasons 10s
 MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --planned 300 --refuse-paths /_cluster/allocation/explain" group relocating-planned-reasons-denied 10s
+# The Allocation screen (Monitor > Allocation): the default mock has unassigned shards and answers the allocation explain API.
+MOCK_EXTRA="--indices 300 --nodes 12 --planned 100" group allocation 10s
+# The same screen for an account that may not explain shards (403 from POST _cluster/allocation/explain and from the desired balance): the notices name the privileges.
+MOCK_EXTRA="--indices 300 --nodes 12 --planned 100 --desired-balance forbidden --refuse-paths /_cluster/allocation/explain" group allocation-denied 10s
 # The Performance screen: the broken mock has queues, rejections and a long master queue, so every findings source reports something.
 MOCK_EXTRA="--indices 300 --nodes 12 --broken" group performance 2s
 # Rates and Hot spots, the rate chips, and the density map layers: growing counters, 12 nodes, 600 indices.

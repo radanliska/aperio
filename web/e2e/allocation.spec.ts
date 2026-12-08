@@ -6,8 +6,7 @@ import { CLUSTER, goToTab, login } from './helpers';
  * index and node filters, sorting by every column, an expanded row with its findings and the setting link, the
  * certainty badge with words, the picker for any single shard, and the cards below 800 px. Runs against the
  * synthetic mock (the generated cluster has unassigned shards, and the mock answers the allocation explain API);
- * `scripts/e2e.sh` does not run it yet, so run it by hand:
- *   npx playwright test allocation --config web/playwright.config.ts   (with APERIO_E2E_URL pointing at ap-server)
+ * `scripts/e2e.sh` runs it as group `allocation` (`--only allocation`); the refused-API case is `allocation-denied.spec.ts`.
  */
 test.describe.configure({ mode: 'serial' });
 

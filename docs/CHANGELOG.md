@@ -25,6 +25,9 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - **Comparison page:** `docs/COMPARISON.md`, the README table, and `site/compare.html` were rewritten with new rows, reopened sources, check marks and crosses, and the release facts as tokens.
 - **Tables show whole values:** a column of the shared table that is numeric, or marked `fit` (ILM policy phases and retention, Data stream retention, Relocating stage, Nodes roles), grows to the widest value on screen instead of cutting it with an ellipsis, so Data stream document counts, ILM chips, retention text, and every role letter stay whole; the table scrolls sideways only when the values need more room than the window has. Names keep the ellipsis with the full value in the tooltip.
 
+### Tests
+- **End-to-end coverage guard:** `scripts/e2e.sh` now runs `allocation.spec.ts` (new group `allocation`) and a new `allocation-denied.spec.ts` (group `allocation-denied`: the explain API and the desired balance refused). Before anything runs, a guard fails with exit code 2 when a `web/e2e/*.spec.ts` file is neither run by a group nor listed in `NOT_IN_FULL_RUN` (the screenshot generators and the `--real` specs), or when an `--only` name is not a spec file.
+
 ### Documentation
 - Statements about the planned, allocation, network, and disk screens that had no measurement now carry the measured facts (`docs/ACCEPTANCE.md`, `docs/PERFORMANCE.md`); the text filter measurements and acceptance row are recorded.
 
