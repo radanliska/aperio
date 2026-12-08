@@ -151,6 +151,15 @@ async fn mode_none_against_a_secured_cluster_asks_for_credentials() {
         eprintln!("SKIPPED: localhost:{port} is not answering");
         return;
     }
+    // ReadonlyREST 1.72 answers a request without credentials with 403 `forbidden_response`
+    // (docs/CONFIGURATION.md 4.8: it is not told apart from a refusal); every other stack with 401.
+    let ror_172 = r.status == StatusCode::FORBIDDEN
+        && std::env::var("APERIO_REAL_STACK").is_ok_and(|s| s.starts_with("ror"))
+        && r.value()["error"]["es"]["type"] == "forbidden_response";
+    if ror_172 {
+        assert_eq!(r.error_kind(), "forbidden");
+        return;
+    }
     assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{:?}", r.value());
     assert_eq!(r.error_kind(), "cluster_unauthenticated");
 }
