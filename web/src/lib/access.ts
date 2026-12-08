@@ -11,6 +11,7 @@
 import { ApiError } from './api';
 
 export type ActionId =
+  | 'connection.test'
   | 'cluster.read'
   | 'settings.write'
   | 'allocation.write'
@@ -96,6 +97,19 @@ const MON = 'the cluster privilege "monitor"';
 const IDX_MON = 'the index privilege "monitor"';
 
 export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
+  // The connection test (5.42): the first stages (name, connection, TLS, HTTP) need no privilege; GET / and the minimal read need
+  // the cluster privilege "monitor". `cluster:monitor/main` is the action that refuses a native account without cluster privileges
+  // (the sign-in check of 5.15 relies on it) and `cluster:monitor/health` is the one a real 403 of `GET _cluster/health` names.
+  'connection.test': {
+    what: 'test the connection to a cluster',
+    need: `${MON} (the name, connection, TLS and HTTP stages need no privilege at all)`,
+    ror: 'cluster:monitor/main and cluster:monitor/health',
+    indexScoped: false,
+    parts: [
+      { call: 'GET /', need: MON, ror: 'cluster:monitor/main' },
+      { call: 'GET _cluster/health', need: MON, ror: 'cluster:monitor/health' },
+    ],
+  },
   'cluster.read': { what: 'read cluster data', need: 'the cluster privilege "monitor"', ror: 'cluster:monitor/*', indexScoped: false },
   'settings.write': { what: 'change cluster settings', need: 'the cluster privilege "manage"', ror: 'cluster:admin/settings/update', indexScoped: false },
   'allocation.write': { what: 'change shard allocation', need: 'the cluster privilege "manage"', ror: 'cluster:admin/settings/update', indexScoped: false },
@@ -458,6 +472,9 @@ export function opsScopes(body: unknown): string[] {
  * tracks (the REST console, the cluster session, analysis, reads of indices, ...).
  */
 export function classifyRequest(method: string, path: string, body?: unknown): Classified | null {
+  if (method.toUpperCase() === 'POST' && /^\/*api\/connection-test\/?(?:[?#].*)?$/.test(path)) {
+    return { action: 'connection.test', scopes: [], kind: 'read', path: 'connection-test' };
+  }
   const m = /^\/*api\/c\/[^/?#]+\/([^?#]*)/.exec(path);
   if (!m) return null;
   const rest = (m[1] ?? '').replace(/\/+$/, '');

@@ -28,6 +28,7 @@ pub mod capacity;
 pub mod cat;
 pub mod cluster_session;
 pub mod clusters;
+pub mod connection_test;
 pub mod console;
 pub mod create;
 pub mod datastreams;
@@ -354,6 +355,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/connect",
             post(clusters::connect).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
+        .route(
+            "/connection-test",
+            post(connection_test::connection_test).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
         )
         .merge(cluster_routes)
         .fallback(not_found)

@@ -1,0 +1,17 @@
+{
+  "name": "node-1",
+  "cluster_name": "docker-cluster",
+  "cluster_uuid": "uuid",
+  "version": {
+    "number": "9.3.4",
+    "build_flavor": "default",
+    "build_type": "docker",
+    "build_hash": "hash",
+    "build_date": "2026-04-22T22:10:58.242616321Z",
+    "build_snapshot": false,
+    "lucene_version": "10.3.2",
+    "minimum_wire_compatibility_version": "8.19.0",
+    "minimum_index_compatibility_version": "8.0.0"
+  },
+  "tagline": "You Know, for Search"
+}

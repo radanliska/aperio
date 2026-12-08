@@ -113,6 +113,12 @@ struct Args {
     /// queue, and rejections, tripped breakers, and open file descriptors near the limit.
     #[arg(long)]
     broken: bool,
+    /// Answer EVERY request with a failure that a healthy mock never shows, as a proxy or a sick
+    /// Elasticsearch would (for trying the connection doctor): 503-html, 502-empty, 504-text,
+    /// redirect, html-200, 401-html, 403-html, master-not-discovered, not-recovered, no-master,
+    /// rejected-429, or no-shard. Unset (the default), the mock is unchanged.
+    #[arg(long, value_parser = ap_mockes::server::Front::NAMES)]
+    front: Option<String>,
     /// An all-green cluster: every shard started (nothing unassigned, relocating, or
     /// initializing), status green. Contradicts --broken. With --relocating N the N moves
     /// start after the cluster is made green, so only they are in flight.
@@ -242,6 +248,11 @@ async fn main() -> std::io::Result<()> {
         state
             .faults()
             .set_refusals_as_403(args.restrict_style == "ror172");
+    }
+    if let Some(name) = &args.front {
+        state
+            .faults()
+            .set_front(ap_mockes::server::Front::parse(name));
     }
     if args.broken {
         state.set_broken();

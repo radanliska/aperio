@@ -25,6 +25,7 @@ export function apiUrl(path: string, query?: Record<string, string | number | bo
   return url.toString();
 }
 
+import type { Diagnosis } from '../api-types/Diagnosis';
 import type { EsErrorInfo } from '../api-types/EsErrorInfo';
 import type { ErrorKind } from '../api-types/ErrorKind';
 import { TAB_HEADER, getTabId } from './tabid';
@@ -48,6 +49,8 @@ export class ApiError extends Error {
   readonly serverKind: ErrorKind | undefined;
   /** Details of the Elasticsearch error, when ES answered (privilege on a 403). */
   readonly es: EsErrorInfo | undefined;
+  /** What the connection doctor made of the failure (plain-words cause and fix), when the server had one. */
+  readonly diagnosis: Diagnosis | undefined;
   /** The `Retry-After` header of the answer in milliseconds (429), when it had one. */
   readonly retryAfterMs: number | undefined;
   /** The request path that failed (`api/c/x/ilm/policies`), without the query, when known. */
@@ -60,7 +63,7 @@ export class ApiError extends Error {
     status: number,
     message: string,
     type?: string,
-    extra?: { serverKind?: ErrorKind; es?: EsErrorInfo; retryAfterMs?: number; path?: string; method?: string },
+    extra?: { serverKind?: ErrorKind; es?: EsErrorInfo; diagnosis?: Diagnosis; retryAfterMs?: number; path?: string; method?: string },
   ) {
     super(message);
     this.name = 'ApiError';
@@ -69,6 +72,7 @@ export class ApiError extends Error {
     this.type = type;
     this.serverKind = extra?.serverKind;
     this.es = extra?.es;
+    this.diagnosis = extra?.diagnosis;
     this.retryAfterMs = extra?.retryAfterMs;
     this.path = extra?.path;
     this.method = extra?.method;
@@ -95,6 +99,7 @@ interface ParsedError {
   type?: string;
   serverKind?: ErrorKind;
   es?: EsErrorInfo;
+  diagnosis?: Diagnosis;
 }
 
 const ERROR_KINDS: readonly string[] = [
@@ -121,6 +126,22 @@ function parseEsInfo(v: unknown): EsErrorInfo | undefined {
     reason: str(v['reason']) ?? null,
     privilege: str(v['privilege']) ?? null,
   };
+}
+
+/** The diagnosis of an error body, when it has the shape; anything else is dropped (the raw message is always shown). */
+function parseDiagnosis(v: unknown): Diagnosis | undefined {
+  const cause = (c: unknown): Diagnosis['primary'] | undefined => {
+    if (!isRecord(c) || typeof c['code'] !== 'string' || typeof c['uncertainty'] !== 'string') return undefined;
+    const params = Array.isArray(c['params'])
+      ? c['params'].filter((x): x is { name: string; value: string } => isRecord(x) && typeof x['name'] === 'string' && typeof x['value'] === 'string')
+      : [];
+    return { code: c['code'], uncertainty: c['uncertainty'] as Diagnosis['primary']['uncertainty'], params };
+  };
+  if (!isRecord(v)) return undefined;
+  const primary = cause(v['primary']);
+  if (!primary) return undefined;
+  const also = Array.isArray(v['also_possible']) ? v['also_possible'].map(cause).filter((c): c is Diagnosis['primary'] => c !== undefined) : [];
+  return { primary, also_possible: also };
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -163,6 +184,8 @@ export function parseErrorBody(text: string): ParsedError | undefined {
       if (type !== undefined) out.type = type;
       if (kind !== undefined && ERROR_KINDS.includes(kind)) out.serverKind = kind as ErrorKind;
       if (es !== undefined) out.es = es;
+      const diagnosis = parseDiagnosis(err['diagnosis']);
+      if (diagnosis !== undefined) out.diagnosis = diagnosis;
       return out;
     }
   }
@@ -236,7 +259,7 @@ export function setRequestObserver(observer: RequestObserver | undefined): void 
 }
 
 function observe(method: string, path: string, opts: RequestOptions, error?: unknown): void {
-  if (!requestObserver || /\/session\/?$/.test(path)) return;
+  if (!requestObserver || /\/session\/?$|\/connection-test\/?$/.test(path)) return;
   try {
     const event: RequestEvent = { method, path, body: opts.body };
     if (error !== undefined) event.error = error;
@@ -364,12 +387,13 @@ async function failure(res: Response, path: string, opts: RequestOptions): Promi
       else if (cls === 'cluster') clusterAuthHandler?.(clusterIdOfPath(path));
     }
   }
-  const extra: { serverKind?: ErrorKind; es?: EsErrorInfo; retryAfterMs?: number; path?: string; method?: string } = {
+  const extra: { serverKind?: ErrorKind; es?: EsErrorInfo; diagnosis?: Diagnosis; retryAfterMs?: number; path?: string; method?: string } = {
     path: path.split('?')[0] ?? path,
     method,
   };
   if (parsed?.serverKind) extra.serverKind = parsed.serverKind;
   if (parsed?.es) extra.es = parsed.es;
+  if (parsed?.diagnosis) extra.diagnosis = parsed.diagnosis;
   const retry = parseRetryAfterMs(res.headers.get('retry-after'));
   if (retry !== undefined) extra.retryAfterMs = retry;
   return new ApiError(kind, res.status, message, parsed?.type, extra);

@@ -75,7 +75,7 @@ fn issue_tab_cookie(
 /// Throttle key of a sign-in: the cluster's address and the user name, never the `{c}` string
 /// (a user can mint any number of tokens for one address), so one cluster cannot be used to
 /// guess passwords faster than the limit however it is reached.
-fn throttle_key(client: &ap_es::EsClient, username: &str) -> String {
+pub(crate) fn throttle_key(client: &ap_es::EsClient, username: &str) -> String {
     format!("{}#{username}", client.base_url())
 }
 
@@ -103,6 +103,7 @@ fn sign_in_error(error: EsError, check: CredentialCheck) -> ApiErr {
         api.message,
     );
     err.set_es(api.es);
+    err.set_diagnosis(api.diagnosis);
     err
 }
 
@@ -136,6 +137,17 @@ async fn check_account(
     }
 }
 
+/// Whether a typed account can be sent as basic-auth credentials: both parts present and not
+/// oversized, and no control character or `:` in the name (it could not be told apart from the
+/// separator). Shared by the cluster sign-in and the connection test.
+pub(crate) fn account_format_ok(username: &str, password: &str) -> bool {
+    !(username.is_empty()
+        || password.is_empty()
+        || username.len() > MAX_USERNAME_LEN
+        || password.len() > MAX_PASSWORD_LEN
+        || username.chars().any(|c| c.is_control() || c == ':'))
+}
+
 pub async fn sign_in(
     // The application login gates the sign-in too when the list is not public (no password
     // oracle for strangers); with a public list a `basic` cluster is signed in to directly,
@@ -154,13 +166,7 @@ pub async fn sign_in(
              \"basic\")",
         ));
     }
-    if request.username.is_empty()
-        || request.password.is_empty()
-        || request.username.len() > MAX_USERNAME_LEN
-        || request.password.len() > MAX_PASSWORD_LEN
-        // Control characters and `:` could not be told apart in the basic-auth header.
-        || request.username.chars().any(|c| c.is_control() || c == ':')
-    {
+    if !account_format_ok(&request.username, &request.password) {
         return Err(ApiErr::bad_request("invalid username or password format"));
     }
     // Before Elasticsearch is asked anything: a sign-in without a tab could not be kept.

@@ -231,6 +231,7 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/auth/me", &["GET"]),
     ("/clusters", &["GET"]),
     ("/connect", &["POST"]),
+    ("/connection-test", &["POST"]),
     ("/debug", &["GET", "PUT"]),
     ("/debug/bundle", &["GET"]),
     ("/debug/client", &["POST"]),
@@ -760,6 +761,7 @@ async fn oversized_targets_headers_and_bodies_are_refused() {
     for (m, path, size) in [
         ("POST", "/api/auth/login", 9 * 1024),
         ("POST", "/api/connect", 9 * 1024),
+        ("POST", "/api/connection-test", 9 * 1024),
         ("POST", "/api/c/mock/shards/relocate", 9 * 1024),
         ("PUT", "/api/c/mock/allocation", 9 * 1024),
         ("POST", "/api/c/mock/indices/ops", 600 * 1024),

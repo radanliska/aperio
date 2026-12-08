@@ -272,6 +272,7 @@ mod tests {
             kind: None,
             reason: None,
             privilege: None,
+            ..Default::default()
         };
         assert!(api_is_missing(&EsError::NotFound(f(404))));
         assert!(api_is_missing(&EsError::Forbidden(f(403))));

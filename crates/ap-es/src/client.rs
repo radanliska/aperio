@@ -149,6 +149,18 @@ pub struct EsInfoVersion {
     pub number: String,
 }
 
+/// The answer to [`EsClient::probe_get`].
+#[derive(Debug, Clone)]
+pub struct ProbeReply {
+    pub status: u16,
+    /// The start of the body (at most the cap that was asked for).
+    pub body: Vec<u8>,
+    pub truncated: bool,
+    /// The answer carried an `X-Elastic-Product` header (not on every Elasticsearch answer: a 401
+    /// does not).
+    pub elastic_product: bool,
+}
+
 /// The in-flight slot of one request, and the background place that goes with it when the request
 /// is background work.
 struct Permits<'a> {
@@ -176,6 +188,8 @@ struct Inner {
     /// Host name or address of the cluster, scrubbed from transport error messages.
     host: String,
     insecure: bool,
+    /// What the client was built from, so [`EsClient::fresh`] can make an independent twin.
+    target: EsTarget,
     permits: Semaphore,
     /// Background work takes one of these before it takes a `permits` slot, so it never holds
     /// all of them.
@@ -251,6 +265,7 @@ impl EsClient {
                 host: url.host_str().unwrap_or_default().to_owned(),
                 base,
                 insecure: target.insecure,
+                target: target.clone(),
                 permits: Semaphore::new(options.max_inflight.max(1)),
                 background_permits: Semaphore::new(options.max_inflight.saturating_sub(1).max(1)),
                 options,
@@ -258,6 +273,13 @@ impl EsClient {
             background: false,
             cores: Arc::default(),
         })
+    }
+
+    /// A new client for the same target with connections of its own (nothing shared with this one:
+    /// no pooled connection, no in-flight cap). The connection test uses it so that every stage
+    /// really opens a connection and the shared client's pool and cap stay untouched.
+    pub fn fresh(&self) -> Result<EsClient, EsError> {
+        EsClient::new(&self.inner.target, self.inner.options.clone())
     }
 
     /// A handle to the same cluster (same connections, same in-flight cap) whose requests are
@@ -482,6 +504,56 @@ impl EsClient {
         } else {
             raw.decode(max)
         }
+    }
+
+    /// One probe request of the connection test: the status and the first `max_body` bytes of the
+    /// body of whatever answered, with no error mapping and no in-flight slot (the caller owns the
+    /// client). Redirects are not followed. The body is read to find out what answered, never
+    /// to be passed on: see `connprobe`.
+    pub async fn probe_get(
+        &self,
+        auth: &BasicAuth,
+        path_and_query: &str,
+        timeout: Duration,
+        max_body: usize,
+    ) -> Result<ProbeReply, EsError> {
+        let inner = &self.inner;
+        let url = if path_and_query.starts_with('/') {
+            format!("{}{}", inner.base, path_and_query)
+        } else {
+            format!("{}/{}", inner.base, path_and_query)
+        };
+        let mut response = auth
+            .apply(inner.http.get(url))
+            // No compression: the probe reads small bodies as they are.
+            .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| transport_error(e, &inner.host))?;
+        let status = response.status().as_u16();
+        let elastic_product = response.headers().contains_key("x-elastic-product");
+        let mut body: Vec<u8> = Vec::new();
+        let mut truncated = false;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| transport_error(e, &inner.host))?
+        {
+            let room = max_body.saturating_sub(body.len());
+            if chunk.len() > room {
+                body.extend_from_slice(&chunk[..room]);
+                truncated = true;
+                break;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(ProbeReply {
+            status,
+            body,
+            truncated,
+            elastic_product,
+        })
     }
 
     /// Fetches a small JSON response and deserializes it (parsed inline; not for big bodies).
@@ -821,7 +893,7 @@ fn transport_error(e: reqwest::Error, host: &str) -> EsError {
 
 /// Replaces the cluster's host name (or address) in an error message: TLS and DNS errors quote
 /// it, and users of a predefined cluster are not told the internal address behind it.
-fn scrub_host(message: String, host: &str) -> String {
+pub(crate) fn scrub_host(message: String, host: &str) -> String {
     if host.is_empty() {
         return message;
     }

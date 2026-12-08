@@ -56,10 +56,10 @@ Each table row is one key; the first column is `section.key`. Tables of arrays (
 
 | Key | Type, default | Meaning |
 |---|---|---|
-| `safeguards.allow_custom_urls` | bool, `true` | `false`: the "Connect to a URL" form is disabled and `POST /api/connect` is refused (403); only the predefined `[[clusters]]` can be used |
+| `safeguards.allow_custom_urls` | bool, `true` | `false`: the "Connect to a URL" form is disabled and `POST /api/connect` and a typed address in `POST /api/connection-test` are refused (403); only the predefined `[[clusters]]` can be used and tested |
 | `features.data_explorer_write` | bool, `true` | `false`: the Data explorer is read-only; insert, edit, and delete answer 403 and the UI shows a read-only banner with the reason (ARCHITECTURE 5.38). Reading is always available and Elasticsearch enforces the user's own permissions either way. The switch covers the Data explorer's routes only: the REST console still sends any `PUT`, `DELETE`, or `_bulk`, so it does not protect documents there |
-| `safeguards.allow_insecure` | bool, `true` | `false`: certificate verification can never be disabled: manual connections with the toggle are refused, and a predefined cluster with `insecure = true` stops the start |
-| `safeguards.custom_url_allowlist` | array of strings, `[]` | patterns a manually typed URL's host must match; empty means no restriction. Does not apply to predefined clusters |
+| `safeguards.allow_insecure` | bool, `true` | `false`: certificate verification can never be disabled: manual connections and connection tests with the toggle are refused, and a predefined cluster with `insecure = true` stops the start |
+| `safeguards.custom_url_allowlist` | array of strings, `[]` | patterns a manually typed URL's host must match, for connecting and for the connection test (a denied host is never contacted); empty means no restriction. Does not apply to predefined clusters |
 
 Allowlist semantics (`crates/ap-server/src/allowlist.rs`, edge cases in `tests/security.rs`):
 
