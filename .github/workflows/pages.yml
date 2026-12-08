@@ -1,10 +1,15 @@
 name: Pages
 
-# Publishes the static landing page in `site/` to GitHub Pages. Manual only: run it once the repository
-# is public and Pages is set to "GitHub Actions" in the repository settings.
+# Publishes the static landing page in `site/` to GitHub Pages. Run it once the repository is public and
+# Pages is set to "GitHub Actions" in the repository settings. It starts by hand and when a release is
+# published, so the release facts of the page (version, dates, binary size) follow every release.
+# The pages carry {{TOKENS}}; `scripts/site-facts.sh` fills them in a copy of `site/` from the GitHub
+# API and fails when anything is left over, so a broken page is never uploaded.
 
 on:
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -24,8 +29,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
+      - name: Test the release facts script
+        run: scripts/site-facts-test.sh
+      - name: Fill the release facts into a copy of the site
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rm -rf "$RUNNER_TEMP/site"
+          cp -R site "$RUNNER_TEMP/site"
+          scripts/site-facts.sh "$RUNNER_TEMP/site"
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: site
+          path: ${{ runner.temp }}/site
       - id: deployment
         uses: actions/deploy-pages@v5
