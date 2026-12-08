@@ -167,7 +167,7 @@
   }
 
   const retentionColumns: Column[] = [
-    { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(300px, 2fr)' },
+    { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(300px, 2fr)', fit: true },
   ];
   const tierColumns: Column[] = [
     { key: 'hot', label: TEXT.columns.hot, sort: 'hot', width: '72px', align: 'right' },
@@ -176,9 +176,9 @@
     { key: 'frozen', label: TEXT.columns.frozen, sort: 'frozen', width: '72px', align: 'right' },
     { key: 'delete', label: TEXT.columns.delete, sort: 'delete', width: '104px', align: 'right' },
   ];
-  const nameColumn: Column = { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(180px, 1.4fr)' };
-  const phasesColumn: Column = { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)' };
-  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '256px' };
+  const nameColumn: Column = { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(160px, 1.4fr)' };
+  const phasesColumn: Column = { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)', fit: true };
+  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '236px' };
   const usageColumns: Column[] = [
     { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '100px', align: 'right' },
     { key: 'data', label: TEXT.columns.data, sort: 'data', width: '120px', align: 'right' },
@@ -192,14 +192,14 @@
       ? [nameColumn, phasesColumn, ...usageColumns, actionsColumn]
       : [
           nameColumn,
-          { key: 'version', label: TEXT.columns.version, sort: 'version', width: '84px', align: 'right' },
-          { key: 'modified', label: TEXT.columns.modified, sort: 'modified', width: '168px' },
+          { key: 'version', label: TEXT.columns.version, sort: 'version', width: '88px', align: 'right' },
+          { key: 'modified', label: TEXT.columns.modified, sort: 'modified', width: '148px' },
           phasesColumn,
           ...(retentionView === 'bar' ? retentionColumns : tierColumns),
           actionsColumn,
         ],
   );
-  const tableMinWidth = $derived(policyView === 'usage' ? 1106 : retentionView === 'bar' ? 1226 : 1316);
+  const tableMinWidth = $derived(policyView === 'usage' ? 1056 : retentionView === 'bar' ? 1152 : 1244);
   $effect(() => {
     // The sizes are asked for only in the Usage view (the retention view never waits for them).
     const usage = policyView === 'usage';
@@ -520,7 +520,7 @@
   }
   .bar {
     display: flex;
-    flex: 0 0 110px;
+    flex: 0 0 90px;
     height: 10px;
     border: 1px solid var(--border);
     border-radius: 3px;

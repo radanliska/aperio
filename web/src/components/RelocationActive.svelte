@@ -108,7 +108,7 @@
     { key: 'index', label: 'Index', sort: 'index', width: 'minmax(220px, 1.3fr)' },
     { key: 'shard', label: 'Shard', sort: 'shard', width: '78px', align: 'right' },
     { key: 'reason', label: 'Why', sort: 'reason', width: '150px' },
-    { key: 'stage', label: 'Stage', sort: 'stage', width: '104px' },
+    { key: 'stage', label: 'Stage', sort: 'stage', width: '104px', fit: true },
     { key: 'from', label: 'From', sort: 'source', width: 'minmax(140px, 0.7fr)' },
     { key: 'to', label: '→ To', sort: 'target', width: 'minmax(150px, 0.7fr)' },
     { key: 'bytes', label: 'Bytes copied', sort: 'progress', kind: 'number', width: 'minmax(250px, 1fr)' },

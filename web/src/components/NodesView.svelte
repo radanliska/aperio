@@ -263,7 +263,7 @@
     { key: 'name', label: 'Name', sort: 'name', width: 'minmax(170px, 1fr)' },
     { key: 'ip', label: 'IP', sort: 'ip', width: '120px' },
     ...(zones.length > 0 ? [{ key: 'zone', label: 'Zone', sort: 'zone', width: '90px' }] : []),
-    { key: 'roles', label: 'Roles', sort: 'roles', width: '140px' },
+    { key: 'roles', label: 'Roles', sort: 'roles', width: '110px', fit: true },
     { key: 'master', label: 'Master', sort: 'master', width: '76px' },
     { key: 'heap', label: 'Heap', sort: 'heap', kind: 'number' as const, width: absolute ? '190px' : '120px' },
     { key: 'ram', label: 'RAM', sort: 'ram', kind: 'number' as const, width: absolute ? '190px' : '120px' },
