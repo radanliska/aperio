@@ -13,7 +13,9 @@ limit: number | null, sort: string | null,
  */
 dir: string | null, 
 /**
- * Case-insensitive substring, or a glob over the whole name when it contains `*`.
+ * Free text over every column of the table: whitespace separated words that all have to be
+ * found (case-insensitive substrings of any column), or `*` patterns that match one value
+ * whole, such as `logs-*` or `10.0.*`.
  */
 q: string | null, 
 /**
@@ -58,4 +60,10 @@ writing: boolean | null,
  * Nodes only: `transport` or `http`, the traffic that `sort=net_rx`, `net_tx`,
  * `net_rx_total`, and `net_tx_total` order by (default `transport`).
  */
-net: string | null, };
+net: string | null, 
+/**
+ * Nodes only: the sampled column groups the screen shows, comma-separated (`rates`, `net`,
+ * `fill`). Their figures are not part of the snapshot, so the free-text filter `q` searches
+ * them only when they are named here; without `q` this does nothing.
+ */
+with: string | null, };
