@@ -686,6 +686,31 @@ pub(super) async fn allocation_explain(
             value["rebalance_explanation"] = json!(
                 "Elasticsearch cannot rebalance this shard to another node because there is no node to which rebalancing would improve the cluster balance, or the cluster is already balanced."
             );
+            // A planned move gets a mix of reasons, picked from the shard like the unassigned
+            // scenarios: nothing to blame (waiting its turn), the rebalance limit, and
+            // `rebalance.enable=none`.
+            let planned = st.relocation().planned();
+            if planned
+                .iter()
+                .any(|m| m.index == *index && u32::from(m.shard) == u32::from(s.shard))
+            {
+                match (u64::from(s.index) + u64::from(s.shard)) % 3 {
+                    1 => {
+                        value["can_rebalance_cluster"] = json!("throttled");
+                        value["can_rebalance_cluster_decisions"] = json!([{
+                            "decider": "concurrent_rebalance", "decision": "THROTTLE",
+                            "explanation": "reached the limit of concurrently rebalancing shards [2], cluster setting [cluster.routing.allocation.cluster_concurrent_rebalance=2]"}]);
+                        value["can_rebalance_to_other_node"] = json!("throttled");
+                    }
+                    2 => {
+                        value["can_rebalance_cluster"] = json!("no");
+                        value["can_rebalance_cluster_decisions"] = json!([{
+                            "decider": "enable", "decision": "NO",
+                            "explanation": "no rebalancing is allowed due to cluster setting [cluster.routing.rebalance.enable=none]"}]);
+                    }
+                    _ => {}
+                }
+            }
             value["node_allocation_decisions"] = Value::Array(
                 candidates
                     .iter()

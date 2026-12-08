@@ -231,12 +231,16 @@ async fn shards_the_master_wants_elsewhere_join_the_list_with_their_desired_node
         assert!(m.node.is_some() && m.desired.is_some());
         assert_ne!(m.node, m.desired);
         let advice = m.advice.as_ref().expect("advice");
-        assert_eq!(advice.verdict, AdviceVerdict::Balanced);
-        let f = &advice.findings[0];
-        assert_eq!(
-            (f.code.as_str(), f.uncertainty),
-            ("undesired_waiting", Uncertainty::U4)
-        );
+        // The mock blames the rebalance limit or `rebalance.enable` for some of the moves.
+        if advice.verdict == AdviceVerdict::Balanced {
+            let f = &advice.findings[0];
+            assert_eq!(
+                (f.code.as_str(), f.uncertainty),
+                ("undesired_waiting", Uncertainty::U4)
+            );
+        } else {
+            assert!(!advice.findings.is_empty(), "{:?}", advice.verdict);
+        }
     }
     // Unassigned first by default, the moves after them.
     let default = get(&h, "?limit=30").await;
@@ -375,4 +379,112 @@ async fn needs_a_login() {
     let h = Harness::dev(&url, "");
     let r = h.get(URL).await;
     assert_eq!(r.status, 401);
+}
+
+// ---- the reasons of the planned moves (Relocating -> Planned) ----
+
+const REASONS: &str = "/api/c/mock/relocations/planned-reasons";
+
+async fn reasons(h: &Harness, moves: &str) -> ap_api::PlannedReasonsResponse {
+    let r = h.get(&format!("{REASONS}?moves={moves}")).await;
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    r.json()
+}
+
+fn keys_of(mock: &MockState, n: usize) -> String {
+    seed_planned(&mock.snapshot(), n)
+        .iter()
+        .map(|m| format!("{}:{}:p", m.index, m.shard))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+#[tokio::test]
+async fn planned_moves_get_a_reason_with_the_setting_or_the_waiting_finding() {
+    let (h, mock) = setup(9).await;
+    let moves = keys_of(&mock, 9);
+    let r = reasons(&h, &moves).await;
+    assert!(r.explain.available);
+    assert_eq!((r.explain.explained, r.explain.failed), (9, 0));
+    assert_eq!(r.rows.len(), 9);
+    let mut settings = std::collections::BTreeSet::new();
+    for row in &r.rows {
+        assert_eq!(row.kind, AllocationKind::Undesired);
+        let advice = row.advice.as_ref().expect("advice");
+        let f = &advice.findings[0];
+        // Never a guess presented as a fact: a waiting move is U4, a decider is what the catalog says.
+        if f.code == "undesired_waiting" {
+            assert_eq!(f.uncertainty, Uncertainty::U4);
+        } else if let Some(s) = &f.setting {
+            settings.insert(s.clone());
+        }
+    }
+    assert!(
+        settings.contains("cluster.routing.allocation.cluster_concurrent_rebalance"),
+        "{settings:?}"
+    );
+    assert!(
+        settings.contains("cluster.routing.rebalance.enable"),
+        "{settings:?}"
+    );
+    // The same moves again come from the cache.
+    let again = reasons(&h, &moves).await;
+    assert_eq!(again.explain.cached, 9);
+}
+
+#[tokio::test]
+async fn planned_reasons_degrade_without_failing_the_request() {
+    let (h, mock) = setup(3).await;
+    let moves = keys_of(&mock, 3);
+    mock.faults().set_refusals_as_403(true);
+    mock.faults()
+        .refuse_paths_containing_with_401(Some("allocation/explain"));
+    let r = reasons(&h, &moves).await;
+    assert!(!r.explain.available);
+    assert!(
+        r.explain
+            .reason
+            .expect("reason")
+            .contains("allocation explain")
+    );
+    assert_eq!(r.rows.len(), 3);
+    assert!(
+        r.rows
+            .iter()
+            .all(|row| !row.explained && row.explain_error.is_some())
+    );
+}
+
+#[tokio::test]
+async fn a_shard_that_cannot_be_explained_fails_its_own_row_only() {
+    let (h, mock) = setup(3).await;
+    let moves = keys_of(&mock, 3);
+    let mixed = reasons(&h, &format!("{moves},no-such-index:0:p")).await;
+    assert_eq!((mixed.explain.explained, mixed.explain.failed), (3, 1));
+    assert!(mixed.explain.available);
+    assert!(mixed.rows[3].explain_error.is_some());
+    assert!(mixed.rows[..3].iter().all(|r| r.explained));
+}
+
+#[tokio::test]
+async fn planned_reasons_validate_the_request_before_elasticsearch_is_asked() {
+    let (h, _mock) = setup(0).await;
+    for q in [
+        "",
+        "?moves=",
+        "?moves=idx",
+        "?moves=idx:0",
+        "?moves=idx:x:p",
+        "?moves=idx:0:q",
+        "?moves=idx:70000:p",
+        "?moves=_bad:0:p",
+    ] {
+        let r = h.get(&format!("{REASONS}{q}")).await;
+        assert_eq!(r.status, 400, "{q}: {}", String::from_utf8_lossy(&r.body));
+    }
+    let many = (0..31)
+        .map(|i| format!("i{i}:0:p"))
+        .collect::<Vec<_>>()
+        .join(",");
+    assert_eq!(h.get(&format!("{REASONS}?moves={many}")).await.status, 400);
 }

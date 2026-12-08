@@ -257,6 +257,7 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/relocations/planned", &["GET"]),
     ("/c/{c}/relocations/settings", &["GET"]),
     ("/c/{c}/relocations/explain", &["GET"]),
+    ("/c/{c}/relocations/planned-reasons", &["GET"]),
     ("/c/{c}/allocation-problems", &["GET"]),
     ("/c/{c}/cat", &["GET"]),
     ("/c/{c}/cat/{api}", &["GET"]),

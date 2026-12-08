@@ -54,6 +54,7 @@ export type ActionId =
   | 'forcemerge.read'
   | 'forcemerge.running'
   | 'relocations.read'
+  | 'relocations.reasons'
   | 'allocation.read'
   | 'ilm.explain.read'
   | 'searchstats.read'
@@ -235,6 +236,12 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
     what: 'read shard recoveries and relocations',
     need: `${IDX_MON} and ${MON} (the planned moves also need the cluster privilege "manage")`,
     ror: 'indices:monitor/recovery, cluster:monitor/state and, for the planned moves, cluster:admin/desired_balance/get',
+    indexScoped: false,
+  },
+  'relocations.reasons': {
+    what: 'see why a planned shard move has not started',
+    need: MON,
+    ror: 'cluster:monitor/allocation/explain',
     indexScoped: false,
   },
   'allocation.read': {
@@ -495,7 +502,7 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
       case 'restores':
         return read('relocations.read');
       case 'relocations':
-        return read(b === 'settings' || b === 'explain' ? 'cluster.read' : 'relocations.read');
+        return read(b === 'settings' || b === 'explain' ? 'cluster.read' : b === 'planned-reasons' ? 'relocations.reasons' : 'relocations.read');
       case 'allocation-problems':
         return read('allocation.read');
       case 'settings':

@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use ap_api::{AllocationQuery, AllocationResponse};
+use ap_api::{AllocationQuery, AllocationResponse, PlannedReasonsQuery, PlannedReasonsResponse};
 use ap_es::EsError;
-use ap_es::allocation::{ParsedQuery, window};
+use ap_es::allocation::{ParsedQuery, parse_moves, planned_reasons as explain_planned, window};
 use axum::Json;
 use axum::extract::State;
 
@@ -60,4 +60,28 @@ pub async fn problems(
     )
     .await?;
     Ok(Json(answer))
+}
+
+/// `GET /c/{c}/relocations/planned-reasons?moves=index:shard:p|r,...`: why the planned moves of
+/// the visible window have not started (at most 30 explain calls, 6 at a time, cached for 10 s,
+/// shared with the Allocation screen). Best effort: a refused or failed explain is in the answer,
+/// never a failure of the request.
+pub async fn planned_reasons(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiQuery(query): ApiQuery<PlannedReasonsQuery>,
+) -> Result<Json<PlannedReasonsResponse>, ApiErr> {
+    let moves = parse_moves(&query)?;
+    let (client, auth) = es_context(&creds)?;
+    Ok(Json(
+        explain_planned(
+            &client,
+            &auth,
+            &state.allocation_cache,
+            &creds.cluster,
+            &creds.cache_key,
+            &moves,
+        )
+        .await,
+    ))
 }
