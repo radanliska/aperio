@@ -331,7 +331,7 @@ Templates:
 | Active Directory, UPN | `"{username}@example.com"` | AD accepts a UserPrincipalName as the bind identity, and this avoids knowing where the account lives in the tree. The users then type `alice`, not `alice@example.com` (that would produce `alice@example.com@example.com`). |
 | Active Directory, down-level name | `"EXAMPLE\\{username}"` | in TOML basic strings the backslash is doubled; a literal string `'EXAMPLE\{username}'` also works |
 
-Verified: the unit test `the_template_need_not_be_a_dn_so_upn_and_down_level_forms_pass_through` shows the UPN and down-level forms are passed to the bind unchanged, and the integration tests (`crates/ap-auth/tests/ldap.rs`, `crates/ap-server/tests/ldap_e2e.rs`) bind against glauth with a DN template, over `ldap://` and `ldaps://` with `ca_file`. That AD accepts those identities in a simple bind is documented AD behavior.
+Verified: the unit test `the_template_need_not_be_a_dn_so_upn_and_down_level_forms_pass_through` shows the UPN and down-level forms are passed to the bind unchanged, and the integration tests (`crates/ap-auth/tests/ldap.rs`, `crates/ap-server/tests/ldap_e2e.rs`) bind against glauth with a DN template, over `ldap://` and `ldaps://` with `ca_file`. To sign in against an Active Directory, use one of the two AD templates in the table above: the bind identity is the template with `{username}` replaced, and AD accepts a UserPrincipalName or a down-level name as a simple-bind identity.
 
 Known limits:
 

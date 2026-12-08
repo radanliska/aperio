@@ -4,6 +4,8 @@ Runs [Aperio](../../README.md), the web admin UI for Elasticsearch 8 and 9, in K
 
 The chart is linted and rendered by the `chart` workflow (`helm lint charts/aperio`, `helm template`) and was installed and run in a local kind cluster before 0.6.0; the Argo CD route with a private registry was run in kind too (`deploy/argocd/README.md`).
 
+A version tag `vX.Y.Z` makes the `chart` workflow package the chart and push it as an OCI artifact to `ghcr.io/<owner>/charts` (chart version and app version both `X.Y.Z`). The Argo CD examples (Git source, `ghcr.io` chart source, `ApplicationSet`, private registry) are in `deploy/argocd/`. For the live Events stream through an Ingress, set `ingress.annotations` as in the `ingress` example of `values.yaml` (no response buffering, a long read timeout).
+
 ## Install
 
 ```bash
@@ -57,7 +59,7 @@ ingress:
 |---|---|---|
 | `image.repository`, `image.tag`, `image.pullPolicy` | `radan16/aperio`, `""` (chart appVersion), `IfNotPresent` | the image; tags exist for `latest` and the exact version only |
 | `imagePullSecrets` | `[]` | pull secrets |
-| `replicaCount` | `1` | each replica keeps its own snapshot cache, so load on Elasticsearch grows with it |
+| `replicaCount` | `1` | more than one replica is allowed: all replicas share the session key from the Secret, so no sticky sessions are needed; each replica keeps its own snapshot cache, so load on Elasticsearch grows with it |
 | `containerPort` | `9000` | listen port in the pod |
 | `service.type`, `service.port`, `service.annotations` | `ClusterIP`, `80`, `{}` | the Service |
 | `ingress.enabled`, `.className`, `.annotations`, `.hosts`, `.tls` | `false`, `""`, `{}`, `[aperio.example.com]`, `[]` | optional Ingress; users need https (Secure cookie); the path follows `config.server.base_path` |
