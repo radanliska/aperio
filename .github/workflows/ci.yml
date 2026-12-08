@@ -18,6 +18,13 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Release facts script (fake API answers, no network)
+        run: scripts/site-facts-test.sh
+
   web:
     runs-on: ubuntu-latest
     steps:
