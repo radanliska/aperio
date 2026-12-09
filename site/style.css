@@ -4,6 +4,7 @@
   --text: #1c1e21; --muted: #5f6672; --border: #d9dce1;
   --accent: #c2410c; --on-accent: #ffffff; --accent-soft: #fde8dc;
   --link: #b23a0a;
+  --yes: #15803d; --no: #b91c1c;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -14,6 +15,7 @@
     --text: #e6e8eb; --muted: #9aa2ae; --border: #2f343c;
     --accent: #ff8a3d; --on-accent: #14161a; --accent-soft: #3a2a1f;
     --link: #ff9d5c;
+    --yes: #4ade80; --no: #f87171;
   }
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -112,6 +114,13 @@ blockquote p:last-child { margin-bottom: 0; }
 .note p { margin: 0 0 .5rem; }
 .note p:last-child { margin-bottom: 0; }
 td.mark { text-align: center; vertical-align: middle; font-size: 1.25rem; font-weight: 700; line-height: 1; color: var(--text); }
+td.mark.yes { color: var(--yes); }
+td.mark.no { color: var(--no); }
+/* The comparison table: a wide topic column, narrow centered columns for the three products. */
+table.cmp { table-layout: fixed; min-width: 38rem; }
+table.cmp col.topic { width: 38%; }
+table.cmp thead th:not(:first-child), table.cmp tbody td { text-align: center; }
+table.cmp td, table.cmp tbody th { vertical-align: middle; }
 td.mark span[aria-hidden] { display: inline-block; min-width: 1.5rem; }
 .sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .nowrap { white-space: nowrap; overflow-wrap: normal; }
