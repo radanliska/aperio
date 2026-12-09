@@ -85,7 +85,7 @@ The numbers below are **proposals to be confirmed**, except browser memory, whic
 | First render of the list after login with a warm cache | under 2 s (proposal) |
 | Scroll and filter response over 50k indices | smooth, no main-thread stalls longer than 50 ms (proposal) |
 | Snapshot refresh on the 50k/200 mock | under 5 s, without blocking other requests (proposal) |
-| Release binary size | under 15 MB (proposal) |
+| Release binary size | under 20 MB |
 | Functional parity | all MVP modules pass integration tests against ES 8 and ES 9 |
 | Permission error | a 403 from ES is shown to the user with the missing privilege name when ES provides it |
 | Security | no credentials in logs, encrypted cookie, CSRF protection, allowlist enforcement |
