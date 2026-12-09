@@ -66,8 +66,9 @@
     <h2 id="facts-h">Facts</h2>
     <p class="section-lead">A check mark means the product&rsquo;s own documentation or source shows the feature. A cross means we looked in the product&rsquo;s documentation or source for it on <time datetime="2026-12-08">2026-12-08</time> and found no such feature. The rows without marks (release, behavior on very large clusters, and what each product runs on) show text. AutoOps is a separate Elastic product and is not compared.</p>
     <div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table, scrolls sideways on narrow screens">
-    <table>
+    <table class="cmp">
       <caption class="sr">Aperio {{APERIO_VERSION}} compared with Kibana (Stack Management, Stack Monitoring, and Dev Tools) and Cerebro 0.9.4, checked on 2026-12-08</caption>
+      <colgroup><col class="topic"><col><col><col></colgroup>
       <thead>
         <tr><th scope="col">Topic</th><th scope="col">Aperio {{APERIO_VERSION}}</th><th scope="col">Kibana (Stack Management and Dev Tools)</th><th scope="col">Cerebro 0.9.4</th></tr>
       </thead>
@@ -80,177 +81,177 @@
         </tr>
         <tr>
           <th scope="row">Index operations (open, close, force merge, refresh, clear cache, flush, delete)</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Shard allocation view and shard relocation</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Why a shard is unassigned or stays where it is (allocation explain)</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Planned shard moves and time to balance</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Diagnosing a failed connection</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Clusters in one UI</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Force merge: running merges and advice</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Warning before a node disk fills</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Data streams</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Index lifecycle management (ILM)</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Snapshots and restore</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">REST console</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Search query profiling</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Analyzer testing (<code>_analyze</code>)</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Staged edits of index and cluster settings, reviewed as a diff before anything is written</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Capacity planner: tier-move estimate, ILM what-if, policy switch</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Hot spots: hot nodes, hot shards, shard skew, uneven placement</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Indexing and search rates per node, per index, and per data stream</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Network traffic per node</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Health check with offenders and links to the fixing screen</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Search analysis: live query shapes, slow log by shape, anti-pattern checks</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Performance: thread pools, running tasks with Cancel, master pending tasks, hot threads</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Index operations on a whole filter, with confirmation</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">One text filter over every column of a table</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Restricted accounts: a partial view instead of an error</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">View an index&rsquo;s mappings</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
         </tr>
         <tr>
           <th scope="row">Data explorer: browse the documents of an index</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Live events feed of cluster changes with replay</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Browser notifications when a long action ends</th>
-          <td class="mark" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
-          <td class="mark" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark yes" title="Yes"><span aria-hidden="true">&#10003;</span><span class="sr">Yes</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
+          <td class="mark no" title="No"><span aria-hidden="true">&#10007;</span><span class="sr">No</span></td>
         </tr>
         <tr>
           <th scope="row">Behavior on very large clusters</th>
