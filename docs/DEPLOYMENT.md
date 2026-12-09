@@ -9,6 +9,8 @@ Self-contained guide for running aperio: the Docker image, the standalone binary
 | Docker image `aperio:dev` (linux/amd64 only) | `scripts/build-linux.sh` | distroless `static-debian12:nonroot` base plus one static binary: 5.7 MB compressed content, 21.5 MB on disk |
 | Standalone binary `dist/aperio-linux-x86_64` (+ `.sha256`) | same script | static x86_64 ELF, musl, no dynamic dependencies, about 10 MB |
 
+**Release assets.** A release tag builds four binaries in GitHub Actions, each on a runner of its own architecture and started once there before it counts (`.github/workflows/release.yml`): `aperio-linux-x86_64` and `aperio-linux-arm64` (static musl, built by the Dockerfile), `aperio-macos-arm64` and `aperio-macos-x86_64` (built natively), each with a `.sha256` file. The multi-arch image (`linux/amd64`, `linux/arm64`) is pushed only when all four passed and is started on both architectures after the push. The Linux arm64 and macOS builds are made and tested by that workflow only; the local script builds `linux/amd64`.
+
 Nothing is pushed anywhere by the scripts; section 3.5 shows how to publish the image and hand it to a colleague. The image exists for `linux/amd64` only: on an Apple Silicon Mac Docker runs it emulated (QEMU), which works (health check, login, event streams, shutdown were exercised that way) but is slower. On a native x86_64 host the image and the static binary run without emulation.
 
 ## 2. Building
@@ -220,7 +222,7 @@ APERIO_SESSION_KEY=$(cat /etc/aperio/session_key) \
   aperio --config /etc/aperio/aperio.toml --listen 127.0.0.1:9000
 ```
 
-The binary is static, so it runs on any x86_64 Linux kernel. It needs a CA bundle at the usual place (`/etc/ssl/certs/ca-certificates.crt` and friends, or `SSL_CERT_FILE` / `SSL_CERT_DIR`) to trust public CAs; with only private CAs, `ca_file` / `ca_bundles` is enough. A minimal systemd unit:
+The binary is static, so it runs on any x86_64 Linux kernel (`aperio-linux-arm64` is the same for arm64; on macOS use `aperio-macos-arm64` or `aperio-macos-x86_64` with `shasum -a 256 -c`). It needs a CA bundle at the usual place (`/etc/ssl/certs/ca-certificates.crt` and friends, or `SSL_CERT_FILE` / `SSL_CERT_DIR`) to trust public CAs; with only private CAs, `ca_file` / `ca_bundles` is enough. A minimal systemd unit:
 
 ```ini
 [Service]
