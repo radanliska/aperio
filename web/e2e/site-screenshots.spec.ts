@@ -29,6 +29,19 @@ test('relocating: shards moving now and the throttling limits', async ({ page })
   await expect(page.getByTestId('reloc-settings')).toBeVisible();
   await expect(page.getByTestId('reloc-nodes').locator('.card').first()).toBeVisible();
   await expect(page.locator('.body [role="row"] [role="progressbar"]').first()).toBeVisible();
+  // the time left and the traffic of the node cards need a second sample: refresh until they are there
+  const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+  await expect
+    .poll(
+      async () => {
+        const waiting = (await page.getByText('time left: measuring').count()) + (await page.getByText(/in \u2014 out \u2014/).count());
+        if (waiting === 0) return true;
+        if (await refresh.isEnabled()) await refresh.click();
+        return false;
+      },
+      { timeout: 90_000, intervals: [1000] },
+    )
+    .toBe(true);
   await page.mouse.move(720, 5);
   await noBanner(page);
   await shot(page, 'relocating');
@@ -103,4 +116,23 @@ test('cluster settings', async ({ page }) => {
   await page.getByTestId('cs-search').blur();
   await noBanner(page);
   await shot(page, 'cluster-settings');
+});
+
+test('relocating: the planned moves with the time to balance', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/relocating/planned`);
+  const eta = page.getByTestId('planned-eta');
+  await expect(eta).toContainText('time to balance');
+  await expect(page.getByTestId('planned-stats')).toContainText('planned moves');
+  // The estimate needs three samples, at least 5 s apart (the planned answer is cached for 5 s).
+  const span = String.raw`\d+ (?:s|min|h|d)(?: \d+ (?:s|min|h))?`;
+  const range = new RegExp(`(?:${span} - ${span}|about ${span}|under 5 s)`);
+  for (let i = 0; i < 14; i++) {
+    if (range.test(await eta.innerText())) break;
+    await page.locator('.toolbar').getByRole('button', { name: 'Refresh', exact: true }).click();
+    await page.waitForTimeout(5500);
+  }
+  await expect(eta).toContainText(range);
+  await page.mouse.move(720, 5);
+  await noBanner(page);
+  await shot(page, 'relocating-planned');
 });

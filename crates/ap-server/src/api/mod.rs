@@ -20,6 +20,7 @@ use crate::middleware;
 use crate::state::AppState;
 
 pub mod aliases;
+pub mod allocation;
 pub mod analysis;
 pub mod auth;
 pub mod capabilities;
@@ -27,6 +28,7 @@ pub mod capacity;
 pub mod cat;
 pub mod cluster_session;
 pub mod clusters;
+pub mod connection_test;
 pub mod console;
 pub mod create;
 pub mod datastreams;
@@ -122,6 +124,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/c/{c}/forcemerge/advice", get(forcemerge::advice))
         .route("/c/{c}/forcemerge/ilm", get(forcemerge::ilm))
+        .route("/c/{c}/forcemerge/running", get(forcemerge::running))
         .route("/c/{c}/threadpools", get(opsinsight::thread_pools))
         .route("/c/{c}/tasks", get(opsinsight::tasks))
         .route("/c/{c}/tasks/{task_id}/cancel", post(opsinsight::cancel))
@@ -131,6 +134,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(opsinsight::indexing_pressure),
         )
         .route("/c/{c}/hot-threads", get(opsinsight::hot_threads))
+        .route("/c/{c}/node-network", get(opsinsight::node_network))
+        .route("/c/{c}/node-disk-fill", get(opsinsight::node_disk_fill))
         .route("/c/{c}/rates", get(opsinsight::rates))
         .route("/c/{c}/rates/indices", get(opsinsight::index_rates))
         .route(
@@ -167,6 +172,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/c/{c}/relocations/planned", get(relocating::planned))
         .route("/c/{c}/relocations/settings", get(relocating::settings))
         .route("/c/{c}/relocations/explain", get(relocating::explain))
+        .route(
+            "/c/{c}/relocations/planned-reasons",
+            get(allocation::planned_reasons),
+        )
+        .route("/c/{c}/allocation-problems", get(allocation::problems))
         .route("/c/{c}/cat", get(cat::list))
         .route("/c/{c}/cat/{api}", get(cat::table))
         .route(
@@ -346,6 +356,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/connect",
             post(clusters::connect).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
         )
+        .route(
+            "/connection-test",
+            post(connection_test::connection_test).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
         .merge(cluster_routes)
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
@@ -407,6 +421,19 @@ async fn load_snapshot(
     Ok(snapshot)
 }
 
+/// True when `If-None-Match` matches the tag of (`version`, this URL).
+fn is_not_modified(headers: &HeaderMap, uri: &Uri, version: u64) -> bool {
+    let tag = etag(
+        version,
+        &format!("{}?{}", uri.path(), uri.query().unwrap_or("")),
+    );
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|v| etag_matches(v, &tag))
+}
+
 /// Answers a read with `ETag` handling: 304 without a body when `If-None-Match` matches
 /// (the body is not even built), else 200 with the JSON of `build()`.
 fn etagged_json<T: Serialize>(
@@ -419,12 +446,7 @@ fn etagged_json<T: Serialize>(
         version,
         &format!("{}?{}", uri.path(), uri.query().unwrap_or("")),
     );
-    let not_modified = headers
-        .get_all(header::IF_NONE_MATCH)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .any(|v| etag_matches(v, &tag));
-    let mut response = if not_modified {
+    let mut response = if is_not_modified(headers, uri, version) {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
         Json(build()?).into_response()

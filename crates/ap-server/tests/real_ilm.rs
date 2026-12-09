@@ -193,9 +193,9 @@ async fn scenario(port: u16) {
         &format!("/api/c/es/ilm/indices?q={INDEX}&only_managed=false"),
     )
     .await;
-    assert_eq!(t["total"], 1, "{t}");
+    assert_eq!(t["matched"], 1, "{t}");
     let t = ok(&h, &format!("/api/c/es/ilm/indices?q={INDEX}")).await;
-    assert_eq!(t["total"], 0);
+    assert_eq!(t["matched"], 0, "{t}");
 
     // Assign the policy.
     let r = h
@@ -210,9 +210,9 @@ async fn scenario(port: u16) {
     assert_eq!(s["policy"], POLICY);
     assert!(s["phase"].is_string() && s["action"].is_string() && s["step"].is_string());
     assert_eq!(s["failed"], false);
-    // The cached table was dropped by the write; the wildcard name filter works on a real cluster.
+    // The cached table was dropped by the write; the text filter finds the index in the new table.
     let t = ok(&h, &format!("/api/c/es/ilm/indices?q={INDEX}")).await;
-    assert_eq!(t["total"], 1, "{t}");
+    assert_eq!(t["matched"], 1, "{t}");
     assert_eq!(t["rows"][0]["index"], INDEX);
     assert_eq!(t["rows"][0]["policy"], POLICY);
     let t = ok(
@@ -301,7 +301,7 @@ async fn scenario(port: u16) {
     assert_eq!(r.value()["has_failures"], false);
     assert_eq!(summary(&h).await["managed"], false);
     let t = ok(&h, &format!("/api/c/es/ilm/indices?q={INDEX}")).await;
-    assert_eq!(t["total"], 0);
+    assert_eq!(t["matched"], 0);
     let r = h.delete(&format!("/api/c/es/ilm/policies/{POLICY}")).await;
     assert_eq!(r.status, StatusCode::OK, "{}", text(&r));
     let r = h.get(&format!("/api/c/es/ilm/policies/{POLICY}")).await;

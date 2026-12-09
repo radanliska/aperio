@@ -246,6 +246,107 @@ async fn nodes_window() {
 }
 
 #[tokio::test]
+async fn the_text_filter_searches_every_column_of_the_tables() {
+    let h = logged_in("").await;
+    let all: NodeWindow = h.get("/api/c/mock/nodes?limit=500").await.json();
+    assert_eq!(all.total, 20);
+    // The version, an address, a zone, a role word, and two words that both have to match.
+    let by_version: NodeWindow = h.get("/api/c/mock/nodes?q=8.15.0&limit=500").await.json();
+    assert_eq!(by_version.matched, 20);
+    let target = &all.rows[7];
+    let ip: NodeWindow = h
+        .get(&format!("/api/c/mock/nodes?q={}&limit=500", target.ip))
+        .await
+        .json();
+    assert!(ip.rows.iter().any(|n| n.name == target.name));
+    assert!(ip.matched < 20);
+    let zone = target.zone.clone().expect("the mock nodes have a zone");
+    let by_zone: NodeWindow = h
+        .get(&format!("/api/c/mock/nodes?q={zone}&limit=500"))
+        .await
+        .json();
+    let in_zone = all
+        .rows
+        .iter()
+        .filter(|n| n.zone.as_deref() == Some(zone.as_str()))
+        .count();
+    assert_eq!(by_zone.matched as usize, in_zone);
+    let both: NodeWindow = h
+        .get(&format!(
+            "/api/c/mock/nodes?q={zone}%20{}&limit=500",
+            target.ip
+        ))
+        .await
+        .json();
+    assert_eq!(
+        both.rows
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect::<Vec<_>>(),
+        [target.name.as_str()]
+    );
+    let hot: NodeWindow = h.get("/api/c/mock/nodes?q=data_hot&limit=500").await.json();
+    let with_hot_role = all.rows.iter().filter(|n| n.roles.contains('h')).count();
+    assert_eq!(hot.matched as usize, with_hot_role);
+    let none: NodeWindow = h.get("/api/c/mock/nodes?q=zzzz-no-such-value").await.json();
+    assert_eq!(none.matched, 0);
+    // The sampled columns are searched only when the screen names them.
+    let named: NodeWindow = h
+        .get("/api/c/mock/nodes?q=zzzz-no-such-value&with=rates,net,fill")
+        .await
+        .json();
+    assert_eq!(named.matched, 0);
+
+    // Indices: the health word, the status word, and a figure of the row.
+    let all: IndexWindow = h.get("/api/c/mock/indices?limit=500").await.json();
+    let yellow = all
+        .rows
+        .iter()
+        .filter(|r| r.health.as_deref() == Some("yellow"))
+        .count();
+    let by_health: IndexWindow = h.get("/api/c/mock/indices?q=yellow&limit=500").await.json();
+    assert!(by_health.matched as usize >= yellow);
+    assert!(
+        by_health
+            .rows
+            .iter()
+            .all(|r| r.health.as_deref() == Some("yellow")
+                || r.name.contains("yellow")
+                || r.uuid.contains("yellow"))
+    );
+    let row = &all.rows[3];
+    let by_uuid: IndexWindow = h
+        .get(&format!("/api/c/mock/indices?q={}", row.uuid))
+        .await
+        .json();
+    assert_eq!(
+        by_uuid
+            .rows
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect::<Vec<_>>(),
+        [row.name.as_str()]
+    );
+    let words: IndexWindow = h
+        .get(&format!(
+            "/api/c/mock/indices?q={}%20{}",
+            row.name.to_uppercase(),
+            row.uuid
+        ))
+        .await
+        .json();
+    assert_eq!(words.matched, 1);
+    let miss: IndexWindow = h
+        .get(&format!(
+            "/api/c/mock/indices?q={}%20zzzz-no-such-value",
+            row.uuid
+        ))
+        .await
+        .json();
+    assert_eq!(miss.matched, 0);
+}
+
+#[tokio::test]
 async fn nodes_carry_the_disk_marks_and_sort_by_the_distance_to_them() {
     let h = logged_in("").await;
     let w: NodeWindow = h.get("/api/c/mock/nodes?sort=watermark").await.json();

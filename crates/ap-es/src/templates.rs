@@ -22,7 +22,8 @@ use crate::client::{BasicAuth, EsClient, WriteMethod};
 use crate::create::{flatten_settings, glob_match};
 use crate::detail::{parse_sized, path_segment};
 use crate::error::EsError;
-use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, NameMatcher, QueryError};
+use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, QueryError};
+use crate::search::{Flags, SearchIndex, Terms};
 use crate::snapshot::now_ms;
 
 /// Rows listed in `overlaps` and `used_by` of one row.
@@ -142,6 +143,8 @@ pub struct TemplateTables {
     /// The legacy read is allowed to fail on its own (a user may lack the privilege).
     legacy: Result<Vec<TemplateRow>, EsError>,
     pub taken_at: i64,
+    /// The search strings of the three lists (composable, component, legacy).
+    search: [SearchIndex; 3],
 }
 
 #[derive(Deserialize, Default)]
@@ -335,12 +338,17 @@ pub fn parse_tables(
         sort_by_name(&mut rows);
         Ok(rows)
     });
-    Ok(TemplateTables {
+    let tables = TemplateTables {
         composable,
         component,
         legacy,
         taken_at,
-    })
+        search: Default::default(),
+    };
+    for kind in [Kind::Composable, Kind::Component, Kind::Legacy] {
+        tables.search_text(kind);
+    }
+    Ok(tables)
 }
 
 fn clamp(n: usize) -> u32 {
@@ -462,6 +470,14 @@ impl TemplateTables {
         }
     }
 
+    /// The text the free-text filter searches, one lowercase string per template of the list:
+    /// every column as the screen shows it. Built once per table; `None` for a legacy list that
+    /// could not be read.
+    pub fn search_text(&self, kind: Kind) -> Option<&crate::search::RowText> {
+        let rows = self.rows(kind).ok()?;
+        Some(self.search[kind as usize].of(rows, Flags::Yes))
+    }
+
     /// Every composable template that lists `component` in `composed_of`.
     pub fn used_by(&self, component: &str) -> Vec<String> {
         self.composable
@@ -510,20 +526,12 @@ impl TemplateTables {
                 rows: Vec::new(),
             });
         };
-        let matcher = NameMatcher::new(Some(q));
-        let mut ids: Vec<u32> = if matcher.is_any() {
-            (0..rows.len() as u32).collect()
-        } else {
-            (0..rows.len() as u32)
-                .filter(|&i| {
-                    let r = &rows[i as usize];
-                    matcher.matches(&r.name.to_lowercase())
-                        || r.index_patterns
-                            .iter()
-                            .chain(&r.composed_of)
-                            .any(|s| matcher.matches(&s.to_lowercase()))
-                })
-                .collect()
+        let terms = Terms::new(Some(q));
+        let mut ids: Vec<u32> = match self.search_text(kind) {
+            Some(text) if !terms.is_any() => (0..rows.len() as u32)
+                .filter(|&i| terms.matches(text.get(i as usize)))
+                .collect(),
+            _ => (0..rows.len() as u32).collect(),
         };
         if let Some(column) = sort {
             ids.sort_by(|&a, &b| {
@@ -1011,7 +1019,12 @@ mod tests {
     #[test]
     fn search_covers_names_patterns_and_components() {
         let t = tables();
+        // `logs` lists `logs-app` in its overlaps column, so every column is searched.
         let by_name = t.window(Kind::Composable, &q("", "", "APP")).unwrap();
+        assert_eq!(names(&by_name), ["logs", "logs-app"]);
+        let by_name = t
+            .window(Kind::Composable, &q("", "", "logs-app 300"))
+            .unwrap();
         assert_eq!(names(&by_name), ["logs-app"]);
         let by_pattern = t.window(Kind::Composable, &q("", "", "metrics-")).unwrap();
         assert_eq!(names(&by_pattern), ["metrics"]);

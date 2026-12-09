@@ -1,12 +1,18 @@
 name: Release
 
-# A tag `vX.Y.Z` builds the Linux x86_64 binary and the Docker image, pushes the image
-# (GitHub Container Registry, and Docker Hub when the secrets below exist) and publishes a
-# GitHub release with the binary and its checksum. The image carries two tags only: the
-# version and `latest`. The build is the same Dockerfile as `scripts/build-linux.sh`.
+# A tag `vX.Y.Z` builds the standalone binaries for Linux x86_64, Linux arm64, macOS arm64 and
+# macOS x86_64, each on a runner of its own architecture and smoke tested there, and only when all
+# four pass pushes the multi-arch Docker image (`linux/amd64`, `linux/arm64`) to GitHub Container
+# Registry (and Docker Hub when the secrets below exist), smoke tests the pushed image on both
+# architectures, and publishes a GitHub release with the four binaries and their checksums. The
+# image carries two tags only: the version and `latest`. The Linux build is the same Dockerfile as
+# `scripts/build-linux.sh`.
 #
 # Optional Docker Hub: set the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN
 # (a Docker Hub access token with Read & Write). Without them only GHCR is used.
+#
+# `workflow_dispatch` on a branch runs the four builds and the smoke tests and nothing else: the
+# image is not pushed and no release is made (those steps need a `v*` tag).
 
 on:
   push:
@@ -16,6 +22,7 @@ on:
 permissions:
   contents: write
   packages: write
+  actions: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -27,11 +34,10 @@ env:
   DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
 jobs:
-  image:
+  version:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-
       - name: The tag matches the version in Cargo.toml
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -42,6 +48,105 @@ jobs:
             echo "tag $GITHUB_REF_NAME does not match the workspace version $crate" >&2
             exit 1
           fi
+
+  # The static Linux binaries, built by the Dockerfile on a runner of the same architecture.
+  linux:
+    needs: version
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the standalone binary
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: binary
+          platforms: ${{ matrix.platform }}
+          outputs: type=local,dest=binary-out
+          provenance: false
+          cache-from: type=gha,scope=aperio-${{ matrix.arch }}
+          cache-to: type=gha,scope=aperio-${{ matrix.arch }},mode=max
+      - name: Name, smoke test and checksum
+        run: |
+          mkdir -p dist
+          install -m 755 binary-out/aperio dist/aperio-linux-${{ matrix.arch }}
+          file dist/aperio-linux-${{ matrix.arch }}
+          ./dist/aperio-linux-${{ matrix.arch }} --help > /dev/null
+          (cd dist && sha256sum aperio-linux-${{ matrix.arch }} > aperio-linux-${{ matrix.arch }}.sha256 && sha256sum -c aperio-linux-${{ matrix.arch }}.sha256)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aperio-linux-${{ matrix.arch }}
+          path: dist/
+          retention-days: 7
+
+  # The macOS binaries, built natively (dynamically linked to the system libraries only).
+  macos:
+    needs: version
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Build the frontend and the binary
+        run: |
+          npm --prefix web ci --no-audit --no-fund
+          npm --prefix web run build
+          cargo build --release --locked -p ap-server
+      - name: Name, smoke test and checksum
+        run: |
+          mkdir -p dist
+          install -m 755 target/release/ap-server dist/aperio-macos-${{ matrix.arch }}
+          file dist/aperio-macos-${{ matrix.arch }}
+          ./dist/aperio-macos-${{ matrix.arch }} --help > /dev/null
+          (cd dist && shasum -a 256 aperio-macos-${{ matrix.arch }} > aperio-macos-${{ matrix.arch }}.sha256 && shasum -a 256 -c aperio-macos-${{ matrix.arch }}.sha256)
+      - name: Serve the embedded frontend
+        run: |
+          ./dist/aperio-macos-${{ matrix.arch }} --listen 127.0.0.1:9100 > server.log 2>&1 &
+          pid=$!
+          for _ in $(seq 1 30); do
+            curl -fsS -o /dev/null http://127.0.0.1:9100/ && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:9100/ | grep -qi '<html'
+          kill "$pid"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aperio-macos-${{ matrix.arch }}
+          path: dist/
+          retention-days: 7
+
+  # Pushed only when every binary above passed, and only for a tag.
+  image:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos]
+    runs-on: ubuntu-latest
+    outputs:
+      first_tag: ${{ steps.first.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
 
@@ -76,54 +181,75 @@ jobs:
           images: ${{ steps.names.outputs.images }}
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       - name: Build and push the image
-        id: push
         uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile
           target: runtime
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           push: true
           provenance: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=aperio
-          cache-to: type=gha,scope=aperio,mode=max
+          cache-from: |
+            type=gha,scope=aperio-x86_64
+            type=gha,scope=aperio-arm64
 
-      - name: Smoke test the pushed image
-        run: |
-          first="$(echo '${{ steps.meta.outputs.tags }}' | head -n1)"
-          docker run --rm "$first" --help > /dev/null
+      - name: The first tag, for the smoke tests
+        id: first
+        run: echo "tag=$(echo '${{ steps.meta.outputs.tags }}' | head -n1)" >> "$GITHUB_OUTPUT"
 
-      - name: Build the standalone binary
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: docker/build-push-action@v7
+  # The pushed image started on each architecture it was built for.
+  image-smoke:
+    needs: image
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: docker/login-action@v4
         with:
-          context: .
-          file: docker/Dockerfile
-          target: binary
-          platforms: linux/amd64
-          outputs: type=local,dest=binary-out
-          provenance: false
-          cache-from: type=gha,scope=aperio
-
-      - name: Checksum and smoke test of the binary
-        if: startsWith(github.ref, 'refs/tags/v')
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run the pushed image
         run: |
-          mkdir -p dist
-          install -m 755 binary-out/aperio dist/aperio-linux-x86_64
-          (cd dist && sha256sum aperio-linux-x86_64 > aperio-linux-x86_64.sha256 && sha256sum -c aperio-linux-x86_64.sha256)
-          ./dist/aperio-linux-x86_64 --help > /dev/null
+          docker run --rm --platform ${{ matrix.platform }} "${{ needs.image.outputs.first_tag }}" --help > /dev/null
+          docker image inspect "${{ needs.image.outputs.first_tag }}" --format '{{.Architecture}}'
 
+  release:
+    needs: [image, image-smoke]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: aperio-*
+          path: dist
+          merge-multiple: true
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          ls -l dist
+          [ "$(ls dist | wc -l)" = 8 ]
           flags=""
           case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/aperio-linux-x86_64 dist/aperio-linux-x86_64.sha256 \
-            --title "$GITHUB_REF_NAME" --generate-notes --verify-tag $flags
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag $flags
+
+      # A release made with the workflow token does not start other workflows by itself (GitHub does
+      # not chain events of that token), so the `release: published` trigger of Pages would never fire.
+      # Start it explicitly; the site shows the new version, dates, and binary size. It is allowed to
+      # fail (Pages not set up yet) without failing the release.
+      - name: Refresh the site facts
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"

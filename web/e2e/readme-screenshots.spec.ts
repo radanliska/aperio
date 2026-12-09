@@ -26,6 +26,8 @@ const SET_OF: Record<string, string> = {
   'force merge advisor': 'fm',
   'health check, light and dark': 'broken',
   'health check: the dated data stream groups': 'broken',
+  'allocation: unassigned shards explained': 'broken',
+  'force merge: the running merges': 'fm',
 };
 test.beforeEach(({}, info) => {
   test.skip(SET !== (SET_OF[info.title] ?? 'main'), `not part of the ${SET} set`);
@@ -136,7 +138,7 @@ test('top bar: the Data menu and the cluster switcher', async ({ page }) => {
   await expect(page.getByRole('menuitem').first()).toBeVisible();
   const items = await page.getByRole('menuitem').allInnerTexts();
   expect(items.length).toBeGreaterThan(4);
-  await shot(page, 'menu-data', { x: 0, y: 0, width: 1440, height: 360 });
+  await shot(page, 'menu-data', { x: 0, y: 0, width: 1440, height: 380 });
   await page.keyboard.press('Escape');
 
   await page.getByTestId('cluster-switcher').click();
@@ -204,9 +206,18 @@ test('health check: the dated data stream groups', async ({ page }) => {
   const panel = check.getByTestId('dated-panel');
   await expect(panel.getByTestId('dated-row').first()).toBeVisible();
   await noBanner(page);
-  // bring the group list under the sticky bars, so the picture is a plain viewport like the others
-  await panel.getByText('All groups').scrollIntoViewIfNeeded();
-  await page.evaluate(() => window.scrollBy(0, -20));
+  // the card of the check starts 12 px below the sticky bars (they end at 120 px), so no row of the check above peeks out under them
+  // the group list starts 60 px below the top bars (they end at 120 px), so no line of the text above is cut under them
+  const heading = panel.getByText('All groups');
+  await heading.scrollIntoViewIfNeeded();
+  // (the page scrolls inside the shell below the bars: move that scroller, not the window)
+  await heading.evaluate((el) => {
+    let box: HTMLElement | null = el.parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    const scroller = box ?? document.scrollingElement!;
+    scroller.scrollTop += el.getBoundingClientRect().top - 180;
+  });
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await shot(page, 'health-check-dated');
 });
 
@@ -254,4 +265,70 @@ test('events', async ({ page }) => {
   await expect(page.getByRole('listitem').filter({ hasText: `Index ${c} was deleted` })).toBeVisible({ timeout: 15_000 });
   await noBanner(page);
   await shot(page, 'events');
+});
+
+test('allocation: unassigned shards explained', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await goToTab(page, 'Allocation');
+  await expect(page.getByTestId('alloc-table')).toBeVisible();
+  await expect(page.getByTestId('alloc-summary')).toContainText(/[\d,]+ shards, [\d,]+ unassigned/);
+  await expect(page.getByTestId('alloc-row').first()).toBeVisible();
+  await page.getByTestId('alloc-row').first().getByTestId('alloc-expand').click();
+  await expect(page.getByTestId('alloc-more').first()).toBeVisible();
+  await expect(page.getByTestId('alloc-finding').first()).toBeVisible();
+  await noBanner(page);
+  await shot(page, 'allocation');
+});
+
+test('force merge: the running merges', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await goToTab(page, 'Force merge advisor');
+  const monitor = page.getByTestId('fm-running');
+  await expect(monitor.getByRole('heading', { name: 'Running force merges' })).toBeVisible();
+  await expect(page.getByTestId('fm-running-row').first()).toBeVisible();
+  await expect(page.getByTestId('fm-running-summary')).toContainText(/being force merged/);
+  await page.mouse.move(720, 5);
+  await monitor.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, -140));
+  await shot(page, 'force-merge-running');
+});
+
+test('nodes: the network columns', async ({ page }) => {
+  // wider than the others: the four network columns sit after the CPU, load, and rate columns
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await page.goto(`./#/c/${CLUSTER}/nodes`);
+  await expect(page.locator('.count')).toHaveText(/\d+ (of \d+ )?nodes/);
+  await page.getByTestId('nodes-net').getByText('Node-to-node', { exact: true }).click();
+  await expect(page.getByTestId('nodes-net-note')).toBeVisible();
+  // the rates need two samples: the automatic refresh brings them, so poll for the figures
+  await expect
+    .poll(
+      async () => {
+        const t = await page.getByTestId('node-net_rx').allInnerTexts();
+        return t.length > 0 && t.every((x) => /\/s$/.test(x.trim()));
+      },
+      { timeout: 90_000, intervals: [500] },
+    )
+    .toBe(true);
+  await page.mouse.move(720, 5);
+  await noBanner(page);
+  await shot(page, 'nodes-network');
+});
+
+test('connect: a failed test connection with the diagnosis', async ({ page }) => {
+  // taller than the others: the result runs on to the diagnosis block and its Hint
+  await page.setViewportSize({ width: 1440, height: 1196 });
+  await page.goto('./#/connect');
+  await expect(page.getByRole('heading', { name: 'Connect to a cluster' })).toBeVisible();
+  await page.getByTestId(`probe-open-${CLUSTER}`).click();
+  await page.getByTestId('probe-username').fill('elastic');
+  await page.getByTestId('probe-password').fill('not-the-password');
+  await page.getByTestId('probe-run').click();
+  const auth = page.getByTestId('probe-stage-auth');
+  await expect(auth).toHaveAttribute('data-status', 'failed');
+  await expect(auth.getByTestId('diagnosis-fix')).toBeVisible();
+  await page.getByTestId('probe-password').fill('');
+  await page.getByRole('heading', { name: 'Connect to a cluster' }).click();
+  await page.mouse.move(720, 5);
+  await shot(page, 'connect-test');
 });

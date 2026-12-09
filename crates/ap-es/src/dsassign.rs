@@ -256,6 +256,7 @@ pub fn candidates(
         rows,
         limits: None,
         watermarks: None,
+        rates: None,
     }))
 }
 

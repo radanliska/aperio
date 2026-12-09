@@ -59,6 +59,14 @@ export interface TileInfo {
   started: number;
 }
 
+/**
+ * Whether the pseudo column for shards without a node is drawn. It is hidden while the cluster has
+ * no unassigned shard (it would only be an empty strip) and shown while the count is unknown.
+ */
+export function showUnassignedColumn(unassigned: number | null | undefined): boolean {
+  return unassigned === null || unassigned === undefined || unassigned > 0;
+}
+
 export type TileHealth = 'green' | 'yellow' | 'red';
 
 export function tileHealth(t: TileInfo): TileHealth {

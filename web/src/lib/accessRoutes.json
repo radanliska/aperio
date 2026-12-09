@@ -44,6 +44,13 @@
    "none": "checks a typed URL with GET / and _security/_authenticate, which every account may call"
   },
   {
+   "method": "POST",
+   "path": "/connection-test",
+   "access": [
+    "connection.test"
+   ]
+  },
+  {
    "method": "GET",
    "path": "/debug",
    "access": [],
@@ -254,6 +261,20 @@
    "path": "/c/{c}/relocations/explain",
    "access": [
     "cluster.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/relocations/planned-reasons",
+   "access": [
+    "relocations.reasons"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/allocation-problems",
+   "access": [
+    "allocation.read"
    ]
   },
   {
@@ -700,6 +721,13 @@
   },
   {
    "method": "GET",
+   "path": "/c/{c}/forcemerge/running",
+   "access": [
+    "forcemerge.running"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/c/{c}/threadpools",
    "access": [
     "nodestats.read"
@@ -745,6 +773,20 @@
    "path": "/c/{c}/rates",
    "access": [
     "rates.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/node-disk-fill",
+   "access": [
+    "nodes.diskfill"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/node-network",
+   "access": [
+    "nodes.network"
    ]
   },
   {

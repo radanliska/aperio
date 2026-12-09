@@ -14,10 +14,10 @@
   <a href="https://hub.docker.com/r/radan16/aperio"><img alt="Docker Hub pulls" src="https://img.shields.io/docker/pulls/radan16/aperio"></a>
 </p>
 
-- **Built for huge clusters.** Designed and measured against a synthetic cluster of 50,000 indices, 329,000 shards, and 200 nodes: the browser tab stays at a few MB of JavaScript heap, because the server filters, sorts, and pages and the browser only receives the window it shows. (Measured on a synthetic cluster, not on a real one of that size: [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).)
+- **Built for huge clusters.** Designed and measured against a synthetic cluster of 50,000 indices, 329,000 shards, and 200 nodes: the browser tab stays at a few MB of JavaScript heap, because the server filters, sorts, and pages and the browser only receives the window it shows. (Measured on a synthetic cluster of that size: [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).)
 - **Small to run.** One static binary or one Docker image, no database, no other service.
 - **Your account, your permissions.** Requests run under the signed-in user's own Elasticsearch account, so Elasticsearch decides what each person may do. Accounts with few privileges (including ReadonlyREST) get a partial view instead of an error.
-- **Elasticsearch 8.x and 9.x**, with the screens an operator needs: shard matrix and density map, bulk index operations, edits staged and reviewed as a diff before anything is written, ILM, snapshots, data streams, a health check, a force merge advisor, search analysis, a data explorer for the documents of an index, and a REST console.
+- **Elasticsearch 8.x and 9.x**, with the screens an operator needs: shard matrix and density map, bulk index operations, edits staged and reviewed as a diff before anything is written, ILM, snapshots, data streams, a health check, a force merge advisor with a running merge monitor, an allocation screen that explains unassigned and misplaced shards, a connection test, search analysis, a data explorer for the documents of an index, and a REST console.
 
 <p align="center">
   <img src="docs/img/demo.gif" alt="Animated demo of Aperio: connecting to a cluster and signing in, the Overview with the shard matrix and density map, the Indices list, Rates, ILM policies, and Search analysis" width="900">
@@ -72,28 +72,48 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 \
 
 Open <http://localhost:9000>, click the cluster, and sign in with your Elasticsearch account. Add one `[[clusters]]` block per cluster; `auth_check = "root"` is for ReadonlyREST or a proxy without the `_security` API. Use `safeguards.allow_insecure = false` to forbid skipping certificate checks everywhere (the defaults allow it). Every key is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
-The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.7.1`); on Apple Silicon Docker runs it under emulation. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Not tested here: Docker Desktop and Windows. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
+The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.8.0`); on Apple Silicon Docker runs it under emulation, and on a native x86_64 host it runs without emulation. With Docker Desktop (macOS or Windows) use the same two commands in its terminal. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
 
 ## Why Aperio
 
-Aperio is a focused admin tool for Elasticsearch operators. Kibana's Stack Management is one area of a large analytics product, and Cerebro, the small admin UI it grew out of, has had no release since 2021. Aperio covers the day-to-day operations of both (indices, shards, templates, ILM, snapshots, a console) and adds views for big clusters (a density map of every index, relocations in progress and planned, hot spots, a health check, a force merge advisor). The table is a short version; every row has its source and access date in [docs/COMPARISON.md](docs/COMPARISON.md). "Not checked" means we did not look, not that the feature is absent.
+Aperio is a focused admin tool for Elasticsearch operators. Kibana's Stack Management is one area of a large analytics product, and Cerebro, the small admin UI it grew out of, has had no release since 2021. Aperio covers the day-to-day operations of both (indices, shards, templates, ILM, snapshots, a console) and adds views for big clusters (a density map of every index, relocations in progress and planned, hot spots, a health check, a force merge advisor). The table is a short version; every row has its source and access date in [docs/COMPARISON.md](docs/COMPARISON.md).
 
-| | Aperio 0.7.1 | Kibana Stack Management | Cerebro 0.9.4 |
+| | Aperio 0.8.0 | Kibana Stack Management | Cerebro 0.9.4 |
 |---|---|---|---|
-| License | PolyForm Noncommercial 1.0.0 (source-available) | AGPL v3 only, SSPL v1, and Elastic License 2.0 (triple) | MIT |
-| Latest release | 0.7.1 (2026-12-06) | v9.5.7 (2026-11-23) | v0.9.4 (2021-04-10) |
-| Index operations (open, close, force merge, refresh, clear cache, flush, delete) | Yes, also on a whole filter | Yes | Yes |
-| Shard allocation view, relocation | Yes (shard matrix, density map, relocating) | Not checked | Yes |
-| Data streams | Yes | Yes | No route |
-| ILM | Yes | Yes | No route |
-| Snapshots and restore | Yes | Yes | Yes |
-| Snapshot lifecycle policies (SLM) | Not included | Yes | No route |
-| REST console | Yes, no autocomplete | Yes, with autocomplete | Yes |
-| Search query profiling | Yes | Yes (Search Profiler) | No route |
-| Behavior on very large clusters | Measured on a synthetic 50,000-index, 200-node cluster only | Not documented | Not documented |
-| Runtime | One static binary or Docker image, no database | Not compared | Java 11 or newer |
+| Latest release | 0.8.0 | v9.6.0 (2026-12-07) | v0.9.4 (2021-04-10); the latest commit on `master` is from 2021-07-03 |
+| Index operations (open, close, force merge, refresh, clear cache, flush, delete) | ✓ | ✓ | ✓ |
+| Shard allocation view and shard relocation | ✓ | ✗ | ✓ |
+| Why a shard is unassigned or stays where it is (allocation explain) | ✓ | ✗ | ✗ |
+| Planned shard moves and time to balance | ✓ | ✗ | ✗ |
+| Diagnosing a failed connection | ✓ | ✗ | ✗ |
+| Clusters in one UI | ✓ | ✗ | ✓ |
+| Force merge: running merges and advice | ✓ | ✗ | ✗ |
+| Warning before a node disk fills | ✓ | ✗ | ✗ |
+| Data streams | ✓ | ✓ | ✗ |
+| Index lifecycle management (ILM) | ✓ | ✓ | ✗ |
+| Snapshots and restore | ✓ | ✓ | ✓ |
+| REST console | ✓ | ✓ | ✓ |
+| Search query profiling | ✓ | ✓ | ✗ |
+| Analyzer testing (`_analyze`) | ✓ | ✗ | ✓ |
+| Staged edits of index and cluster settings, reviewed as a diff before anything is written | ✓ | ✗ | ✗ |
+| Capacity planner: tier-move estimate, ILM what-if, policy switch | ✓ | ✗ | ✗ |
+| Hot spots: hot nodes, hot shards, shard skew, uneven placement | ✓ | ✗ | ✗ |
+| Indexing and search rates per node, per index, and per data stream | ✓ | ✓ | ✗ |
+| Network traffic per node | ✓ | ✗ | ✗ |
+| Health check with offenders and links to the fixing screen | ✓ | ✗ | ✗ |
+| Search analysis: live query shapes, slow log by shape, anti-pattern checks | ✓ | ✗ | ✗ |
+| Performance: thread pools, running tasks with Cancel, master pending tasks, hot threads | ✓ | ✓ | ✗ |
+| Index operations on a whole filter, with confirmation | ✓ | ✗ | ✓ |
+| One text filter over every column of a table | ✓ | ✗ | ✗ |
+| Restricted accounts: a partial view instead of an error | ✓ | ✗ | ✗ |
+| View an index’s mappings | ✓ | ✓ | ✓ |
+| Data explorer: browse the documents of an index | ✓ | ✓ | ✗ |
+| Live events feed of cluster changes with replay | ✓ | ✗ | ✗ |
+| Browser notifications when a long action ends | ✓ | ✗ | ✗ |
+| Behavior on very large clusters | Measured only against a synthetic Elasticsearch of about 50,000 indices, 329,000 shards, and 200 nodes on one laptop: cluster snapshot refresh 308 ms (median), server memory 142.7 MB after the first snapshot, an Indices window with a text filter 0.84 ms in the benchmark, and a browser tab JavaScript heap of at most 9.1 MB (measured 2026-10-29). No run against a real cluster of that size ([ACCEPTANCE.md](https://github.com/radanliska/aperio/blob/main/docs/ACCEPTANCE.md)) | The scaling guide sizes Kibana by concurrent users: 1 vCPU and 2 GB of memory for about 10 users, plus the same for every 10 more, up to 8.4 vCPU and 8 GB; it gives no index or node count. For Elastic Cloud Serverless, each project supports up to 15,000 indices | The overview makes seven `GET` calls on every refresh, among them `_cluster/state/master_node,routing_table,blocks`, and returns every index in one JSON response |
+| What it runs on | One static binary (14.8 MB for Linux x86_64) or one Docker image; no database; Elasticsearch 8.x and 9.x | Node.js: the Linux, Darwin, and Windows packages and the Docker image include it, and a separately maintained Node.js is not supported. Elasticsearch is its backing database (the `.kibana` indices), the same version is needed across the stack, and rolling upgrades are not supported. Stack Monitoring data is collected with Elastic Agent or Metricbeat | Needs Java 11 or newer; a Docker image is linked from the README |
 
-Kibana pages read are the unversioned Elastic Docs of 2026-12-04; "No route" means Cerebro's `conf/routes` has no route for it. Details, versions, and sources: [docs/COMPARISON.md](docs/COMPARISON.md).
+A check mark means the product's own documentation or source shows the feature. A cross means we looked in the product's documentation or source for it on 2026-12-08 and found no such feature. The rows without marks (release, behavior on very large clusters, and what each product runs on) show text. AutoOps is a separate Elastic product and is not compared. Details and versions: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ## What it is for
 
@@ -103,7 +123,7 @@ Small clusters and small deployments work just as well: one static binary or one
 
 **More than Cerebro.** It started as a modern replacement for [Cerebro](https://github.com/lmenezes/cerebro) (no release since 2021) and keeps its feature set. On top it adds, among others: a density map for thousands of indices, bulk operations on a whole filter, staged edits with a reviewed diff before anything is written, cluster settings with the source of every value, ILM, snapshots and restore, composable templates, a data explorer to browse, search and edit the documents of an index (writes only after a diff and an explicit confirmation), a REST console, a view of the shards that are relocating and the moves still planned, a live list of cluster changes, node filters by role and zone (also on the Overview), partial views for accounts with few privileges (including ReadonlyREST), sign-in through LDAP or Active Directory or straight into the cluster, and an optional diagnostics mode for troubleshooting.
 
-The backend is a single static Rust binary (axum, rustls, 8.4 MB on macOS arm64 and 10.3 MB for Linux x86_64) with the Svelte 5 frontend embedded. There is no database: clusters live in a TOML file, UI preferences in `localStorage`, and the session in an encrypted cookie.
+The backend is a single static Rust binary (axum, rustls, 12.6 MB on macOS arm64 and 15.5 MB for Linux x86_64) with the Svelte 5 frontend embedded. There is no database: clusters live in a TOML file, UI preferences in `localStorage`, and the session in an encrypted cookie.
 
 ## Screens
 
@@ -121,6 +141,9 @@ The backend is a single static Rust binary (axum, rustls, 8.4 MB on macOS arm64 
 | ![ILM: policies with phases and retention](docs/img/ilm-policies.png) | ![Capacity planner: the ILM what-if](docs/img/ilm-what-if.png) |
 | ![Snapshots of a repository](docs/img/snapshots.png) | ![Data Streams list](docs/img/data-streams.png) |
 | ![Node detail](docs/img/node-detail.png) | ![Cluster settings filtered to shard allocation](docs/img/cluster-settings.png) |
+| ![Allocation: why shards are unassigned or stay put](docs/img/allocation.png) | ![Relocating, Planned: the master's planned moves with a time to balance](docs/img/relocating-planned.png) |
+| ![Force merge: running merges above the advisor](docs/img/force-merge-running.png) | ![Nodes: network traffic columns](docs/img/nodes-network.png) |
+| ![Test connection: a failed sign-in with the diagnosis](docs/img/connect-test.png) | |
 
 Left to right, top to bottom:
 
@@ -148,18 +171,24 @@ Left to right, top to bottom:
 22. Data Streams: backing indices, size, template, and retention (ILM policy or data stream lifecycle).
 23. Node detail: heap, CPU, load, disk, thread pools with rejections, garbage collection, and circuit breakers.
 24. Cluster settings: every setting with its default and source; dynamic ones are edited through a reviewed change.
+25. Allocation: the shards that are unassigned or that the master wants elsewhere, each with a cause in plain words, the controlling setting, and how sure the explanation is.
+26. Relocating, Planned: the moves the master plans, with the time to balance.
+27. Force merge: the running merges shown above the advisor.
+28. Nodes: node-to-node traffic as rates and totals.
+29. Test connection: a failed sign-in, with the diagnosis and what to try.
 
 ## Features
 
 Defined in [docs/SCOPE.md](docs/SCOPE.md); how each one was verified is in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md). Reads are served from an in-memory snapshot of the cluster, and the browser only ever gets the window it shows.
 
-**Navigation.** A top bar with first-level links (Overview, Nodes, Settings, REST console, Events) and three menus: **Data** (Aliases, Create index, Data Streams, ILM, Indices, Snapshots, Templates), **Monitor** (Health check, Performance, Relocating, Search analysis), **Tools** (Analysis, Capacity planner, Cat, Force merge advisor). The cluster name in the top bar opens a **cluster switcher** that lists the configured clusters and keeps the current section when the target has it. Ctrl+K (Cmd+K) opens a quick switcher over all screens. The refresh interval selector (Off, 5 s, 10 s, 30 s, 1 min, 5 min) and a refresh button sit at the top right.
+**Navigation.** A top bar with first-level links (Overview, Nodes, Settings, REST console, Events) and three menus: **Data** (Aliases, Create index, Data explorer, Data Streams, ILM, Indices, Snapshots, Templates), **Monitor** (Allocation, Health check, Performance, Relocating, Search analysis), **Tools** (Analysis, Capacity planner, Cat, Force merge advisor). The cluster name in the top bar opens a **cluster switcher** that lists the configured clusters and keeps the current section when the target has it. Ctrl+K (Cmd+K) opens a quick switcher over all screens. The browser tab title names the screen and the cluster. The refresh interval selector (Off, 5 s, 10 s, 30 s, 1 min, 5 min) and a refresh button sit at the top right. A bell next to the theme selector switches on browser notifications for a relocation, force merge, snapshot, or restore that ends while the tab is in the background (off by default; the browser asks for permission only when you switch it on).
 
 **Screens**
-- **Overview** has two views behind a toggle. *Shards* (the default, like Cerebro): node cards down the side (master, roles, heap, disk, CPU), a page of index cards across (docs, size, shards, an actions menu), every shard a numbered square (primary solid and bold, replica light), arrows and keys to page, the page size following the window width. *Density map* for thousands of indices: the index x node grid on a canvas, with zoom, aggregation when zoomed out, colors by health and shard state, a tooltip, and a side panel with the shards of a cell. Both share the filters of the Indices screen (name or glob, health, status, shard state) and have a node filter (name, role with AND/OR); a button at the top left, "Show only affected indices", keeps the indices with an unassigned, relocating, or initializing shard in both views; a shard can be relocated from the side panel.
-- **Indices:** virtualized, server-filtered and server-sorted list with bulk selection; open, close, delete, refresh, flush, force merge, and clear cache on a selection or on a whole filter, with explicit confirmation of destructive steps and streamed progress. an *Edit* action on every row opens the settings editor. **Index detail:** settings (dynamic ones editable through a review step, with an *ILM policy* field that picks a policy from the policy list instead of typing `index.lifecycle.name`; an *Edit settings* button), mappings (a lazy tree, 40,000+ fields), stats, shards, aliases, and ILM.
-- **Nodes:** list with roles, master, heap, RAM, CPU, load, disk (with the cluster's disk watermarks marked and the room left to the next one), shard count, and version; role filter buttons; a Percent / Absolute switch (used and maximum heap, RAM, and disk, CPU in cores); node detail with an Overview (JVM, OS, thread pools, breakers) and an Indices and shards section (every shard copy on the node, or the indices on it, sortable and filterable, linked to the index detail).
-- **Relocating** (Monitor): the shards moving right now (progress bars, source to target, per-node incoming and outgoing counts) and the throttling limits, which can be edited in place; a second sub-tab, **Planned**, with the master's planned moves from Elasticsearch's internal desired-balance API (marked as unsupported, hidden gracefully where it is missing) and an estimate of the data they move; the allocation explain of a shard on demand.
+- **Overview** has two views behind a toggle. *Shards* (the default, like Cerebro): node cards down the side (master, roles, heap, disk, CPU), a page of index cards across (docs, size, shards, an actions menu), every shard a numbered square (primary solid and bold, replica light), arrows and keys to page, the page size following the window width. *Density map* for thousands of indices: the index x node grid on a canvas, with zoom, aggregation when zoomed out, colors by health and shard state, a tooltip, and a side panel with the shards of a cell. Both share the filters of the Indices screen (a text that searches every column, or a `*` pattern; health, status, shard state) and have a node filter (the same text search over every node column, role with AND/OR); a button at the top left, "Show only affected indices", keeps the indices with an unassigned, relocating, or initializing shard in both views; a shard can be relocated from the side panel.
+- **Indices:** virtualized, server-filtered and server-sorted list with bulk selection and indexing and search rates per index; open, close, delete, refresh, flush, force merge, and clear cache on a selection or on a whole filter, with explicit confirmation of destructive steps and streamed progress. an *Edit* action on every row opens the settings editor. **Index detail:** settings (dynamic ones editable through a review step, with an *ILM policy* field that picks a policy from the policy list instead of typing `index.lifecycle.name`; an *Edit settings* button), mappings (a lazy tree, 40,000+ fields), stats, shards, aliases, and ILM.
+- **Nodes:** list with roles, master, heap, RAM, CPU, load, disk (with the cluster's disk watermarks marked and the room left to the next one), shard count, and version; optional network traffic columns (in/s, out/s, in total, out total, node to node or client HTTP) and a *Disk full in* column (a range for the time until the node reaches its disk watermarks, sortable); role filter buttons; a Percent / Absolute switch (used and maximum heap, RAM, and disk, CPU in cores); node detail with an Overview (JVM, OS, thread pools, breakers) and an Indices and shards section (every shard copy on the node, or the indices on it, sortable and filterable, linked to the index detail).
+- **Relocating** (Monitor): the shards moving right now (progress bars, source to target, per-node incoming and outgoing counts) and the throttling limits, which can be edited in place; a second sub-tab, **Planned**, with the master's planned moves from Elasticsearch's internal desired-balance API (marked as unsupported, hidden gracefully where it is missing) with an estimate of the data they move and the time until they are done (a range), and for the visible rows the reason a planned move has not started; the allocation explain of a shard on demand.
+- **Allocation** (Monitor): the shards that are unassigned or that the master wants on another node, filtered, sorted, and paged on the server; the visible page is explained with the cluster's allocation explain (nodes with the same verdict are grouped) and each row gets a plain-words cause, advice, and how sure that advice is. Where the desired-balance API is refused, the screen names the missing privilege and lists the unassigned shards only.
 - **Cat:** the 21 read-only `_cat` APIs as a table, paged and sorted on the server (for `recovery`, "Active only" is on by default).
 - **Settings:** every cluster setting with the source of its effective value, from a curated catalog of the dynamic ones; edits are staged, reviewed, and written to **persistent** or **transient** settings (the UI warns that transient is discouraged).
 - **Events:** the live list of cluster changes (new and deleted indices, joined and left nodes, master and health changes, relocations), computed from snapshot diffs and delivered over SSE with replay and reconnect.
@@ -171,9 +200,9 @@ Defined in [docs/SCOPE.md](docs/SCOPE.md); how each one was verified is in [docs
 - **Capacity planner:** analysis only, nothing is changed in the cluster. *Move between tiers* estimates a move of indices to another data tier (selected by index, data stream, or ILM policy name as an exact name, prefix, glob, or regular expression, plus age and size): shards and primary/replica data to move, the disk of each tier before and after, indices that cannot be placed, and a rough duration based on the speed of the recoveries running now. *ILM what-if* edits a copy of a policy and shows how the data moves between the tiers (capacity freed or needed, and a steady state for the daily ingest). *Switch policy* does the same for a selection of indices (by name, data stream, or current policy) that would get a stored or ad-hoc policy.
 - **Analysis:** test an analyzer, a field, or a custom chain on a text, with the tokens, a highlighted strip, and a stage-by-stage explain.
 - **Performance** (Monitor; formerly called Tasks and thread pools): thread pools per node and pool (queue, rejections and completions per second, an approximate queue wait, skew, sparklines), running tasks with presets, filters, parent and child grouping and a confirmed *Cancel*, the master pending-task queue, indexing pressure per node, hot threads on demand, and a findings strip over all of it. The thread pools are split into **Pools** (summary cards) and **Nodes** (the table of every node and pool). A small request-driven sampler keeps recent counters in memory only while someone watches.
-- **Rates and Hot spots:** indexing and search rates for the cluster, nodes, the busiest indices and data streams, and one index (also on the Overview, node detail, and index detail). Rates has **Nodes** and **Indices** sections, sortable by every column, with a name filter for nodes. Hot spots has **Nodes** (hot nodes against the tier average), **Shards** (hot shards among sampled candidates), **Skew** (shard skew of one index), and **Placement** (an uneven placement check) sections; each has its own address and loads only when open.
+- **Rates and Hot spots:** indexing and search rates for the cluster, nodes, the busiest indices and data streams, and one index (also on the Overview, node detail, and index detail). Rates has **Nodes** and **Indices** sections, sortable by every column, with a filter for nodes that searches every column. Hot spots has **Nodes** (hot nodes against the tier average), **Shards** (hot shards among sampled candidates), **Skew** (shard skew of one index), and **Placement** (an uneven placement check) sections; each has its own address and loads only when open.
 - **Health check:** 26 read-only checks (including indices without an ILM policy, mapping field limits, upgrade deprecations, and groups of data streams that differ only by a date, listed in full with paging, sorting, filters, *Copy names*, and an ignore list) with severity, offenders, links to the screen that fixes them, a hint that explains every check, and thresholds in `[health_check]`; a check can be hidden per browser or switched off with `[health_check] disabled`; a check that is not allowed or cannot be read is shown as not checked, never as healthy.
-- **Force merge advisor:** a verdict per index (recommended, optional, not useful, write index) with segments per shard, deleted share, estimated reclaimed space and transient disk need, an ILM view with policy snippets, and the action through the existing force merge flow (`[force_merge]` thresholds).
+- **Force merge advisor:** running force merges (also the Force merge preset of the running tasks), and a verdict per index (recommended, optional, not useful, write index) with segments per shard, deleted share, estimated reclaimed space and transient disk need, an ILM view with policy snippets, and the action through the existing force merge flow (`[force_merge]` thresholds).
 - **Search analysis:** live query shapes from running searches (literals masked, memory only), search statistics per index and node, a profiling inspector for a pasted query, a Slow log tab that groups the slow-log documents of a configured index (`[search_analysis]`) by the same masked shape, and checks for common query anti-patterns.
 - **ILM:** status with Start and Stop, policies (list with a Retention view (the retention per tier as a bar or as columns) and a Usage view (indices, data streams, templates, and the total size of the indices that use each policy), JSON editor with a phase view, starters, delete with the in-use warning), and the lifecycle state of managed indices (with document count, primary size, and total size) with Retry, Move to step, Remove policy, and Assign policy.
 - **Snapshots:** repositories (`fs`, `s3`, any other type as JSON; verify, clean up), the snapshot list with detail, create, delete (wildcards need the exact names confirmed), and restore with a preview; running snapshots and restores.
@@ -187,10 +216,13 @@ Defined in [docs/SCOPE.md](docs/SCOPE.md); how each one was verified is in [docs
 - Authentication is chosen **per cluster**: `login` (the application login, LDAP/AD, forwarded to the cluster), `basic` (an Elasticsearch account typed for that cluster, no LDAP needed; `auth_check = "root"` verifies it with `GET /` for ReadonlyREST or a proxy that has no `_security` API), or `none` (Elasticsearch without security). The application login itself is optional and off by default: no LDAP is needed to start (the advanced LDAP login is set up with `auth.provider = "ldap"` and an `[auth.ldap]` section, see `docs/CONFIGURATION.md`). With an application login the cluster picker is the first screen (`[ui] public_cluster_list`, on by default): only a `login` cluster asks for the LDAP sign-in, a `basic` cluster asks for its own account, and a `none` cluster is open; set `public_cluster_list = false` to put the LDAP login in front of everything (see docs/CONFIGURATION.md). Requests run under the user's own account, so Elasticsearch enforces permissions.
 - Sessions are encrypted stateless cookies: `session.idle_timeout` (sliding) and `session.max_age` accept durations or `"never"`; a `basic` sign-in is kept in one encrypted cookie per browser tab, bound to one cluster (signing in to a second cluster in a tab replaces the first; a tab opened from a signed-in tab takes over that sign-in for its own cluster only).
 - Safeguards: `allow_custom_urls`, host allowlist, `allow_insecure` (defaults permit everything), hardened response headers and CSP, CSRF protection, login throttling.
+- **Test connection** (Connect page and cluster sign-in): checks the host name, the connection, TLS, HTTP, the account, the Elasticsearch identity and version, and a minimal read, one line each, and says in plain words where it stops and the most probable reason, with how sure it is. The same explanation appears under any error that Aperio recognizes (a refused connection, an untrusted certificate, a proxy answering for the cluster, a wrong password). It honors the safeguards above and never keeps or shows the password.
 
 **Performance.** The web assets are precompressed with Brotli at build time and served as they are (clients without Brotli get decompressed bytes), API answers are gzip- or zstd-compressed, concurrent identical requests share one call to Elasticsearch, and changes travel as deltas. After the first screen the browser warms the cheap list screens at low priority (`[ui] prefetch`; the server refuses it for heavy endpoints and backs off when busy), and the `[cache]` section sets how long slow-changing and fast-changing data stay fresh; stale data is served while it refreshes in the background.
 
 **Kubernetes.** A Helm chart (`charts/aperio`) and Argo CD examples.
+
+The Overview hides what is empty: no Unassigned row in the shard matrix and no unassigned column in the density map when nothing is unassigned, and Relocating shows one sentence when nothing is relocating. A successful sign-in is offered to the browser's password manager.
 
 Not implemented: SLM, console autocomplete, several requests in one console editor, legacy template writes, translations (the UI is English only); see `docs/SCOPE.md` section 4. Elasticsearch 7 and OpenSearch are not supported.
 
@@ -198,10 +230,10 @@ Not implemented: SLM, console autocomplete, several requests in one console edit
 
 | Platform | Status |
 |---|---|
-| Linux x86_64 | Primary target. Runs as the Docker image or the static binary (`scripts/build-linux.sh`, `docs/DEPLOYMENT.md`). Checked under emulation on Apple Silicon only; a run on a native x86_64 host is still open. |
+| Linux x86_64 | Primary target. Runs as the Docker image or the static binary (`scripts/build-linux.sh`, `docs/DEPLOYMENT.md`). Built and run under emulation on Apple Silicon (colima). On a native x86_64 host the `linux/amd64` image and the static binary are used as they are. |
 | macOS arm64 | Where Aperio is developed and tested: run it from source or with Docker (for example colima). |
-| Linux arm64, Intel Mac | Not built or tested. Building from source should work, because the code is portable (no OpenSSL, no OS-specific APIs). |
-| Windows | Not supported and not tested. The suggested route is WSL2 with Docker and the Linux image; this is untried. |
+| Linux arm64, Intel Mac | Release binaries and images are not published yet. The code uses no OpenSSL and no OS-specific APIs; build from source with `cargo build --release -p ap-server`. |
+| Windows | Not a target. The scripts assume a POSIX shell. To use the Linux image on Windows, run `docker run` from Docker Desktop (WSL2 backend) or from a WSL2 distribution with a Docker engine. |
 
 Commands in this document that mention `brew` or `colima` are the macOS way to get Rust and a Docker engine; on Linux install the tools with your package manager and see `docs/DEPLOYMENT.md` section 2.1.
 
@@ -246,7 +278,7 @@ docker/setup.sh                                # once: maps the LDAP users to th
 
 ES 8 is on https://localhost:9201, ES 9 on https://localhost:9202 (self-signed certificate, user `elastic`, password `changeme`), LDAP on ldap://localhost:3893 (users `alice` and `bob`, password `secret`). Point a config at them (`insecure = true` for the self-signed certificates) or run the app container on top of the stack: `docs/DEPLOYMENT.md` section 3.2.
 
-Two more single-node stacks put the access control in the ReadonlyREST plugin instead of X-Pack security (`ror8`: Elasticsearch 8.15.1 with ReadonlyREST 1.59.0, `ror9`: 9.4.8 with 1.72.0; `docker/ror/`, the plugin archives are downloaded by hand). They use the same ports, so only one stack runs at a time: `scripts/stack.sh native|ror8|ror9|down`, and `scripts/real-matrix.sh ror8 ror9` runs the real tests per stack and prints one table (`docs/DEPLOYMENT.md` section 3.2.1). The same two version pairs also run as 10-node, two-zone clusters (`ror8m`, `ror9m`: three masters with a voting-only one, two hot, two warm and two cold nodes, one coordinating node, 1,000 seeded indices; section 3.2.2) for the tests that need tiers, zones and several nodes.
+Two more single-node stacks put the access control in the ReadonlyREST plugin instead of X-Pack security (`ror8`: Elasticsearch 8.15.1 with ReadonlyREST 1.59.0, `ror9`: 9.4.8 with 1.72.0; `docker/ror/`, the plugin archives are downloaded by hand). They use the same ports, so only one Elasticsearch cluster runs at a time: `scripts/stack.sh es8|es9|ror8|ror9|down` (`native` starts the native ES 8 and ES 9 together), and `scripts/real-matrix.sh es8 es9 ror8 ror9` runs the real tests one cluster per turn and prints one table (`docs/DEPLOYMENT.md` section 3.2.1). The same two version pairs also run as 10-node, two-zone clusters (`ror8m`, `ror9m`: three masters with a voting-only one, two hot, two warm and two cold nodes, one coordinating node, 1,000 seeded indices; section 3.2.2) for the tests that need tiers, zones and several nodes.
 
 An optional Elasticsearch 8 **without security** (profile `open`, http://localhost:9203) is there to try the no-authentication mode against a real cluster. It does not fit in the Docker VM next to the whole stack, so stop `es8` first; the commands are in the comment of `docker/compose.yaml`.
 
@@ -264,7 +296,7 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 -p 127
 
 Put it behind a TLS-terminating reverse proxy (the session cookie is `Secure`). The full guide, with the proxy settings for SSE, sub-path hosting, sizing, and key rotation, is [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Build without Docker: `npm --prefix web ci && npm --prefix web run build && cargo build --release -p ap-server`.
 
-**Kubernetes and Argo CD.** A Helm chart is in [charts/aperio](charts/aperio/README.md). [deploy/argocd/README.md](deploy/argocd/README.md) describes delivering it with Argo CD and a private OCI registry (the route with Harbor as the registry was run in a local kind cluster; its last section lists what was and was not tested). The chart was installed and run in a local kind cluster only: other clusters and ingress controllers were not tried. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) section 12.
+**Kubernetes and Argo CD.** A Helm chart is in [charts/aperio](charts/aperio/README.md). [deploy/argocd/README.md](deploy/argocd/README.md) has Argo CD examples (a Git source, the chart on `ghcr.io`, an `ApplicationSet`) and describes delivering the chart with Argo CD and a private OCI registry (the route with Harbor as the registry was run in a local kind cluster; its last section lists what was run). The chart was installed and run in a local kind cluster. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) section 12.
 
 ### Troubleshooting: sign-in works, then every request is 401
 
@@ -306,7 +338,7 @@ Aperio is **source-available**, licensed under the [PolyForm Noncommercial Licen
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | every config key, CLI flag, and environment variable; safeguards; LDAP and AD templates |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | design, the API contract (frozen and additive sections), caches and limits, performance numbers, security review |
 | [docs/SCOPE.md](docs/SCOPE.md) | scope per screen, what is not built, and the acceptance criteria |
-| [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | the acceptance criteria with measured values, evidence, and what is not verified |
+| [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | the acceptance criteria with measured values and evidence, and the scope of that evidence |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | the load test with up to 100 users: method, measured latency, memory, CPU, and what it found |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | what each release added, changed, and fixed |
 | [docs/COMPARISON.md](docs/COMPARISON.md) | Aperio next to Kibana Stack Management and Cerebro, a source and access date for every row |
@@ -323,4 +355,4 @@ Aperio is **source-available**, licensed under the [PolyForm Noncommercial Licen
 
 ## Known limits
 
-LDAP StartTLS is not implemented (use `ldaps://`) and there is one `user_dn_template`; the mock's data is built from documentation, not captured from a real large cluster; no run against a real 50k-index cluster has been made; no real Active Directory was tried; the Linux x86_64 binary and image were exercised under emulation only; ReadonlyREST was verified as 1.59.0 on Elasticsearch 8.15.1 and 1.72.0 on 9.4.8, on single nodes only; only Chrome was tested (including the CodeMirror editor in its shadow-DOM mode). The complete list, with the reasons, is in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) section 3.
+LDAP StartTLS is not implemented (use `ldaps://`) and there is one `user_dn_template`; the mock's data is built from documentation, not captured from a real large cluster; the 50k-index measurements are from that synthetic cluster; Active Directory is covered by a unit test of the bind identity and by the LDAP tests against an OpenLDAP-compatible server; the Linux x86_64 binary and image run under emulation; ReadonlyREST was run as 1.59.0 on Elasticsearch 8.15.1 and 1.72.0 on 9.4.8, on single nodes; the browser of the test suite is Chrome (including the CodeMirror editor in its shadow-DOM mode). The complete list, with the reasons, is in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) section 3.

@@ -41,7 +41,35 @@ async function audit(page: Page): Promise<Found[]> {
   }) as Promise<Found[]>;
 }
 
+/**
+ * A header keeps its words whole (no ellipsis, no clipped help icon or sort arrow), and a cell of buttons is not cut
+ * (the Actions column). Looks at every visible virtual-table header and at the first row of buttons of each table.
+ */
+async function clipped(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const visible = (el: Element) => el.getClientRects().length > 0;
+    for (const h of Array.from(document.querySelectorAll('[role="columnheader"]')).filter(visible)) {
+      const el = h as HTMLElement;
+      if (el.scrollWidth > el.clientWidth) out.push(`header "${(el.textContent ?? '').trim().replace(/\s+/g, ' ')}" ${el.scrollWidth} > ${el.clientWidth}`);
+    }
+    for (const n of Array.from(document.querySelectorAll('[data-testid="reloc-node-net"]')).filter(visible)) {
+      const el = n as HTMLElement;
+      const card = el.closest('.card') as HTMLElement;
+      if (el.scrollWidth > el.clientWidth || el.getBoundingClientRect().right > card.getBoundingClientRect().right) out.push(`node card traffic "${(el.textContent ?? '').trim()}"`);
+      const right = card.getBoundingClientRect().right;
+      if (right > document.documentElement.clientWidth) out.push(`node card "${card.querySelector('.nm')?.textContent}" ends at ${Math.round(right)} px, past the viewport`);
+    }
+    for (const c of Array.from(document.querySelectorAll('[role="table"] [role="row"]:not(.header) [role="cell"]')).filter(visible).slice(0, 400)) {
+      const el = c as HTMLElement;
+      if (el.querySelectorAll('button').length > 1 && el.scrollWidth > el.clientWidth) out.push(`cell of buttons "${(el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 30)}" ${el.scrollWidth} > ${el.clientWidth}`);
+    }
+    return Array.from(new Set(out));
+  });
+}
+
 const audited: string[] = [];
+const clippedAll: string[] = [];
 const exemptions: string[] = [];
 
 async function check(page: Page, where: string): Promise<void> {
@@ -49,6 +77,7 @@ async function check(page: Page, where: string): Promise<void> {
   await page.waitForLoadState('networkidle').catch(() => undefined);
   await page.waitForTimeout(500);
   const tables = await audit(page);
+  for (const c of await clipped(page)) clippedAll.push(`${where}: ${c}`);
   for (const t of tables) {
     expect(t.missing, `${where}: "${t.table}" has column headers that are neither sortable nor marked exempt`).toEqual([]);
     audited.push(`${where} / ${t.table}: ${t.sortable} sortable`);
@@ -75,6 +104,9 @@ test('every table of every screen has sortable headers or an explicit exemption'
 
   await open(page, 'indices', 'Indices');
   await open(page, 'nodes', 'Nodes');
+  await page.getByTestId('nodes-net').getByText('Node-to-node', { exact: true }).click();
+  await expect(page.getByTestId('nodes-net-note')).toBeVisible();
+  await check(page, 'Nodes (network columns)');
   await open(page, `node/${encodeURIComponent(node)}`, 'Node detail');
   await open(page, `node/${encodeURIComponent(node)}/shards`, 'Node shards');
   for (const section of ['settings', 'mappings', 'stats', 'shards', 'aliases', 'ilm']) {
@@ -84,6 +116,10 @@ test('every table of every screen has sortable headers or an explicit exemption'
   await open(page, 'datastreams', 'Data streams');
   await open(page, `datastreams/${encodeURIComponent(stream)}`, 'Data stream detail');
   await open(page, 'ilm', 'ILM policies');
+  await page.getByTestId('ilm-retention-view').locator('input[data-view="tiers"]').check();
+  await check(page, 'ILM policies (tiers)');
+  await page.getByTestId('ilm-policy-view-switch').locator('input[data-view="usage"]').check();
+  await check(page, 'ILM policies (usage)');
   await open(page, 'ilm/indices', 'ILM indices');
   for (const tab of ['', 'list', 'running']) await open(page, `snapshots${tab ? `/${tab}` : ''}`, `Snapshots ${tab || 'repositories'}`);
   await open(page, 'templates', 'Templates');
@@ -100,6 +136,9 @@ test('every table of every screen has sortable headers or an explicit exemption'
     await open(page, `ops${sub ? `/${sub}` : ''}`, `Performance ${sub}`);
   }
   await open(page, 'relocating', 'Relocating');
+  await page.getByTestId('reloc-net').selectOption({ index: 1 });
+  await expect(page.getByTestId('reloc-node-net').first()).toBeVisible();
+  await check(page, 'Relocating (traffic on the cards)');
   await open(page, 'relocating/planned', 'Relocating planned');
   for (const sub of ['', 'indices', 'inspector']) await open(page, `searchanalysis${sub ? `/${sub}` : ''}`, `Search analysis ${sub || 'shapes'}`);
   await open(page, 'capacity', 'Capacity planner');
@@ -110,9 +149,29 @@ test('every table of every screen has sortable headers or an explicit exemption'
   await open(page, 'console', 'REST console');
   await open(page, 'events', 'Events');
 
+  expect(clippedAll, 'headers and button cells are whole at the viewport width').toEqual([]);
   // The tour must have seen the tables it is meant to guard.
   expect(audited.length, audited.join('\n')).toBeGreaterThan(20);
   console.log(`audited ${audited.length} tables; ${exemptions.length} exempt columns:\n${exemptions.join('\n')}`);
   // Exemptions are only for action and selection columns.
   for (const e of exemptions) expect(e, 'an exemption must name a reason').toMatch(/: .{8,}/);
+});
+
+test('headers stay whole at a narrow window too (the table scrolls sideways instead)', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await login(page);
+  for (const [route, where] of [
+    ['templates', 'Templates'],
+    ['nodes', 'Nodes'],
+    ['ilm', 'ILM policies'],
+    ['aliases', 'Aliases'],
+    ['datastreams', 'Data streams'],
+    ['snapshots/list', 'Snapshots list'],
+  ]) {
+    await page.goto(`${base}/${route}`);
+    await page.waitForLoadState('networkidle').catch(() => undefined);
+    await page.waitForTimeout(500);
+    expect(await clipped(page), `${where} at 1000 px`).toEqual([]);
+  }
 });

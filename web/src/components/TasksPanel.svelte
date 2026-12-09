@@ -36,6 +36,7 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ErrorView from './ErrorView.svelte';
   import EsRequestView from './EsRequestView.svelte';
+  import ForceMergeRunning from './ForceMergeRunning.svelte';
   import Hint from './Hint.svelte';
   import SortTh from './SortTh.svelte';
 
@@ -196,6 +197,10 @@
       <button type="button" class="chip" class:on={q.preset === p.id} aria-pressed={q.preset === p.id} onclick={() => change({ preset: p.id })} data-testid="preset-{p.id}">{p.label}</button>
     {/each}
   </div>
+
+  {#if q.preset === 'merge'}
+    <ForceMergeRunning {ctx} {apiBase} />
+  {/if}
 
   <div class="toolbar">
     <label>{TEXT.node} <input type="search" value={q.node} oninput={(e) => typed({ node: e.currentTarget.value })} data-testid="tasks-node" /></label>

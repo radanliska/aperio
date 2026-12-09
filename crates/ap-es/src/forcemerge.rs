@@ -149,6 +149,9 @@ pub struct ParsedQuery {
     limit: usize,
     verdict: Option<ForceMergeVerdict>,
     q_lc: String,
+    /// The words of `q`: every one has to match a column the list knows before the segments
+    /// are read (the index columns of the snapshot and the reason an index is skipped).
+    terms: crate::search::Terms,
 }
 
 fn bad(message: impl Into<String>) -> QueryError {
@@ -185,6 +188,7 @@ impl ParsedQuery {
             limit: limit as usize,
             verdict,
             q_lc: text.to_lowercase(),
+            terms: crate::search::Terms::new(Some(text)),
         })
     }
 
@@ -1028,6 +1032,7 @@ fn plan(ctx: &Ctx<'_>, q: &ParsedQuery) -> Planned {
     let total = len32(all.len());
     let candidates = len32(all.iter().filter(|p| p.kind == Kind::Candidate).count());
     let names = &ctx.snap.indices;
+    let search = names.search_text();
     let segment_verdict = matches!(
         q.verdict,
         Some(
@@ -1045,7 +1050,16 @@ fn plan(ctx: &Ctx<'_>, q: &ParsedQuery) -> Planned {
                 Some(_) => p.kind == Kind::Candidate,
                 None => true,
             };
-            by_kind && (q.q_lc.is_empty() || contains_ci(names.names_lc.get(p.i as usize), &q.q_lc))
+            by_kind
+                && (q.terms.is_any()
+                    || q.terms.matches_with(search.get(p.i as usize), || {
+                        Some(format!(
+                            "{}{}{}",
+                            p.reason,
+                            crate::search::SEP,
+                            p.reason.replace('_', " ")
+                        ))
+                    }))
         })
         .collect();
     let max = ctx.cfg.max_candidates as usize;
@@ -1080,10 +1094,6 @@ fn plan(ctx: &Ctx<'_>, q: &ParsedQuery) -> Planned {
         target_pos,
         segment_verdict,
     }
-}
-
-fn contains_ci(haystack_lc: &str, needle_lc: &str) -> bool {
-    haystack_lc.contains(needle_lc)
 }
 
 struct Finished {
@@ -1471,6 +1481,39 @@ pub fn build_ilm(
         findings,
         min_remaining_lifetime_days: cfg.min_remaining_lifetime_days,
         min_age_days: cfg.min_age_days,
+    }
+}
+
+#[cfg(test)]
+mod text_filter_tests {
+    use super::*;
+
+    #[test]
+    fn the_text_is_split_into_words_that_all_have_to_match() {
+        let q = |text: &str| {
+            ParsedQuery::parse(&ForceMergeQuery {
+                q: Some(text.to_owned()),
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        assert!(q("  ").terms.is_any());
+        let words = q("Logs  green");
+        assert!(words.terms.matches("logs-1\ngreen\n3"));
+        assert!(!words.terms.matches("logs-1\nred"));
+        // The reason an index is skipped is searched like a column.
+        assert!(
+            q("write index")
+                .terms
+                .matches_with("logs-1", || Some("write_index\nwrite index".to_owned()))
+        );
+        assert!(
+            ParsedQuery::parse(&ForceMergeQuery {
+                q: Some("a\u{1}".to_owned()),
+                ..Default::default()
+            })
+            .is_err()
+        );
     }
 }
 

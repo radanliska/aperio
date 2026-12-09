@@ -95,6 +95,8 @@ pub struct AppState {
     pub data_stream_stats_cache: ap_es::ttlcache::TtlCache<ap_es::datastreams::LastWrites>,
     /// Active moves, planned moves, and throttling settings of the Relocating tab (ARCHITECTURE 5.16).
     pub relocation_cache: ap_es::relocating::RelocationCache,
+    /// The explain digests of the Allocation screen, per (cluster, user, shard), a few seconds (ARCHITECTURE 5.41).
+    pub allocation_cache: ap_es::allocation::AllocationCache,
     /// Thread pools, tasks, master queue, indexing pressure, and their sample rings of the Tasks and thread pools page.
     pub ops_insight: ap_es::opsinsight::OpsInsightCache,
     /// The trackers of the slow reads in flight, for the NDJSON progress of identical concurrent requests.
@@ -103,6 +105,8 @@ pub struct AppState {
     pub health_check: ap_es::healthcheck::HealthCheckCache,
     /// The advice of the force merge advisor, 10 seconds per (cluster, user, query).
     pub force_merge: ap_es::forcemerge::ForceMergeCache,
+    /// The monitor of running force merges, 2 seconds per (cluster, user).
+    pub merge_monitor: ap_es::mergewatch::MergeMonitor,
     /// What the account may do at cluster level, one answer per (cluster, user), a minute (ARCHITECTURE 5.25).
     pub capability_cache: ap_es::capabilities::CapabilityCache,
     pub throttle: LoginThrottle,
@@ -111,6 +115,8 @@ pub struct AppState {
     pub cluster_throttle: LoginThrottle,
     /// Permits for logins in flight ([`crate::api::auth::MAX_CONCURRENT_LOGINS`]).
     pub login_slots: tokio::sync::Semaphore,
+    /// Connection tests in flight, in total and per caller (ARCHITECTURE 5.42).
+    pub probe_limiter: crate::probelimit::ProbeLimiter,
     pub tokens: TokenSigner,
     pub allowlist: Allowlist,
     pub secure_cookies: bool,
@@ -230,10 +236,12 @@ impl AppState {
                 std::time::Duration::from_secs(30),
             ),
             relocation_cache: ap_es::relocating::RelocationCache::default(),
+            allocation_cache: ap_es::allocation::AllocationCache::default(),
             ops_insight: ap_es::opsinsight::OpsInsightCache::default(),
             progress: ap_es::workprogress::Registry::default(),
             health_check: ap_es::healthcheck::HealthCheckCache::default(),
             force_merge: ap_es::forcemerge::ForceMergeCache::default(),
+            merge_monitor: ap_es::mergewatch::MergeMonitor::default(),
             capability_cache: ap_es::capabilities::CapabilityCache::default(),
             cache_classes: classes,
             tokens: TokenSigner::new(&master),
@@ -243,6 +251,7 @@ impl AppState {
             throttle: LoginThrottle::default(),
             cluster_throttle: LoginThrottle::default(),
             login_slots: tokio::sync::Semaphore::new(crate::api::auth::MAX_CONCURRENT_LOGINS),
+            probe_limiter: crate::probelimit::ProbeLimiter::default(),
             allowlist,
             debug: crate::debug::DebugState::new(&config),
             secure_cookies: options.secure_cookies,
@@ -507,24 +516,44 @@ impl AppState {
         self.resolve_target(c).map(|target| target.client)
     }
 
-    fn manual_client(&self, payload: ConnectPayload) -> Result<EsClient, ApiErr> {
-        if let Some(client) = self.touch_manual(&payload) {
-            return Ok(client);
-        }
-        // Built outside the lock: constructing a TLS client is not free.
+    /// The client of a typed URL for the connection test (ARCHITECTURE 5.42): the URL is checked
+    /// against the safeguards by the same code `POST /api/connect` uses
+    /// ([`AppState::check_manual_target`]), and the client is built for this one test, never put
+    /// in the cache of manual clients (a stranger's probes must not push the clients of real
+    /// connections out of it).
+    pub fn probe_client_for_url(
+        &self,
+        url: &str,
+        insecure: bool,
+        ca_bundle: Option<&str>,
+    ) -> Result<EsClient, ApiErr> {
+        let payload =
+            self.check_manual_target(url, insecure, ca_bundle, Some(ClusterAuthMode::Basic))?;
+        self.build_manual_client(&payload)
+    }
+
+    fn build_manual_client(&self, payload: &ConnectPayload) -> Result<EsClient, ApiErr> {
         let ca_pem = payload
             .ca_bundle
             .as_ref()
             .and_then(|name| self.ca_bundles.get(name))
             .map(|pem| pem.as_ref().clone());
-        let client = EsClient::new(
+        Ok(EsClient::new(
             &EsTarget {
                 base_url: payload.url.clone(),
                 insecure: payload.insecure,
                 ca_pem,
             },
             self.client_options.clone(),
-        )?;
+        )?)
+    }
+
+    fn manual_client(&self, payload: ConnectPayload) -> Result<EsClient, ApiErr> {
+        if let Some(client) = self.touch_manual(&payload) {
+            return Ok(client);
+        }
+        // Built outside the lock: constructing a TLS client is not free.
+        let client = self.build_manual_client(&payload)?;
         let mut manual = self.manual.lock().unwrap_or_else(|e| e.into_inner());
         manual.tick += 1;
         let tick = manual.tick;
@@ -590,9 +619,11 @@ pub fn spawn_background_tasks(state: &Arc<AppState>) {
             state.data_stream_cache.sweep();
             state.data_stream_stats_cache.sweep();
             state.relocation_cache.sweep();
+            state.allocation_cache.sweep();
             state.ops_insight.sweep();
             state.health_check.sweep();
             state.force_merge.sweep();
+            state.merge_monitor.sweep();
             state.capability_cache.sweep();
             if stats.released + stats.removed > 0 {
                 tracing::debug!(

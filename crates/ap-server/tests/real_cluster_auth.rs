@@ -140,14 +140,24 @@ async fn basic_mode_signs_in_to_elasticsearch_9_without_ldap() {
 
 #[tokio::test]
 async fn mode_none_against_a_secured_cluster_asks_for_credentials() {
-    if !reachable(9201) {
-        eprintln!("SKIPPED: no Elasticsearch on localhost:9201");
+    // Whichever of ES 8 / ES 9 is up in this turn (only one cluster runs at a time).
+    let Some(port) = [9201u16, 9202].into_iter().find(|p| reachable(*p)) else {
+        eprintln!("SKIPPED: no Elasticsearch on localhost:9201 or 9202");
         return;
-    }
-    let h = harness("https://localhost:9201", "none", true);
+    };
+    let h = harness(&format!("https://localhost:{port}"), "none", true);
     let r = h.get("/api/c/real/summary").await;
     if r.status == StatusCode::SERVICE_UNAVAILABLE {
-        eprintln!("SKIPPED: localhost:9201 is not answering");
+        eprintln!("SKIPPED: localhost:{port} is not answering");
+        return;
+    }
+    // ReadonlyREST 1.72 answers a request without credentials with 403 `forbidden_response`
+    // (docs/CONFIGURATION.md 4.8: it is not told apart from a refusal); every other stack with 401.
+    let ror_172 = r.status == StatusCode::FORBIDDEN
+        && std::env::var("APERIO_REAL_STACK").is_ok_and(|s| s.starts_with("ror"))
+        && r.value()["error"]["es"]["type"] == "forbidden_response";
+    if ror_172 {
+        assert_eq!(r.error_kind(), "forbidden");
         return;
     }
     assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{:?}", r.value());

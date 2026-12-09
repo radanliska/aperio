@@ -105,6 +105,32 @@ export function saveNodeUnits(units: NodeUnits): void {
   storage.setJson(KEY_NODE_UNITS, units);
 }
 
+// --- Indices table: the indexing and search rate columns (they cost one extra counter read per refresh) ---
+const KEY_INDEX_RATES = 'ap.indexRates';
+
+export function loadIndexRates(): boolean {
+  return storage.getJson<unknown>(KEY_INDEX_RATES, false) === true;
+}
+
+export function saveIndexRates(on: boolean): void {
+  storage.setJson(KEY_INDEX_RATES, on);
+}
+
+// --- Nodes: the network traffic columns (one extra `_nodes/stats` read per refresh) ---
+const KEY_NODE_NET = 'ap.nodeNet';
+
+/** Which network traffic the Nodes table and the Relocating node cards show: `off`, `transport` (node-to-node), or `http` (client payload). */
+export type NodeNetMode = 'off' | 'transport' | 'http';
+
+export function loadNodeNet(): NodeNetMode {
+  const v = storage.getJson<unknown>(KEY_NODE_NET, 'transport');
+  return v === 'off' || v === 'http' ? v : 'transport';
+}
+
+export function saveNodeNet(mode: NodeNetMode): void {
+  storage.setJson(KEY_NODE_NET, mode);
+}
+
 // --- ILM policies: retention as one bar column or as one column per tier ---
 const KEY_RETENTION_VIEW = 'ap.ilmRetention';
 
@@ -133,4 +159,15 @@ export function loadPolicyView(): PolicyView {
 
 export function savePolicyView(view: PolicyView): void {
   storage.setJson(KEY_POLICY_VIEW, view);
+}
+
+// --- Browser notifications when a long action ends (opt-in, off by default) ---
+const KEY_NOTIFY = 'ap.notifyEnded';
+
+export function loadNotifyEnabled(): boolean {
+  return storage.getJson<unknown>(KEY_NOTIFY, false) === true;
+}
+
+export function saveNotifyEnabled(on: boolean): void {
+  storage.setJson(KEY_NOTIFY, on);
 }

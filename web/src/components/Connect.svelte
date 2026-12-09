@@ -15,6 +15,7 @@
   import { loadLastCluster, loadManualForm, saveLastCluster, saveManualForm } from '../lib/prefs';
   import { clusterHash, loginHash } from '../lib/route';
   import { navigate } from '../lib/router.svelte';
+  import ConnectionTest from './ConnectionTest.svelte';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
 
@@ -30,6 +31,9 @@
   let accountCheck = $state<AccountCheck>(saved.account_check);
   let busy = $state(false);
   let connectError = $state.raw<unknown>(null);
+  /** The predefined cluster whose connection test is open, and whether the one of the typed address is. */
+  let probeCluster = $state<string | null>(null);
+  let probeUrl = $state(false);
 
   onMount(() => {
     void clusters.load();
@@ -108,9 +112,21 @@
                   <span class="badge" title="TLS certificate verification is disabled for this cluster">INSECURE</span>
                 {/if}
               </button>
+              <button
+                type="button"
+                class="linkish"
+                aria-expanded={probeCluster === c.id}
+                data-testid="probe-open-{c.id}"
+                onclick={() => (probeCluster = probeCluster === c.id ? null : c.id)}>Test connection</button
+              >
             </li>
           {/each}
         </ul>
+        {#if probeCluster}
+          {#key probeCluster}
+            <ConnectionTest cluster={probeCluster} title="Test connection to {clusters.nameOf(probeCluster) ?? probeCluster}" />
+          {/key}
+        {/if}
       {/if}
     </section>
 
@@ -199,12 +215,18 @@
           {#if connectError}
             <ErrorView error={connectError} compact />
           {/if}
-          <div>
+          <div class="actions">
             <button type="submit" class="primary" disabled={busy || !url.trim()}>
               {busy ? 'Connecting…' : 'Connect'}
             </button>
+            <button type="button" aria-expanded={probeUrl} data-testid="probe-open-url" disabled={!url.trim()} onclick={() => (probeUrl = !probeUrl)}>
+              Test connection
+            </button>
           </div>
         </form>
+        {#if probeUrl}
+          <ConnectionTest {url} insecure={allowInsecure && insecure} {caBundle} />
+        {/if}
       {/if}
     </section>
   {/if}
@@ -249,6 +271,27 @@
   }
   .resume {
     margin: 0;
+  }
+  ul.clusters li {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .linkish {
+    border: none;
+    background: none;
+    padding: 0 4px;
+    color: var(--accent);
+    font-size: 12px;
+    cursor: pointer;
+    text-decoration: underline;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
   }
   ul.clusters {
     list-style: none;

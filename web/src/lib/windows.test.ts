@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { AFFECTED_STATES, affectedOnly, clickShardState, shardChipPressed, toggleAffected } from './windows';
+import {
+  AFFECTED_STATES,
+  INDEX_RATE_SORTS,
+  affectedOnly,
+  clickShardState,
+  copyIndexQuery,
+  hasIndexFilter,
+  indexRateParams,
+  resetIndexFilter,
+  shardChipPressed,
+  toggleAffected,
+  type IndexQuery,
+} from './windows';
 
 describe('affected indices toggle', () => {
   const view = (shardState: string[], status: string[] = []) => ({ shardState, status });
@@ -32,5 +44,34 @@ describe('affected indices toggle', () => {
     const closed = view([], ['close']);
     toggleAffected(closed);
     expect(closed.shardState).toEqual([]);
+  });
+});
+
+describe('the rate columns of the index list', () => {
+  const q = (extra: Partial<IndexQuery> = {}): IndexQuery => ({ sort: 'name', dir: 'asc', q: '', health: [], status: [], shardState: [], ...extra });
+
+  it('sends nothing while the rates are off, so the server reads no counter', () => {
+    expect(indexRateParams(q())).toEqual({ rates: undefined, writing: undefined });
+    expect(indexRateParams(q({ rates: false, writing: false }))).toEqual({ rates: undefined, writing: undefined });
+  });
+
+  it('asks for the rates with the switch, and "writing now" implies them', () => {
+    expect(indexRateParams(q({ rates: true }))).toEqual({ rates: true, writing: undefined });
+    expect(indexRateParams(q({ writing: true }))).toEqual({ rates: true, writing: true });
+  });
+
+  it('counts "writing now" as a filter and resets it with the others', () => {
+    const v = q({ rates: true, writing: true });
+    expect(hasIndexFilter(v)).toBe(true);
+    resetIndexFilter(v);
+    expect(v.writing).toBe(false);
+    expect(hasIndexFilter(v)).toBe(false);
+    expect(v.rates).toBe(true);
+  });
+
+  it('copies the rate state, and names the two rate sorts', () => {
+    expect(copyIndexQuery(q({ rates: true, writing: true }))).toMatchObject({ rates: true, writing: true });
+    expect(copyIndexQuery(q())).toMatchObject({ rates: false, writing: false });
+    expect([...INDEX_RATE_SORTS]).toEqual(['indexing', 'search']);
   });
 });

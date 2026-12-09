@@ -164,8 +164,9 @@ pub struct IlmIndexQuery {
     pub sort: Option<String>,
     /// `asc` (default) or `desc`.
     pub dir: Option<String>,
-    /// Index name filter: a substring, or a pattern over the whole name when it contains `*`.
-    /// Sent to Elasticsearch as the index expression, so only matching indices are fetched.
+    /// Free text over every column of the table: whitespace separated words that all have to be
+    /// found (case-insensitive substrings), or `*` patterns that match one value whole. Runs on
+    /// the cached table; Elasticsearch is always asked for all the indices.
     pub q: Option<String>,
     /// Only indices that have a policy; defaults to true.
     pub only_managed: Option<bool>,
@@ -226,8 +227,8 @@ pub struct IlmIndexWindow {
     pub version: u64,
     #[ts(type = "number")]
     pub taken_at: i64,
-    /// Indices Elasticsearch returned for the name filter, `only_managed`, and `only_errors`
-    /// (at most 50000 are kept).
+    /// Indices Elasticsearch returned for `only_managed` and `only_errors` (at most 50000 are
+    /// kept); the free-text filter `q` runs on this table and shows in `matched`.
     pub total: u32,
     /// Rows after the phase and policy filters.
     pub matched: u32,

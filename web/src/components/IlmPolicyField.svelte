@@ -3,7 +3,7 @@
   // The "ILM policy" field of the index settings editor: a picker over the policy list that stages
   // `index.lifecycle.name` (and a button that stages its removal), instead of typing the key. The
   // change goes through the same review and confirmation as every other staged setting.
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { IlmPolicyWindow } from '../api-types/IlmPolicyWindow';
   import { api } from '../lib/api';
   import { policyNameProblem } from '../lib/ilm';
@@ -21,6 +21,7 @@
     placeholder: 'Search the policies',
     stage: 'Stage policy',
     clear: 'Remove policy',
+    assign: 'Assign policy…',
     undo: 'Undo',
     staged: 'staged',
     removeStaged: 'removal staged',
@@ -48,6 +49,15 @@
   let typed = $state(untrack(() => (typeof explicit[POLICY_KEY] === 'string' ? (explicit[POLICY_KEY] as string) : '')));
   let names = $state.raw<string[] | null>(null);
   let failed = $state(false);
+  let opened = $state(false);
+  /** An index without a policy and without a staged change shows one line until a policy is assigned. */
+  const collapsed = $derived(current === null && edit === undefined && !opened);
+
+  async function open() {
+    opened = true;
+    await tick();
+    document.querySelector<HTMLInputElement>('[data-testid="ilm-field-policy-input"]')?.focus();
+  }
 
   $effect(() => {
     const controller = new AbortController();
@@ -76,19 +86,22 @@
   }
 </script>
 
-<div class="field" data-testid="ilm-field">
+<div class="field" class:one-line={collapsed} data-testid="ilm-field">
   <div class="head">
     <strong>{TEXT.label}</strong>
     <Hint text={TEXT.hint} label={TEXT.hintLabel} />
-    <span class="muted">{TEXT.current}:</span>
+    {#if !collapsed}<span class="muted">{TEXT.current}:</span>{/if}
     <code class:del={edit !== undefined} data-testid="ilm-field-current">{current ?? TEXT.none}</code>
     {#if edit?.kind === 'set'}
       <span class="muted">&rarr;</span> <code class="ins" data-testid="ilm-field-staged">{shown}</code>
       <span class="tag">{TEXT.staged}</span>
     {:else if edit?.kind === 'reset'}
       <span class="tag" data-testid="ilm-field-staged">{TEXT.removeStaged}</span>
+    {:else if collapsed}
+      <button type="button" disabled={disabled} title={reason} onclick={open} data-testid="ilm-field-assign">{TEXT.assign}</button>
     {/if}
   </div>
+  {#if !collapsed}
   <div class="row">
     {#if names === null}
       <div class="muted"><Loading text={TEXT.loading} /></div>
@@ -105,16 +118,19 @@
         />
       </div>
       <button type="button" disabled={disabled || name === '' || invalid} title={reason} onclick={stage} data-testid="ilm-field-stage">{TEXT.stage}</button>
+      {#if current !== null || edit !== undefined}
       <button
         type="button"
-        disabled={disabled || (current === null && edit === undefined) || edit?.kind === 'reset'}
+        disabled={disabled || edit?.kind === 'reset'}
         title={reason}
         onclick={() => (current === null ? edits.discard(POLICY_KEY) : edits.reset(POLICY_KEY))}
         data-testid="ilm-field-clear">{TEXT.clear}</button
       >
+      {/if}
       {#if edit}<button type="button" onclick={() => ((typed = current ?? ''), edits.discard(POLICY_KEY))} data-testid="ilm-field-undo">{TEXT.undo}</button>{/if}
     {/if}
   </div>
+  {/if}
   {#if failed}<p class="muted" role="status">{TEXT.loadFailed}</p>{/if}
   {#if invalid}<p class="problem" role="alert" data-testid="ilm-field-invalid">{TEXT.invalid}</p>{/if}
   {#if unknown}<p class="warn" data-testid="ilm-field-unknown">{TEXT.unknown}</p>{/if}
@@ -130,6 +146,10 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+  }
+  .field.one-line {
+    padding-top: 4px;
+    padding-bottom: 4px;
   }
   .head,
   .row {

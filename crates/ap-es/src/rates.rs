@@ -36,8 +36,9 @@ use crate::opsinsight::{
     HISTORY_POINTS, OpsInsightCache, RATE_WINDOW_MS, bad, fetch_parse, json_err, len32, run_build,
     sum_opt,
 };
-use crate::query::{NameMatcher, QueryError};
+use crate::query::QueryError;
 use crate::sampling::{MIN_RATE_ELAPSED_MS, Ring, Stamped, rate_between};
+use crate::search::{Terms, values_lower};
 use crate::snapshot::now_ms;
 use crate::sort::SortDir;
 
@@ -56,7 +57,11 @@ const SERIES_RATES: &str = "rates";
 const SEP: char = '\u{1f}';
 
 const NODE_RATES_PATH: &str = "/_nodes/stats/indices?filter_path=nodes.*.name,nodes.*.indices.indexing.index_total,nodes.*.indices.indexing.delete_total,nodes.*.indices.search.query_total,nodes.*.indices.search.fetch_total,nodes.*.indices.get.total";
-const CAT_COLUMNS: &str = "index,indexing.index_total,search.query_total,docs.count,store.size";
+/// `pri.indexing.index_total` is the counter of the primary shards only (a document indexed on
+/// every copy counts once): it feeds the rate columns of the Indices table. The other users of
+/// the sample (Rates, the grid, the data streams) keep the all-copies counter `indexing.index_total`.
+const CAT_COLUMNS: &str =
+    "index,indexing.index_total,pri.indexing.index_total,search.query_total,docs.count,store.size";
 
 fn cat_indices_path(target: Option<&str>) -> String {
     let target = target
@@ -214,7 +219,7 @@ enum NodeSort {
 pub struct RatesParsed {
     sort: NodeSort,
     dir: SortDir,
-    matcher: NameMatcher,
+    terms: Terms,
 }
 
 impl RatesParsed {
@@ -239,7 +244,7 @@ impl RatesParsed {
         Ok(Self {
             sort,
             dir,
-            matcher: NameMatcher::new(text),
+            terms: Terms::new(text),
         })
     }
 }
@@ -250,7 +255,7 @@ impl Default for RatesParsed {
         Self {
             sort: NodeSort::Indexing,
             dir: SortDir::Desc,
-            matcher: NameMatcher::Any,
+            terms: Terms::new(None),
         }
     }
 }
@@ -328,8 +333,9 @@ pub fn build_rates(raw: &RatesRaw, ring: &Ring, q: &RatesParsed) -> RatesRespons
         })
         .collect();
     let nodes_total = len32(nodes.len());
-    if !q.matcher.is_any() {
-        nodes.retain(|n| q.matcher.matches(&n.node.to_lowercase()));
+    if !q.terms.is_any() {
+        // Every column of the row: the name, the rates, the share, and the deviation.
+        nodes.retain(|n| q.terms.matches(&values_lower(n)));
     }
     nodes.sort_by(|a, b| {
         let primary = match q.sort {
@@ -388,6 +394,8 @@ pub fn build_rates(raw: &RatesRaw, ring: &Ring, q: &RatesParsed) -> RatesRespons
 pub struct IndexRow {
     pub name: String,
     pub indexing: Option<u64>,
+    /// Indexing counter of the primary shards only.
+    pub pri_indexing: Option<u64>,
     pub search: Option<u64>,
     pub docs: Option<u64>,
     pub size: Option<u64>,
@@ -427,6 +435,12 @@ struct CatCounterRow {
     )]
     indexing: Option<u64>,
     #[serde(
+        rename = "pri.indexing.index_total",
+        default,
+        deserialize_with = "lenient_u64"
+    )]
+    pri_indexing: Option<u64>,
+    #[serde(
         rename = "search.query_total",
         default,
         deserialize_with = "lenient_u64"
@@ -446,6 +460,7 @@ pub fn parse_index_counters(body: &[u8]) -> Result<Stamped<IndexCounters>, EsErr
         .map(|r| IndexRow {
             name: r.index,
             indexing: r.indexing,
+            pri_indexing: r.pri_indexing,
             search: r.search,
             docs: r.docs,
             size: r.size,
@@ -482,6 +497,8 @@ pub struct IndexRatesParsed {
     limit: usize,
     /// Lower-cased: index and data stream names are lower-case in Elasticsearch.
     q: Option<String>,
+    /// The words of `q`: every one has to match some column of the row.
+    terms: Terms,
 }
 
 impl IndexRatesParsed {
@@ -524,6 +541,7 @@ impl IndexRatesParsed {
             dir,
             limit: limit as usize,
             q: text.map(str::to_lowercase),
+            terms: Terms::new(text),
         })
     }
 
@@ -568,6 +586,8 @@ struct Rated<'a> {
     name: &'a str,
     row: usize,
     indexing: Option<f64>,
+    /// Primary shards only.
+    pri_indexing: Option<f64>,
     search: Option<f64>,
 }
 
@@ -599,6 +619,7 @@ fn diff_counters<'a>(
                 name: &row.name,
                 row: i,
                 indexing: rate(b.indexing, row.indexing),
+                pri_indexing: rate(b.pri_indexing, row.pri_indexing),
                 search: rate(b.search, row.search),
             },
             // New in the latest sample: no rate.
@@ -606,6 +627,7 @@ fn diff_counters<'a>(
                 name: &row.name,
                 row: i,
                 indexing: None,
+                pri_indexing: None,
                 search: None,
             },
         });
@@ -678,7 +700,19 @@ pub fn build_index_rates(
             .rated
             .iter()
             .filter(|r| match &q.q {
-                Some(text) => cur.value.rows[r.row].name.contains(text.as_str()),
+                Some(_) => {
+                    let row = &cur.value.rows[r.row];
+                    // The name first; the other columns only for a row it did not satisfy.
+                    q.terms.matches_with(&row.name, || {
+                        Some(values_lower(&IndexRateRow {
+                            index: row.name.clone(),
+                            indexing_per_s: r.indexing,
+                            search_per_s: r.search,
+                            docs: row.docs,
+                            size_bytes: row.size,
+                        }))
+                    })
+                }
                 // Without a name filter only indices that are doing something are interesting.
                 None => q.is_active(r.indexing, r.search),
             })
@@ -706,6 +740,100 @@ pub fn build_index_rates(
         matching: count,
         truncated: cur.value.truncated,
         rows: matching.iter().map(|r| row_of(&cur.value, r)).collect(),
+    }
+}
+
+// ---------------------------------------------------------------- indices: table columns
+
+/// The rate columns of the Indices table: per index the documents indexed per second into the
+/// primary shards and the search queries per second over all copies, by name. Built from the same
+/// counter pair as the busiest list of Rates. A counter that decreased between the samples (a
+/// shard was relocated or restarted, the index was deleted and recreated) gives no rate for that
+/// step, never a negative one; an index that is new in the latest sample has none either.
+#[derive(Debug, Clone)]
+pub struct IndexRates {
+    /// Epoch milliseconds of the latest sample (part of the version of an answer that uses it).
+    pub at_ms: i64,
+    /// False until two samples at least a second apart exist: every rate is then unknown.
+    pub ready: bool,
+    /// Seconds the rates are averaged over.
+    pub window_s: Option<f64>,
+    cur: std::sync::Arc<Stamped<IndexCounters>>,
+    /// `(indexing, search)` per row of `cur`.
+    rates: Vec<(Option<f64>, Option<f64>)>,
+}
+
+impl IndexRates {
+    /// `(indexing per s, search per s)` of the index `name`; `None` for an index the sample does not list.
+    pub fn get(&self, name: &str) -> Option<(Option<f64>, Option<f64>)> {
+        let at = self
+            .cur
+            .value
+            .rows
+            .binary_search_by(|r| r.name.as_str().cmp(name))
+            .ok()?;
+        self.rates.get(at).copied()
+    }
+
+    /// True when the index indexed documents between the samples.
+    pub fn is_writing(&self, name: &str) -> bool {
+        self.get(name)
+            .is_some_and(|(indexing, _)| indexing.is_some_and(|v| v > 0.0))
+    }
+
+    /// Rates given directly (tests and fixtures): `(name, indexing, search)`.
+    pub fn from_rates(
+        at_ms: i64,
+        window_s: Option<f64>,
+        rows: impl IntoIterator<Item = (String, Option<f64>, Option<f64>)>,
+    ) -> Self {
+        let mut rows: Vec<(String, Option<f64>, Option<f64>)> = rows.into_iter().collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        let rates = rows.iter().map(|r| (r.1, r.2)).collect();
+        let counters = IndexCounters {
+            rows: rows
+                .into_iter()
+                .map(|(name, _, _)| IndexRow {
+                    name,
+                    indexing: None,
+                    pri_indexing: None,
+                    search: None,
+                    docs: None,
+                    size: None,
+                })
+                .collect(),
+            truncated: false,
+        };
+        Self {
+            at_ms,
+            ready: window_s.is_some(),
+            window_s,
+            cur: std::sync::Arc::new(Stamped {
+                at_ms,
+                value: counters,
+            }),
+            rates,
+        }
+    }
+}
+
+/// The rates of every index of `cur` against `base`. Pure.
+pub fn build_index_table_rates(
+    base: Option<&Stamped<IndexCounters>>,
+    cur: std::sync::Arc<Stamped<IndexCounters>>,
+) -> IndexRates {
+    let diff = diff_counters(base, &cur);
+    let rates = diff
+        .rated
+        .iter()
+        .map(|r| (r.pri_indexing, r.search))
+        .collect();
+    IndexRates {
+        at_ms: cur.at_ms,
+        ready: diff.window_s.is_some(),
+        window_s: diff.window_s,
+        rates,
+        cur,
     }
 }
 
@@ -828,7 +956,16 @@ pub fn build_data_stream_rates(
         rows = by_stream
             .into_iter()
             .filter(|(name, s)| match &q.q {
-                Some(text) => name.contains(text.as_str()),
+                Some(_) => q.terms.matches_with(name, || {
+                    Some(values_lower(&DataStreamRateRow {
+                        data_stream: (*name).to_owned(),
+                        backing_indices: s.backing,
+                        indexing_per_s: s.indexing,
+                        search_per_s: s.search,
+                        docs: s.docs,
+                        size_bytes: s.size,
+                    }))
+                }),
                 None => q.is_active(s.indexing, s.search),
             })
             .map(|(name, s)| DataStreamRateRow {
@@ -1032,6 +1169,19 @@ impl OpsInsightCache {
         run_build(move || index_activity(pair.base.as_deref(), &pair.cur)).await
     }
 
+    /// The rate columns of the Indices table (the same shared `_cat/indices` call and counter
+    /// pair as the busiest list; a failure is the caller's to ignore, the table never depends on it).
+    pub async fn index_table_rates(
+        &self,
+        client: &EsClient,
+        auth: &BasicAuth,
+        cluster: &str,
+        user_key: &str,
+    ) -> Result<IndexRates, EsError> {
+        let pair = self.index_pair(client, auth, cluster, user_key).await?;
+        run_build(move || build_index_table_rates(pair.base.as_deref(), pair.cur)).await
+    }
+
     /// The busiest indices.
     pub async fn index_rates(
         &self,
@@ -1227,6 +1377,28 @@ mod tests {
     }
 
     #[test]
+    fn node_rows_free_text_searches_every_column() {
+        // Search per second is 8, 0, 2, 5 for Hot-1, hot-2, warm-1, cold-1.
+        assert_eq!(
+            node_names(&node_query(Some("name"), None, Some("hot 11.11"))),
+            ["Hot-1"]
+        );
+        assert_eq!(
+            node_names(&node_query(Some("name"), None, Some("WARM-1 2"))),
+            ["warm-1"]
+        );
+        assert_eq!(
+            node_names(&node_query(Some("name"), None, Some("cold 5"))),
+            ["cold-1"]
+        );
+        assert!(node_names(&node_query(None, None, Some("cold 8"))).is_empty());
+        assert_eq!(
+            node_names(&node_query(Some("name"), None, Some("hot-*"))),
+            ["Hot-1", "hot-2"]
+        );
+    }
+
+    #[test]
     fn node_rows_sort_by_every_key_with_name_ties() {
         // Default: indexing descending, ties by name.
         assert_eq!(
@@ -1312,6 +1484,7 @@ mod tests {
                 .map(|(n, i, s, d, z)| IndexRow {
                     name: (*n).to_owned(),
                     indexing: Some(*i),
+                    pri_indexing: Some(*i),
                     search: Some(*s),
                     docs: Some(*d),
                     size: Some(*z),
@@ -1376,6 +1549,31 @@ mod tests {
         // The cap keeps the best rows of the chosen order.
         assert_eq!(index_rows("size", None, Some(2)), ["c", "a"]);
         assert_eq!(index_rows("size", Some("asc"), Some(1)), ["b"]);
+    }
+
+    #[test]
+    fn busiest_indices_free_text_searches_every_column() {
+        let (base, cur) = index_fixture();
+        let run = |text: &str| -> Vec<String> {
+            let parsed = IndexRatesParsed::parse(&IndexRatesQuery {
+                sort: Some("name".to_owned()),
+                q: Some(text.to_owned()),
+                ..IndexRatesQuery::default()
+            })
+            .unwrap();
+            build_index_rates(Some(&base), &cur, &parsed)
+                .rows
+                .into_iter()
+                .map(|r| r.index)
+                .collect()
+        };
+        // The name, and the figures of the row: documents, size, and the rates.
+        assert_eq!(run("c"), ["c"]);
+        assert_eq!(run("900"), ["c"]);
+        assert_eq!(run("a 3"), ["a"]);
+        assert_eq!(run("b 5 20"), ["b"]);
+        assert!(run("c 3").is_empty());
+        assert!(run("zzz").is_empty());
     }
 
     #[test]
@@ -1470,5 +1668,119 @@ mod tests {
         let first = build_stream_rates(None, &cur);
         assert!(!first.ready);
         assert_eq!(first.get("big"), Some((None, None)));
+    }
+
+    /// Captured-style `_cat/indices` answer: numbers are strings, a closed index has nulls.
+    const CAT_BODY: &str = r#"[
+        {"index":"logs-a","indexing.index_total":"2000","pri.indexing.index_total":"1000","search.query_total":"90","docs.count":"10","store.size":"512"},
+        {"index":"closed-1","indexing.index_total":null,"pri.indexing.index_total":null,"search.query_total":null,"docs.count":null,"store.size":null}
+    ]"#;
+
+    #[test]
+    fn cat_counters_keep_primary_and_total_separately() {
+        let parsed = parse_index_counters(CAT_BODY.as_bytes()).expect("parse");
+        let rows = &parsed.value.rows;
+        let logs = rows.iter().find(|r| r.name == "logs-a").expect("row");
+        assert_eq!(logs.indexing, Some(2000));
+        assert_eq!(logs.pri_indexing, Some(1000));
+        assert_eq!(logs.search, Some(90));
+        let closed = rows.iter().find(|r| r.name == "closed-1").expect("row");
+        assert_eq!(
+            (closed.indexing, closed.pri_indexing, closed.search),
+            (None, None, None)
+        );
+        assert!(CAT_COLUMNS.contains("pri.indexing.index_total"));
+    }
+
+    /// Primary counters of `a` (steady 5/s), `b` (reset), `c` (new), `d` (closed).
+    fn table_pair() -> (
+        Stamped<IndexCounters>,
+        std::sync::Arc<Stamped<IndexCounters>>,
+    ) {
+        let row = |n: &str, total: Option<u64>, pri: Option<u64>, q: Option<u64>| IndexRow {
+            name: n.to_owned(),
+            indexing: total,
+            pri_indexing: pri,
+            search: q,
+            docs: None,
+            size: None,
+        };
+        let base = Stamped {
+            at_ms: 0,
+            value: IndexCounters {
+                rows: vec![
+                    row("a", Some(200), Some(100), Some(0)),
+                    row("b", Some(9_000), Some(5_000), Some(50)),
+                    row("d", None, None, None),
+                ],
+                truncated: false,
+            },
+        };
+        let cur = std::sync::Arc::new(Stamped {
+            at_ms: 10_000,
+            value: IndexCounters {
+                rows: vec![
+                    row("a", Some(400), Some(150), Some(30)),
+                    // The shard moved: the counter started over.
+                    row("b", Some(80), Some(40), Some(10)),
+                    row("c", Some(10), Some(10), Some(10)),
+                    row("d", None, None, None),
+                ],
+                truncated: false,
+            },
+        });
+        (base, cur)
+    }
+
+    #[test]
+    fn table_rates_use_primaries_and_survive_resets() {
+        let (base, cur) = table_pair();
+        let r = build_index_table_rates(Some(&base), cur);
+        assert!(r.ready);
+        assert_eq!(r.at_ms, 10_000);
+        assert_eq!(r.window_s, Some(10.0));
+        // Primaries 100 -> 150 in 10 s is 5/s (the all-copies counter would say 20/s); queries 3/s.
+        assert_eq!(r.get("a"), Some((Some(5.0), Some(3.0))));
+        // A decrease is a reset: no rate for that step, never a negative or a huge one.
+        assert_eq!(r.get("b"), Some((None, None)));
+        // New in the latest sample, closed, and unknown indices have no rate.
+        assert_eq!(r.get("c"), Some((None, None)));
+        assert_eq!(r.get("d"), Some((None, None)));
+        assert_eq!(r.get("missing"), None);
+        assert!(r.is_writing("a"));
+        assert!(!r.is_writing("b"));
+        assert!(!r.is_writing("missing"));
+    }
+
+    #[test]
+    fn table_rates_are_not_ready_with_one_sample_or_a_short_span() {
+        let (base, cur) = table_pair();
+        let one = build_index_table_rates(None, std::sync::Arc::clone(&cur));
+        assert!(!one.ready);
+        assert_eq!(one.window_s, None);
+        assert_eq!(one.get("a"), Some((None, None)));
+        let close = Stamped {
+            at_ms: 9_500,
+            ..base
+        };
+        let short = build_index_table_rates(Some(&close), cur);
+        assert!(!short.ready);
+        assert_eq!(short.get("a"), Some((None, None)));
+    }
+
+    #[test]
+    fn from_rates_looks_up_by_name() {
+        let r = IndexRates::from_rates(
+            5,
+            Some(10.0),
+            [
+                ("z".to_owned(), Some(1.0), None),
+                ("m".to_owned(), None, Some(2.0)),
+            ],
+        );
+        assert!(r.ready);
+        assert_eq!(r.get("z"), Some((Some(1.0), None)));
+        assert_eq!(r.get("m"), Some((None, Some(2.0))));
+        assert_eq!(r.get("q"), None);
     }
 }

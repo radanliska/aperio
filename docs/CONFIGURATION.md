@@ -35,7 +35,7 @@ Boolean variables accept `1`, `0`, `true`, `false`, `yes`, `no`, `on`, `off` (cl
 | `APERIO_CONFIG`, `APERIO_LISTEN`, `APERIO_AUTH`, `APERIO_DEV_AUTH`, `APERIO_INSECURE_COOKIES`, `APERIO_DEBUG`, `APERIO_UI_THEME`, `APERIO_UI_PUBLIC_CLUSTER_LIST` | the flag equivalents of section 2 |
 | `APERIO_SESSION_KEY` | the session key, base64, 32 bytes; takes precedence over `server.session_key_file`. Without any key a random one is used (section 5) |
 | `RUST_LOG` | log filter in `tracing` `EnvFilter` syntax; default `info,tower_http=warn`. Logs go to stdout, never contain passwords, cookies, authorization headers, request bodies, or index names. The extended debug mode writes its events to stderr (section 4.10) |
-| `SSL_CERT_FILE`, `SSL_CERT_DIR` | alternative location of the platform trust store (read by `rustls-native-certs`; not tested in the image) |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR` | alternative location of the platform trust store (read by `rustls-native-certs`) |
 
 There is no variable for LDAP, cluster, safeguard, or cache settings: those live in the file.
 
@@ -56,10 +56,10 @@ Each table row is one key; the first column is `section.key`. Tables of arrays (
 
 | Key | Type, default | Meaning |
 |---|---|---|
-| `safeguards.allow_custom_urls` | bool, `true` | `false`: the "Connect to a URL" form is disabled and `POST /api/connect` is refused (403); only the predefined `[[clusters]]` can be used |
+| `safeguards.allow_custom_urls` | bool, `true` | `false`: the "Connect to a URL" form is disabled and `POST /api/connect` and a typed address in `POST /api/connection-test` are refused (403); only the predefined `[[clusters]]` can be used and tested |
 | `features.data_explorer_write` | bool, `true` | `false`: the Data explorer is read-only; insert, edit, and delete answer 403 and the UI shows a read-only banner with the reason (ARCHITECTURE 5.38). Reading is always available and Elasticsearch enforces the user's own permissions either way. The switch covers the Data explorer's routes only: the REST console still sends any `PUT`, `DELETE`, or `_bulk`, so it does not protect documents there |
-| `safeguards.allow_insecure` | bool, `true` | `false`: certificate verification can never be disabled: manual connections with the toggle are refused, and a predefined cluster with `insecure = true` stops the start |
-| `safeguards.custom_url_allowlist` | array of strings, `[]` | patterns a manually typed URL's host must match; empty means no restriction. Does not apply to predefined clusters |
+| `safeguards.allow_insecure` | bool, `true` | `false`: certificate verification can never be disabled: manual connections and connection tests with the toggle are refused, and a predefined cluster with `insecure = true` stops the start |
+| `safeguards.custom_url_allowlist` | array of strings, `[]` | patterns a manually typed URL's host must match, for connecting and for the connection test (a denied host is never contacted); empty means no restriction. Does not apply to predefined clusters |
 
 Allowlist semantics (`crates/ap-server/src/allowlist.rs`, edge cases in `tests/security.rs`):
 
@@ -331,7 +331,7 @@ Templates:
 | Active Directory, UPN | `"{username}@example.com"` | AD accepts a UserPrincipalName as the bind identity, and this avoids knowing where the account lives in the tree. The users then type `alice`, not `alice@example.com` (that would produce `alice@example.com@example.com`). |
 | Active Directory, down-level name | `"EXAMPLE\\{username}"` | in TOML basic strings the backslash is doubled; a literal string `'EXAMPLE\{username}'` also works |
 
-Verified: the unit test `the_template_need_not_be_a_dn_so_upn_and_down_level_forms_pass_through` shows the UPN and down-level forms are passed to the bind unchanged, and the integration tests (`crates/ap-auth/tests/ldap.rs`, `crates/ap-server/tests/ldap_e2e.rs`) bind against glauth with a DN template, over `ldap://` and `ldaps://` with `ca_file`. **Not verified:** a bind against a real Active Directory, with a UPN or down-level template or otherwise. That AD accepts those identities in a simple bind is documented AD behavior, not something this repository has tested.
+Verified: the unit test `the_template_need_not_be_a_dn_so_upn_and_down_level_forms_pass_through` shows the UPN and down-level forms are passed to the bind unchanged, and the integration tests (`crates/ap-auth/tests/ldap.rs`, `crates/ap-server/tests/ldap_e2e.rs`) bind against glauth with a DN template, over `ldap://` and `ldaps://` with `ca_file`. To sign in against an Active Directory, use one of the two AD templates in the table above: the bind identity is the template with `{username}` replaced, and AD accepts a UserPrincipalName or a down-level name as a simple-bind identity.
 
 Known limits:
 

@@ -108,7 +108,7 @@ test('density map: role buttons narrow the node columns, hide empty rows, and "S
   const hints = page.locator(`${GRID} .rolebar [data-testid="hint"]`);
   await expect(hints).toHaveCount(3);
   await hints.first().focus();
-  await expect(page.locator(`${GRID} .rolebar [data-testid="hint-text"]`)).toContainText('column for unassigned shards always stays');
+  await expect(page.locator(`${GRID} .rolebar [data-testid="hint-text"]`)).toContainText('column for unassigned shards stays while there are unassigned shards');
   await hints.last().focus();
   await expect(page.locator(`${GRID} .rolebar [data-testid="hint-text"]`)).toContainText('no shard on the shown nodes');
   await shot(page, 'node-type-grid-hint');
@@ -146,14 +146,14 @@ test('the selection starts fresh on every tab change; the other filters and the 
 
   // The Nodes tab: its roles are cleared on the way out as well, its name box is kept.
   await openNodes(page);
-  await page.getByPlaceholder('Filter by name (substring or * glob)').fill('es-warm');
+  await page.getByPlaceholder(/Filter by name/).fill('es-warm');
   await roleBtn(page, '.view', 'warm').click();
   await expect(roleBtn(page, '.view', 'warm')).toHaveAttribute('aria-pressed', 'true');
   await goToTab(page, 'Indices');
   await expect(page.getByTestId('nodes-units')).toHaveCount(0);
   await openNodes(page);
   await expect(roleBtn(page, '.view', 'warm')).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByPlaceholder('Filter by name (substring or * glob)')).toHaveValue('es-warm');
+  await expect(page.getByPlaceholder(/Filter by name/)).toHaveValue('es-warm');
 
   // Own selection per view: a role chosen on the Nodes tab does not show up on the density map.
   await roleBtn(page, '.view', 'cold').click();

@@ -49,6 +49,25 @@ impl FromRequestParts<Arc<AppState>> for AppGate {
     }
 }
 
+/// The gate of `POST /api/connection-test` that can be applied before the body is read: with an
+/// application login and `[ui] public_cluster_list = false` nothing is open without a session
+/// (401), exactly as for the cluster routes. With the default (`true`) the handler decides per
+/// target, because what an anonymous caller may probe depends on it: a predefined cluster that
+/// does not use the application login, never a typed URL.
+pub struct ProbeGate;
+
+impl FromRequestParts<Arc<AppState>> for ProbeGate {
+    type Rejection = ApiErr;
+
+    async fn from_request_parts(parts: &mut Parts, state: &Arc<AppState>) -> Result<Self, ApiErr> {
+        let has_session = parts.extensions.get::<CurrentSession>().is_some();
+        if state.login_required() && !has_session && !state.config.ui.public_cluster_list {
+            return Err(ApiErr::unauthorized("authentication required"));
+        }
+        Ok(Self)
+    }
+}
+
 /// The application session when there is one, without requiring it: a handler using this one
 /// applies its own gate ([`AppState::check_cluster_gate`], the cluster list), because what an
 /// anonymous caller may do depends on the cluster.

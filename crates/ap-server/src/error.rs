@@ -47,6 +47,7 @@ impl ApiErr {
                 kind,
                 message: message.into(),
                 es: None,
+                diagnosis: None,
             },
             retry_after: None,
         }))
@@ -129,6 +130,11 @@ impl ApiErr {
     /// Attaches the Elasticsearch answer the error is about.
     pub fn set_es(&mut self, es: Option<ap_api::EsErrorInfo>) {
         self.0.error.es = es;
+    }
+
+    /// Attaches what the connection doctor made of the failure (ARCHITECTURE 5.42).
+    pub fn set_diagnosis(&mut self, diagnosis: Option<ap_api::Diagnosis>) {
+        self.0.error.diagnosis = diagnosis;
     }
 
     pub fn status(&self) -> StatusCode {

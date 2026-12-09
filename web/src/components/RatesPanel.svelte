@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { DataStreamRatesResponse } from '../api-types/DataStreamRatesResponse';
@@ -60,9 +61,7 @@
     busiestTable: 'Busiest indices and data streams by rate',
     scope: 'What to list',
     filter: 'Name contains',
-    filterPlaceholder: 'Filter by name',
     filterNodes: 'Filter nodes by name',
-    filterNodesPlaceholder: 'Filter nodes by name',
     prev: 'Previous',
     next: 'Next',
     cols: { node: 'Node', indexing: 'Indexing', share: 'Share of indexing', deviation: 'Compared to average', search: 'Search', name: 'Name', docs: 'Documents', size: 'Size', backing: 'Backing indices' },
@@ -261,7 +260,7 @@
           <span class="sr">{TEXT.filterNodes}</span>
           <input
             type="search"
-            placeholder={TEXT.filterNodesPlaceholder}
+            placeholder={filterPlaceholder('rates')}
             bind:value={nodeText}
             oninput={onNodeName}
             autocomplete="off"
@@ -269,6 +268,7 @@
             data-testid="rates-node-filter"
           />
         </label>
+        <Hint text={filterHint('rates')} label={FILTER_HINT_LABEL} />
         {#if data}<span class="grow count" role="status" data-testid="rates-node-count">{TEXT.nodeCount(data.nodes.length, data.nodes_total)}</span>{/if}
       </div>
       {#if data}
@@ -325,8 +325,9 @@
         </div>
         <label>
           {TEXT.filter}
-          <input type="search" placeholder={TEXT.filterPlaceholder} bind:value={nameText} oninput={onName} data-testid="busiest-name" />
+          <input type="search" placeholder={filterPlaceholder('rates')} bind:value={nameText} oninput={onName} data-testid="busiest-name" />
         </label>
+        <Hint text={filterHint('rates')} label={FILTER_HINT_LABEL} />
         {#if busy && busy.ready}<span class="grow" role="status">{TEXT.shown(busy.rows.length, busy.matching)}</span>{/if}
       </div>
 

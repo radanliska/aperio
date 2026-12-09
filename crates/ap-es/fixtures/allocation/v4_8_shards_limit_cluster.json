@@ -1,0 +1,28 @@
+{
+ "index": "zz-v-lim",
+ "shard": 0,
+ "primary": true,
+ "current_state": "unassigned",
+ "unassigned_info": {
+  "reason": "INDEX_CREATED",
+  "at": "2026-12-08T18:06:22.066Z",
+  "last_allocation_status": "no"
+ },
+ "can_allocate": "no",
+ "allocate_explanation": "Elasticsearch isn't allowed to allocate this shard to any of the nodes in the cluster. Choose a node to which you expect this shard to be allocated, find this node in the node-by-node explanation, and address the reasons which prevent Elasticsearch from allocating this shard there.",
+ "node_allocation_decisions": [
+  {
+   "node_id": "iGLIc2ElSVuvxpqd4mdk8A",
+   "node_name": "7053bee8a0bd",
+   "node_decision": "no",
+   "weight_ranking": 1,
+   "deciders": [
+    {
+     "decider": "shards_limit",
+     "decision": "NO",
+     "explanation": "too many shards [27] allocated to this node, cluster setting [cluster.routing.allocation.total_shards_per_node=1]"
+    }
+   ]
+  }
+ ]
+}

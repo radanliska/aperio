@@ -178,6 +178,8 @@
         input.focus();
         return;
       }
+      // An index without a policy shows a collapsed line first: open it, the next round finds the input.
+      document.querySelector<HTMLButtonElement>('[data-testid="ilm-field-assign"]')?.click();
       await new Promise((r) => setTimeout(r, 100));
     }
   }

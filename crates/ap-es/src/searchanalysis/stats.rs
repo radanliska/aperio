@@ -135,6 +135,8 @@ pub struct IndexStatsParsed {
     pub limit: usize,
     /// Lower-cased.
     pub q: String,
+    /// The words of `q`: every one has to match some column of the row.
+    pub terms: crate::search::Terms,
 }
 
 impl IndexStatsParsed {
@@ -169,6 +171,7 @@ impl IndexStatsParsed {
             desc,
             limit: super::shapes::parse_limit(q.limit)?,
             q: text.to_lowercase(),
+            terms: crate::search::Terms::new(Some(text)),
         })
     }
 }
@@ -179,7 +182,13 @@ pub fn top_indices(raw: &IndexSearchRaw, p: &IndexStatsParsed) -> (Vec<SearchInd
     let mut rows: Vec<&SearchIndexRow> = raw
         .rows
         .iter()
-        .filter(|r| p.q.is_empty() || r.index.to_lowercase().contains(&p.q))
+        .filter(|r| {
+            p.terms.is_any()
+                // The name first; every column of the row for a word the name does not contain.
+                || p.terms.matches_with(&r.index.to_lowercase(), || {
+                    Some(crate::search::values_lower(*r))
+                })
+        })
         .collect();
     let matching = len32(rows.len());
     // `None` is an index with no value yet (no queries, so no average): last in both directions.
@@ -378,6 +387,34 @@ mod tests {
         assert_eq!(order("fetch_ms", Some("asc")), ["a", "c", "b"]);
         assert_eq!(order("scrolls", None), ["b", "c", "a"]);
         assert_eq!(order("open_contexts", None), ["b", "c", "a"]);
+    }
+
+    #[test]
+    fn free_text_searches_every_column() {
+        let raw = IndexSearchRaw {
+            taken_at: 0,
+            truncated: false,
+            rows: vec![row("b", 10, 100, 3), row("a", 0, 0, 0), row("c", 40, 80, 1)],
+        };
+        let run = |text: &str| -> Vec<String> {
+            let p = IndexStatsParsed::parse(&SearchIndexStatsQuery {
+                sort: Some("index".to_owned()),
+                q: Some(text.to_owned()),
+                ..SearchIndexStatsQuery::default()
+            })
+            .unwrap();
+            let (rows, matching) = top_indices(&raw, &p);
+            assert_eq!(matching as usize, rows.len());
+            rows.into_iter().map(|r| r.index).collect()
+        };
+        // The name, and the counters of the row (queries 10 / 0 / 40, average 10 ms / 2 ms).
+        assert_eq!(run("B"), ["b"]);
+        assert_eq!(run("40"), ["c"]);
+        assert_eq!(run("c 2"), ["c"]);
+        assert_eq!(run("a 0"), ["a"]);
+        assert!(run("b 40").is_empty());
+        assert!(run("zzz").is_empty());
+        assert_eq!(run("").len(), 3);
     }
 
     #[test]

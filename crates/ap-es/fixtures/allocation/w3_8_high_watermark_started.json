@@ -1,0 +1,20 @@
+{
+ "index": "zz-verify-b6",
+ "shard": 0,
+ "primary": true,
+ "current_state": "started",
+ "current_node": {
+  "id": "iGLIc2ElSVuvxpqd4mdk8A",
+  "name": "7053bee8a0bd"
+ },
+ "can_remain_on_current_node": "no",
+ "can_remain_decisions": [
+  {
+   "decider": "disk_threshold",
+   "decision": "NO",
+   "explanation": "the shard cannot remain on this node because it is above the high watermark cluster setting [cluster.routing.allocation.disk.watermark.high=2%] and there is less than the required [57.5gb] free space on node, actual free: [44.1gb], actual used: [24.9%]"
+  }
+ ],
+ "can_move_to_other_node": "no",
+ "move_explanation": "This shard may not remain on its current node, but Elasticsearch isn't allowed to move it to another node. Choose a node to which you expect this shard to be allocated, find this node in the node-by-node explanation, and address the reasons which prevent Elasticsearch from allocating this shard there."
+}

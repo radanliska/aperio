@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GridResponse } from '../api-types/GridResponse';
 import {
+  showUnassignedColumn,
   COL_CHUNK,
   MAX_CELL,
   MAX_HELD_TILES,
@@ -82,6 +83,15 @@ function aggResponse(): GridResponse {
     ],
   };
 }
+
+describe('showUnassignedColumn', () => {
+  it('hides the column only when the cluster has no unassigned shard', () => {
+    expect(showUnassignedColumn(0)).toBe(false);
+    expect(showUnassignedColumn(1)).toBe(true);
+    expect(showUnassignedColumn(null)).toBe(true);
+    expect(showUnassignedColumn(undefined)).toBe(true);
+  });
+});
 
 describe('packed cells', () => {
   it('round-trips count, primary and state', () => {

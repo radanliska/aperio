@@ -3,10 +3,61 @@
 
 use ap_api::{ApiError, ErrorKind, EsErrorInfo};
 
+/// What the body of a non-2xx answer looked like. Elasticsearch answers JSON; an HTML page, an
+/// empty body, or plain text means a proxy, a load balancer, or something that is not
+/// Elasticsearch produced the answer (the connection doctor, `diagnosis.rs`, tells them apart).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BodyShape {
+    /// A JSON object (the Elasticsearch error envelope, or any other JSON).
+    #[default]
+    Json,
+    Html,
+    Empty,
+    Text,
+}
+
+impl BodyShape {
+    /// The shape of a response body.
+    pub fn of(body: &[u8]) -> Self {
+        if matches!(
+            serde_json::from_slice(body),
+            Ok(serde_json::Value::Object(_))
+        ) {
+            return Self::Json;
+        }
+        let head: Vec<u8> = body
+            .iter()
+            .copied()
+            .skip_while(u8::is_ascii_whitespace)
+            .take(16)
+            .map(|b| b.to_ascii_lowercase())
+            .collect();
+        if head.is_empty() {
+            Self::Empty
+        } else if head.starts_with(b"<") {
+            Self::Html
+        } else {
+            Self::Text
+        }
+    }
+
+    /// `json`, `html`, `empty`, or `text`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Html => "html",
+            Self::Empty => "empty",
+            Self::Text => "text",
+        }
+    }
+}
+
 /// What Elasticsearch answered with a non-2xx status.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct EsFailure {
     pub status: u16,
+    /// What the body looked like (not Elasticsearch's own error envelope unless `Json`).
+    pub shape: BodyShape,
     /// `error.type`, for example `security_exception`.
     pub kind: Option<String>,
     /// `error.reason`.
@@ -129,6 +180,12 @@ impl EsError {
 
     /// The HTTP status aperio answers with and the body of the error envelope.
     pub fn to_api(&self) -> (u16, ApiError) {
+        let (status, mut api) = self.to_api_plain();
+        api.diagnosis = crate::diagnosis::diagnose(self);
+        (status, api)
+    }
+
+    fn to_api_plain(&self) -> (u16, ApiError) {
         match self {
             Self::Unauthorized(f) => (
                 401,
@@ -136,6 +193,7 @@ impl EsError {
                     kind: ErrorKind::Unauthorized,
                     message: "Elasticsearch rejected the credentials".to_owned(),
                     es: Some(f.info()),
+                    diagnosis: None,
                 },
             ),
             Self::Forbidden(f) => {
@@ -149,6 +207,7 @@ impl EsError {
                         kind: ErrorKind::Forbidden,
                         message,
                         es: Some(f.info()),
+                        diagnosis: None,
                     },
                 )
             }
@@ -171,6 +230,7 @@ impl EsError {
                     kind: ErrorKind::Unavailable,
                     message: format!("Elasticsearch is unavailable: {m}"),
                     es: None,
+                    diagnosis: None,
                 },
             ),
             Self::Invalid(m) => (
@@ -179,6 +239,7 @@ impl EsError {
                     kind: ErrorKind::EsError,
                     message: format!("unexpected Elasticsearch response: {m}"),
                     es: None,
+                    diagnosis: None,
                 },
             ),
             Self::Config(m) => (
@@ -187,6 +248,7 @@ impl EsError {
                     kind: ErrorKind::Internal,
                     message: m.clone(),
                     es: None,
+                    diagnosis: None,
                 },
             ),
         }
@@ -198,6 +260,7 @@ fn with_es(kind: ErrorKind, f: &EsFailure) -> ApiError {
         kind,
         message: f.not_allowed_text().unwrap_or_else(|| f.summary()),
         es: Some(f.info()),
+        diagnosis: None,
     }
 }
 
@@ -233,6 +296,7 @@ fn with_causes(reason: String, err: &serde_json::Map<String, serde_json::Value>)
 fn parse_failure(status: u16, body: &[u8]) -> EsFailure {
     let mut failure = EsFailure {
         status,
+        shape: BodyShape::of(body),
         kind: None,
         reason: None,
         privilege: None,

@@ -1,8 +1,10 @@
 # syntax=docker/dockerfile:1.7
 #
-# aperio: single static binary (x86_64-unknown-linux-musl) with the frontend embedded.
+# aperio: single static binary (x86_64 or aarch64, musl) with the frontend embedded.
 # Build (from the repo root; see scripts/build-linux.sh):
 #   docker buildx build --platform linux/amd64 -f docker/Dockerfile -t aperio:dev --load .
+# `--platform linux/arm64` builds the arm64 binary and image the same way; the Rust target is
+# chosen from the platform (TARGETARCH).
 #
 # The Rust stage runs NATIVELY on the build host (arm64 on an Apple Silicon Mac, x86_64 on a
 # Linux CI box) and cross-compiles with cargo-zigbuild, so no QEMU emulation is involved for
@@ -14,7 +16,6 @@ ARG NODE_VERSION=24.22.2
 ARG RUST_VERSION=1.99.1
 ARG ZIG_VERSION=0.15.2
 ARG ZIGBUILD_VERSION=0.24.0
-ARG RUST_TARGET=x86_64-unknown-linux-musl
 
 # ---------------------------------------------------------------------------------------------
 # Stage 1: frontend (output is architecture independent, so it always runs on the build host)
@@ -34,14 +35,13 @@ RUN npm run build && find dist -exec touch -h -d @0 {} +
 FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-bookworm AS toolchain
 ARG ZIG_VERSION
 ARG ZIGBUILD_VERSION
-ARG RUST_TARGET
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/zig \
     && /opt/zig/bin/pip install --no-cache-dir "ziglang==${ZIG_VERSION}" \
     && ln -s /opt/zig/bin/python-zig /usr/local/bin/zig \
-    && rustup target add "${RUST_TARGET}"
+    && rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=ap-cargo-registry \
     cargo install cargo-zigbuild --version "${ZIGBUILD_VERSION}" --locked
 
@@ -49,7 +49,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=ap-cargo-registry \
 # Stage 3: compile ap-server (release profile from Cargo.toml: fat LTO, stripped, panic=abort)
 # ---------------------------------------------------------------------------------------------
 FROM toolchain AS build
-ARG RUST_TARGET
+ARG TARGETARCH
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
@@ -64,8 +64,13 @@ ENV CARGO_HOME=/usr/local/cargo \
     CARGO_INCREMENTAL=0 \
     RUSTFLAGS="--remap-path-prefix=/src=/build --remap-path-prefix=/usr/local/cargo=/cargo"
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=ap-cargo-registry \
-    --mount=type=cache,target=/cache/target,id=ap-cargo-target-${RUST_TARGET} \
-    find crates Cargo.toml Cargo.lock -type f -exec touch {} + \
+    --mount=type=cache,target=/cache/target,id=ap-cargo-target-${TARGETARCH} \
+    case "${TARGETARCH}" in \
+      amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
+      arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
+      *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+    && find crates Cargo.toml Cargo.lock -type f -exec touch {} + \
     && cargo zigbuild --release --locked --target "${RUST_TARGET}" -p ap-server \
     && install -D "/cache/target/${RUST_TARGET}/release/ap-server" /out/aperio
 

@@ -1,0 +1,22 @@
+{
+ "index": "ape2e-01",
+ "shard": 0,
+ "primary": true,
+ "current_state": "started",
+ "current_node": {
+  "id": "iGLIc2ElSVuvxpqd4mdk8A",
+  "name": "7053bee8a0bd",
+  "weight_ranking": 1
+ },
+ "can_remain_on_current_node": "yes",
+ "can_rebalance_cluster": "no",
+ "can_rebalance_cluster_decisions": [
+  {
+   "decider": "cluster_rebalance",
+   "decision": "NO",
+   "explanation": "the cluster has unassigned shards and cluster setting [cluster.routing.allocation.allow_rebalance] is set to [indices_all_active]"
+  }
+ ],
+ "can_rebalance_to_other_node": "no",
+ "rebalance_explanation": "Elasticsearch is not allowed to allocate or rebalance this shard to another node. If you expect this shard to be rebalanced to another node, find this node in the node-by-node explanation and address the reasons which prevent Elasticsearch from rebalancing this shard there."
+}

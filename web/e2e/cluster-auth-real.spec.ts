@@ -12,12 +12,20 @@ import { goToTab } from './helpers';
  *   APERIO_E2E_OPEN_ES      "1" when the harness found an Elasticsearch WITHOUT security (http://localhost:9203 by
  *                       default) and configured it as cluster es8-open (mode none); the tests for it skip otherwise
  *
+ *   APERIO_E2E_REAL_CLUSTERS  comma-separated ids of the basic clusters the harness configured (only the
+ *                       ones reachable in this turn, since only one Elasticsearch cluster runs at a time);
+ *                       default "es8-basic,es9-basic"
+ *
  * Clusters: es8-basic (https://localhost:9201), es9-basic (https://localhost:9202), both mode basic
- * with `insecure = true` (self-signed certificates), and es8-open (mode none).
+ * with `insecure = true` (self-signed certificates), and es8-open (mode none). Every test skips with the
+ * reason when its cluster is not configured; the coverage is complete across the es8 and es9 turns.
  */
 const USER = process.env['APERIO_E2E_REAL_USER'] ?? 'elastic';
 const PASS = process.env['APERIO_E2E_REAL_PASS'] ?? 'changeme';
 const OPEN_ES = process.env['APERIO_E2E_OPEN_ES'] === '1';
+const CONFIGURED = (process.env['APERIO_E2E_REAL_CLUSTERS'] ?? 'es8-basic,es9-basic').split(',').filter(Boolean);
+const has = (id: string) => CONFIGURED.includes(id);
+const notConfigured = (id: string) => `${id} is not configured in this turn (its Elasticsearch is not running; only one cluster runs at a time)`;
 
 test.skip(!process.env['APERIO_E2E_URL'], 'run through scripts/e2e.sh --real (needs APERIO_E2E_URL)');
 
@@ -50,11 +58,15 @@ test.describe('native Elasticsearch accounts, no LDAP', () => {
     await expect(page.getByLabel('Username', { exact: true })).toHaveCount(0);
     const me = await (await page.request.get('./api/auth/me')).json();
     expect(me).toMatchObject({ username: null, login_required: false });
-    await expect(page.getByTestId('cluster-auth-badge-es8-basic')).toHaveText('account');
-    await expect(page.getByTestId('cluster-auth-badge-es9-basic')).toHaveText('account');
+    for (const id of ['es8-basic', 'es9-basic']) {
+      await expect(page.getByTestId(`cluster-auth-badge-${id}`)).toHaveCount(has(id) ? 1 : 0);
+      if (has(id)) await expect(page.getByTestId(`cluster-auth-badge-${id}`)).toHaveText('account');
+    }
     await expect(page.getByTestId('cluster-auth-badge-es8-open')).toHaveCount(OPEN_ES ? 1 : 0);
     // The self-signed certificates are flagged, as always.
-    await expect(page.locator('button.card', { hasText: 'es8-basic' }).locator('.badge')).toBeVisible();
+    for (const id of CONFIGURED) {
+      await expect(page.locator('button.card', { hasText: id }).locator('.badge')).toBeVisible();
+    }
     await page.screenshot({ path: 'e2e/screenshots/cluster-auth-real-connect.png', fullPage: true });
   });
 
@@ -63,6 +75,7 @@ test.describe('native Elasticsearch accounts, no LDAP', () => {
     ['es9-basic', /ES 9\./],
   ] as const) {
     test(`${id}: wrong password is rejected, the right one shows the overview, sign-out returns to the form`, async ({ page }) => {
+      test.skip(!has(id), notConfigured(id));
       await page.goto(`./#/c/${id}/grid`);
       await expect(form(page)).toBeVisible();
       await expect(strip(page)).toHaveCount(0);
@@ -96,32 +109,41 @@ test.describe('native Elasticsearch accounts, no LDAP', () => {
   }
 
   test('a tab is signed in to one cluster at a time; another tab keeps its own cluster', async ({ page, context }) => {
-    await page.goto('./#/c/es8-basic/grid');
+    test.skip(!has('es8-basic') && !has('es9-basic'), 'neither es8-basic nor es9-basic is configured in this turn');
+    const both = has('es8-basic') && has('es9-basic');
+    const first = has('es8-basic') ? 'es8-basic' : 'es9-basic';
+    const firstVer = first === 'es8-basic' ? /ES 8\./ : /ES 9\./;
+    await page.goto(`./#/c/${first}/grid`);
     await signIn(page, USER, PASS);
-    await expectData(page, /ES 8\./);
-    // The same tab opening ES 9 asks for its account, and signing in replaces the sign-in to ES 8.
-    await page.goto('./#/c/es9-basic/grid');
-    await expect(form(page)).toBeVisible();
-    await signIn(page, USER, PASS);
-    await expectData(page, /ES 9\./);
-    await page.goto('./#/c/es8-basic/grid');
-    await expect(form(page)).toBeVisible();
-
-    // A second tab (own tab id, same cookie jar) signs in to ES 8 independently of the first one.
-    await signIn(page, USER, PASS);
-    await expectData(page, /ES 8\./);
+    await expectData(page, firstVer);
+    if (both) {
+      // The same tab opening ES 9 asks for its account, and signing in replaces the sign-in to ES 8.
+      await page.goto('./#/c/es9-basic/grid');
+      await expect(form(page)).toBeVisible();
+      await signIn(page, USER, PASS);
+      await expectData(page, /ES 9\./);
+      await page.goto('./#/c/es8-basic/grid');
+      await expect(form(page)).toBeVisible();
+      // A second tab (own tab id, same cookie jar) signs in to ES 8 independently of the first one.
+      await signIn(page, USER, PASS);
+      await expectData(page, /ES 8\./);
+    }
+    // A second tab (own tab id, same cookie jar) signs in on its own: with both clusters to the other
+    // one, with a single cluster to the same one again.
+    const second = both ? 'es9-basic' : first;
+    const secondVer = second === 'es8-basic' ? /ES 8\./ : /ES 9\./;
     const other = await context.newPage();
-    await other.goto('./#/c/es9-basic/grid');
+    await other.goto(`./#/c/${second}/grid`);
     await expect(form(other)).toBeVisible();
     await signIn(other, USER, PASS);
-    await expectData(other, /ES 9\./);
+    await expectData(other, secondVer);
     await page.reload();
-    await expectData(page, /ES 8\./);
+    await expectData(page, firstVer);
 
     await signOutButton(other).click();
     await expect(form(other)).toBeVisible();
     await page.reload();
-    await expectData(page, /ES 8\./);
+    await expectData(page, firstVer);
     await other.close();
   });
 

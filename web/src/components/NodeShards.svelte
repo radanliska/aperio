@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
+  import Hint from './Hint.svelte';
   // "Indices and shards" of one node: the shard copies it holds (one row per shard) or the indices
   // they belong to (one row per index). Windows of the server-side list; the browser never gets
   // the whole list.
@@ -27,7 +29,6 @@
     shardsView: 'Shards',
     indicesView: 'Indices',
     search: 'Filter by index name',
-    searchPlaceholder: 'Filter by index name (text, or a pattern with *)',
     state: 'State',
     anyState: 'Any state',
     copy: 'Copy',
@@ -122,8 +123,9 @@
   </div>
   <label class="search">
     <span class="sr">{TEXT.search}</span>
-    <input type="search" placeholder={TEXT.searchPlaceholder} bind:value={query.q} autocomplete="off" spellcheck="false" data-testid="ns-search" />
+    <input type="search" placeholder={filterPlaceholder('nodeShards')} bind:value={query.q} autocomplete="off" spellcheck="false" data-testid="ns-search" />
   </label>
+  <Hint text={filterHint('nodeShards')} label={FILTER_HINT_LABEL} />
   {#if query.view === 'shards'}
     <label>
       <span class="sr">{TEXT.state}</span>

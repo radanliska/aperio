@@ -32,7 +32,7 @@ test('the Edit action of an Indices row opens the settings editor with the ILM p
   const name = await unmanagedIndex(page);
   await page.goto(`./#/c/${CLUSTER}/indices`);
   await waitForRows(page);
-  await page.getByPlaceholder('Filter by name (substring or * glob)').fill(name);
+  await page.getByPlaceholder(/Filter by name/).fill(name);
   const edit = page.getByTestId('index-edit').first();
   await expect(edit).toBeVisible();
   await expect(edit).toHaveAttribute('aria-label', `Edit settings of ${name}`);
@@ -41,6 +41,9 @@ test('the Edit action of an Indices row opens the settings editor with the ILM p
   await expect(page.getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true');
   await expect(field(page)).toBeVisible();
   await expect(page.getByTestId('ilm-field-current')).toHaveText('none');
+  await expect(page.getByTestId('ilm-field-assign')).toBeVisible();
+  await expect(page.getByTestId('ilm-field-clear')).toHaveCount(0);
+  await expect(page.getByTestId('ilm-field-policy-input')).toHaveCount(0);
   await page.screenshot({ path: 'e2e/screenshots/ilm-settings-edit.png' });
 });
 
@@ -49,6 +52,7 @@ test('a policy is picked, reviewed, and written to index.lifecycle.name, then re
   const name = await unmanagedIndex(page);
   await page.goto(`./#/c/${CLUSTER}/index/${encodeURIComponent(name)}`);
   await expect(field(page)).toBeVisible();
+  await page.getByTestId('ilm-field-assign').click();
   const input = page.getByTestId('ilm-field-policy-input');
   await input.fill('ap-');
   const options = page.getByTestId('ilm-field-policy-option');
@@ -86,6 +90,7 @@ test('an unknown or invalid policy name is flagged, and undo drops the staged ch
   await login(page);
   const name = await unmanagedIndex(page);
   await page.goto(`./#/c/${CLUSTER}/index/${encodeURIComponent(name)}`);
+  await page.getByTestId('ilm-field-assign').click();
   const input = page.getByTestId('ilm-field-policy-input');
   await input.fill('no-such-policy-xyz');
   await expect(page.getByTestId('ilm-field-unknown')).toBeVisible();

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import { onDestroy, untrack } from 'svelte';
   import type { SearchIndexStatsResponse } from '../api-types/SearchIndexStatsResponse';
   import { api } from '../lib/api';
@@ -32,7 +33,6 @@
     hintLabel: 'About search counters',
     sortBy: 'Sort by',
     filter: 'Name contains',
-    filterPlaceholder: 'Filter by name',
     indices: 'Indices',
     nodes: 'Nodes',
     indicesTable: 'Search counters per index',
@@ -108,8 +108,9 @@
     <button type="button" onclick={() => void load()} disabled={loading}>{TEXT.refresh}</button>
     <label>
       {TEXT.filter}
-      <input type="search" placeholder={TEXT.filterPlaceholder} bind:value={nameText} oninput={onName} data-testid="searchstats-name" />
+      <input type="search" placeholder={filterPlaceholder('searchStats')} bind:value={nameText} oninput={onName} data-testid="searchstats-name" />
     </label>
+    <Hint text={filterHint('searchStats')} label={FILTER_HINT_LABEL} />
     <Hint text={TEXT.hint} label={TEXT.hintLabel} />
     {#if data}<span class="grow" role="status">{TEXT.shown(data.rows.length, data.matching)}</span>{/if}
   </div>

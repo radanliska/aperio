@@ -30,7 +30,7 @@ describe('menu groups', () => {
   });
   it('Monitor lists its screens alphabetically and opens on Health check', () => {
     const t = groupTabs('monitor');
-    expect(t.map((x) => x.label)).toEqual(['Health check', 'Performance', 'Relocating', 'Search analysis']);
+    expect(t.map((x) => x.label)).toEqual(['Allocation', 'Health check', 'Performance', 'Relocating', 'Search analysis']);
     expect(t[defaultIndex(t)]?.id).toBe('health');
     expect(t.find((x) => x.label === 'Performance')?.id).toBe('ops');
   });

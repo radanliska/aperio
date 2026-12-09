@@ -113,11 +113,21 @@ struct Args {
     /// queue, and rejections, tripped breakers, and open file descriptors near the limit.
     #[arg(long)]
     broken: bool,
+    /// Answer EVERY request with a failure that a healthy mock never shows, as a proxy or a sick
+    /// Elasticsearch would (for trying the connection doctor): 503-html, 502-empty, 504-text,
+    /// redirect, html-200, 401-html, 403-html, master-not-discovered, not-recovered, no-master,
+    /// rejected-429, or no-shard. Unset (the default), the mock is unchanged.
+    #[arg(long, value_parser = ap_mockes::server::Front::NAMES)]
+    front: Option<String>,
     /// An all-green cluster: every shard started (nothing unassigned, relocating, or
     /// initializing), status green. Contradicts --broken. With --relocating N the N moves
     /// start after the cluster is made green, so only they are in flight.
     #[arg(long, conflicts_with = "broken")]
     healthy: bool,
+    /// Give the nodes mixed versions (8.14.2, 8.15.1) and three address ranges (10.0.x.y,
+    /// 10.1.x.y, 172.16.x.y), for tests that filter the Nodes table by them.
+    #[arg(long)]
+    mixed_nodes: bool,
 }
 
 fn csv(list: &str) -> Vec<&str> {
@@ -147,8 +157,12 @@ async fn main() -> std::io::Result<()> {
     let relocating = args.relocating;
     let broken = args.broken;
     let healthy = args.healthy;
+    let mixed_nodes = args.mixed_nodes;
     let cluster = tokio::task::spawn_blocking(move || {
         let mut cluster = generate(&opts);
+        if mixed_nodes {
+            cluster.mix_nodes();
+        }
         ap_mockes::dated::add_dated_streams(&mut cluster, broken);
         if healthy {
             cluster.make_healthy();
@@ -242,6 +256,11 @@ async fn main() -> std::io::Result<()> {
         state
             .faults()
             .set_refusals_as_403(args.restrict_style == "ror172");
+    }
+    if let Some(name) = &args.front {
+        state
+            .faults()
+            .set_front(ap_mockes::server::Front::parse(name));
     }
     if args.broken {
         state.set_broken();

@@ -57,7 +57,9 @@ test('real ES: the shard matrix shows the real shards, pages, filters, and confi
   expect(names.length).toBeGreaterThan(0);
   expect(names.every((n) => n.startsWith(prefix))).toBe(true);
   await expect(cards(page).first()).toContainText('1 shard, 0 replicas');
-  await expect(page.getByTestId('unassigned-row')).toContainText('none on this page');
+  // The Unassigned row is drawn only when the cluster has unassigned shards somewhere; none are on this page.
+  const unassignedRow = page.getByTestId('unassigned-row');
+  if ((await unassignedRow.count()) > 0) await expect(unassignedRow).toContainText('none on this page');
   const squares = page.locator('[data-sq]');
   expect(await squares.count()).toBe(names.length);
 

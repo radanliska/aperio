@@ -10,7 +10,8 @@ use ap_api::{NodeIndexRow, NodeShardRow, NodeShardsQuery, NodeShardsWindow};
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 
-use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, NameMatcher, QueryError, parse_shard_states};
+use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, QueryError, parse_shard_states};
+use crate::search::{Terms, values_lower};
 use crate::snapshot::ClusterSnapshot;
 use crate::sort::SortDir;
 use crate::tables::{NONE_ID, NULL_U64, ShardState, state_bit};
@@ -112,7 +113,7 @@ pub fn node_shards(
         }
         _ => IndexSort::Index,
     };
-    let matcher = NameMatcher::new(q.q.as_deref());
+    let terms = Terms::new(q.q.as_deref());
     let states = parse_states(q.state.as_deref())?;
     let copy = match q.copy.as_deref().map(str::trim) {
         None | Some("") => None,
@@ -140,11 +141,45 @@ pub fn node_shards(
         .into_iter()
         .filter(|&r| {
             let r = r as usize;
-            (matcher.is_any() || matcher.matches(t.names_lc.get(sh.index[r] as usize)))
-                && states.is_none_or(|bits| bits & state_bit(sh.state(r)) != 0)
+            states.is_none_or(|bits| bits & state_bit(sh.state(r)) != 0)
                 && copy.is_none_or(|c| sh.is_primary(r) == c)
         })
         .collect();
+    // The shard row as the screen shows it (index, shard, copy, state, documents, size, target).
+    let shard_row = |r: usize| {
+        let state = sh.state(r);
+        NodeShardRow {
+            index: t.names.get(sh.index[r] as usize).to_owned(),
+            shard: u32::from(sh.shard[r]),
+            primary: sh.is_primary(r),
+            state: state.as_str().to_owned(),
+            docs: known(sh.docs[r]),
+            store_bytes: known(sh.store[r]),
+            relocating_to: if state == ShardState::Relocating {
+                sh.relocating_target(r)
+                    .and_then(|n| (n != NONE_ID).then(|| s.nodes.name(n as usize).to_owned()))
+            } else {
+                None
+            },
+        }
+    };
+    // In the shards view the free-text filter keeps the shard copies that match; in the indices
+    // view it keeps the indices whose row matches (below), so the counts stay those of the index.
+    let rows: Vec<u32> = if terms.is_any() || by_index_view {
+        rows
+    } else {
+        rows.into_iter()
+            .filter(|&r| {
+                let row = shard_row(r as usize);
+                let mut text = values_lower(&row);
+                if !row.primary {
+                    text.push(crate::search::SEP);
+                    text.push_str("replica");
+                }
+                terms.matches(&text)
+            })
+            .collect()
+    };
 
     let base = |a: u32, b: u32| {
         let (ia, ib) = (sh.index[a as usize] as usize, sh.index[b as usize] as usize);
@@ -200,23 +235,11 @@ pub fn node_shards(
             };
             key.then(a.cmp(&b))
         });
-        let page = rows.iter().skip(offset).take(limit).map(|&r| {
-            let r = r as usize;
-            let state = sh.state(r);
-            NodeShardRow {
-                index: t.names.get(sh.index[r] as usize).to_owned(),
-                shard: u32::from(sh.shard[r]),
-                primary: sh.is_primary(r),
-                state: state.as_str().to_owned(),
-                docs: known(sh.docs[r]),
-                store_bytes: known(sh.store[r]),
-                relocating_to: if state == ShardState::Relocating {
-                    sh.relocating_target(r).and_then(name)
-                } else {
-                    None
-                },
-            }
-        });
+        let page = rows
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|&r| shard_row(r as usize));
         return Ok(Some(NodeShardsAnswer::Shards(NodeShardsWindow {
             version: s.version,
             taken_at: s.taken_at,
@@ -245,6 +268,17 @@ pub fn node_shards(
         g.store = g.store.saturating_add(known(sh.store[r]).unwrap_or(0));
     }
     let mut groups: Vec<(u32, Agg)> = groups.into_iter().collect();
+    if !terms.is_any() {
+        groups.retain(|(i, g)| {
+            terms.matches(&values_lower(&NodeIndexRow {
+                index: t.names.get(*i as usize).to_owned(),
+                shards: g.shards,
+                primaries: g.primaries,
+                replicas: g.shards - g.primaries,
+                store_bytes: g.store,
+            }))
+        });
+    }
     let matched = clamp(groups.len());
     groups.sort_unstable_by(|(a, x), (b, y)| {
         let by_name = || {
@@ -375,6 +409,39 @@ mod tests {
         assert_eq!(w.rows[0].relocating_to.as_deref(), Some("n3"));
         assert_eq!(w.rows[1].relocating_to, None);
         assert_eq!(w.rows[1].store_bytes, Some(300));
+    }
+
+    #[test]
+    fn free_text_searches_every_column() {
+        let run = |text: &str| {
+            keys(&shards(&NodeShardsQuery {
+                q: Some(text.to_owned()),
+                ..Default::default()
+            }))
+        };
+        // State word, copy word, target node, documents, size, shard number.
+        assert_eq!(run("relocating"), ["idx-a/0r"]);
+        assert_eq!(run("RELOCATING n3"), ["idx-a/0r"]);
+        assert_eq!(run("replica"), ["idx-a/0r", "idx-c/0r"]);
+        assert_eq!(run("primary started"), ["idx-a/1p", "Idx-B/0p"]);
+        assert_eq!(run("300"), ["idx-a/1p"]);
+        assert_eq!(run("idx-a primary"), ["idx-a/1p"]);
+        assert!(run("zzz").is_empty());
+        assert!(run("idx-a idx-c").is_empty());
+        assert_eq!(run("idx-*").len(), 4);
+        // The indices view keeps the counts of the index and filters by the row it shows.
+        let w = indices(&NodeShardsQuery {
+            q: Some("idx-a 2".to_owned()),
+            ..Default::default()
+        });
+        assert_eq!(w.matched, 1);
+        assert_eq!(w.rows[0].index, "idx-a");
+        assert_eq!(w.rows[0].shards, 2);
+        let w = indices(&NodeShardsQuery {
+            q: Some("idx-a 5".to_owned()),
+            ..Default::default()
+        });
+        assert_eq!(w.matched, 0);
     }
 
     #[test]

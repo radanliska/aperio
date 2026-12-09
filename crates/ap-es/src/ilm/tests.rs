@@ -84,25 +84,6 @@ fn policy_names_are_checked_before_anything_is_sent() {
     assert!(validate_policy_name(&"a".repeat(255)).is_ok());
 }
 
-#[test]
-fn the_name_filter_becomes_an_index_expression() {
-    assert_eq!(explain_pattern(None).unwrap(), "*");
-    assert_eq!(explain_pattern(Some("  ")).unwrap(), "*");
-    assert_eq!(explain_pattern(Some("Logs")).unwrap(), "*logs*");
-    assert_eq!(
-        explain_pattern(Some("logs-*-2026.*")).unwrap(),
-        "logs-*-2026.*"
-    );
-    assert_eq!(explain_pattern(Some("-000001")).unwrap(), "*-000001*");
-    for bad in [
-        "a,b", "a b", "a/b", "a?b", "a#b", "a%2f", "\u{0}", "-logs*", "+x*",
-    ] {
-        assert!(explain_pattern(Some(bad)).is_err(), "{bad:?}");
-    }
-    assert_eq!(explain_pattern(Some("_all")).unwrap(), "*_all*");
-    assert!(explain_pattern(Some(&"a".repeat(256))).is_err());
-}
-
 // ---- phase summary ----
 
 #[test]
@@ -407,6 +388,50 @@ fn index_names(w: IlmIndexWindow) -> Vec<String> {
 }
 
 #[test]
+fn the_text_filter_searches_every_column_of_the_index_table() {
+    let t = parse_explain(&explain_json(), 1).unwrap();
+    let run = |text: &str| index_names(t.window(&iq(|q| q.q = Some(text.into()))).unwrap());
+    // Phase, action, step, policy, age text, and the reason, not only the name.
+    assert_eq!(run("warm"), ["logs-000001"]);
+    assert_eq!(run("pb delete"), ["other"]);
+    assert_eq!(run("ROLLOVER hot"), ["logs-000002"]);
+    assert_eq!(run("error"), ["logs-000001"]);
+    assert_eq!(run("check-migration"), ["logs-000001"]);
+    assert_eq!(run("9d"), ["logs-000001"]);
+    assert_eq!(run("waiting for conditions"), ["logs-000002"]);
+    assert_eq!(run("logs-0000* pa"), ["logs-000001", "logs-000002"]);
+    assert!(run("logs zzz").is_empty());
+    // Combined with the phase filter.
+    let both = t
+        .window(&iq(|q| {
+            q.q = Some("pa".into());
+            q.phase = Some("hot".into());
+        }))
+        .unwrap();
+    assert_eq!(index_names(both), ["logs-000002"]);
+}
+
+#[test]
+fn the_text_filter_searches_every_column_of_the_policy_table() {
+    let t = parse_policies(&policies_json(), 1).unwrap();
+    let run = |text: &str| {
+        policy_names_of(
+            t.window(&IlmPolicyQuery {
+                q: Some(text.into()),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+    };
+    assert_eq!(run("delete 1d"), ["Alpha"]);
+    assert_eq!(run("rollover"), ["zeta"]);
+    assert_eq!(run("2026-11-05"), ["zeta"]);
+    assert_eq!(run("ZETA 3"), ["zeta"]);
+    assert!(run("zeta alpha").is_empty());
+    assert!(run("zzz").is_empty());
+}
+
+#[test]
 fn the_table_filters_by_phase_and_policy_and_sorts() {
     let t = parse_explain(&explain_json(), 1).unwrap();
     assert_eq!(
@@ -466,11 +491,16 @@ fn the_table_refuses_bad_filters() {
 
 #[test]
 fn the_fetch_asks_elasticsearch_for_little() {
+    // The text filter runs on the table, so it is not part of the fetch.
     let f = ExplainFetch::from_query(&iq(|q| q.q = Some("Logs".into()))).unwrap();
-    assert_eq!(f.pattern, "*logs*");
+    assert_eq!(f.pattern, "*");
+    assert_eq!(
+        f.key(),
+        ExplainFetch::from_query(&iq(|_| {})).unwrap().key()
+    );
     assert!(f.only_managed && !f.only_errors, "managed only by default");
     let path = f.path();
-    assert!(path.starts_with("/%2Alogs%2A/_ilm/explain?only_managed=true&only_errors=false"));
+    assert!(path.starts_with("/%2A/_ilm/explain?only_managed=true&only_errors=false"));
     assert!(path.contains("filter_path=indices.*.managed"));
     assert!(path.contains("expand_wildcards=open,hidden"));
     assert!(!path.contains("phase_execution") && !path.contains("stack_trace"));

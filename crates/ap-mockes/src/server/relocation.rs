@@ -567,9 +567,17 @@ pub(super) async fn allocation_explain(
             let id = c.find_index(name).ok_or_else(|| ApiError::index_not_found(name))?;
             let shard = parsed.get("shard").and_then(Value::as_u64).unwrap_or(0);
             let primary = parsed.get("primary").and_then(Value::as_bool).unwrap_or(true);
-            c.index_shards(id)
-                .find(|&p| {
-                    c.shards[p].shard as u64 == shard && c.shards[p].primary == primary
+            let mut copies = c.index_shards(id).filter(|&p| {
+                c.shards[p].shard as u64 == shard && c.shards[p].primary == primary
+            });
+            let first = copies.next();
+            // With several replicas the mock explains an unassigned one when there is one.
+            first
+                .and_then(|f| {
+                    std::iter::once(f)
+                        .chain(copies)
+                        .find(|&p| c.shards[p].state == ShardState::Unassigned)
+                        .or(Some(f))
                 })
                 .ok_or_else(|| {
                     ApiError::bad_request(format!(
@@ -599,11 +607,25 @@ pub(super) async fn allocation_explain(
                "explanation": format!("a copy of this shard is already allocated to this node [{holder}]")})
     };
     let mut value = json!({"index": index, "shard": s.shard, "primary": s.primary});
-    // A few data nodes as candidates, the way ES lists the best ranked ones.
+    // Like Elasticsearch, every data node is judged (it lists them all, with attributes and
+    // roles), so the size of the answer grows with the cluster: about 500 bytes per node.
     let candidates: Vec<u32> = (0..c.nodes.len() as u32)
         .filter(|&n| c.nodes[n as usize].is_data())
-        .take(6)
         .collect();
+    let node_entry = |k: usize, n: u32, decision: &str, deciders: Vec<Value>| {
+        let node = &c.nodes[n as usize];
+        let mut v = json!({"node_id": node.id, "node_name": node.name,
+                           "transport_address": format!("{}:9300", node.ip),
+                           "node_attributes": {"ml.config_version": "12.0.0", "xpack.installed": "true",
+                                               "transform.config_version": "10.0.0"},
+                           "roles": ["data", "data_content", "data_hot", "ingest", "remote_cluster_client"],
+                           "node_decision": decision,
+                           "weight_ranking": k + 1});
+        if !deciders.is_empty() {
+            v["deciders"] = Value::Array(deciders);
+        }
+        v
+    };
     match s.state {
         ShardState::Unassigned => {
             value["current_state"] = json!("unassigned");
@@ -616,20 +638,42 @@ pub(super) async fn allocation_explain(
             value["allocate_explanation"] = json!(
                 "Elasticsearch isn't allowed to allocate this shard to any of the nodes in the cluster. Choose a node to which you expect this shard to be allocated, find this node in the node-by-node explanation, and address the reasons which prevent Elasticsearch from allocating this shard there."
             );
-            value["node_allocation_decisions"] = Value::Array(
-                candidates
-                    .iter()
-                    .enumerate()
-                    .map(|(k, &n)| {
-                        let node = &c.nodes[n as usize];
-                        json!({"node_id": node.id, "node_name": node.name,
-                               "transport_address": format!("{}:9300", node.ip),
-                               "node_attributes": {}, "node_decision": "no",
-                               "weight_ranking": k + 1,
-                               "deciders": [same_shard(&node.name)]})
-                    })
-                    .collect(),
-            );
+            // Four scenarios, picked from the shard so a cluster shows a mix of causes.
+            let scenario = (u64::from(s.index) + u64::from(s.shard)) % 4;
+            let holder = c
+                .index_shards(s.index)
+                .find(|&p| {
+                    c.shards[p].shard == s.shard
+                        && c.shards[p].primary
+                        && c.shards[p].node != NO_NODE
+                })
+                .map(|p| c.shards[p].node);
+            let decisions: Vec<Value> = candidates
+                .iter()
+                .enumerate()
+                .map(|(k, &n)| {
+                    let name = &c.nodes[n as usize].name;
+                    let mut deciders = match scenario {
+                        // An index filter that no node satisfies.
+                        0 => vec![json!({"decider": "filter", "decision": "NO",
+                            "explanation": "node does not match index setting [index.routing.allocation.require] filters [_name:\"no-such-node\"]"})],
+                        // Every disk is past the low watermark.
+                        1 => vec![json!({"decider": "disk_threshold", "decision": "NO",
+                            "explanation": "the node is above the low watermark cluster setting [cluster.routing.allocation.disk.watermark.low=85%], having less than the minimum required [150gb] free space, actual free: [120gb], actual used: [88%]"})],
+                        // Awareness: nothing carries the attribute.
+                        2 => vec![json!({"decider": "awareness", "decision": "NO",
+                            "explanation": "node does not contain the awareness attribute [zone]; required attributes cluster setting [cluster.routing.allocation.awareness.attributes=zone]"})],
+                        // A per-node shard limit, and a node that holds the primary already.
+                        _ => vec![json!({"decider": "shards_limit", "decision": "NO",
+                            "explanation": format!("too many shards [1] allocated to this node for index [{index}], index setting [index.routing.allocation.total_shards_per_node=1]")})],
+                    };
+                    if !s.primary && holder == Some(n) {
+                        deciders.push(same_shard(name));
+                    }
+                    node_entry(k, n, "no", deciders)
+                })
+                .collect();
+            value["node_allocation_decisions"] = Value::Array(decisions);
         }
         state => {
             value["current_state"] = json!(state.as_str().to_ascii_lowercase());
@@ -642,18 +686,37 @@ pub(super) async fn allocation_explain(
             value["rebalance_explanation"] = json!(
                 "Elasticsearch cannot rebalance this shard to another node because there is no node to which rebalancing would improve the cluster balance, or the cluster is already balanced."
             );
+            // A planned move gets a mix of reasons, picked from the shard like the unassigned
+            // scenarios: nothing to blame (waiting its turn), the rebalance limit, and
+            // `rebalance.enable=none`.
+            let planned = st.relocation().planned();
+            if planned
+                .iter()
+                .any(|m| m.index == *index && u32::from(m.shard) == u32::from(s.shard))
+            {
+                match (u64::from(s.index) + u64::from(s.shard)) % 3 {
+                    1 => {
+                        value["can_rebalance_cluster"] = json!("throttled");
+                        value["can_rebalance_cluster_decisions"] = json!([{
+                            "decider": "concurrent_rebalance", "decision": "THROTTLE",
+                            "explanation": "reached the limit of concurrently rebalancing shards [2], cluster setting [cluster.routing.allocation.cluster_concurrent_rebalance=2]"}]);
+                        value["can_rebalance_to_other_node"] = json!("throttled");
+                    }
+                    2 => {
+                        value["can_rebalance_cluster"] = json!("no");
+                        value["can_rebalance_cluster_decisions"] = json!([{
+                            "decider": "enable", "decision": "NO",
+                            "explanation": "no rebalancing is allowed due to cluster setting [cluster.routing.rebalance.enable=none]"}]);
+                    }
+                    _ => {}
+                }
+            }
             value["node_allocation_decisions"] = Value::Array(
                 candidates
                     .iter()
                     .enumerate()
                     .filter(|(_, n)| **n != s.node)
-                    .map(|(k, &n)| {
-                        let node = &c.nodes[n as usize];
-                        json!({"node_id": node.id, "node_name": node.name,
-                               "transport_address": format!("{}:9300", node.ip),
-                               "node_attributes": {}, "node_decision": "worse_balance",
-                               "weight_ranking": k + 1})
-                    })
+                    .map(|(k, &n)| node_entry(k, n, "worse_balance", Vec::new()))
                     .collect(),
             );
         }

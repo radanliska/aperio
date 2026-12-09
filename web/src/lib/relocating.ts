@@ -270,6 +270,7 @@ export const FACT_LABELS: Record<string, string> = {
   can_remain_on_current_node: 'May it stay on its node?',
   can_rebalance_cluster: 'Is the cluster allowed to rebalance?',
   can_rebalance_to_other_node: 'Would a move to another node help?',
+  can_move_to_other_node: 'May it move to another node?',
 };
 
 /** CSS class of a decision chip: yes is fine, throttled and awaiting are waiting, the rest is a no. */
@@ -317,6 +318,19 @@ export function estimateHelp(totalMoves: number, truncated: boolean): string {
   );
 }
 
+/**
+ * What the list is, and what it leaves out. Elasticsearch computes the desired balance with its own
+ * rules and keeps no moves it would not carry out, so there is nothing to filter out of the list:
+ * these are the moves that are missing from it, and why (the omitted cases were captured live on
+ * ES 8.19 and 9.3; that forced moves are exempt from the rebalancing switches follows the reconciler source).
+ */
+export const PLANNED_MOVES_HELP =
+  'Shard copies whose current node differs from the node of the desired allocation: the moves Elasticsearch will carry out, ' +
+  'each when the recovery limits give it a turn (the Active tab shows the ones running). ' +
+  'The list leaves out moves Elasticsearch does not plan: a small imbalance whose gain is below cluster.routing.allocation.balance.threshold (default 1.0), ' +
+  'rebalancing while cluster.routing.rebalance.enable is none or cluster_concurrent_rebalance is 0, ' +
+  'and rebalancing of a shard whose index has an unassigned copy. Moves a shard is forced to make (it may not stay on its node) do not depend on these rebalancing rules.';
+
 /** The numbers above the planned list, from the desired-balance stats (every field may be missing). */
 export function plannedStatsLine(stats: PlannedStats | null, totalMoves: number, size?: PlannedSize): StatItem[] {
   const items: StatItem[] = [
@@ -324,7 +338,7 @@ export function plannedStatsLine(stats: PlannedStats | null, totalMoves: number,
       label: 'planned moves',
       value: formatInt(totalMoves),
       tone: '',
-      help: 'Shard copies whose current node differs from the node of the desired allocation.',
+      help: PLANNED_MOVES_HELP,
     },
   ];
   if (size && totalMoves > 0) {

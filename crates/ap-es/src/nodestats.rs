@@ -60,6 +60,7 @@ fn not_found(name: &str) -> EsError {
         kind: Some("node_not_found".to_owned()),
         reason: Some(format!("no such node [{name}]")),
         privilege: None,
+        ..Default::default()
     })
 }
 

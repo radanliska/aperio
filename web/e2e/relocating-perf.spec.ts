@@ -107,7 +107,7 @@ test('relocating at 3,000 moves and 4,000 planned moves: heap, long tasks, scrol
   // ---- Planned: first rows, scrolling through all rows, sorting, filtering -------------------------
   const t1 = Date.now();
   await page.getByTestId('sub-planned').click();
-  await expect(page.getByTestId('planned-count')).toHaveText(`${PLANNED.toLocaleString('en-US')} planned moves`);
+  await expect(page.getByTestId('planned-count')).toContainText(`${PLANNED.toLocaleString('en-US')} planned moves`);
   await expect(rows(page).first()).toBeVisible();
   const plannedMs = Date.now() - t1;
   const psweeps = [];

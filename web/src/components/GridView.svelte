@@ -44,6 +44,7 @@
     type GridMetric,
     type Level,
     type TileInfo,
+    showUnassignedColumn,
   } from '../lib/grid';
   import { drawGrid, readPalette, type Marker, type Palette, type RowInfo } from '../lib/gridDraw';
   import type { PanelInfo } from '../lib/gridInfo';
@@ -110,9 +111,9 @@
     metric,
   });
   const ROLES_HINT =
-    'Show only the nodes that have these roles as columns; the column for unassigned shards always stays. With several roles, OR keeps nodes that have any of them and AND only nodes that have all of them. Counts and colors only cover the shown columns.';
+    'Show only the nodes that have these roles as columns; the column for unassigned shards stays while there are unassigned shards. With several roles, OR keeps nodes that have any of them and AND only nodes that have all of them. Counts and colors only cover the shown columns.';
   const ZONES_HINT =
-    'Show only the nodes in these zones (the "zone" node attribute) as columns; the column for unassigned shards always stays. With several zones, nodes in any of them are kept. Combines with the roles.';
+    'Show only the nodes in these zones (the "zone" node attribute) as columns; the column for unassigned shards stays while there are unassigned shards. With several zones, nodes in any of them are kept. Combines with the roles.';
   const EMPTY_ROWS_HINT =
     'With a node-type or zone filter, indices that have no shard on the shown nodes (and none unassigned) are hidden by default. Turn this on to keep every index as a row.';
 
@@ -163,6 +164,8 @@
   const level = $derived<Level>(levelFor(t, dims));
   const totalCols = $derived(Math.max(1, store.nodeCols));
   const nodeCount = $derived(Math.max(0, totalCols - 1));
+  /** The column for unassigned shards is drawn only while the cluster has unassigned shards. */
+  const showUnassigned = $derived(showUnassignedColumn(ctx.summary?.counts.unassigned));
   /** Average shard copies per (open index, node) pair: the middle of the density ramp. */
   const refDensity = $derived.by(() => {
     const c = ctx.summary?.counts;
@@ -278,6 +281,7 @@
       range,
       chunks: store.drawables(L),
       totalCols,
+      showUnassigned,
       rowInfo,
       colName: (d) => store.colName(L.M, d),
       selected: sel,
@@ -316,6 +320,12 @@
       applySpacer(L);
       scheduleDraw();
     });
+  });
+
+  // The draw loop is not reactive: repaint when the unassigned column appears or goes away.
+  $effect(() => {
+    void showUnassigned;
+    untrack(scheduleDraw);
   });
 
   function setZoom(next: number, ax: number, ay: number) {
@@ -803,11 +813,11 @@
     const filtered = store.matched !== store.total;
     if (roleActive && !showEmptyRows) {
       parts.push(
-        `${formatInt(store.matched)} indices with shards on the selected nodes${filtered ? ` (of ${formatInt(store.total)})` : ''}, by ${formatInt(nodeCount)} ${nodeCount === 1 ? 'node' : 'nodes'} plus a column for unassigned shards.`,
+        `${formatInt(store.matched)} indices with shards on the selected nodes${filtered ? ` (of ${formatInt(store.total)})` : ''}, by ${formatInt(nodeCount)} ${nodeCount === 1 ? 'node' : 'nodes'}${showUnassigned ? ' plus a column for unassigned shards' : ''}.`,
       );
     } else {
       parts.push(
-        `${formatInt(store.matched)}${filtered ? ` of ${formatInt(store.total)}` : ''} indices by ${formatInt(nodeCount)} ${roleActive ? 'selected ' : ''}${nodeCount === 1 ? 'node' : 'nodes'} plus a column for unassigned shards.`,
+        `${formatInt(store.matched)}${filtered ? ` of ${formatInt(store.total)}` : ''} indices by ${formatInt(nodeCount)} ${roleActive ? 'selected ' : ''}${nodeCount === 1 ? 'node' : 'nodes'}${showUnassigned ? ' plus a column for unassigned shards' : ''}.`,
       );
     }
     if (L.mode === 'aggregate') {
@@ -977,7 +987,7 @@
     <button type="button" class="link" onclick={toggleLegend} aria-expanded={legendOpen}>
       {legendOpen ? 'Hide legend' : 'Show legend'}
     </button>
-    {#if legendOpen}<GridLegend {metric} rateReady={store.rateReady} />{/if}
+    {#if legendOpen}<GridLegend {metric} rateReady={store.rateReady} unassigned={showUnassigned} />{/if}
   </div>
 
   <p class="summary" id="grid-summary" data-testid="grid-summary">

@@ -1,0 +1,1 @@
+{"error":{"root_cause":[{"type":"no_shard_available_action_exception","reason":null}],"type":"search_phase_execution_exception","reason":"all shards failed","phase":"query","grouped":true,"failed_shards":[{"shard":0,"index":"zz-red-1","node":null,"reason":{"type":"no_shard_available_action_exception","reason":null}}]},"status":503}

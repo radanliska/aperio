@@ -11,6 +11,7 @@
 import { ApiError } from './api';
 
 export type ActionId =
+  | 'connection.test'
   | 'cluster.read'
   | 'settings.write'
   | 'allocation.write'
@@ -46,11 +47,16 @@ export type ActionId =
   | 'pending.read'
   | 'hotthreads.read'
   | 'rates.read'
+  | 'nodes.network'
+  | 'nodes.diskfill'
   | 'hotspots.read'
   | 'healthcheck.read'
   | 'healthcheck.dated'
   | 'forcemerge.read'
+  | 'forcemerge.running'
   | 'relocations.read'
+  | 'relocations.reasons'
+  | 'allocation.read'
   | 'ilm.explain.read'
   | 'searchstats.read'
   | 'slowlog.read'
@@ -90,7 +96,32 @@ export interface NeedPart {
 const MON = 'the cluster privilege "monitor"';
 const IDX_MON = 'the index privilege "monitor"';
 
+/**
+ * The calls that load the cluster snapshot every screen is built on, as the real 403s of Elasticsearch 8.19
+ * named them for an account without roles: `_cluster/health` cluster:monitor/health, `_cat/nodes` cluster:monitor/state,
+ * `_cat/indices` indices:monitor/settings/get, `_cat/shards` indices:monitor/stats.
+ */
+const SNAPSHOT_PARTS: readonly NeedPart[] = [
+  { call: 'GET _cluster/health', need: MON, ror: 'cluster:monitor/health' },
+  { call: 'GET _cat/nodes', need: MON, ror: 'cluster:monitor/*' },
+  { call: 'GET _cat/indices', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats' },
+  { call: 'GET _cat/shards', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state and indices:monitor/stats' },
+];
+
 export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
+  // The connection test (5.42): the first stages (name, connection, TLS, HTTP) need no privilege; GET / and the minimal read need
+  // the cluster privilege "monitor". `cluster:monitor/main` is the action that refuses a native account without cluster privileges
+  // (the sign-in check of 5.15 relies on it) and `cluster:monitor/health` is the one a real 403 of `GET _cluster/health` names.
+  'connection.test': {
+    what: 'test the connection to a cluster',
+    need: `${MON} (the name, connection, TLS and HTTP stages need no privilege at all)`,
+    ror: 'cluster:monitor/main and cluster:monitor/health',
+    indexScoped: false,
+    parts: [
+      { call: 'GET /', need: MON, ror: 'cluster:monitor/main' },
+      { call: 'GET _cluster/health', need: MON, ror: 'cluster:monitor/health' },
+    ],
+  },
   'cluster.read': { what: 'read cluster data', need: 'the cluster privilege "monitor"', ror: 'cluster:monitor/*', indexScoped: false },
   'settings.write': { what: 'change cluster settings', need: 'the cluster privilege "manage"', ror: 'cluster:admin/settings/update', indexScoped: false },
   'allocation.write': { what: 'change shard allocation', need: 'the cluster privilege "manage"', ror: 'cluster:admin/settings/update', indexScoped: false },
@@ -127,12 +158,7 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
     need: `${MON} and ${IDX_MON} on the indices to list`,
     ror: 'cluster:monitor/*, indices:monitor/settings/get and indices:monitor/stats',
     indexScoped: false,
-    parts: [
-      { call: 'GET _cluster/health', need: MON, ror: 'cluster:monitor/health' },
-      { call: 'GET _cat/nodes', need: MON, ror: 'cluster:monitor/*' },
-      { call: 'GET _cat/indices', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats' },
-      { call: 'GET _cat/shards', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state and indices:monitor/stats' },
-    ],
+    parts: SNAPSHOT_PARTS,
   },
   'index.read': {
     what: 'read an index (statistics, settings, mappings)',
@@ -165,6 +191,23 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
       { call: 'GET _nodes/stats', need: MON, ror: 'cluster:monitor/nodes/stats' },
       { call: 'GET _cat/indices', need: `${MON} and ${IDX_MON}`, ror: 'cluster:monitor/state, indices:monitor/settings/get and indices:monitor/stats' },
     ],
+  },
+  'nodes.network': {
+    what: 'read the network traffic of the nodes',
+    need: MON,
+    ror: 'cluster:monitor/nodes/stats',
+    indexScoped: false,
+    parts: [
+      { call: 'GET _nodes/stats/transport', need: MON, ror: 'cluster:monitor/nodes/stats' },
+      { call: 'GET _nodes/stats/http', need: MON, ror: 'cluster:monitor/nodes/stats' },
+    ],
+  },
+  'nodes.diskfill': {
+    what: 'estimate when the node disks reach their watermarks',
+    need: MON,
+    ror: 'cluster:monitor/nodes/stats',
+    indexScoped: false,
+    parts: [{ call: 'GET _nodes/stats/fs', need: MON, ror: 'cluster:monitor/nodes/stats' }],
   },
   'hotspots.read': {
     what: 'find hot spots',
@@ -200,11 +243,43 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
       { call: 'GET _nodes/stats', need: MON, ror: 'cluster:monitor/nodes/stats' },
     ],
   },
+  'forcemerge.running': {
+    what: 'watch running force merges',
+    need: `${MON} and ${IDX_MON}`,
+    ror: 'cluster:monitor/tasks/lists and indices:monitor/stats',
+    indexScoped: false,
+    parts: [
+      { call: 'GET _tasks?actions=*forcemerge*', need: MON, ror: 'cluster:monitor/tasks/lists' },
+      { call: 'GET <index>/_stats/docs,store,segments,merge', need: IDX_MON, ror: 'indices:monitor/stats' },
+    ],
+  },
   'relocations.read': {
     what: 'read shard recoveries and relocations',
     need: `${IDX_MON} and ${MON} (the planned moves also need the cluster privilege "manage")`,
     ror: 'indices:monitor/recovery, cluster:monitor/state and, for the planned moves, cluster:admin/desired_balance/get',
     indexScoped: false,
+    parts: [
+      { call: 'GET _cat/recovery', need: IDX_MON, ror: 'indices:monitor/recovery' },
+      ...SNAPSHOT_PARTS,
+      { call: 'GET _internal/desired_balance (the planned moves)', need: 'the cluster privilege "manage"', ror: 'cluster:admin/desired_balance/get' },
+    ],
+  },
+  'relocations.reasons': {
+    what: 'see why a planned shard move has not started',
+    need: MON,
+    ror: 'cluster:monitor/allocation/explain',
+    indexScoped: false,
+  },
+  'allocation.read': {
+    what: 'find out why shards are not allocated',
+    need: `${MON} and ${IDX_MON} (the shards the master wants to move also need the cluster privilege "manage")`,
+    ror: 'cluster:monitor/allocation/explain, cluster:monitor/health, cluster:monitor/state, indices:monitor/settings/get, indices:monitor/stats and, for the shards the master wants to move, cluster:admin/desired_balance/get',
+    indexScoped: false,
+    parts: [
+      ...SNAPSHOT_PARTS,
+      { call: 'POST _cluster/allocation/explain', need: MON, ror: 'cluster:monitor/allocation/explain' },
+      { call: 'GET _internal/desired_balance (the shards the master wants to move; optional)', need: 'the cluster privilege "manage"', ror: 'cluster:admin/desired_balance/get' },
+    ],
   },
   'ilm.explain.read': {
     what: 'read the ILM state of indices',
@@ -409,6 +484,9 @@ export function opsScopes(body: unknown): string[] {
  * tracks (the REST console, the cluster session, analysis, reads of indices, ...).
  */
 export function classifyRequest(method: string, path: string, body?: unknown): Classified | null {
+  if (method.toUpperCase() === 'POST' && /^\/*api\/connection-test\/?(?:[?#].*)?$/.test(path)) {
+    return { action: 'connection.test', scopes: [], kind: 'read', path: 'connection-test' };
+  }
   const m = /^\/*api\/c\/[^/?#]+\/([^?#]*)/.exec(path);
   if (!m) return null;
   const rest = (m[1] ?? '').replace(/\/+$/, '');
@@ -453,7 +531,9 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
       case 'restores':
         return read('relocations.read');
       case 'relocations':
-        return read(b === 'settings' || b === 'explain' ? 'cluster.read' : 'relocations.read');
+        return read(b === 'settings' || b === 'explain' ? 'cluster.read' : b === 'planned-reasons' ? 'relocations.reasons' : 'relocations.read');
+      case 'allocation-problems':
+        return read('allocation.read');
       case 'settings':
         return b === 'catalog' ? null : read('cluster.read');
       case 'cat':
@@ -462,7 +542,7 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
       case 'healthcheck':
         return read(b === 'dated-streams' ? 'healthcheck.dated' : 'healthcheck.read');
       case 'forcemerge':
-        return read(b === 'ilm' ? 'ilm.read' : 'forcemerge.read');
+        return read(b === 'ilm' ? 'ilm.read' : b === 'running' ? 'forcemerge.running' : 'forcemerge.read');
       case 'threadpools':
       case 'indexing-pressure':
         return read('nodestats.read');
@@ -474,6 +554,10 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
         return read('hotthreads.read');
       case 'rates':
         return read('rates.read');
+      case 'node-network':
+        return read('nodes.network');
+      case 'node-disk-fill':
+        return read('nodes.diskfill');
       case 'hotspots':
         return read('hotspots.read');
       case 'searchanalysis':

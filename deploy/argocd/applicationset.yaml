@@ -27,7 +27,7 @@ spec:
       project: default
       source:
         repoURL: https://github.com/<owner>/aperio.git
-        targetRevision: v0.7.1
+        targetRevision: v0.8.0
         path: charts/aperio
         helm:
           releaseName: aperio
@@ -51,6 +51,9 @@ spec:
                 - secretName: aperio-tls
                   hosts:
                     - "{{.host}}"
+              annotations:
+                nginx.ingress.kubernetes.io/proxy-buffering: "off"
+                nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
       destination:
         server: "{{.server}}"
         namespace: aperio

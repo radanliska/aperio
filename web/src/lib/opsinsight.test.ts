@@ -42,6 +42,7 @@ import {
   sparkText,
   sparkline,
   truncate,
+  showRatesHint,
 } from './opsinsight';
 
 function finding(over: Partial<OpsFinding>): OpsFinding {
@@ -353,5 +354,18 @@ describe('page size rules', () => {
   it('labels the page', () => {
     expect(pageLabel(100, 1234, 100)).toBe('Page 2 of 13');
     expect(pageLabel(0, 0, 100)).toBe('Page 1 of 1');
+  });
+});
+
+describe('showRatesHint', () => {
+  const pool = (completed_per_s: number | null) => ({ completed_per_s });
+  it('shows the hint only before the second sample', () => {
+    expect(showRatesHint(null)).toBe(false);
+    expect(showRatesHint({ sample_count: 1, pools: [pool(null)] })).toBe(true);
+    expect(showRatesHint({ sample_count: 2, pools: [pool(null)] })).toBe(false);
+    expect(showRatesHint({ sample_count: 5, pools: [pool(3)] })).toBe(false);
+  });
+  it('goes away as soon as a rate exists', () => {
+    expect(showRatesHint({ sample_count: 1, pools: [pool(0)] })).toBe(false);
   });
 });

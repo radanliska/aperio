@@ -15,8 +15,9 @@
 #                 Measured peak with 3 workers: about 5.5 GB in total (Chrome and Playwright the most, mocks under 0.5 GB).
 #   --full-mock   give every spec the 50,000 index / 200 node mock (the old behavior), not only the scale specs
 #   --real        also run the real-Elasticsearch specs (detail-real, overview-real, events, cluster-auth-real) against
-#                 ES 8 and 9 of the docker dev stack (https://localhost:9201 / 9202, elastic/changeme);
-#                 skipped with a note when they are not reachable. Creates the fixtures
+#                 whichever of ES 8 / ES 9 of the docker dev stack is up (https://localhost:9201 / 9202,
+#                 elastic/changeme; only one cluster runs at a time, scripts/stack.sh es8 | es9);
+#                 the one that is not reachable is skipped with a note. Creates the fixtures
 #                 (index apdetail-test, indices ape2e-*, role ap_limited, user aplimited) there.
 #   --skip-build  do not rebuild web/dist and the binaries (use the ones that are there)
 #   --only NAME   run only the spec file(s) NAME (e.g. `--only grid --only ops`), repeatable;
@@ -24,6 +25,9 @@
 #                 `cluster-auth-real` its real-ES part (needs --real), and `real-screens` visits every
 #                 screen against the real stack on 9201 / 9202 (needs --real; X-Pack security or
 #                 ReadonlyREST, found out by probing, see scripts/stack.sh and docs/DEPLOYMENT.md)
+#
+# A guard runs first (also with --only): it fails with exit code 2 when a web/e2e/*.spec.ts file is neither run by a group nor
+# listed in NOT_IN_FULL_RUN (the screenshot generators and the --real specs), or when an --only name is not a spec file.
 #
 # Several runs at once: set APERIO_E2E_PORT_OFFSET (for example 100, 200, 300) so each run gets its own ports.
 # Ports (override with the variables): mock ES 9600 (APERIO_E2E_MOCK_PORT), ap-server 9610
@@ -90,11 +94,45 @@ while [[ $# -gt 0 ]]; do
     --full-mock) FULL_MOCK=1 ;;
     --jobs) shift; JOBS="${1:?--jobs needs a number}" ;;
     --only) shift; ONLY+=("${1:?--only needs a spec name}") ;;
-    -h|--help) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
 done
+
+# ---------------------------------------------------------------- coverage guard
+# Every web/e2e/*.spec.ts must be run by some group of this script, or be named here on purpose. A new spec file that
+# nobody wired in would otherwise never run in the full run. The check reads this script without its comment lines and
+# looks for `group NAME`, `group_variant LABEL NAME`, `wanted NAME`, `wanted_real NAME`, or `NAME.spec.ts`; it does not
+# depend on --only, so a partial run fails for the same missing group.
+#   NOT_IN_FULL_RUN: spec files that a plain run does not execute, with the reason.
+#     readme-screenshots, site-screenshots  image generators, run only with --only (they rewrite docs/img)
+#     detail-real, overview-real, cluster-auth-real, real-screens  need the docker dev stack, run only with --real
+NOT_IN_FULL_RUN=(readme-screenshots site-screenshots detail-real overview-real cluster-auth-real real-screens)
+check_spec_coverage() {
+  local code f name missing=() x
+  code="$(grep -vE '^[[:space:]]*#' "${BASH_SOURCE[0]}")"
+  for x in ${NOT_IN_FULL_RUN[@]+"${NOT_IN_FULL_RUN[@]}"}; do
+    [[ -f "web/e2e/${x}.spec.ts" ]] || { echo "e2e guard: NOT_IN_FULL_RUN lists ${x}, but web/e2e/${x}.spec.ts does not exist: remove it from scripts/e2e.sh" >&2; return 1; }
+  done
+  for f in web/e2e/*.spec.ts; do
+    name="$(basename "${f}" .spec.ts)"
+    case " ${NOT_IN_FULL_RUN[*]} " in *" ${name} "*) continue ;; esac
+    if ! grep -qE "(^|[[:space:]])(group|wanted|wanted_real) ${name}([[:space:]]|\$)|group_variant [^[:space:]]+ ${name}[[:space:]]|${name}\.spec\.ts" <<< "${code}"; then
+      missing+=("${name}")
+    fi
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    echo "e2e guard: these spec files are not run by any group of scripts/e2e.sh and are not on NOT_IN_FULL_RUN:" >&2
+    printf '  web/e2e/%s.spec.ts\n' "${missing[@]}" >&2
+    echo "Add a group for each (mock flags and refresh interval as the other groups), or list it in NOT_IN_FULL_RUN with the reason." >&2
+    return 1
+  fi
+  for x in ${ONLY[@]+"${ONLY[@]}"}; do
+    [[ -f "web/e2e/${x}.spec.ts" ]] || { echo "e2e guard: --only ${x}: there is no web/e2e/${x}.spec.ts" >&2; return 1; }
+  done
+}
+check_spec_coverage || exit 2
 
 mkdir -p "${WORK}"
 rm -rf "${WORK}/results" "${WORK}/test-results"
@@ -433,6 +471,7 @@ MOCK_EXTRA="${SMALL}" group csp 10s
 MOCK_EXTRA="${SMALL}" group static-br 10s
 group flow 10s
 MOCK_EXTRA="${SMALL}" group session-return 10s
+MOCK_EXTRA="${SMALL}" group credential-save 10s
 group memory 10s
 group grid-memory 10s
 group overview-perf 10s
@@ -448,6 +487,7 @@ MOCK_EXTRA="${SMALL}" group nodes-units 10s
 MOCK_EXTRA="${SMALL}" group nodes-uptime 10s
 # Node-type filter on the density map and the shard matrix (backlog items 11 and 16); the perf spec needs the pristine 50k / 200 mock.
 group node-type-filter 10s
+MOCK_EXTRA="${SMALL} --mixed-nodes" group filter-all-columns 10s
 MOCK_EXTRA="${SMALL}" group zone-filter 10s
 group node-type-perf 10s
 MOCK_EXTRA="${SMALL}" group cat-recovery 10s
@@ -464,6 +504,8 @@ MOCK_EXTRA="${SMALL} --relocating 300 --planned 400" group relocating 10s
 MOCK_EXTRA="--relocating 3000 --planned 4000" group relocating-perf 10s
 MOCK_EXTRA="--relocating 300 --planned 400" group summary-strip 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group nav 10s
+# Test connection on the Connect page (stages, the connection doctor's cause and its certainty badge); needs the mock's base URL.
+MOCK_EXTRA="--indices 300 --nodes 12" group connection-test 10s APERIO_E2E_MOCK="${MOCK_URL}"
 MOCK_EXTRA="--indices 300 --nodes 12" group ui-polish 10s
 # The theme switch: default `system`, then the same spec against a server started with --ui-theme dark.
 MOCK_EXTRA="--indices 300 --nodes 12" group theme 10s
@@ -512,6 +554,8 @@ group node-shards 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group snapshots 10s
 MOCK_EXTRA="${SMALL} --relocating 300 --planned 400" group relocating-hints 10s
 MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --desired-balance not-found" group relocating-states 10s
+# Browser notifications when a long action ends: the Notification API is a recording stub, the end of a relocation is the mock's answer with no active recovery.
+MOCK_EXTRA="--indices 300 --nodes 12 --relocating 30" group notifications 10s
 # Editable limits (backlog item 12): the permission pre-check answers granted, denied, no _security API, or fails;
 # a write of the outgoing-recoveries limit is refused with a 403. The size estimate of the planned moves
 # (item 14) on the full 50,000 / 200 cluster with more planned moves than the 5,000 the list keeps.
@@ -521,6 +565,16 @@ for mode in denied no-security broken; do
     group_variant "relocating-edit-perm-${mode}" relocating-edit-perm 10s APERIO_E2E_PERM="${mode}"
 done
 MOCK_EXTRA="--relocating 0 --planned 5500" group relocating-planned-size 10s
+# The time to balance of the planned moves: a range from the recovery limits, and the refused desired balance naming the privilege.
+MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --planned 300" group relocating-planned-eta 10s
+MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --desired-balance forbidden" group relocating-planned-forbidden 10s
+# Why a planned move has not started: the explain of the moves on screen (reasons, badge, setting link, notice), and the refused explain API.
+MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --planned 300" group relocating-planned-reasons 10s
+MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --planned 300 --refuse-paths /_cluster/allocation/explain" group relocating-planned-reasons-denied 10s
+# The Allocation screen (Monitor > Allocation): the default mock has unassigned shards and answers the allocation explain API.
+MOCK_EXTRA="--indices 300 --nodes 12 --planned 100" group allocation 10s
+# The same screen for an account that may not explain shards (403 from POST _cluster/allocation/explain and from the desired balance): the notices name the privileges.
+MOCK_EXTRA="--indices 300 --nodes 12 --planned 100 --desired-balance forbidden --refuse-paths /_cluster/allocation/explain" group allocation-denied 10s
 # The Performance screen: the broken mock has queues, rejections and a long master queue, so every findings source reports something.
 MOCK_EXTRA="--indices 300 --nodes 12 --broken" group performance 2s
 # Rates and Hot spots, the rate chips, and the density map layers: growing counters, 12 nodes, 600 indices.
@@ -754,6 +808,8 @@ MOCK_EXTRA="--indices 300 --nodes 12" group branding 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group menu-groups 10s
 # Every table of every screen has sortable headers or an explicit exemption (needs ILM-managed indices and moving shards for those tables).
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --relocating 50 --planned 60" group sortable-headers 10s
+# No data cell of the windowed tables is cut (numbers, chips, the widest role set), light and dark, 1440 and 1000 px.
+MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --relocating 50 --planned 60" group clipped-cells 10s
 
 # ---------------------------------------------------------------- accounts with partial rights (ARCHITECTURE 5.24, 5.25)
 # Four small mocks model the accounts of the restricted.spec.ts clusters (the first three see only the
@@ -920,13 +976,22 @@ fi
 # cluster-auth-real: native Elasticsearch accounts on the dev stack WITHOUT any LDAP (the server runs
 # with --auth none, every cluster signs in on its own). es8-open (an Elasticsearch without security
 # on ${OPEN_ES_URL}, started by hand) is only configured when it answers.
-write_real_auth_config() { # with-open (0|1)
+write_real_auth_config() { # with-open (0|1), then the ids of the reachable basic clusters (es8 and/or es9)
+  local with_open="$1"
+  shift
   cat > "${WORK}/real-auth.toml" <<EOF
 [server]
 listen = "127.0.0.1:${REAL_AUTH_PORT}"
 
 [cache]
 refresh_interval = "2s"
+EOF
+  local id check=""
+  # ReadonlyREST has no _security API, so its accounts are verified with GET / (auth_check = "root").
+  case "${APERIO_REAL_STACK:-}" in ror*) check='auth_check = "root"' ;; esac
+  for id in "$@"; do
+    case "${id}" in
+      es8) cat >> "${WORK}/real-auth.toml" <<EOF
 
 [[clusters]]
 id = "es8-basic"
@@ -934,6 +999,10 @@ name = "ES 8 basic"
 url = "https://localhost:9201"
 insecure = true
 auth = "basic"
+${check}
+EOF
+        ;;
+      es9) cat >> "${WORK}/real-auth.toml" <<EOF
 
 [[clusters]]
 id = "es9-basic"
@@ -941,8 +1010,12 @@ name = "ES 9 basic"
 url = "https://localhost:9202"
 insecure = true
 auth = "basic"
+${check}
 EOF
-  if [[ "$1" == 1 ]]; then
+        ;;
+    esac
+  done
+  if [[ "${with_open}" == 1 ]]; then
     cat >> "${WORK}/real-auth.toml" <<EOF
 
 [[clusters]]
@@ -954,26 +1027,37 @@ EOF
   fi
 }
 
+# Only one Elasticsearch cluster runs at a time (scripts/stack.sh es8 | es9 | ror8 | ...), so the
+# config holds just the reachable ones and the spec skips the tests of the others with the reason.
 run_real_auth() {
   wanted_real cluster-auth-real || return 0
-  local p open=0
-  for p in 9201 9202; do
-    if ! curl -sk -o /dev/null -u "${ES_USER}:${ES_PASS}" --max-time 5 "https://localhost:${p}/"; then
-      echo ">> cluster-auth-real: needs the native dev stack (ES 8 and ES 9 with X-Pack security); https://localhost:${p} is not reachable (scripts/stack.sh native), skipped"
-      printf '%s\t%s\t0\t0\t0\t0\t0\n' "cluster-auth-real" "SKIP" >> "${SUMMARY}"
-      return 0
+  local pair id p open=0 up=() ids=()
+  for pair in "es8 9201" "es9 9202"; do
+    read -r id p <<< "${pair}"
+    if curl -sk -o /dev/null -u "${ES_USER}:${ES_PASS}" --max-time 5 "https://localhost:${p}/"; then
+      up+=("${id}")
+      ids+=("${id}-basic")
+    else
+      echo ">> cluster-auth-real: https://localhost:${p} (${id}) is not reachable in this turn, its tests are skipped"
     fi
   done
+  if [[ ${#up[@]} -eq 0 ]]; then
+    echo ">> cluster-auth-real: no cluster of the dev stack is reachable (scripts/stack.sh es8 | es9), skipped"
+    printf '%s\t%s\t0\t0\t0\t0\t0\n' "cluster-auth-real" "SKIP" >> "${SUMMARY}"
+    return 0
+  fi
   if curl -fsS -o /dev/null --max-time 5 "${OPEN_ES_URL}/" 2>/dev/null; then
     open=1
   else
     echo ">> cluster-auth-real: no Elasticsearch without security at ${OPEN_ES_URL} (start it by hand; set APERIO_E2E_OPEN_ES_URL), the es8-open tests are skipped"
   fi
-  echo ">> cluster-auth-real.spec.ts (ap-server --auth none; es8-basic, es9-basic$([[ ${open} == 1 ]] && echo ', es8-open'))"
-  write_real_auth_config "${open}"
+  local idlist
+  idlist=$(IFS=,; echo "${ids[*]}")
+  echo ">> cluster-auth-real.spec.ts (ap-server --auth none; ${idlist}$([[ ${open} == 1 ]] && echo ', es8-open'))"
+  write_real_auth_config "${open}" "${up[@]}"
   start_server "${WORK}/real-auth.toml" "${REAL_AUTH_PORT}" real-auth "--auth none --insecure-cookies"
   run_spec cluster-auth-real cluster-auth-real.spec.ts APERIO_E2E_URL="http://127.0.0.1:${REAL_AUTH_PORT}/" \
-    APERIO_E2E_OPEN_ES="${open}" APERIO_E2E_REAL_USER="${ES_USER}" APERIO_E2E_REAL_PASS="${ES_PASS}"
+    APERIO_E2E_OPEN_ES="${open}" APERIO_E2E_REAL_CLUSTERS="${idlist}" APERIO_E2E_REAL_USER="${ES_USER}" APERIO_E2E_REAL_PASS="${ES_PASS}"
   stop_server real-auth
 }
 

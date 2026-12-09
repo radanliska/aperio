@@ -21,6 +21,7 @@
     pageRange,
     queueLevel,
     rejectionLevel,
+    showRatesHint,
     sparkText,
     sparkline,
     type PoolSortKey,
@@ -189,7 +190,7 @@
     {#if data}<span class="grow" role="status">{TEXT.sample(data.sample_count, data.sample_span_s)}</span>{/if}
   </div>
 
-  {#if data && data.sample_count < 2}
+  {#if showRatesHint(data)}
     <p class="note" data-testid="pools-rates-note">{TEXT.rates}</p>
   {/if}
 

@@ -1,10 +1,15 @@
 <script lang="ts">
+  import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
+  import type { NodeNetworkResponse } from '../api-types/NodeNetworkResponse';
   import type { RelocationRow } from '../api-types/RelocationRow';
+  import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
   import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
+  import { NET_HINT, NET_MODES, netCell, netMap, netTitle, type NetMap, type NetMode } from '../lib/nodeNetwork';
+  import { loadNodeNet, saveNodeNet } from '../lib/prefs';
   import {
     NODE_STRIP_COLLAPSED,
     REASON_HELP,
@@ -21,6 +26,8 @@
     type PanelTarget,
   } from '../lib/relocating';
   import { RelocationSource, relocatingViewFor } from '../lib/relocating.svelte';
+  import { relocationEnded } from '../lib/notify';
+  import { clusterLabel, notifyEnded } from '../lib/notifyBrowser';
   import { clusterHash } from '../lib/route';
   import Hint from './Hint.svelte';
   import ProgressBar from './ProgressBar.svelte';
@@ -38,6 +45,38 @@
 
   let selected = $state.raw<PanelTarget | null>(null);
   let showAllNodes = $state(false);
+
+  // Network traffic of the nodes on the cards: one `GET node-network` per refresh while cards exist
+  // and a kind is chosen (the same preference as the Nodes table; the server caches it for 2 s).
+  let netMode = $state<NetMode>(loadNodeNet());
+  let netRows = $state.raw<NetMap>(new Map());
+  let netReady = $state(false);
+  let netController: AbortController | null = null;
+  async function loadNet(kind: 'transport' | 'http'): Promise<void> {
+    netController?.abort();
+    const mine = new AbortController();
+    netController = mine;
+    try {
+      const r = await api.get<NodeNetworkResponse>(`${untrack(() => ctx.apiBase)}/node-network?kind=${kind}`, undefined, mine.signal);
+      if (netController !== mine) return;
+      netRows = netMap(r);
+      netReady = r.ready;
+    } catch {
+      if (!mine.signal.aborted) netRows = new Map();
+    }
+  }
+  function chooseNet(next: NetMode): void {
+    netMode = next;
+    saveNodeNet(next);
+    if (next === 'off') netRows = new Map();
+  }
+  $effect(() => {
+    void list.rev;
+    const kind = netMode;
+    if (kind === 'off' || untrack(() => bars.length) === 0) return;
+    untrack(() => void loadNet(kind));
+  });
+  $effect(() => () => netController?.abort());
 
   // Registered for ticks and change events: the table is refetched on every one of them, because the
   // progress of a recovery moves all the time. While the event stream is live the context only polls as
@@ -69,7 +108,7 @@
     { key: 'index', label: 'Index', sort: 'index', width: 'minmax(220px, 1.3fr)' },
     { key: 'shard', label: 'Shard', sort: 'shard', width: '78px', align: 'right' },
     { key: 'reason', label: 'Why', sort: 'reason', width: '150px' },
-    { key: 'stage', label: 'Stage', sort: 'stage', width: '104px' },
+    { key: 'stage', label: 'Stage', sort: 'stage', width: '104px', fit: true },
     { key: 'from', label: 'From', sort: 'source', width: 'minmax(140px, 0.7fr)' },
     { key: 'to', label: '→ To', sort: 'target', width: 'minmax(150px, 0.7fr)' },
     { key: 'bytes', label: 'Bytes copied', sort: 'progress', kind: 'number', width: 'minmax(250px, 1fr)' },
@@ -106,6 +145,17 @@
     const at = source.takenAt;
     const done = summary.bytes_recovered;
     if (at !== null) rate = untrack(() => tracker.push(at, done));
+  });
+  // A notification when the last active recovery ends (only while the tab is not in front, and only when the user opted in).
+  let lastActive: number | null = null;
+  $effect(() => {
+    const at = source.takenAt;
+    const active = summary.relocating + summary.other;
+    if (at === null) return;
+    untrack(() => {
+      if (relocationEnded(lastActive, active)) notifyEnded({ kind: 'relocation', cluster: clusterLabel(ctx), names: [] });
+      lastActive = active;
+    });
   });
   const overallEta = $derived(overallEstimateMs(summary.bytes_remaining, rate));
   const bars = $derived(nodeBars(source.nodes));
@@ -162,13 +212,14 @@
         <span class="sr">Filter active moves</span>
         <input
           type="search"
-          placeholder="Filter by index, node, or reason"
+          placeholder={filterPlaceholder('active')}
           bind:value={view.q}
           autocomplete="off"
           spellcheck="false"
           data-testid="reloc-filter"
         />
       </label>
+      <Hint text={filterHint('active')} label={FILTER_HINT_LABEL} />
       <button type="button" onclick={() => void ctx.refreshNow()}>Refresh</button>
       <span class="count" data-testid="reloc-count">{countText}</span>
       {#if asOf}<span class="asof" title="Elasticsearch is asked at most every 2 seconds">as of {asOf}</span>{/if}
@@ -186,8 +237,15 @@
           <span class="key"><span class="dir in" aria-hidden="true">&darr;</span> incoming (this node is the target)</span>
           <span class="key"><span class="dir out" aria-hidden="true">&uarr;</span> outgoing (this node is the source)</span>
           <span class="muted">bars: number of recoveries</span>
+          <label class="netsel muted" title="Network traffic of each node, shown on its card">
+            Traffic
+            <select data-testid="reloc-net" value={netMode} onchange={(e) => chooseNet(e.currentTarget.value as NetMode)}>
+              {#each NET_MODES as m (m.id)}<option value={m.id} title={m.title}>{m.label}</option>{/each}
+            </select>
+          </label>
+          {#if netMode !== 'off'}<Hint text={NET_HINT[netMode]} label="About the traffic figures" />{/if}
         </div>
-        <div class="cards">
+        <div class="cards" class:withnet={netMode !== 'off'}>
           {#each visibleBars as n (n.name)}
             <div
               class="card"
@@ -204,6 +262,16 @@
                   class="n">{n.outgoing}<span class="sr"> outgoing</span></span
                 ></span
               >
+              {#if netMode !== 'off'}
+                {@const nc = netCell(netRows, n.name)}
+                {@const nr = netRows.get(n.name)}
+                <span
+                  class="net mono"
+                  data-testid="reloc-node-net"
+                  title="{nc.available ? `${netTitle(netMode, 'rx', nr, netReady)} ${netTitle(netMode, 'tx', nr, netReady)}` : 'This node reports no figure of this kind.'}"
+                  ><span class="part">in {nc.rx}</span> <span class="part">out {nc.tx}</span></span
+                >
+              {/if}
             </div>
           {/each}
         </div>
@@ -221,11 +289,10 @@
 
     {#if idle}
       <p class="idle" data-testid="reloc-idle">
-        Nothing is moving right now. Shards move when Elasticsearch rebalances, when allocation rules change, or when you
-        relocate one. The limits above decide how many run at once; the Planned tab shows what the master intends to move next.
+        Nothing is relocating. Shards move when Elasticsearch rebalances; the Planned tab shows what the master intends to
+        move next.
       </p>
-    {/if}
-
+    {:else}
     <VirtualTable
       {list}
       {columns}
@@ -272,6 +339,7 @@
         {/if}
       {/snippet}
     </VirtualTable>
+    {/if}
   </div>
 
   {#if selected}
@@ -347,6 +415,24 @@
     color: var(--text-muted);
     max-width: 90ch;
   }
+  .netsel {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .netsel select {
+    font: inherit;
+  }
+  .net {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  /* The two figures wrap between "in" and "out" when a card is narrow, never in the middle of one. */
+  .net .part {
+    white-space: nowrap;
+  }
   .nodes {
     padding: 4px 16px 8px;
     display: flex;
@@ -376,6 +462,10 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
     gap: 6px;
+  }
+  /* With the traffic line a card is wide enough for "in 999 MB/s out 999 MB/s". */
+  .cards.withnet {
+    grid-template-columns: repeat(auto-fill, minmax(214px, 1fr));
   }
   .card {
     display: flex;

@@ -35,6 +35,12 @@ pub use searchanalysis::*;
 pub mod relocating;
 pub use relocating::*;
 
+pub mod allocation;
+pub use allocation::*;
+
+pub mod diagnosis;
+pub use diagnosis::*;
+
 pub mod console;
 pub use console::*;
 
@@ -59,6 +65,8 @@ pub mod nodeshards;
 pub use nodeshards::*;
 pub mod datastreams;
 pub use datastreams::*;
+pub mod nodemetrics;
+pub use nodemetrics::*;
 pub mod capacity;
 pub use capacity::*;
 
@@ -81,7 +89,9 @@ pub struct WindowQuery {
     pub sort: Option<String>,
     /// `asc` (default) or `desc`.
     pub dir: Option<String>,
-    /// Case-insensitive substring, or a glob over the whole name when it contains `*`.
+    /// Free text over every column of the table: whitespace separated words that all have to be
+    /// found (case-insensitive substrings of any column), or `*` patterns that match one value
+    /// whole, such as `logs-*` or `10.0.*`.
     pub q: Option<String>,
     /// Comma-separated list (indices only).
     pub health: Option<String>,
@@ -100,6 +110,18 @@ pub struct WindowQuery {
     /// started. Keeps the indices with at least one shard in any of them (all their shards
     /// stay). Unknown names are a 400.
     pub shard_state: Option<String>,
+    /// Indices only: attach the indexing and search rate of each row (one shared counter read on
+    /// the server) and allow `sort=indexing` and `sort=search`. Without it no counter is read.
+    pub rates: Option<bool>,
+    /// Indices only: keep the indices whose indexing rate is above zero (needs `rates`).
+    pub writing: Option<bool>,
+    /// Nodes only: `transport` or `http`, the traffic that `sort=net_rx`, `net_tx`,
+    /// `net_rx_total`, and `net_tx_total` order by (default `transport`).
+    pub net: Option<String>,
+    /// Nodes only: the sampled column groups the screen shows, comma-separated (`rates`, `net`,
+    /// `fill`). Their figures are not part of the snapshot, so the free-text filter `q` searches
+    /// them only when they are named here; without `q` this does nothing.
+    pub with: Option<String>,
 }
 
 // ---- errors ----
@@ -156,6 +178,12 @@ pub struct ApiError {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub es: Option<EsErrorInfo>,
+    /// What the connection doctor makes of the failure (ARCHITECTURE 5.42): the most probable cause
+    /// with its certainty, and the others as "also possible". The raw `message` stays the truth;
+    /// this only helps reading it. Omitted when the catalog has nothing to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub diagnosis: Option<Diagnosis>,
 }
 
 /// Error envelope: `{"error": {...}}`.
@@ -482,6 +510,16 @@ pub struct IndexRow {
     pub pri_store_bytes: Option<u64>,
     #[ts(type = "number | null")]
     pub created: Option<i64>,
+    /// Documents indexed per second into the primary shards, from the sampled counters; present
+    /// only when the window was asked for with `rates`, null until the second sample, after a
+    /// counter reset (a shard moved or restarted), and for a closed index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub indexing_per_s: Option<f64>,
+    /// Search queries per second over all shard copies, same rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub search_per_s: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -614,6 +652,21 @@ pub struct Window<T: TS> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub watermarks: Option<Watermarks>,
+    /// State of the rate columns of an index window asked for with `rates`; omitted otherwise
+    /// (and when the counters could not be read).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rates: Option<WindowRates>,
+}
+
+/// Whether the rates of a window exist yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "WindowRates.ts")]
+pub struct WindowRates {
+    /// False until two samples at least a second apart exist: every rate is then null.
+    pub ready: bool,
+    /// Seconds the rates are averaged over.
+    pub window_s: Option<f64>,
 }
 
 pub type IndexWindow = Window<IndexRow>;
@@ -698,6 +751,7 @@ mod tests {
                 kind: ErrorKind::Forbidden,
                 message: "no".into(),
                 es: None,
+                diagnosis: None,
             },
         };
         assert_eq!(

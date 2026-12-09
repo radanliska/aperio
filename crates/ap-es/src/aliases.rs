@@ -11,13 +11,14 @@ use ap_api::{
     AliasAction, AliasActionsRequest, AliasInfo, AliasQuery, AliasRow, AliasWindow, IndexAliases,
 };
 use bytes::Bytes;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::client::{BasicAuth, EsClient, WriteMethod};
 use crate::detail::path_segment;
 use crate::error::EsError;
-use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, NameMatcher, QueryError};
+use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, QueryError};
+use crate::search::{Flags, SearchIndex, Terms};
 use crate::snapshot::now_ms;
 
 /// Aliases kept; more are dropped and the window says `truncated`.
@@ -38,6 +39,7 @@ const HIDDEN_PATH: &str = "/_alias?filter_path=*.aliases.*.is_hidden";
 
 // ---- list ----
 
+#[derive(Serialize)]
 struct Rec {
     alias: String,
     index: String,
@@ -53,6 +55,7 @@ pub struct AliasTable {
     rows: Vec<Rec>,
     pub truncated: bool,
     pub taken_at: i64,
+    search: SearchIndex,
 }
 
 impl std::fmt::Debug for AliasTable {
@@ -133,11 +136,14 @@ pub fn parse_table(list: &[u8], hidden: &[u8], taken_at: i64) -> Result<AliasTab
         .collect();
     // The natural order: by alias, then index (case-insensitive, stable).
     rows.sort_by(|a, b| cmp_ci(&a.alias, &b.alias).then_with(|| cmp_ci(&a.index, &b.index)));
-    Ok(AliasTable {
+    let table = AliasTable {
         rows,
         truncated,
         taken_at,
-    })
+        search: SearchIndex::default(),
+    };
+    table.search_text();
+    Ok(table)
 }
 
 /// Fetches and parses the alias list (no caching). The two calls run concurrently.
@@ -229,6 +235,22 @@ impl AliasTable {
         out
     }
 
+    /// The text the free-text filter searches, one lowercase string per row: every column as the
+    /// screen shows it. Built once per table.
+    pub fn search_text(&self) -> &crate::search::RowText {
+        self.search.build(self.rows.len(), |i| {
+            let r = &self.rows[i];
+            let mut text = crate::search::row_values_as(r, Flags::Yes);
+            // The write index column says `no` for an alias that is explicitly not the write
+            // index (and a dash when it is not set).
+            if r.is_write_index == Some(false) {
+                text.push(crate::search::SEP);
+                text.push_str("no");
+            }
+            text
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.rows.len()
     }
@@ -260,16 +282,13 @@ impl AliasTable {
                 "q must not contain control characters".to_owned(),
             ));
         }
-        let matcher = NameMatcher::new(Some(q));
-        let mut ids: Vec<u32> = if matcher.is_any() {
+        let terms = Terms::new(Some(q));
+        let mut ids: Vec<u32> = if terms.is_any() {
             (0..self.rows.len() as u32).collect()
         } else {
+            let text = self.search_text();
             (0..self.rows.len() as u32)
-                .filter(|&i| {
-                    let r = &self.rows[i as usize];
-                    matcher.matches(&r.alias.to_lowercase())
-                        || matcher.matches(&r.index.to_lowercase())
-                })
+                .filter(|&i| terms.matches(text.get(i as usize)))
                 .collect()
         };
         if let Some(column) = sort {
@@ -809,6 +828,26 @@ mod tests {
         assert_eq!(w.rows[1].is_write_index, Some(false));
         assert_eq!(w.rows[0].is_write_index, None);
         assert!(w.rows[3].is_hidden && !w.rows[0].is_hidden);
+    }
+
+    #[test]
+    fn free_text_searches_every_column() {
+        let t = table();
+        let run = |query: &str| aliases(&t.window(&q(|x| x.q = Some(query.into()))).expect("w"));
+        assert_eq!(run("r1"), ["beta@i2"]);
+        assert_eq!(run("filter"), ["beta@i2"]);
+        assert_eq!(run("hidden"), ["gamma@i1"]);
+        assert_eq!(run("write"), ["beta@i2"]);
+        assert_eq!(run("no"), ["alpha@i3"]);
+        assert_eq!(run("yes i2"), ["beta@i2"]);
+        assert_eq!(run("ALPHA no"), ["alpha@i3"]);
+        assert_eq!(run("i1 gamma"), ["gamma@i1"]);
+        assert!(run("i1 beta").is_empty());
+        assert!(run("zzz").is_empty());
+        // Every column of a row is in its text: the rows are serialized, so a new column is too.
+        let text = t.search_text();
+        assert_eq!(text.len(), 4);
+        assert!(text.get(2).contains("r1") && text.get(2).contains("i2"));
     }
 
     #[test]

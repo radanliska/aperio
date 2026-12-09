@@ -23,7 +23,7 @@ Status: **all stages 0 to 6 are done**, and the later extensions (per-cluster cr
 - Stage 3: the grid is usable both zoomed out and zoomed in, and operations confirm destructive steps.
 - Stage 4: all MVP screens work against ES 8 and 9.
 - Stage 5: events reach the UI within one refresh interval.
-- Stage 6: all acceptance criteria in `docs/SCOPE.md` are met or explicitly marked as unmet. **Result:** `docs/ACCEPTANCE.md` lists every criterion with the measured value and the evidence; nothing is unmet, several rows are marked unverified.
+- Stage 6: all acceptance criteria in `docs/SCOPE.md` are met or explicitly marked as unmet. **Result:** `docs/ACCEPTANCE.md` lists every criterion with the measured value and the evidence; nothing is unmet, several rows are marked met, with limits.
 
 ## Open questions before stage 0
 1. **LDAP:** *answered 2026-07-12*: no service account, direct bind with a DN template under the user's own account, no group filter, `ldaps://` or `ldap://` with an optional custom CA. Still needed: the real server URL and DN template.

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ApiError } from '../lib/api';
   import { classifyRequest, needLines } from '../lib/access';
+  import DiagnosisBlock from './DiagnosisBlock.svelte';
 
   const TEXT = {
     refusedTitle: 'Insufficient permissions',
@@ -33,6 +34,9 @@
       needs: c ? needLines(c.action) : null,
     };
   });
+
+  /** The connection doctor's reading of the failure; the privilege refusal above already says what it would. */
+  const diagnosis = $derived(error instanceof ApiError && error.diagnosis && error.diagnosis.primary.code !== 'forbidden_privilege' ? error.diagnosis : null);
 
   const info = $derived.by(() => {
     if (error instanceof ApiError) {
@@ -87,6 +91,7 @@
         <span class="priv">Missing privilege: <code>{info.privilege}</code></span>
       {/if}
       <span class="detail">{TEXT.elsewhere}</span>
+      {#if diagnosis}<DiagnosisBlock {diagnosis} />{/if}
     </div>
   </div>
 {:else}
@@ -97,6 +102,7 @@
     {#if info.privilege}
       <span class="priv">Missing privilege: <code>{info.privilege}</code></span>
     {/if}
+    {#if diagnosis}<DiagnosisBlock {diagnosis} />{/if}
   </div>
   {#if onretry && info.retry}
     <button type="button" onclick={onretry}>Retry</button>
@@ -129,6 +135,9 @@
     flex-wrap: wrap;
     gap: 4px 12px;
     align-items: baseline;
+  }
+  .error.compact .text :global(.diagnosis) {
+    flex-basis: 100%;
   }
   strong {
     color: var(--error);

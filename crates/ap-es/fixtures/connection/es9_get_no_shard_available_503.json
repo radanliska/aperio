@@ -1,0 +1,1 @@
+{"error":{"root_cause":[{"type":"no_shard_available_action_exception","reason":"No shard available for [get [zz-red-1][1]: routing [null]]"}],"type":"no_shard_available_action_exception","reason":"No shard available for [get [zz-red-1][1]: routing [null]]"},"status":503}
