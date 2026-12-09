@@ -7,7 +7,7 @@ Self-contained guide for running aperio: the Docker image, the standalone binary
 | Artifact | How | Notes |
 |---|---|---|
 | Docker image `aperio:dev` (linux/amd64 only) | `scripts/build-linux.sh` | distroless `static-debian12:nonroot` base plus one static binary: 5.7 MB compressed content, 21.5 MB on disk |
-| Standalone binary `dist/aperio-linux-x86_64` (+ `.sha256`) | same script | static x86_64 ELF, musl, no dynamic dependencies, about 10 MB |
+| Standalone binary `dist/aperio-linux-x86_64` (+ `.sha256`) | same script | static x86_64 ELF, musl, no dynamic dependencies, 15.5 MB in the 0.8.0 release |
 
 **Release assets.** A release tag builds four binaries in GitHub Actions, each on a runner of its own architecture and started once there before it counts (`.github/workflows/release.yml`): `aperio-linux-x86_64` and `aperio-linux-arm64` (static musl, built by the Dockerfile), `aperio-macos-arm64` and `aperio-macos-x86_64` (built natively), each with a `.sha256` file. The multi-arch image (`linux/amd64`, `linux/arm64`) is pushed only when all four passed and is started on both architectures after the push. The Linux arm64 and macOS builds are made and tested by that workflow only; the local script builds `linux/amd64`.
 

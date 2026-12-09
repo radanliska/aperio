@@ -2,7 +2,7 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
-## 0.8.0
+## 0.8.0 (2026-12-09)
 
 ### Added
 - **Planned moves: time estimate and reasons:** the Planned tab of Relocating shows the time until the planned moves are done as a range (a shared estimate component with a typed rounding step), and `GET /api/c/{c}/relocations/planned-reasons` answers why a planned move has not started, for the visible rows only. The list also says what it leaves out, and the limits strip links to the full Settings tab. The cost of the estimate is recorded in `docs/ARCHITECTURE.md` (5.16).
@@ -27,6 +27,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - **Tables show whole values:** a column of the shared table that is numeric, or marked `fit` (ILM policy phases and retention, Data stream retention, Relocating stage, Nodes roles), grows to the widest value on screen instead of cutting it with an ellipsis, so Data stream document counts, ILM chips, retention text, and every role letter stay whole; the table scrolls sideways only when the values need more room than the window has. Names keep the ellipsis with the full value in the tooltip.
 
 ### Tests
+- **Stacks this release was tested on (2026-12-09), one at a time:** Elasticsearch 8.19.12 (69 passed, 0 failed), Elasticsearch 9.3.4 (70, 0), ReadonlyREST on Elasticsearch 8 single node (62, 0) and 10 nodes (72, 0), ReadonlyREST on Elasticsearch 9 single node (62, 0 plus the changed test run alone) and 10 nodes (73, 0): the real Rust tests and the real Playwright specs on each, plus the full mock end-to-end run, vitest, svelte-check, clippy, and `cargo test`. The four release binaries were each built and started on a runner of their own architecture (`.github/workflows/release.yml`).
 - **End-to-end coverage guard:** `scripts/e2e.sh` now runs `allocation.spec.ts` (new group `allocation`) and a new `allocation-denied.spec.ts` (group `allocation-denied`: the explain API and the desired balance refused). Before anything runs, a guard fails with exit code 2 when a `web/e2e/*.spec.ts` file is neither run by a group nor listed in `NOT_IN_FULL_RUN` (the screenshot generators and the `--real` specs), or when an `--only` name is not a spec file.
 
 ### Documentation
