@@ -1,0 +1,24 @@
+# aperio configuration behind the nginx of compose.proxy-login.yaml (login by a trusted proxy).
+# The session key comes from APERIO_SESSION_KEY. Written, but not yet run against a real nginx.
+
+[server]
+listen = "0.0.0.0:9000"
+# The proxy's address on the compose network `edge` (fixed subnet in compose.proxy-login.yaml). Believed for
+# X-Forwarded-For / -Proto / -Host, and for the user header below, only from this peer.
+trusted_proxies = ["172.29.180.0/24"]
+
+[auth]
+provider = "proxy"
+
+[auth.proxy]
+user_header = "X-Forwarded-User"
+# trusted_proxies falls back to [server] trusted_proxies above when it is not set here.
+
+# There is no password to forward, so the cluster takes an Elasticsearch account typed for it.
+# insecure = true: the dev certificate does not list the compose service name (see aperio.docker.toml).
+[[clusters]]
+id = "es8"
+name = "Elasticsearch 8 (dev)"
+url = "https://es8:9200"
+insecure = true
+auth = "basic"

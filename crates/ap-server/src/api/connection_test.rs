@@ -102,6 +102,7 @@ pub async fn connection_test(
     };
     let facts = Facts {
         insecure_allowed: state.config.safeguards.allow_insecure,
+        client_cert: client.has_client_identity(),
     };
     let limits = Limits::default();
     // `run` keeps to its own limits; this is the belt over the braces.

@@ -57,7 +57,9 @@
           "type": "object",
           "properties": {
             "base_path": { "type": "string", "pattern": "^/(.*/)?$" },
-            "hsts": { "type": "boolean" }
+            "hsts": { "type": "boolean" },
+            "hsts_max_age_secs": { "type": "integer", "minimum": 0 },
+            "trusted_proxies": { "type": "array", "items": { "type": "string" } }
           }
         },
         "safeguards": {
@@ -106,13 +108,44 @@
         "auth": {
           "type": "object",
           "properties": {
-            "provider": { "type": "string", "enum": ["", "none", "ldap"] },
+            "provider": { "type": "string", "enum": ["", "none", "ldap", "local", "proxy"] },
             "ldap": {
               "type": "object",
               "properties": {
                 "url": { "type": "string" },
                 "user_dn_template": { "type": "string" },
                 "ca_file": { "type": "string" }
+              },
+              "additionalProperties": false
+            },
+            "proxy": {
+              "type": "object",
+              "properties": {
+                "user_header": { "type": "string" },
+                "groups_header": { "type": "string" },
+                "groups_separator": { "type": "string" },
+                "email_header": { "type": "string" },
+                "trusted_proxies": { "type": "array", "items": { "type": "string" } },
+                "logout_url": { "type": "string" }
+              },
+              "additionalProperties": false
+            },
+            "local": {
+              "type": "object",
+              "properties": {
+                "users": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["name", "password_hash"],
+                    "properties": {
+                      "name": { "type": "string", "minLength": 1 },
+                      "password_hash": { "type": "string", "pattern": "^\\$argon2id\\$" },
+                      "groups": { "type": "array", "items": { "type": "string" } }
+                    },
+                    "additionalProperties": false
+                  }
+                }
               },
               "additionalProperties": false
             }
@@ -130,6 +163,8 @@
               "url": { "type": "string", "pattern": "^https?://" },
               "insecure": { "type": "boolean" },
               "ca_file": { "type": "string" },
+              "client_cert_file": { "type": "string" },
+              "client_key_file": { "type": "string" },
               "auth": { "type": "string", "enum": ["login", "basic", "none"] },
               "auth_check": { "type": "string", "enum": ["authenticate", "root"] }
             },

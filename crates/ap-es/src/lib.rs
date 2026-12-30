@@ -35,6 +35,7 @@ pub mod grid;
 pub mod gridrate;
 pub mod healthcheck;
 pub mod hotspots;
+pub mod identity;
 pub mod ilm;
 pub mod ilmbulk;
 pub mod ilmtemplate;

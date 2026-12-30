@@ -108,6 +108,24 @@ provider = {{ include "aperio.tomlValue" $auth.provider }}
 [auth.ldap]
 {{- include "aperio.tomlPairs" .Values.config.auth.ldap }}
 {{- end }}
+{{- if eq (toString $auth.provider) "proxy" }}
+{{- if not (or $auth.proxy.trusted_proxies .Values.config.server.trusted_proxies) }}
+{{- fail "config.auth.provider proxy needs config.auth.proxy.trusted_proxies (or config.server.trusted_proxies): the addresses of the proxy that connects to the pod" }}
+{{- end }}
+{{- end }}
+{{- if or $auth.proxy (eq (toString $auth.provider) "proxy") }}
+
+[auth.proxy]
+{{- include "aperio.tomlPairs" $auth.proxy }}
+{{- end }}
+{{- if and (eq (toString $auth.provider) "local") (not $auth.local.users) }}
+{{- fail "config.auth.local.users is required for the local login (name and password_hash of every account)" }}
+{{- end }}
+{{- range $auth.local.users }}
+
+[[auth.local.users]]
+{{- include "aperio.tomlPairs" . }}
+{{- end }}
 {{ range .Values.config.clusters }}
 
 [[clusters]]

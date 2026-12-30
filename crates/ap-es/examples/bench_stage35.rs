@@ -83,6 +83,7 @@ async fn main() {
             base_url: url,
             insecure: true,
             ca_pem: None,
+            client_identity: None,
         },
         ClientOptions::default(),
     )

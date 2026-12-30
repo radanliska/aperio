@@ -215,3 +215,73 @@ describe('single sign-on', () => {
     expect(landingHash(undefined)).toBe('#/connect');
   });
 });
+
+describe('with a proxy login (GET auth/me answers 200 with no user when the proxy sent no identity)', () => {
+  const PROXY_ME = { username: null, login_required: true, provider: 'proxy', logout_url: '/oauth2/sign_out' };
+
+  beforeEach(() => {
+    auth.provider = null;
+    auth.logoutUrl = null;
+  });
+
+  it('a request without an identity is anonymous, not an error, and goes to the login screen', async () => {
+    stubApi((c) =>
+      c.path === 'api/auth/me' ? json(PROXY_ME) : c.path === 'api/clusters' ? errorBody('unauthorized', 'no', 401) : undefined,
+    );
+    await auth.init();
+    expect(auth.state).toBe('anon');
+    expect(auth.provider).toBe('proxy');
+    expect(auth.logoutUrl).toBe('/oauth2/sign_out');
+    expect(auth.user).toBeNull();
+    expect(loc.hash()).toBe('#/login?next=' + encodeURIComponent('#/c/prod/indices'));
+  });
+
+  it('with a public cluster list the visitor browses', async () => {
+    loc = stubLocation('#/connect');
+    router.route = { name: 'connect' };
+    stubApi((c) => (c.path === 'api/auth/me' ? json(PROXY_ME) : c.path === 'api/clusters' ? json(CLUSTERS) : undefined));
+    await auth.init();
+    expect(auth.state).toBe('anon');
+    expect(auth.browse).toBe(true);
+    expect(loc.hash()).toBe('#/connect');
+  });
+
+  it('a user that the proxy sent is signed in', async () => {
+    stubApi((c) => (c.path === 'api/auth/me' ? json({ ...PROXY_ME, username: 'alice' }) : undefined));
+    await auth.init();
+    expect(auth.state).toBe('authed');
+    expect(auth.user).toBe('alice');
+    expect(auth.provider).toBe('proxy');
+  });
+
+  it('a session check that finds no identity any more shows the login notice', async () => {
+    auth.state = 'authed';
+    auth.user = 'alice';
+    stubApi((c) => (c.path === 'api/auth/me' ? json(PROXY_ME) : undefined));
+    expect(await auth.checkSession()).toBe(false);
+    expect(auth.state).toBe('anon');
+    expect(auth.notice).toBe('session_ended_inactive');
+  });
+
+  it('sign out is the proxy: no request to Aperio, the browser goes to the logout address', async () => {
+    auth.state = 'authed';
+    auth.user = 'alice';
+    auth.provider = 'proxy';
+    auth.logoutUrl = '/oauth2/sign_out';
+    const { calls } = stubApi();
+    await auth.logout();
+    expect(calls).toHaveLength(0);
+    expect(loc.assigned).toEqual(['/oauth2/sign_out']);
+    expect(auth.state).toBe('authed');
+  });
+
+  it('without a logout address sign out does nothing', async () => {
+    auth.state = 'authed';
+    auth.user = 'alice';
+    auth.provider = 'proxy';
+    const { calls } = stubApi();
+    await auth.logout();
+    expect(calls).toHaveLength(0);
+    expect(auth.state).toBe('authed');
+  });
+});

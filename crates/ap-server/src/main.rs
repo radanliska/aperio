@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ap_auth::{AuthProvider, LdapProvider, OidcProvider, SessionKey};
+use ap_auth::{AuthProvider, LdapProvider, LocalProvider, OidcProvider, ProxyProvider, SessionKey};
 use ap_config::{Config, ProviderKind, ThemeSetting};
 use ap_server::devauth::DevAuthProvider;
 use ap_server::secret::MasterKey;
@@ -21,21 +21,34 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 enum AuthChoice {
     Ldap,
     Oidc,
+    Local,
+    Proxy,
     None,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Make the Argon2id hash of a password for `[[auth.local.users]]`. The password is read from
+    /// the terminal without echo (asked twice), or as one line from standard input when piped.
+    /// Prints the hash (PHC format) and nothing else on standard output.
+    HashPassword,
 }
 
 #[derive(Parser)]
 #[command(version, about = "Web admin UI for Elasticsearch")]
 struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
     /// Path to the TOML configuration file; built-in defaults are used when omitted.
     #[arg(long, short, env = "APERIO_CONFIG")]
     config: Option<PathBuf>,
     /// Overrides `server.listen`.
     #[arg(long, env = "APERIO_LISTEN")]
     listen: Option<String>,
-    /// Application login provider: `ldap`, `oidc` (single sign-on, see `[auth.oidc]`), or `none`
-    /// (no login screen; clusters then take their credentials themselves, see
-    /// `[[clusters]] auth`). Overrides `auth.provider` of the file.
+    /// Application login provider: `ldap`, `local` (accounts in the file), `proxy` (a trusted
+    /// reverse proxy signs users in), `oidc` (single sign-on, see `[auth.oidc]`), or `none` (no
+    /// login screen; clusters then take their credentials themselves, see `[[clusters]] auth`).
+    /// Overrides `auth.provider` of the file.
     #[arg(long, env = "APERIO_AUTH", value_enum)]
     auth: Option<AuthChoice>,
     /// DEVELOPMENT ONLY: accept any non-empty username and password instead of LDAP, so the
@@ -106,6 +119,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let matches = Cli::command().get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    if let Some(Command::HashPassword) = cli.command {
+        return hash_password_command();
+    }
     let mut config = match &cli.config {
         // A path that only the environment named (the Docker image sets one) and that does not
         // exist means "no file": `docker run -e APERIO_AUTH=none ...` needs none. A path
@@ -140,7 +156,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| StartupError(format!("invalid listen address: {e}")))?;
 
     if cli.healthcheck {
-        return healthcheck(listen, &config.server.base_path);
+        return healthcheck_with(
+            listen,
+            &config.server.base_path,
+            config.server.tls_enabled(),
+        );
     }
 
     let master_key = MasterKey::load(config.server.session_key_file.as_deref())?;
@@ -150,7 +170,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let secure_cookies = if cli.insecure_cookies {
-        if listen.ip().is_loopback() {
+        if config.server.tls_enabled() {
+            tracing::warn!("--insecure-cookies ignored: the server speaks https itself");
+            true
+        } else if listen.ip().is_loopback() {
             tracing::warn!("session cookies are not marked Secure (--insecure-cookies, loopback)");
             false
         } else {
@@ -163,7 +186,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         true
     };
 
+    warn_edge(&config, listen);
     let base_path = config.server.base_path.clone();
+    let tls_files = config.server.tls_enabled().then(|| {
+        (
+            config.server.tls_cert_file.clone(),
+            config.server.tls_key_file.clone(),
+        )
+    });
     let state = Arc::new(AppState::new(
         config,
         auth,
@@ -196,19 +226,40 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     ap_server::debug::start(&state, debug_switch(&cli)?);
     spawn_background_tasks(&state);
 
+    // The certificate is read before the port is bound: a bad pair stops the start.
+    let certs = match &tls_files {
+        Some((cert, key)) => {
+            Some(ap_server::tls::ServerCerts::load(cert, key).map_err(StartupError)?)
+        }
+        None => None,
+    };
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .map_err(|e| StartupError(format!("cannot listen on {listen}: {e}")))?;
-    tracing::info!(%listen, %base_path, "aperio listening");
+    let scheme = if certs.is_some() { "https" } else { "http" };
+    tracing::info!(%listen, %base_path, scheme, "aperio listening");
     // On SIGTERM or Ctrl-C: stop accepting, end the event streams, let running requests finish,
     // and exit after at most `DEFAULT_GRACE` (axum alone would wait for open streams forever).
-    let outcome = ap_server::serve::run(
-        listener,
-        state,
-        shutdown_signal(),
-        ap_server::serve::DEFAULT_GRACE,
-    )
-    .await?;
+    let outcome = if let Some(certs) = certs {
+        spawn_certificate_reload(Arc::clone(&certs));
+        let listener = ap_server::tls::TlsListener::new(listener, certs)
+            .map_err(|e| StartupError(format!("cannot start the TLS listener: {e}")))?;
+        ap_server::serve::run(
+            listener,
+            state,
+            shutdown_signal(),
+            ap_server::serve::DEFAULT_GRACE,
+        )
+        .await?
+    } else {
+        ap_server::serve::run(
+            listener,
+            state,
+            shutdown_signal(),
+            ap_server::serve::DEFAULT_GRACE,
+        )
+        .await?
+    };
     if outcome == ap_server::serve::Outcome::TimedOut {
         tracing::warn!("shutdown deadline passed with requests still open; exiting");
     }
@@ -241,6 +292,8 @@ fn build_auth(
     let kind = match cli.auth {
         Some(AuthChoice::Ldap) => ProviderKind::Ldap,
         Some(AuthChoice::Oidc) => ProviderKind::Oidc,
+        Some(AuthChoice::Local) => ProviderKind::Local,
+        Some(AuthChoice::Proxy) => ProviderKind::Proxy,
         Some(AuthChoice::None) => ProviderKind::None,
         None => config
             .auth
@@ -249,15 +302,11 @@ fn build_auth(
     };
     match kind {
         ProviderKind::None => {
-            if config.auth.ldap.is_some() {
-                tracing::warn!("auth.provider is \"none\": the [auth.ldap] section is ignored");
-            }
-            if config.auth.oidc.is_some() {
-                tracing::warn!("auth.provider is \"none\": the [auth.oidc] section is ignored");
-            }
+            ignored_sections(config, ProviderKind::None);
             Ok(None)
         }
         ProviderKind::Oidc => {
+            ignored_sections(config, kind);
             let oidc = config.auth.oidc.as_ref().ok_or_else(|| {
                 StartupError(
                     "no login method configured: provider oidc needs an [auth.oidc] section in \
@@ -277,7 +326,40 @@ fn build_auth(
             }
             Ok(Some(Arc::new(provider)))
         }
+        ProviderKind::Local => {
+            ignored_sections(config, kind);
+            let local = config.auth.local.as_ref().ok_or_else(|| {
+                StartupError(
+                    "auth.provider \"local\" needs at least one [[auth.local.users]] entry in the \
+                     config file (make a hash with `aperio hash-password`)"
+                        .to_owned(),
+                )
+            })?;
+            let provider = LocalProvider::new(local).map_err(|e| StartupError(e.to_string()))?;
+            tracing::info!(
+                users = local.users.len(),
+                "local accounts: failed logins are throttled per user name (5 per 5 minutes) and \
+                 per client address (20 per 5 minutes)"
+            );
+            Ok(Some(Arc::new(provider)))
+        }
+        ProviderKind::Proxy => {
+            ignored_sections(config, kind);
+            // A missing section is as good as an empty one: the empty trusted list is refused
+            // (unless `server.trusted_proxies` names the proxies).
+            let section = config.auth.proxy.clone().unwrap_or_default();
+            let provider = ProxyProvider::new(&section, &config.server)
+                .map_err(|e| StartupError(e.to_string()))?;
+            tracing::warn!(
+                user_header = %section.user_header_lower(),
+                "proxy login: the identity is taken from request headers of the trusted proxies \
+                 only; make sure no other client can reach this port, and that the proxy \
+                 overwrites the user header on every request"
+            );
+            Ok(Some(Arc::new(provider)))
+        }
         ProviderKind::Ldap => {
+            ignored_sections(config, kind);
             let ldap = config.auth.ldap.as_ref().ok_or_else(|| {
                 StartupError(
                     "no login method configured: provider ldap needs an [auth.ldap] section in the \
@@ -290,6 +372,108 @@ fn build_auth(
             Ok(Some(Arc::new(provider)))
         }
     }
+}
+
+/// Warns about the `[auth.*]` sections of providers other than the one in use.
+fn ignored_sections(config: &Config, used: ProviderKind) {
+    for (present, kind, section) in [
+        (
+            config.auth.ldap.is_some(),
+            ProviderKind::Ldap,
+            "[auth.ldap]",
+        ),
+        (
+            config.auth.oidc.is_some(),
+            ProviderKind::Oidc,
+            "[auth.oidc]",
+        ),
+        (
+            config.auth.proxy.is_some(),
+            ProviderKind::Proxy,
+            "[auth.proxy]",
+        ),
+        (
+            config.auth.local.is_some(),
+            ProviderKind::Local,
+            "[auth.local]",
+        ),
+    ] {
+        if present && kind != used && !(kind == ProviderKind::Ldap && used == ProviderKind::None) {
+            tracing::warn!("auth.provider is \"{used}\": the {section} section is ignored");
+        }
+    }
+}
+
+/// Startup notes about TLS, HSTS, and the forwarded headers.
+fn warn_edge(config: &Config, listen: SocketAddr) {
+    let server = &config.server;
+    if server.tls_enabled() {
+        tracing::info!(
+            "serving https with the certificate of server.tls_cert_file (SIGHUP reloads it)"
+        );
+    } else if server.hsts == Some(true) && server.trusted_proxies.is_empty() {
+        tracing::warn!(
+            "server.hsts is true, but there is no TLS and server.trusted_proxies is empty: \
+             HSTS is only sent when the server speaks https itself or a trusted proxy reports \
+             https, so it will never be sent (before 0.9.0 X-Forwarded-Proto was believed from \
+             any client)"
+        );
+    }
+    if !server.trusted_proxies.is_empty() {
+        tracing::info!(
+            proxies = server.trusted_proxies.len(),
+            "forwarded headers (X-Forwarded-For/Proto/Host, Forwarded) are believed from these proxies only"
+        );
+        if !server.tls_enabled() && !listen.ip().is_loopback() {
+            tracing::info!(
+                "trusted proxies are matched against the TCP peer address; clients that reach \
+                 this port directly cannot make their forwarded headers count"
+            );
+        }
+    }
+}
+
+/// `SIGHUP` re-reads the TLS certificate and key (new connections use the new pair).
+#[cfg(unix)]
+fn spawn_certificate_reload(certs: Arc<ap_server::tls::ServerCerts>) {
+    use tokio::signal::unix::{SignalKind, signal};
+    let Ok(mut hangup) = signal(SignalKind::hangup()) else {
+        tracing::warn!("cannot listen for SIGHUP: the TLS certificate is read at start only");
+        return;
+    };
+    tokio::spawn(async move {
+        while hangup.recv().await.is_some() {
+            match certs.reload() {
+                Ok(()) => tracing::info!("TLS certificate and key reloaded"),
+                Err(e) => tracing::error!(
+                    "TLS certificate reload failed, the previous certificate stays in use: {e}"
+                ),
+            }
+        }
+    });
+}
+
+#[cfg(not(unix))]
+fn spawn_certificate_reload(_certs: Arc<ap_server::tls::ServerCerts>) {}
+
+/// `aperio hash-password`: the PHC hash of a password read without echo.
+fn hash_password_command() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{BufRead, IsTerminal};
+    let password = if std::io::stdin().is_terminal() {
+        let first = rpassword::prompt_password("Password: ")?;
+        let again = rpassword::prompt_password("Repeat the password: ")?;
+        if first != again {
+            return Err(StartupError("the two passwords differ".to_owned()).into());
+        }
+        first
+    } else {
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+        line.trim_end_matches(['\n', '\r']).to_owned()
+    };
+    let hash = ap_auth::local::hash_password(&password).map_err(|e| StartupError(e.to_string()))?;
+    println!("{hash}");
+    Ok(())
 }
 
 /// The loud warning of a server without an application login, shown only when a predefined
@@ -320,9 +504,20 @@ fn warn_no_login(config: &Config) {
     }
 }
 
-/// Plain-http probe of `/healthz` on the loopback (or the specific listen address) with a
-/// 2 s budget. No HTTP client or TLS stack: one request over a std socket.
+/// Plain-http probe of `/healthz` (see [`healthcheck_with`]).
+#[cfg(test)]
 fn healthcheck(listen: SocketAddr, base_path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    healthcheck_with(listen, base_path, false)
+}
+
+/// Probe of `/healthz` on the loopback (or the specific listen address) with a 2 s budget. No
+/// HTTP client: one request over a std socket, wrapped in rustls without certificate checks when
+/// the server speaks https itself (`tls`).
+fn healthcheck_with(
+    listen: SocketAddr,
+    base_path: &str,
+    tls: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::{Read, Write};
     use std::net::{IpAddr, Ipv4Addr, TcpStream};
     use std::time::{Duration, Instant};
@@ -337,10 +532,20 @@ fn healthcheck(listen: SocketAddr, base_path: &str) -> Result<(), Box<dyn std::e
     let target = SocketAddr::new(ip, listen.port());
     let path = format!("{}/healthz", base_path.trim_end_matches('/'));
 
-    let mut stream = TcpStream::connect_timeout(&target, timeout)?;
-    stream.set_write_timeout(Some(timeout))?;
+    let tcp = TcpStream::connect_timeout(&target, timeout)?;
+    tcp.set_write_timeout(Some(timeout))?;
     // One write: several small writes can arrive as separate segments.
     let request = format!("GET {path} HTTP/1.0\r\nHost: {target}\r\nConnection: close\r\n\r\n");
+    let mut stream: Box<dyn ReadWrite> = if tls {
+        let config = ap_server::tls::healthcheck_client_config()?;
+        let name = rustls::pki_types::ServerName::try_from("localhost")?;
+        let conn = rustls::ClientConnection::new(config, name)?;
+        Box::new(TlsProbe {
+            tls: rustls::StreamOwned::new(conn, tcp),
+        })
+    } else {
+        Box::new(PlainProbe { tcp })
+    };
     stream.write_all(request.as_bytes())?;
     let mut response = Vec::new();
     let mut chunk = [0u8; 1024];
@@ -349,7 +554,7 @@ fn healthcheck(listen: SocketAddr, base_path: &str) -> Result<(), Box<dyn std::e
         if left.is_zero() {
             return Err("health check timed out".into());
         }
-        stream.set_read_timeout(Some(left))?;
+        stream.set_read_timeout(left)?;
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
@@ -357,6 +562,10 @@ fn healthcheck(listen: SocketAddr, base_path: &str) -> Result<(), Box<dyn std::e
                 if response.len() > 16 * 1024 {
                     break;
                 }
+            }
+            // A server that closes the socket without a TLS close_notify after the answer.
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof && !response.is_empty() => {
+                break;
             }
             Err(e) => return Err(e.into()),
         }
@@ -373,6 +582,63 @@ fn healthcheck(listen: SocketAddr, base_path: &str) -> Result<(), Box<dyn std::e
         Ok(())
     } else {
         Err(format!("unhealthy response from {target}{path}").into())
+    }
+}
+
+/// A stream the health check reads with a per-read timeout, plain or over TLS.
+trait ReadWrite: std::io::Read + std::io::Write {
+    fn set_read_timeout(&self, timeout: std::time::Duration) -> std::io::Result<()>;
+}
+
+struct PlainProbe {
+    tcp: std::net::TcpStream,
+}
+
+impl std::io::Read for PlainProbe {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.tcp.read(buf)
+    }
+}
+
+impl std::io::Write for PlainProbe {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.tcp.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.tcp.flush()
+    }
+}
+
+impl ReadWrite for PlainProbe {
+    fn set_read_timeout(&self, timeout: std::time::Duration) -> std::io::Result<()> {
+        self.tcp.set_read_timeout(Some(timeout))
+    }
+}
+
+struct TlsProbe {
+    tls: rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>,
+}
+
+impl std::io::Read for TlsProbe {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.tls.read(buf)
+    }
+}
+
+impl std::io::Write for TlsProbe {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.tls.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.tls.flush()
+    }
+}
+
+impl ReadWrite for TlsProbe {
+    fn set_read_timeout(&self, timeout: std::time::Duration) -> std::io::Result<()> {
+        self.tls.sock.set_read_timeout(Some(timeout))
     }
 }
 

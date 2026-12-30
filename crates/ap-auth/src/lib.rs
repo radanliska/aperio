@@ -1,18 +1,23 @@
 //! Authentication interface (see `docs/ARCHITECTURE.md` chapter 4).
 //!
 //! The [`AuthProvider`] trait and identity types, the [`ldap::LdapProvider`], the
-//! [`oidc::OidcProvider`] (single sign-on), and the stateless encrypted session cookie
-//! ([`session`]). Other providers (local accounts, proxy header) are added as further
+//! [`local::LocalProvider`] (accounts in the config file), the [`proxy::ProxyProvider`] (identity
+//! from request headers), the [`oidc::OidcProvider`] (single sign-on), and the stateless
+//! encrypted session cookie ([`session`]). Further providers are added as further
 //! implementations without touching the rest of the app.
 
 use async_trait::async_trait;
 
 pub mod ldap;
+pub mod local;
 pub mod oidc;
+pub mod proxy;
 pub mod session;
 
 pub use ldap::LdapProvider;
+pub use local::LocalProvider;
 pub use oidc::{OidcError, OidcErrorCode, OidcProvider};
+pub use proxy::ProxyProvider;
 pub use session::{
     CLUSTER_COOKIE_PREFIX, COOKIE_NAME, MAX_COOKIE_MAX_AGE, MAX_TAB_COOKIES, NEVER_THRESHOLD,
     SameSite, Session, SessionCodec, SessionError, SessionKey, TAB_COOKIE_PREFIX, TabCookie, TabId,
@@ -67,10 +72,10 @@ pub trait AuthProvider: Send + Sync {
 
     async fn authenticate(&self, credentials: &Credentials) -> Result<Identity, AuthError>;
 
-    /// Whether the user's typed password is a credential Elasticsearch accepts, so that a cluster
-    /// in mode `login` can forward it. True for the password logins (LDAP); false for a provider
-    /// that proves who the user is without a password (OpenID Connect), whose session carries an
-    /// empty password.
+    /// Whether the password typed at this login is also an Elasticsearch password, so that a
+    /// cluster can use mode `login`. True for a directory login (LDAP); false for a local account
+    /// (its password is checked against the config file), for a proxy login (there is no
+    /// password) and for OpenID Connect (the session carries an empty password).
     fn forwards_credentials(&self) -> bool {
         true
     }
@@ -78,6 +83,12 @@ pub trait AuthProvider: Send + Sync {
     /// The OpenID Connect provider behind this login, for the redirect routes
     /// (`/api/auth/oidc/*`); `None` for a login by username and password.
     fn as_oidc(&self) -> Option<&oidc::OidcProvider> {
+        None
+    }
+
+    /// The proxy login, when this provider is one: there is no login form and the identity comes
+    /// from request headers.
+    fn proxy(&self) -> Option<&ProxyProvider> {
         None
     }
 }

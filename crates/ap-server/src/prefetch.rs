@@ -118,6 +118,7 @@ mod tests {
                 base_url: base.to_owned(),
                 insecure: false,
                 ca_pem: None,
+                client_identity: None,
             },
             ClientOptions {
                 max_inflight,

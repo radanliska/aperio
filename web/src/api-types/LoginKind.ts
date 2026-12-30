@@ -3,4 +3,4 @@
 /**
  * How the login screen signs a user in.
  */
-export type LoginKind = "password" | "oidc";
+export type LoginKind = "password" | "oidc" | "proxy";

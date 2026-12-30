@@ -39,10 +39,20 @@ struct Entry {
 }
 
 /// Failed-login limiter.
-#[derive(Default)]
 pub struct LoginThrottle {
     entries: Mutex<HashMap<String, Entry>>,
+    max_failures: u32,
 }
+
+impl Default for LoginThrottle {
+    fn default() -> Self {
+        Self::with_limit(MAX_FAILURES)
+    }
+}
+
+/// Attempts allowed per client address and window by the per-address throttle of the local
+/// login. Higher than the per-user limit because one address may be a whole office behind a NAT.
+pub const MAX_FAILURES_PER_ADDRESS: u32 = 20;
 
 /// The throttle key of a username: what the directory would most likely treat as the same
 /// account. Lower-cased (Unicode-aware), whitespace runs collapsed to one space and trimmed,
@@ -70,6 +80,14 @@ fn is_ignorable(c: char) -> bool {
 }
 
 impl LoginThrottle {
+    /// A limiter that allows `max_failures` attempts per key and [`WINDOW`].
+    pub fn with_limit(max_failures: u32) -> Self {
+        Self {
+            entries: Mutex::default(),
+            max_failures,
+        }
+    }
+
     /// Counts an attempt for `username` and answers `Err(retry_after)` when the username is
     /// currently blocked (the attempt is then not counted and must not be made).
     pub fn begin(&self, username: &str) -> Result<(), Duration> {
@@ -120,7 +138,7 @@ impl LoginThrottle {
             if age >= WINDOW {
                 entry.failures = 0;
                 entry.window_start = now;
-            } else if entry.failures >= MAX_FAILURES {
+            } else if entry.failures >= self.max_failures {
                 return Err(WINDOW - age);
             }
             entry.failures += 1;
@@ -167,6 +185,21 @@ mod tests {
         // A refused attempt is not counted: the window still ends at t0 + WINDOW.
         assert!(t.begin_at("bob", t0).is_ok());
         assert!(t.begin_at("alice", t0 + WINDOW).is_ok());
+    }
+
+    #[test]
+    fn the_limit_is_configurable_for_the_per_address_throttle() {
+        let t = LoginThrottle::with_limit(MAX_FAILURES_PER_ADDRESS);
+        let t0 = Instant::now();
+        let allowed = (0..100)
+            .filter(|_| t.begin_at("203.0.113.9", t0).is_ok())
+            .count();
+        assert_eq!(allowed, MAX_FAILURES_PER_ADDRESS as usize);
+        // Another address is unaffected.
+        assert!(t.begin_at("203.0.113.10", t0).is_ok());
+        // IPv6 text is a key like any other.
+        assert!(t.begin_at("2001:DB8::1", t0).is_ok());
+        assert!(t.begin_at("2001:db8::1", t0).is_ok());
     }
 
     #[test]

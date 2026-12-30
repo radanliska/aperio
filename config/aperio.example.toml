@@ -10,10 +10,25 @@ base_path = "/"             # for running under a sub-path, e.g. "/aperio/" (mus
 # them).
 # Generate one with: openssl rand -base64 32
 session_key_file = "/run/secrets/session_key"
-# Send "Strict-Transport-Security: max-age=31536000" on responses to requests that arrived over
-# https. The app itself speaks plain http behind a TLS-terminating proxy, so it relies on the
-# proxy's "X-Forwarded-Proto: https" header; without that header no HSTS is sent. Default: off.
-hsts = false
+# Strict-Transport-Security is sent on responses to requests that arrived over https: through the
+# server's own TLS (below) or through a proxy listed in `trusted_proxies` that says so with
+# "X-Forwarded-Proto: https". Default: on (only for such requests); false never sends it.
+# hsts = false
+# hsts_max_age_secs = 31536000    # one year; never includeSubDomains, never preload
+
+# --- example: own TLS ---
+# [server]
+# listen = "0.0.0.0:9443"
+# tls_cert_file = "/etc/aperio/tls.crt"   # PEM chain, leaf first; re-read on SIGHUP
+# tls_key_file = "/etc/aperio/tls.key"    # PEM, no passphrase; chmod 600 (a wider mode logs a warning)
+# --- end ---
+
+# --- example: behind a reverse proxy that terminates TLS ---
+# [server]
+# # Believe X-Forwarded-For / -Proto / -Host / Forwarded only from these TCP peers (IP or CIDR).
+# # The peer address decides, never a header. Empty (the default): the headers are ignored.
+# trusted_proxies = ["10.0.0.0/8", "fd00::/8"]
+# --- end ---
 
 [safeguards]                # defaults permit everything
 allow_custom_urls = true    # false: only the clusters below can be used
@@ -174,7 +189,7 @@ name = "corp"
 file = "/etc/aperio/corp-ca.pem"
 
 # ======================================================================================
-# ADVANCED: LDAP / Active Directory application login (optional)
+# ADVANCED: application login (LDAP / Active Directory, OpenID Connect, trusted proxy, local accounts) and mutual TLS (optional)
 # ======================================================================================
 # An application login puts a sign-in screen in front of Aperio itself. Two independent
 # settings are involved: `auth.provider` (who may enter Aperio) and `auth` of each cluster
@@ -225,32 +240,92 @@ file = "/etc/aperio/corp-ca.pem"
 # clusters with different accounts) and the directory should only decide who may open Aperio.
 # Without any application login (the simple setup) set nothing or use `provider = "none"`.
 
-# ======================================================================================
-# ADVANCED: OpenID Connect single sign-on (optional)
-# ======================================================================================
-# `provider = "oidc"` sends the browser to an OpenID Connect identity provider (Keycloak, Entra
-# ID, Okta, Google, ...) and back (authorization code flow with PKCE). Aperio receives no
-# password, so every cluster must use auth = "basic" (an Elasticsearch account typed per
-# cluster) or auth = "none"; auth = "login" stops the start. Full reference: docs/CONFIGURATION.md
-# (auth.oidc.*, section 6). Replace the simple [[clusters]] above with this.
+# (c) OpenID Connect single sign-on (Keycloak, Entra ID, Okta, Google, ...). The browser goes to
+#     the identity provider and back (authorization code flow with PKCE). Aperio receives no
+#     password, so every cluster must use auth = "basic" (an Elasticsearch account typed per
+#     cluster) or auth = "none"; auth = "login" stops the start. Full reference:
+#     docs/CONFIGURATION.md (auth.oidc.*).
 #
-#   [auth]
-#   provider = "oidc"
+# --- example: oidc login ---
+# [auth]
+# provider = "oidc"
 #
-#   [auth.oidc]
-#   issuer = "https://idp.example.com/realms/aperio"   # discovery: <issuer>/.well-known/openid-configuration
-#   client_id = "aperio"
-#   # The secret is read from APERIO_OIDC_CLIENT_SECRET (or client_secret_file); keep it out of this file.
-#   external_url = "https://aperio.example.com"        # the address of Aperio in the browser
-#   display_name = "Company SSO"                       # the button says "Sign in with Company SSO"
-#   groups_claim = "groups"                            # optional: with allowed_groups, restricts who may enter
-#   allowed_groups = ["aperio-users"]
+# [auth.oidc]
+# issuer = "https://idp.example.com/realms/aperio"   # discovery: <issuer>/.well-known/openid-configuration
+# client_id = "aperio"
+# # The secret is read from APERIO_OIDC_CLIENT_SECRET (or client_secret_file); keep it out of this file.
+# external_url = "https://aperio.example.com"        # the address of Aperio in the browser
+# display_name = "Company SSO"                       # the button says "Sign in with Company SSO"
+# groups_claim = "groups"                            # optional: with allowed_groups, restricts who may enter
+# allowed_groups = ["aperio-users"]
 #
-#   [[clusters]]
-#   id = "prod"
-#   name = "Production"
-#   url = "https://es-prod.example.com:9200"
-#   auth = "basic"
+# [[clusters]]
+# id = "prod"
+# name = "Production"
+# url = "https://es-prod.example.com:9200"
+# auth = "basic"
+# --- end ---
+#
+# (d) Login by a reverse proxy that authenticates users (oauth2-proxy, Authelia, an ingress with
+#     external auth, an Apache or nginx module). No login screen, no password, no session cookie:
+#     the identity is read from the proxy's header on every request, and only from a TCP peer
+#     listed in trusted_proxies. Elasticsearch accounts are typed per cluster (basic) or absent
+#     (none): there is no password to forward, so auth = "login" stops the start.
+#     Only the proxy may reach Aperio's port, and it must overwrite the user header.
+#
+# --- example: proxy login ---
+# [auth]
+# provider = "proxy"
+#
+# [auth.proxy]
+# trusted_proxies = ["10.0.0.5"]          # required (or server.trusted_proxies); the proxy's own address
+# user_header = "X-Forwarded-User"        # the default
+# groups_header = "X-Forwarded-Groups"    # optional, informational
+# groups_separator = ","
+# email_header = "X-Forwarded-Email"      # optional, informational
+# logout_url = "/oauth2/sign_out"         # optional: where "Sign out" leads
+#
+# [[clusters]]
+# id = "prod"
+# name = "Production"
+# url = "https://es-prod.example.com:9200"
+# auth = "basic"
+# --- end ---
+#
+# (e) Accounts in this file, for a small team without a directory or a proxy. Make the hash with
+#     `aperio hash-password` (asks twice without echo, or reads one line from a pipe). Failed
+#     logins are throttled per user name and per client address, in memory.
+#
+# --- example: local accounts ---
+# [auth]
+# provider = "local"
+#
+# [[auth.local.users]]
+# name = "alice"
+# password_hash = "$argon2id$v=19$m=19456,t=2,p=1$j90CM3sKG5YPIjuuzagk4g$/CxmW98MlF8aXVa6mY5/z4C+D7MOtJHYFU+Wcm6/kQM"   # the password is "change-me-example"; make your own
+# groups = ["ops"]
+#
+# [[clusters]]
+# id = "prod"
+# name = "Production"
+# url = "https://es-prod.example.com:9200"
+# auth = "basic"
+# --- end ---
+#
+# (f) A cluster that requires a client certificate (mutual TLS, for example
+#     xpack.security.http.ssl.client_authentication: required with a PKI realm). Predefined
+#     clusters only; the key must have no passphrase.
+#
+# --- example: client certificate ---
+# [[clusters]]
+# id = "pki"
+# name = "Production (client certificate)"
+# url = "https://es-pki.example.com:9200"
+# ca_file = "/etc/aperio/es-ca.pem"
+# client_cert_file = "/etc/aperio/client.crt"
+# client_key_file = "/etc/aperio/client.key"   # chmod 600
+# auth = "none"
+# --- end ---
 
 # Local development without LDAP, against the mock ES (see crates/ap-mockes/README.md):
 #   ap-server --dev-auth --insecure-cookies --listen 127.0.0.1:9100 --config dev.toml

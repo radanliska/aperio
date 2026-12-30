@@ -21,10 +21,13 @@ pub enum UiTheme {
 #[serde(rename_all = "lowercase")]
 #[ts(export, export_to = "LoginKind.ts")]
 pub enum LoginKind {
-    /// Username and password (LDAP, or the development login).
+    /// Username and password (LDAP, local accounts, or the development login).
     Password,
     /// A button that leaves for the identity provider (OpenID Connect single sign-on).
     Oidc,
+    /// No form: a trusted reverse proxy signs the user in and the server reads the identity from
+    /// its headers. The screen only explains that the request carried no identity.
+    Proxy,
 }
 
 /// What the login screen needs to know before anybody has signed in.

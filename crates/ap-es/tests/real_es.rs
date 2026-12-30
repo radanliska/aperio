@@ -26,6 +26,7 @@ fn client(port: u16, insecure: bool) -> EsClient {
             base_url: format!("https://localhost:{port}"),
             insecure,
             ca_pem: None,
+            client_identity: None,
         },
         ClientOptions::default(),
     )

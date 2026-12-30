@@ -216,13 +216,30 @@ impl std::fmt::Debug for LoginRequest {
 
 /// `GET /api/auth/me`. Without an application login (`provider = "none"`) it is
 /// `{username: null, login_required: false}` and never a 401.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "Me.ts")]
 pub struct Me {
     /// The signed-in application user; null when the server has no application login.
     pub username: Option<String>,
     /// False when the server runs without an application login (`provider = "none"`).
     pub login_required: bool,
+    /// The login provider when it is one that has no login form: `"proxy"` (the identity comes
+    /// from a trusted reverse proxy). Absent for the form logins (LDAP, local accounts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider: Option<String>,
+    /// Where "Sign out" leads for a proxy login (`[auth.proxy] logout_url`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub logout_url: Option<String>,
+    /// The e-mail address a proxy login reported (informational).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub email: Option<String>,
+    /// The groups a proxy or local login reported (informational: Elasticsearch decides access).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub groups: Vec<String>,
 }
 
 /// The answer of `POST /api/auth/logout` (200) when signing out also ends the session at the
@@ -334,6 +351,15 @@ pub struct ClustersResponse {
     pub safeguards: SafeguardFlags,
     /// False when the server has no application login (`auth.provider = "none"`).
     pub login_required: bool,
+    /// Whether the application login's password is also an Elasticsearch password, so that a
+    /// cluster can use mode `login`: true for LDAP, false for local accounts, a proxy login and
+    /// OpenID Connect.
+    #[serde(default = "yes")]
+    pub login_forwards_credentials: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -834,6 +860,10 @@ mod tests {
         let me = Me {
             username: None,
             login_required: false,
+            provider: None,
+            logout_url: None,
+            email: None,
+            groups: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&me).unwrap(),

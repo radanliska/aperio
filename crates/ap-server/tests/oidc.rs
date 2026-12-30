@@ -394,7 +394,7 @@ async fn a_login_cluster_is_refused_with_single_sign_on() {
     .expect("a login cluster must stop the start")
     .to_string();
     assert!(
-        err.contains("\"c\"") && err.contains("OpenID Connect") && err.contains("basic"),
+        err.contains("\"c\"") && err.contains("\"oidc\"") && err.contains("basic"),
         "{err}"
     );
     // A typed URL cannot ask for it either.
@@ -411,7 +411,7 @@ async fn a_login_cluster_is_refused_with_single_sign_on() {
         .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert!(
-        r.body_text().contains("single sign-on"),
+        r.body_text().contains("Elasticsearch password"),
         "{}",
         r.body_text()
     );

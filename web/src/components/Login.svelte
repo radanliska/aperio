@@ -11,6 +11,8 @@
   // The server says whether this is a password form or a single sign-on button.
   void auth.loadLoginInfo();
   const sso = $derived(auth.loginInfo?.kind === 'oidc');
+  // A trusted proxy signs users in: no form. `auth.provider` is what `GET api/auth/me` reported.
+  const proxy = $derived(auth.loginInfo?.kind === 'proxy' || auth.provider === 'proxy');
   const ssoName = $derived(auth.loginInfo?.display_name || 'single sign-on');
   const ssoFailure = $derived(failure ? oidcErrorText(failure) : null);
 
@@ -54,6 +56,22 @@
       <h1 id="login-title"><BrandWordmark width={220} /></h1>
       <Loading text="Loading the sign-in options…" />
     </div>
+  {:else if proxy}
+    <section class="card" data-testid="login-proxy" aria-labelledby="login-title">
+      <h1 id="login-title"><BrandWordmark width={220} /></h1>
+      <p class="sub">
+        Sign-in is handled by the authentication proxy in front of Aperio. This request did not carry an identity from it, so you
+        are not signed in.
+      </p>
+      <p class="sub">Open Aperio through the address of that proxy, or sign in there first, then try again.</p>
+      {#if auth.browse}
+        <p class="sub">
+          Clusters that ask for their own account need no sign-in:
+          <a href="#/connect" data-testid="login-back">back to the cluster list</a>.
+        </p>
+      {/if}
+      <button type="button" class="primary" onclick={() => window.location.reload()}>Try again</button>
+    </section>
   {:else if sso}
     <div class="card" aria-labelledby="login-title" data-testid="login-sso">
       <h1 id="login-title"><BrandWordmark width={220} /></h1>
@@ -80,7 +98,7 @@
   {:else}
     <form class="card" onsubmit={submit} aria-labelledby="login-title">
       <h1 id="login-title"><BrandWordmark width={220} /></h1>
-      <p class="sub">Sign in with your directory account. Elasticsearch runs under your own permissions.</p>
+      <p class="sub">Sign in with your account. Elasticsearch runs under your own permissions.</p>
       {#if auth.browse}
         <p class="sub">
           Clusters that ask for their own account need no application sign-in:

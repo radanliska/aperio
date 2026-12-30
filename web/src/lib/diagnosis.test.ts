@@ -39,6 +39,16 @@ describe('the wording of the connection doctor', () => {
     expect(fixText(cause('forbidden_privilege'))).toContain('privilege that Elasticsearch names');
   });
 
+  it('words the three client certificate failures apart', () => {
+    for (const code of ['client_cert_required', 'client_cert_rejected', 'client_cert_expired']) {
+      expect(DIAGNOSIS_CODES, code).toContain(code);
+    }
+    expect(causeText(cause('client_cert_required'))).toContain('requires a client certificate');
+    expect(fixText(cause('client_cert_required'))).toContain('client_cert_file');
+    expect(causeText(cause('client_cert_rejected'))).toContain('refused the client certificate');
+    expect(causeText(cause('client_cert_expired'))).toContain('expired');
+  });
+
   it('says whether the administrator allows skipping the certificate check', () => {
     const allowed = fixText(cause('tls_untrusted', [['insecure_allowed', 'true']]));
     const forbidden = fixText(cause('tls_untrusted', [['insecure_allowed', 'false']]));

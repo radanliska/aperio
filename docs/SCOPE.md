@@ -32,7 +32,7 @@ The "ES API" column lists the calls each screen is built on. Exact parameters ar
 | **Cluster changes** | A live list of events: new and deleted indices, joined and left nodes, master change, health changes, and shard relocations. Detected by comparing snapshots, delivered over SSE. | derived from `_cat/*` and `_cluster/health` |
 
 Cross-cutting in the MVP:
-- **Application login:** LDAP/AD (a password, optionally forwarded to Elasticsearch) or **single sign-on with OpenID Connect** (authorization code with PKCE; who may open Aperio, optionally limited by groups; Elasticsearch accounts are typed per cluster), behind a pluggable interface for other providers.
+- **Application login:** LDAP/AD (a password, optionally forwarded to Elasticsearch), **single sign-on with OpenID Connect** (authorization code with PKCE; who may open Aperio, optionally limited by groups; Elasticsearch accounts are typed per cluster), **login by a trusted reverse proxy** (the identity comes from a header of a listed proxy address, no password and no session cookie), and **local accounts** in the config file (Argon2id hashes, `aperio hash-password`), behind a pluggable interface for other providers. Also **mutual TLS to Elasticsearch** (a client certificate per predefined cluster), **built-in TLS** for the listener, and **trusted proxies** for forwarded headers and HSTS.
 - **A single role** that can do everything is the design target, but **accounts with partial rights are first class**: the application shows everything the account may see, greys out (with a reason) every control the account may not use, never signs the user out or blocks the app because of missing permissions, and says what does not work and why (a "Limited access" indicator and panel, labeled derived figures, explanatory panels for refused reads, capability checks and learned refusals; ARCHITECTURE 5.24 and 5.25, DEPLOYMENT 10.1). Permission errors (403) from ES are shown clearly.
 - **Safeguards** `allow_custom_urls`, allowlist, and `allow_insecure` (defaults permit everything).
 - **TOML configuration**, no database.
@@ -68,6 +68,10 @@ Added since, all read-only unless stated (details in CHANGELOG):
 - Language packs and translations: **the UI is English only.**
 - LDAP StartTLS and a list of user DN templates (ACCEPTANCE section 3).
 - OpenID Connect: forwarding the identity to Elasticsearch (an Elasticsearch account is typed per cluster, never derived from the ID token), SAML, a Microsoft Entra ID preset, claims that are only in the UserInfo endpoint, group overage resolution, and `id_token_hint` on sign-out.
+- Client-certificate keys with a passphrase, reloading a changed client certificate without a restart, and a client certificate for a manually typed URL (mutual TLS covers predefined clusters, with an unencrypted PEM key).
+- Built-in TLS has no ACME client (use a proxy such as Caddy for automatic certificates), no client-certificate login to Aperio itself, and no HTTP/2.
+- Local accounts: no password change or reset in the UI, no account lockout beyond the login throttle, no multi-factor sign-in; the file is edited by hand and read at start.
+- Proxy login: no sessions of its own (the proxy's session is the only one), so no "sign out everywhere"; Aperio trusts every request from a listed proxy address completely.
 
 ## 5. Out of scope
 - ES 7.x and OpenSearch.
