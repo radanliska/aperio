@@ -39,6 +39,7 @@ pub mod identity;
 pub mod ilm;
 pub mod ilmbulk;
 pub mod ilmtemplate;
+pub mod mappingfields;
 pub mod mergewatch;
 pub mod nodefill;
 pub mod nodenet;

@@ -36,16 +36,19 @@
   import { formatBytes } from '../lib/format';
   import { lintJson, lintText, prettyJson, type LintResult } from '../lib/jsonlint';
   import { storage } from '../lib/storage';
+  import { createBodyComplete } from '../lib/consolecomplete';
+  import { createFieldProvider, type FieldsResult } from '../lib/consolefields';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ConsoleHistory from './ConsoleHistory.svelte';
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
+  import ConsolePathBox from './ConsolePathBox.svelte';
   import JsonEditor from './JsonEditor.svelte';
 
   const TEXT = {
     introShort: 'Send one request to the cluster as the account you are signed in with.',
     intro:
-      'Send one request to the cluster as the account you are signed in with. Elasticsearch decides what is allowed. DELETE requests and any _delete_by_query ask for confirmation first. There is no endpoint autocomplete and requests are sent one at a time.',
+      'Send one request to the cluster as the account you are signed in with. Elasticsearch decides what is allowed. DELETE requests and any _delete_by_query ask for confirmation first. Requests are sent one at a time. The method, the path, and the body keys are completed from the Elasticsearch REST API specification (8.19 and 9.0; a key that exists in one major only is marked), names of indices, aliases, data streams, templates, policies, repositories, and snapshots come from the lists the app already holds, and field names come from the mapping of the index in the path. Arrow keys move through the suggestions, Enter or Tab accept, Escape closes the list, Ctrl+Space opens it in the body.',
     introLabel: 'About the REST console',
     requestRegion: 'Request',
     responseRegion: 'Response',
@@ -53,7 +56,7 @@
     path: 'Path and query',
     pathPlaceholder: '/_cluster/health',
     pathHint:
-      'Starts with a single slash, for example /_cat/indices?v. Pasting a full request line such as GET /_cat/indices?v also sets the method. Characters outside ASCII, #, @ in the path, backslashes and .. segments are refused.',
+      'Starts with a single slash, for example /_cat/indices?v. Suggestions for endpoints and names appear while you type; Enter sends the request unless a suggestion is highlighted. Pasting a full request line such as GET /_cat/indices?v also sets the method. Characters outside ASCII, #, @ in the path, backslashes and .. segments are refused.',
     send: 'Send',
     sending: 'Sending…',
     cancel: 'Cancel',
@@ -70,6 +73,7 @@
     copied: 'Copied to the clipboard.',
     copyFailed: 'The browser did not allow copying. Select the text and press Ctrl+C.',
     body: 'Request body',
+    fieldsNote: (p: { note: string }) => p.note,
     bodyEmptyForHead: 'A HEAD request has no body.',
     bodyKind: (p: { ndjson: boolean }) => (p.ndjson ? 'NDJSON: one JSON value per line (bulk and multi-search bodies)' : 'JSON'),
     blocked: (p: { ndjson: boolean; line: number; column: number }) =>
@@ -108,6 +112,19 @@
   let body = $state(draft?.body ?? '');
   let bodyValid = $state(true);
   let bodyError = $state<LintResult | null>(null);
+
+  // ---- completion ----
+  let fieldsNote = $state('');
+  const fieldProvider = untrack(() =>
+    createFieldProvider(ctx.apiBase, (r: FieldsResult) => {
+      fieldsNote = r.note;
+    }),
+  );
+  const complete = createBodyComplete({
+    request: () => ({ method, path }),
+    ndjson: () => bodyMode(path) === 'ndjson',
+    fields: fieldProvider,
+  });
 
   const mode = $derived(bodyMode(path));
   const hasBody = $derived(allowsBody(method));
@@ -332,21 +349,19 @@
             {#each METHODS as m (m)}<option value={m}>{m}</option>{/each}
           </select>
         </label>
-        <label class="pathbox">
+        <div class="pathbox">
           <span class="sr">{TEXT.path}</span>
-          <input
-            type="text"
+          <ConsolePathBox
             bind:value={path}
+            bind:method
+            apiBase={ctx.apiBase}
+            label={TEXT.path}
+            placeholder={TEXT.pathPlaceholder}
             onkeydown={onPathKey}
             onchange={applyPathText}
-            placeholder={TEXT.pathPlaceholder}
-            aria-label={TEXT.path}
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            data-testid="console-path"
+            testid="console-path"
           />
-        </label>
+        </div>
         <span class="hintwrap"><Hint text={TEXT.pathHint} label={TEXT.path} /></span>
         {#if sending}
           <button type="button" onclick={cancelSend} data-testid="console-cancel">{TEXT.cancel}</button>
@@ -401,8 +416,10 @@
             ariaLabel={TEXT.body}
             height="13rem"
             onsubmit={requestSend}
+            {complete}
             testid="console-body"
           />
+          {#if fieldsNote}<p class="fieldsnote" role="status" data-testid="console-fields-note">{TEXT.fieldsNote({ note: fieldsNote })}</p>{/if}
         {:else}
           <p class="nobody">{TEXT.bodyEmptyForHead}</p>
         {/if}
@@ -555,11 +572,7 @@
   .pathbox {
     flex: 1 1 240px;
     min-width: 0;
-  }
-  .pathbox input {
-    width: 100%;
-    font-family: var(--mono);
-    padding: 5px 8px;
+    display: flex;
   }
   .hintwrap {
     margin-left: -4px;
@@ -583,6 +596,11 @@
     border: 1px solid var(--error);
     border-radius: 4px;
     background: color-mix(in srgb, var(--error) 12%, var(--surface));
+  }
+  .fieldsnote {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 12.5px;
   }
   .notice {
     margin: 0;

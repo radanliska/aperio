@@ -194,7 +194,7 @@ Defined in [docs/SCOPE.md](docs/SCOPE.md); how each one was verified is in [docs
 - **Cat:** the 21 read-only `_cat` APIs as a table, paged and sorted on the server (for `recovery`, "Active only" is on by default).
 - **Settings:** every cluster setting with the source of its effective value, from a curated catalog of the dynamic ones; edits are staged, reviewed, and written to **persistent** or **transient** settings (the UI warns that transient is discouraged).
 - **Events:** the live list of cluster changes (new and deleted indices, joined and left nodes, master and health changes, relocations), computed from snapshot diffs and delivered over SSE with replay and reconnect.
-- **REST console:** one request at a time as the signed-in user, a JSON/NDJSON editor with live validation, history and saved requests in the browser, copy as curl; `DELETE` and `_delete_by_query` need confirmation, which the server enforces too.
+- **REST console:** one request at a time as the signed-in user, a JSON/NDJSON editor with live validation, history and saved requests in the browser, copy as curl; `DELETE` and `_delete_by_query` need confirmation, which the server enforces too. **Autocomplete:** endpoints and names of indices, aliases, data streams, templates, policies, repositories, and snapshots in the path box; body keys and value hints generated from the Elasticsearch REST API specification (8.19 and 9.0, keys of one major only are marked); field names from the mapping of the index in the path. The same completion works in the ILM policy, alias actions, and template editors.
 - **Create index:** a form with a validated name, typed settings, a mappings editor, aliases, "start from" an existing index or the template that would apply, and an "Edit as JSON" mode.
 - **Aliases:** list of all aliases (server paged and searched), add, edit, remove, a guided atomic move, and a JSON editor for several actions at once.
 - **Templates:** composable and component templates (list, view, edit, clone, create, delete, simulate); legacy templates read-only.
@@ -227,7 +227,7 @@ Defined in [docs/SCOPE.md](docs/SCOPE.md); how each one was verified is in [docs
 
 The Overview hides what is empty: no Unassigned row in the shard matrix and no unassigned column in the density map when nothing is unassigned, and Relocating shows one sentence when nothing is relocating. A successful sign-in is offered to the browser's password manager.
 
-Not implemented: console autocomplete, several requests in one console editor, legacy template writes, translations (the UI is English only); see `docs/SCOPE.md` section 4. Elasticsearch 7 and OpenSearch are not supported.
+Not implemented: several requests in one console editor, legacy template writes, translations (the UI is English only); see `docs/SCOPE.md` section 4. Elasticsearch 7 and OpenSearch are not supported.
 
 ## Platforms
 

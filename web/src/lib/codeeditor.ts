@@ -19,7 +19,14 @@
  * its fallback.
  */
 import { isDark, watchTheme } from './themeDom';
-import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import {
+  acceptCompletion,
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  type CompletionContext,
+  type CompletionResult,
+} from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { json } from '@codemirror/lang-json';
 import {
@@ -32,7 +39,7 @@ import {
 } from '@codemirror/language';
 import { lintGutter, setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
 import {
   drawSelection,
   EditorView,
@@ -42,7 +49,11 @@ import {
   lineNumbers,
 } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import type { BodyCompletion } from './consolebody';
 import type { LintMode } from './jsonlint';
+
+/** Asked for completions at a position; resolves to the options or null. Never throws into the editor. */
+export type CompleteFn = (text: string, pos: number, explicit: boolean) => Promise<BodyCompletion | null> | BodyCompletion | null;
 
 export interface EditorDiagnostic {
   from: number;
@@ -62,6 +73,8 @@ export interface EditorOptions {
   onsubmit?: (() => void) | undefined;
   /** Escape (when nothing inside the editor used it): the host moves focus out. */
   onescape?: (() => void) | undefined;
+  /** Enables the completion popup; called lazily, at most once per typing pause. */
+  complete?: CompleteFn | undefined;
 }
 
 export interface EditorHandle {
@@ -158,6 +171,26 @@ function theme(dark: boolean): Extension {
         borderRadius: '6px',
         fontFamily: 'var(--font)',
       },
+      '.cm-tooltip.cm-tooltip-autocomplete': { maxWidth: 'min(34rem, calc(100vw - 24px))' },
+      '.cm-tooltip-autocomplete > ul': { fontFamily: 'var(--mono)', fontSize: '12.5px', maxHeight: '14rem' },
+      '.cm-tooltip-autocomplete > ul > li': { display: 'flex', gap: '8px', alignItems: 'baseline', padding: '2px 8px' },
+      '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+        backgroundColor: 'var(--accent-soft)',
+        color: 'var(--text)',
+      },
+      '.cm-completionLabel': { flex: '0 0 auto' },
+      '.cm-completionMatchedText': { textDecoration: 'none', fontWeight: '700', color: 'var(--accent)' },
+      '.cm-completionDetail': { marginLeft: 'auto', color: 'var(--text-muted)', fontStyle: 'normal', flex: '0 0 auto', fontSize: '11.5px' },
+      '.ap-complete-info': {
+        color: 'var(--text-muted)',
+        fontFamily: 'var(--font)',
+        fontSize: '12px',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        minWidth: '0',
+        flex: '1 1 auto',
+      },
       '.cm-diagnostic': { padding: '4px 8px', borderLeftWidth: '4px' },
       '.cm-diagnostic-error': { borderLeftColor: 'var(--error)' },
       '.cm-gutter-lint .cm-gutterElement': { padding: '0 2px' },
@@ -172,6 +205,68 @@ function languageFor(mode: LintMode): Extension {
   return mode === 'text' ? [] : json();
 }
 
+
+/** The completion extension: the popup, its keyboard, and the source that calls `complete`. */
+function completionExtension(complete: CompleteFn): Extension {
+  const source = async (context: CompletionContext): Promise<CompletionResult | null> => {
+    let result: BodyCompletion | null;
+    try {
+      result = await complete(context.state.doc.toString(), context.pos, context.explicit);
+    } catch (e) {
+      console.error('completion failed', e);
+      return null;
+    }
+    if (!result || context.aborted) return null;
+    // The popup filters by the text between `from` and `to` (the cursor); an accepted option also
+    // replaces the rest of the token after the cursor (a closing quote, the rest of a word).
+    const tail = Math.max(0, result.end - result.to);
+    return {
+      from: result.from,
+      to: result.to,
+      validFor: result.validFor,
+      filter: true,
+      options: result.options.map((o, i) => ({
+        label: o.label,
+        detail: o.detail,
+        type: o.kind === 'key' ? 'property' : o.kind === 'field' ? 'variable' : 'enum',
+        boost: Math.max(-99, -i),
+        info: undefined,
+        apply: (view, _c, from, to) => {
+          view.dispatch({
+            changes: { from, to: Math.min(view.state.doc.length, to + tail), insert: o.insert },
+            selection: { anchor: from + (o.caret ?? o.insert.length) },
+            userEvent: 'input.complete',
+          });
+        },
+        // The one-line documentation rides in the list row (no side panel: it would not fit at 320 px).
+        ...({ apInfo: o.info } as object),
+      })),
+    };
+  };
+  return [
+    autocompletion({
+      override: [source],
+      activateOnTyping: true,
+      icons: false,
+      maxRenderedOptions: 80,
+      addToOptions: [
+        {
+          position: 60,
+          render: (completion) => {
+            const text = (completion as { apInfo?: string }).apInfo;
+            if (!text) return null;
+            const span = document.createElement('span');
+            span.className = 'ap-complete-info';
+            span.textContent = text;
+            return span;
+          },
+        },
+      ],
+    }),
+    // Tab accepts the highlighted option while the popup is open; otherwise it leaves the editor.
+    Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }])),
+  ];
+}
 
 /** True when the browser can adopt a constructed stylesheet into a shadow root. */
 function supportsAdoptedStyles(): boolean {
@@ -219,6 +314,7 @@ export function createEditor(opts: EditorOptions): EditorHandle {
       indentOnInput(),
       bracketMatching(),
       closer.of(opts.readOnly ? [] : closeBrackets()),
+      opts.complete && !opts.readOnly ? completionExtension(opts.complete) : [],
       highlightActiveLine(),
       highlightSelectionMatches(),
       syntaxHighlighting(highlight),

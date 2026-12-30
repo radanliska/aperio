@@ -80,6 +80,9 @@ pub use debug::*;
 pub mod docs;
 pub use docs::*;
 
+pub mod mappingfields;
+pub use mappingfields::*;
+
 pub mod ui;
 pub use ui::*;
 

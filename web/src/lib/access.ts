@@ -71,6 +71,7 @@ export type ActionId =
   | 'templates.simulate'
   | 'analyze.run'
   | 'docs.read'
+  | 'console.fields'
   | 'docs.insert'
   | 'docs.edit'
   | 'docs.delete';
@@ -166,6 +167,8 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'datastreams.rollover': { what: 'roll over a data stream', need: 'the index privilege "manage" on the data stream', ror: 'indices:admin/rollover', indexScoped: false },
   'datastreams.delete': { what: 'delete a data stream with all its backing indices', need: 'the index privilege "delete_index" on the data stream (and its backing indices)', ror: 'indices:admin/data_stream/delete (the backing indices: indices:admin/delete)', indexScoped: false },
   // Data explorer (5.38). The privilege and ReadonlyREST names are the standard actions, not yet read from a real refusal: correct them here.
+  // Console field-name autocomplete (5.17). UNVERIFIED: standard names, not yet read from a real refusal; the route reads _resolve/index and _mapping.
+  'console.fields': { what: 'list the field names of an index for the console autocomplete', need: 'the index privilege "view_index_metadata" on the index', ror: 'indices:admin/mappings/get and indices:admin/resolve/index', indexScoped: true, indexPrivilege: 'view_index_metadata' },
   'docs.read': { what: 'read documents', need: 'the index privileges "read" and "view_index_metadata" on the index', ror: 'indices:data/read/search, indices:data/read/get, indices:admin/mappings/get and indices:admin/resolve/index', indexScoped: true, indexPrivilege: 'read' },
   'docs.insert': { what: 'insert a document', need: 'the index privilege "create_doc" (or "index", "write")', ror: 'indices:data/write/index', indexScoped: true, indexPrivilege: 'write' },
   'docs.edit': { what: 'edit a document', need: 'the index privilege "index" (or "write")', ror: 'indices:data/write/index', indexScoped: true, indexPrivilege: 'write' },
@@ -536,6 +539,8 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
         return read('templates.simulate');
       case 'aliases':
         return read('aliases.read');
+      case 'mapping-fields':
+        return read('console.fields');
       case 'data-streams':
         return read('datastreams.read');
       case 'ilm':
