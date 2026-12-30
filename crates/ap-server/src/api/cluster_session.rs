@@ -405,6 +405,7 @@ mod tests {
                     base_url: url.to_owned(),
                     insecure: false,
                     ca_pem: None,
+                    client_identity: None,
                 },
                 ap_es::ClientOptions::default(),
             )

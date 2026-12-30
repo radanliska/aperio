@@ -10,10 +10,13 @@ use ap_auth::{
     is_cookie_path_safe, set_cookie_header, tab_cookie_name,
 };
 use ap_config::{Config, CredentialCheck, default_cluster_auth};
+use ap_es::identity::ClientIdentity;
 use ap_es::{BasicAuth, CacheRegistry, CacheSettings, ClientOptions, EsClient, EsTarget};
+use axum::http::HeaderName;
 use url::Url;
 
 use crate::allowlist::Allowlist;
+use crate::edge::Edge;
 use crate::error::ApiErr;
 use crate::secret::{DerivedKey, MasterKey};
 use crate::throttle::LoginThrottle;
@@ -110,6 +113,10 @@ pub struct AppState {
     /// What the account may do at cluster level, one answer per (cluster, user), a minute (ARCHITECTURE 5.25).
     pub capability_cache: ap_es::capabilities::CapabilityCache,
     pub throttle: LoginThrottle,
+    /// Failed local logins per client address (the effective address, see [`crate::edge`]).
+    pub ip_throttle: LoginThrottle,
+    /// Trusted proxies, forwarded headers, TLS and HSTS (ARCHITECTURE 8, "Edge").
+    pub edge: Edge,
     /// Failed sign-ins to clusters with their own credentials, keyed by cluster address and user
     /// name (never by the `{c}` string, which a user can multiply with manual connections).
     pub cluster_throttle: LoginThrottle,
@@ -142,10 +149,25 @@ impl AppState {
         auth: Option<Arc<dyn AuthProvider>>,
         options: StateOptions,
     ) -> Result<Self, StartupError> {
-        // Fails when a cluster asks for `login` and there is no application login.
+        // Fails when a cluster asks for `login` and there is no application login, or the login
+        // has no password to forward to Elasticsearch (a local account, a proxy login).
+        let forwards = auth.as_ref().is_none_or(|a| a.forwards_credentials());
         let modes = config
-            .cluster_auth_modes(auth.is_some())
+            .cluster_auth_modes_for(
+                auth.is_some(),
+                forwards,
+                auth.as_ref().map_or("none", |a| a.name()),
+            )
             .map_err(|e| StartupError(e.to_string()))?;
+        let login_proxy = auth.as_ref().and_then(|a| a.proxy()).map(|proxy| {
+            let names = proxy
+                .header_names()
+                .iter()
+                .filter_map(|n| HeaderName::from_bytes(n.as_bytes()).ok())
+                .collect();
+            (proxy.trusted().clone(), names)
+        });
+        let edge = Edge::new(&config, login_proxy);
         let client_options = ClientOptions::from_cache_config(&config.cache);
 
         let mut ca_bundles = HashMap::new();
@@ -162,6 +184,7 @@ impl AppState {
                     base_url: "https://localhost".to_owned(),
                     insecure: false,
                     ca_pem: Some(pem.clone()),
+                    client_identity: None,
                 },
                 client_options.clone(),
             )
@@ -186,11 +209,22 @@ impl AppState {
                     ))
                 })?)
             };
+            // The client certificate of a cluster that requires mutual TLS: read and checked once
+            // here (a typed URL never gets one).
+            let client_identity = if cluster.client_cert_file.is_empty() {
+                None
+            } else {
+                Some(
+                    ClientIdentity::load(&cluster.client_cert_file, &cluster.client_key_file)
+                        .map_err(|e| StartupError(format!("cluster {:?}: {e}", cluster.id)))?,
+                )
+            };
             let client = EsClient::new(
                 &EsTarget {
                     base_url: cluster.url.clone(),
                     insecure: cluster.insecure,
                     ca_pem,
+                    client_identity,
                 },
                 client_options.clone(),
             )
@@ -249,6 +283,8 @@ impl AppState {
             sessions,
             auth,
             throttle: LoginThrottle::default(),
+            ip_throttle: LoginThrottle::with_limit(crate::throttle::MAX_FAILURES_PER_ADDRESS),
+            edge,
             cluster_throttle: LoginThrottle::default(),
             login_slots: tokio::sync::Semaphore::new(crate::api::auth::MAX_CONCURRENT_LOGINS),
             probe_limiter: crate::probelimit::ProbeLimiter::default(),
@@ -307,9 +343,21 @@ impl AppState {
         )
     }
 
-    /// True when the server has an application login (LDAP or `--dev-auth`).
+    /// True when the server has an application login (LDAP, local accounts, a proxy login, or
+    /// `--dev-auth`).
     pub fn login_required(&self) -> bool {
         self.auth.is_some()
+    }
+
+    /// True when the application login's password is also an Elasticsearch password, so a cluster
+    /// can use mode `login` (LDAP and `--dev-auth`; not local accounts or a proxy login).
+    pub fn login_forwards_credentials(&self) -> bool {
+        self.auth.as_ref().is_some_and(|a| a.forwards_credentials())
+    }
+
+    /// The proxy login, when `auth.provider = "proxy"`.
+    pub fn proxy_login(&self) -> Option<&ap_auth::ProxyProvider> {
+        self.auth.as_ref().and_then(|a| a.proxy())
     }
 
     /// The gate of a request to cluster `cluster` for a caller with (`has_session`) or without an
@@ -335,7 +383,7 @@ impl AppState {
 
     /// The mode a cluster gets when its definition does not say.
     pub fn default_cluster_auth(&self) -> ClusterAuthMode {
-        default_cluster_auth(self.login_required())
+        default_cluster_auth(self.login_forwards_credentials())
     }
 
     /// `Path` of the tab cookies: the API root, so the browser sends a tab's cookie to every
@@ -460,6 +508,12 @@ impl AppState {
                  use \"basic\" or \"none\"",
             ));
         }
+        if auth == ClusterAuthMode::Login && !self.login_forwards_credentials() {
+            return Err(ApiErr::bad_request(
+                "auth mode \"login\" needs a login whose password is an Elasticsearch password, \
+                 and this server's login has none; use \"basic\" or \"none\"",
+            ));
+        }
         if check != AccountCheck::Authenticate && auth != ClusterAuthMode::Basic {
             return Err(ApiErr::bad_request(
                 "auth_check \"root\" only applies to the \"basic\" authentication mode: \
@@ -543,6 +597,7 @@ impl AppState {
                 base_url: payload.url.clone(),
                 insecure: payload.insecure,
                 ca_pem,
+                client_identity: None,
             },
             self.client_options.clone(),
         )?)
@@ -609,6 +664,7 @@ pub fn spawn_background_tasks(state: &Arc<AppState>) {
             tick.tick().await;
             let stats = state.caches.sweep();
             state.throttle.sweep();
+            state.ip_throttle.sweep();
             state.cluster_throttle.sweep();
             state.cat_cache.sweep();
             state.alias_cache.sweep();

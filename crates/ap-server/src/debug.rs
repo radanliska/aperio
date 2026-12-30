@@ -490,7 +490,10 @@ pub fn config_view(state: &AppState) -> Value {
         "server": {
             "listen": c.server.listen,
             "base_path": c.server.base_path,
-            "hsts": c.server.hsts,
+            "hsts": c.server.hsts_enabled(),
+            "hsts_max_age_secs": c.server.hsts_max_age_secs,
+            "tls": c.server.tls_enabled(),
+            "trusted_proxies": c.server.trusted_proxies.len(),
             "session_key_file_set": c.server.session_key_file.is_some(),
             "secure_cookies": state.secure_cookies,
         },
