@@ -74,15 +74,15 @@ docker run -d --name aperio --read-only --cap-drop ALL --user 10001:10001 \
 
 Open <http://localhost:9000>, click the cluster, and sign in with your Elasticsearch account. Add one `[[clusters]]` block per cluster; `auth_check = "root"` is for ReadonlyREST or a proxy without the `_security` API. Use `safeguards.allow_insecure = false` to forbid skipping certificate checks everywhere (the defaults allow it). Every key is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
-The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.8.0`); on Apple Silicon Docker runs it under emulation, and on a native x86_64 host it runs without emulation. With Docker Desktop (macOS or Windows) use the same two commands in its terminal. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
+The image is `linux/amd64` only (tags `latest` and the exact version, for example `0.9.0`); on Apple Silicon Docker runs it under emulation, and on a native x86_64 host it runs without emulation. With Docker Desktop (macOS or Windows) use the same two commands in its terminal. Tested here: this exact command pair, from the Docker Hub image under emulation on an Apple Silicon Mac with colima, against Elasticsearch 9.3.4 and 8.19.12 (self-signed certificates) with the `elastic` account, in Chrome. Behind HTTPS, Kubernetes, and everything else: [Deployment](#deployment-docker-image-standalone-binary-kubernetes).
 
 ## Why Aperio
 
 Aperio is a focused admin tool for Elasticsearch operators. Kibana's Stack Management is one area of a large analytics product, and Cerebro, the small admin UI it grew out of, has had no release since 2021. Aperio covers the day-to-day operations of both (indices, shards, templates, ILM, snapshots, a console) and adds views for big clusters (a density map of every index, relocations in progress and planned, hot spots, a health check, a force merge advisor). The table is a short version; every row has its source and access date in [docs/COMPARISON.md](docs/COMPARISON.md).
 
-| | Aperio 0.8.0 | Kibana Stack Management | Cerebro 0.9.4 |
+| | Aperio 0.9.0 | Kibana Stack Management | Cerebro 0.9.4 |
 |---|---|---|---|
-| Latest release | 0.8.0 | v9.6.0 (2026-12-07) | v0.9.4 (2021-04-10); the latest commit on `master` is from 2021-07-03 |
+| Latest release | 0.9.0 | v9.6.0 (2026-12-07) | v0.9.4 (2021-04-10); the latest commit on `master` is from 2021-07-03 |
 | Index operations (open, close, force merge, refresh, clear cache, flush, delete) | ✓ | ✓ | ✓ |
 | Shard allocation view and shard relocation | ✓ | ✗ | ✓ |
 | Why a shard is unassigned or stays where it is (allocation explain) | ✓ | ✗ | ✗ |

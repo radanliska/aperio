@@ -2,7 +2,7 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
-## 0.9.0 (unreleased)
+## 0.9.0 (2026-12-31)
 
 ### Added
 - **Events: filter by kind:** the Events screen has one toggle chip per event kind (Added, Deleted, Index health, Status, Index shards, Joined, Left, Master, Cluster health, Counts, Relocating, Moved), all on by default, each with a live count of the entries the text filter lets through. The chips are buttons with `aria-pressed`, wrap at 320 px, combine with the text filter, and the selection is kept in `localStorage` (`ap.eventKinds`; it replaces the four group chips).

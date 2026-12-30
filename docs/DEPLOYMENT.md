@@ -7,7 +7,7 @@ Self-contained guide for running aperio: the Docker image, the standalone binary
 | Artifact | How | Notes |
 |---|---|---|
 | Docker image `aperio:dev` (linux/amd64 only) | `scripts/build-linux.sh` | distroless `static-debian12:nonroot` base plus one static binary: 5.7 MB compressed content, 21.5 MB on disk |
-| Standalone binary `dist/aperio-linux-x86_64` (+ `.sha256`) | same script | static x86_64 ELF, musl, no dynamic dependencies, 15.5 MB in the 0.8.0 release |
+| Standalone binary `dist/aperio-linux-x86_64` (+ `.sha256`) | same script | static x86_64 ELF, musl, no dynamic dependencies, 15.5 MB in the 0.9.0 release |
 
 **Release assets.** A release tag builds four binaries in GitHub Actions, each on a runner of its own architecture and started once there before it counts (`.github/workflows/release.yml`): `aperio-linux-x86_64` and `aperio-linux-arm64` (static musl, built by the Dockerfile), `aperio-macos-arm64` and `aperio-macos-x86_64` (built natively), each with a `.sha256` file. The multi-arch image (`linux/amd64`, `linux/arm64`) is pushed only when all four passed and is started on both architectures after the push. The Linux arm64 and macOS builds are made and tested by that workflow only; the local script builds `linux/amd64`.
 
@@ -26,7 +26,7 @@ Nothing is pushed anywhere by the scripts; section 3.5 shows how to publish the 
 
 ```bash
 colima start                 # macOS only, once per boot
-scripts/build-linux.sh        # or: scripts/build-linux.sh registry.example.com/aperio:0.8.0
+scripts/build-linux.sh        # or: scripts/build-linux.sh registry.example.com/aperio:0.9.0
 ```
 
 The whole build runs inside Docker (BuildKit); nothing is installed on the host. `docker/Dockerfile` has four stages:
@@ -275,8 +275,8 @@ PrivateTmp=true
 ### 3.5 Publishing the image and handing it to a colleague
 
 ```bash
-scripts/build-linux.sh registry.example.com/team/aperio:0.8.0     # builds and tags the image
-docker push registry.example.com/team/aperio:0.8.0                # after `docker login registry.example.com`
+scripts/build-linux.sh registry.example.com/team/aperio:0.9.0     # builds and tags the image
+docker push registry.example.com/team/aperio:0.9.0                # after `docker login registry.example.com`
 ```
 
 A colleague then needs Docker, a config file, and a session key. A minimal `aperio.toml` for one cluster whose users type their own Elasticsearch account (no LDAP):
@@ -303,12 +303,12 @@ auth = "basic"
 ```
 
 ```bash
-docker pull registry.example.com/team/aperio:0.8.0
+docker pull registry.example.com/team/aperio:0.9.0
 openssl rand -base64 32 > session_key
 docker run -d --name aperio --restart unless-stopped --read-only --cap-drop ALL --user 10001:10001 \
   -p 127.0.0.1:9000:9000 --stop-timeout 15 \
   -v "$PWD/aperio.toml:/etc/aperio/aperio.toml:ro" -v "$PWD/session_key:/run/secrets/session_key:ro" \
-  registry.example.com/team/aperio:0.8.0
+  registry.example.com/team/aperio:0.9.0
 # open http://localhost:9000 and sign in to the cluster with your Elasticsearch account
 ```
 
