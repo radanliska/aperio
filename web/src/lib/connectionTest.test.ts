@@ -33,6 +33,8 @@ describe('the wording of the connection test', () => {
     expect(stageText(stage('identity', 'warn', 'identity_version', [['version', '7.17.0'], ['cluster_name', 'old']]))).toContain('8 and 9 only');
     expect(stageText(stage('health', 'ok', 'health_ok', [['status', 'yellow']]))).toContain('yellow');
     expect(stageText(stage('tls', 'warn', 'tls_unchecked'))).toContain('NOT checked');
+    expect(stageText(stage('tls', 'ok', 'tls_ok', [['client_cert', 'true']]))).toContain('A client certificate was presented');
+    expect(stageText(stage('tls', 'ok', 'tls_ok'))).not.toContain('client certificate');
   });
 
   it('shows the code itself for an outcome it has no wording for', () => {

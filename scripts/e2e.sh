@@ -37,6 +37,7 @@
 # (APERIO_E2E_AUTH_NOLOGIN_PORT) and with --dev-auth 9631 (APERIO_E2E_AUTH_LOGIN_PORT, cluster list hidden) and 9634 (APERIO_E2E_AUTH_PUBLIC_PORT, public list); cluster-auth-real:
 # ap-server 9632 (APERIO_E2E_REAL_AUTH_SERVER_PORT) and, when it answers, an Elasticsearch without
 # security on http://localhost:9203 (APERIO_E2E_OPEN_ES_URL); real-screens: ap-server 9633 (APERIO_E2E_REAL_SCREENS_SERVER_PORT).
+# local-login: mock C 9622 and ap-server with a local account 9670; proxy-login: mock C 9622 and two ap-servers 9671 (trusts 127.0.0.1) and 9672 (does not).
 # restricted: four mocks of accounts with partial rights (A 9640: no cluster privilege, B 9641: cluster monitor, C 9642: ReadonlyREST-like
 # refusals with 401, D 9643: an account whose _cat/nodes and _cluster/health are refused) and ap-server --dev-auth 9650.
 #
@@ -744,6 +745,89 @@ group_cluster_auth() {
   stop_auth_mock d
 }
 group_cluster_auth
+
+# ---------------------------------------------------------------- Application login: local accounts, trusted proxy
+# Local accounts: `[auth] provider = "local"` with one account whose Argon2id hash `ap-server hash-password` made just now.
+group_local_login() {
+  wanted local-login || return 0
+  local port=$((OFF + 9670)) pass="e2e-local-secret" hash
+  echo ">> local-login.spec.ts (fresh mock, ap-server with a local account)"
+  start_auth_mock c "${AUTH_MOCK_C_PORT}" APERIO_E2E_AUTH_MOCK_C_PORT
+  hash="$(printf '%s\n' "${pass}" | "${SERVER_BIN}" hash-password)"
+  cat > "${WORK}/local-login.toml" <<EOF
+[server]
+listen = "127.0.0.1:${port}"
+
+[cache]
+refresh_interval = "2s"
+
+[ui]
+public_cluster_list = false
+
+[auth]
+provider = "local"
+
+[[auth.local.users]]
+name = "erin"
+password_hash = "${hash}"
+
+[[clusters]]
+id = "open"
+name = "Open mock"
+url = "http://127.0.0.1:${AUTH_MOCK_C_PORT}"
+auth = "none"
+EOF
+  start_server "${WORK}/local-login.toml" "${port}" local-login "--insecure-cookies"
+  run_spec local-login local-login.spec.ts APERIO_E2E_URL="http://127.0.0.1:${port}/" \
+    APERIO_E2E_LOCAL_USER=erin APERIO_E2E_LOCAL_PASS="${pass}"
+  stop_server local-login
+  stop_auth_mock c
+}
+group_local_login
+
+# Trusted proxy: the browser plays the proxy (the peer is 127.0.0.1, listed in trusted_proxies); a second server lists only
+# 192.0.2.1, so the same header reaches it from a peer it does not trust.
+write_proxy_login_config() { # port trusted-peer
+  cat > "${WORK}/proxy-login-$1.toml" <<EOF
+[server]
+listen = "127.0.0.1:$1"
+
+[cache]
+refresh_interval = "2s"
+
+[ui]
+public_cluster_list = false
+
+[auth]
+provider = "proxy"
+
+[auth.proxy]
+trusted_proxies = ["$2"]
+logout_url = "/oauth2/sign_out"
+
+[[clusters]]
+id = "open"
+name = "Open mock"
+url = "http://127.0.0.1:${AUTH_MOCK_C_PORT}"
+auth = "none"
+EOF
+}
+group_proxy_login() {
+  wanted proxy-login || return 0
+  local port=$((OFF + 9671)) port2=$((OFF + 9672))
+  echo ">> proxy-login.spec.ts (fresh mock, two ap-servers with the proxy provider)"
+  start_auth_mock c "${AUTH_MOCK_C_PORT}" APERIO_E2E_AUTH_MOCK_C_PORT
+  write_proxy_login_config "${port}" 127.0.0.1
+  write_proxy_login_config "${port2}" 192.0.2.1
+  start_server "${WORK}/proxy-login-${port}.toml" "${port}" proxy-login "--insecure-cookies"
+  start_server "${WORK}/proxy-login-${port2}.toml" "${port2}" proxy-login-distrusted "--insecure-cookies"
+  run_spec proxy-login proxy-login.spec.ts APERIO_E2E_URL="http://127.0.0.1:${port}/" \
+    APERIO_E2E_DISTRUSTED_URL="http://127.0.0.1:${port2}/"
+  stop_server proxy-login
+  stop_server proxy-login-distrusted
+  stop_auth_mock c
+}
+group_proxy_login
 
 # ---------------------------------------------------------------- Search analysis, cluster switcher, tab sessions, branding, menu groups
 # Search analysis: one fresh mock and two servers, one without and one with `[search_analysis] slowlog_index = "slowlog-demo"`.
