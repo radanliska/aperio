@@ -59,6 +59,8 @@ pub fn server_config(cert_pem: &[u8], key_pem: &[u8]) -> Result<Arc<rustls::Serv
     }
     let key = PrivateKeyDer::from_pem_slice(key_pem)
         .map_err(|_| "the key file contains no usable private key".to_owned())?;
+    // The ring provider is deprecated only because it has no post-quantum key exchange; switching to aws-lc-rs would add a C build.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -242,6 +244,8 @@ pub fn healthcheck_client_config() -> Result<Arc<rustls::ClientConfig>, String> 
         }
     }
 
+    // The ring provider is deprecated only because it has no post-quantum key exchange; switching to aws-lc-rs would add a C build.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()

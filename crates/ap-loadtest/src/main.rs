@@ -222,6 +222,8 @@ async fn main() {
     // The workspace builds reqwest with rustls and no crypto provider (ap-es installs its own);
     // when this tool is built together with it, a client cannot be created without one. The
     // test only talks plain http, so the provider is never used.
+    // The ring provider is deprecated only because it has no post-quantum key exchange; switching to aws-lc-rs would add a C build.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args = Args::parse();
     if let Err(e) = run(args).await {

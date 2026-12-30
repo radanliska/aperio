@@ -100,6 +100,7 @@ impl Server {
         }
     }
 
+    #[allow(deprecated)]
     fn connector(&self, trust_pem: &str) -> TlsConnector {
         let mut roots = RootCertStore::empty();
         roots

@@ -265,6 +265,8 @@ fn tls_config(ca_file: &str) -> Result<Arc<ClientConfig>, AuthError> {
     if added == 0 && custom_added == 0 {
         tracing::warn!("no trusted root certificates available for LDAPS; connections will fail");
     }
+    // The ring provider is deprecated only because it has no post-quantum key exchange; switching to aws-lc-rs would add a C build.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

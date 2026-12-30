@@ -73,14 +73,18 @@ async fn start_server(server: &Leaf, client_ca: &Ca) -> std::net::SocketAddr {
     roots
         .add(CertificateDer::from_pem_slice(client_ca.cert_pem.as_bytes()).unwrap())
         .unwrap();
-    let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
         .build()
         .unwrap();
     let certs = CertificateDer::pem_slice_iter(server.cert_pem.as_bytes())
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     let key = PrivateKeyDer::from_pem_slice(server.key_pem.as_bytes()).unwrap();
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_client_cert_verifier(verifier)
         .with_single_cert(certs, key)
         .unwrap();

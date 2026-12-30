@@ -174,6 +174,8 @@ fn install_crypto_provider() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         // Err means another provider is already installed, which is fine.
+        // The ring provider is deprecated only because it has no post-quantum key exchange; switching to aws-lc-rs would add a C build.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
 }

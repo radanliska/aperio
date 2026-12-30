@@ -57,7 +57,12 @@ impl ClientIdentity {
             .map_err(|_| "the client key file contains no usable private key".to_owned())?;
         crate::client::install_crypto_provider();
         // rustls compares the public key of the leaf with the private key.
-        rustls::ClientConfig::builder()
+        // The ring provider is deprecated only because it has no post-quantum key exchange.
+        #[allow(deprecated)]
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| format!("the TLS protocol versions cannot be set: {e}"))?
             .with_root_certificates(rustls::RootCertStore::empty())
             .with_client_auth_cert(certs, key)
             .map_err(|e| match e {
