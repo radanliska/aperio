@@ -26,8 +26,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
+use crate::edge::ClientInfo;
 use crate::error::ApiErr;
-use crate::extract::ApiQuery;
+use crate::extract::{ApiQuery, Client};
 use crate::state::AppState;
 
 fn oidc_of(state: &AppState) -> Result<&OidcProvider, ApiErr> {
@@ -38,33 +39,31 @@ fn oidc_of(state: &AppState) -> Result<&OidcProvider, ApiErr> {
         .ok_or_else(|| ApiErr::not_found("this server does not use single sign-on"))
 }
 
-/// First value of a possibly comma-separated forwarded header.
-fn first_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers
-        .get(name)?
-        .to_str()
-        .ok()?
-        .split(',')
-        .next()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-}
-
-/// How the browser reached this request: the scheme and host of the proxy's headers, else the
-/// `Host` header. Only used when `auth.oidc.external_url` / `redirect_url` is not set.
-pub(crate) fn origin_of(state: &AppState, headers: &HeaderMap) -> (String, String) {
-    let scheme = match first_value(headers, "x-forwarded-proto") {
-        Some(p) if p.eq_ignore_ascii_case("http") || p.eq_ignore_ascii_case("https") => {
-            p.to_ascii_lowercase()
-        }
-        _ if state.secure_cookies => "https".to_owned(),
-        _ => "http".to_owned(),
+/// How the browser reached this request: the scheme and host a trusted proxy reported
+/// ([`ClientInfo::origin`], from `server.trusted_proxies` only), else the `Host` header with the
+/// scheme the server itself speaks (https, unless `--insecure-cookies` on loopback). Only used when
+/// `auth.oidc.external_url` / `redirect_url` is not set. Forwarded headers of any other peer are
+/// ignored.
+pub(crate) fn origin_of(
+    state: &AppState,
+    client: &ClientInfo,
+    headers: &HeaderMap,
+) -> (String, String) {
+    if let Some(host) = &client.host {
+        let scheme = if client.https { "https" } else { "http" };
+        return (scheme.to_owned(), host.clone());
+    }
+    let scheme = if client.https || state.secure_cookies {
+        "https"
+    } else {
+        "http"
     };
-    let host = first_value(headers, "x-forwarded-host")
-        .or_else(|| first_value(headers, "host"))
-        .unwrap_or("")
-        .to_owned();
-    (scheme, host)
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or("");
+    (scheme.to_owned(), host.to_owned())
 }
 
 fn flow_cookie_in(headers: &HeaderMap) -> Option<&str> {
@@ -133,12 +132,13 @@ pub struct LoginQuery {
 /// `GET /auth/oidc/login[?next=#/route]`: starts a sign-in.
 pub async fn login(
     State(state): State<Arc<AppState>>,
+    Client(client): Client,
     headers: HeaderMap,
     ApiQuery(query): ApiQuery<LoginQuery>,
 ) -> Result<Response, ApiErr> {
     let oidc = oidc_of(&state)?;
     let started = std::time::Instant::now();
-    let (scheme, host) = origin_of(&state, &headers);
+    let (scheme, host) = origin_of(&state, &client, &headers);
     let urls = oidc
         .resolve_urls(Some(Origin {
             scheme: &scheme,
@@ -184,12 +184,13 @@ pub async fn login(
 /// `GET /auth/oidc/callback`: the identity provider's answer. Issues the session on success.
 pub async fn callback(
     State(state): State<Arc<AppState>>,
+    Client(client): Client,
     headers: HeaderMap,
     ApiQuery(params): ApiQuery<CallbackParams>,
 ) -> Result<Response, ApiErr> {
     let oidc = oidc_of(&state)?;
     let started = std::time::Instant::now();
-    let (scheme, host) = origin_of(&state, &headers);
+    let (scheme, host) = origin_of(&state, &client, &headers);
     let urls = oidc
         .resolve_urls(Some(Origin {
             scheme: &scheme,
@@ -257,9 +258,13 @@ pub async fn callback(
 
 /// The address to leave for when signing out also ends the session at the provider, if that is
 /// configured and the provider has an end-session endpoint.
-pub(crate) async fn logout_target(state: &AppState, headers: &HeaderMap) -> Option<String> {
+pub(crate) async fn logout_target(
+    state: &AppState,
+    client: &ClientInfo,
+    headers: &HeaderMap,
+) -> Option<String> {
     let oidc = state.auth.as_deref()?.as_oidc()?;
-    let (scheme, host) = origin_of(state, headers);
+    let (scheme, host) = origin_of(state, client, headers);
     let urls = oidc
         .resolve_urls(Some(Origin {
             scheme: &scheme,

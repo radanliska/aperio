@@ -39,6 +39,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 
 ### Fixed
 - **Column widths no longer grow while scrolling:** a fitted column (numbers such as Data > ILM > Indices "Total size") asked for its own drawn width plus a pixel every time a row scrolled into view, so repeated scrolling kept widening it. A column now asks for room only for a real cut (more than rounding), for the content width, and never beyond 420 px.
+- **OpenID Connect behind a proxy:** when `auth.oidc.external_url` is not set, the callback address is built from the scheme and host that a proxy listed in `server.trusted_proxies` reports, else from the `Host` header. `X-Forwarded-Proto` and `X-Forwarded-Host` from any other client are no longer believed.
 
 ### Tests
 - New: `crates/ap-es/tests/mtls.rs` (a TLS server that requires client certificates), `crates/ap-server/tests/{local_login,proxy_login,tls_server,edge}.rs`, the example-block test in `startup.rs`, and the Playwright specs `local-login` and `proxy-login` (groups of the same names in `scripts/e2e.sh`).

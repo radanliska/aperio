@@ -281,33 +281,32 @@ async fn the_public_address_comes_from_the_configuration_when_it_is_set() {
 }
 
 #[tokio::test]
-async fn behind_a_proxy_the_forwarded_headers_give_the_address() {
-    let o = start("", "").await;
-    let r = o
-        .harness
-        .raw(
-            Method::GET,
-            "/api/auth/oidc/login",
-            None,
-            &[
-                ("host", "internal:9000"),
-                ("x-forwarded-proto", "https"),
-                ("x-forwarded-host", "aperio.example.com"),
-            ],
-        )
+async fn behind_a_trusted_proxy_the_forwarded_headers_give_the_address() {
+    let o = start("", "[server]\ntrusted_proxies = [\"10.0.0.5\"]\n").await;
+    let forwarded = [
+        ("host", "internal:9000"),
+        ("x-forwarded-proto", "https"),
+        ("x-forwarded-host", "aperio.example.com"),
+    ];
+    let redirect_uri = |r: &common::Resp| {
+        let q: std::collections::HashMap<_, _> = url::Url::parse(&location(r))
+            .unwrap()
+            .query_pairs()
+            .into_owned()
+            .collect();
+        q["redirect_uri"].clone()
+    };
+    // From the proxy in `server.trusted_proxies` the forwarded scheme and host count.
+    let h = o.harness.with_peer("10.0.0.5");
+    let r = h
+        .raw(Method::GET, "/api/auth/oidc/login", None, &forwarded)
         .await;
-    let q: std::collections::HashMap<_, _> = url::Url::parse(&location(&r))
-        .unwrap()
-        .query_pairs()
-        .into_owned()
-        .collect();
     assert_eq!(
-        q["redirect_uri"],
+        redirect_uri(&r),
         "https://aperio.example.com/api/auth/oidc/callback"
     );
     // A host that is not a host is refused instead of being put into a redirect.
-    let r = o
-        .harness
+    let r = h
         .raw(
             Method::GET,
             "/api/auth/oidc/login",
@@ -316,6 +315,16 @@ async fn behind_a_proxy_the_forwarded_headers_give_the_address() {
         )
         .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // From any other peer (a client that reaches the port directly) they are ignored: the
+    // callback is built from the Host header.
+    let h = h.with_peer("203.0.113.9");
+    let r = h
+        .raw(Method::GET, "/api/auth/oidc/login", None, &forwarded)
+        .await;
+    assert_eq!(
+        redirect_uri(&r),
+        "https://internal:9000/api/auth/oidc/callback"
+    );
 }
 
 #[tokio::test]

@@ -319,7 +319,8 @@ fn build_auth(
             if !provider.public_url_configured() {
                 tracing::warn!(
                     "auth.oidc.external_url is not set: the callback URL is taken from each \
-                     request (X-Forwarded-Proto, X-Forwarded-Host, Host). Set it when Aperio is \
+                     request (from X-Forwarded-Proto and X-Forwarded-Host of a server.trusted_proxies peer, else \
+                     Host). Set it when Aperio is \
                      behind a reverse proxy, and register <external URL>/api/auth/oidc/callback \
                      at the identity provider"
                 );

@@ -234,6 +234,7 @@ pub async fn login(
 /// with the address of the provider's end-session endpoint for the browser to go to; otherwise 204.
 pub async fn logout(
     State(state): State<Arc<AppState>>,
+    Client(client): Client,
     headers: HeaderMap,
 ) -> Result<Response, ApiErr> {
     if !state.login_required() {
@@ -242,7 +243,7 @@ pub async fn logout(
     if state.proxy_login().is_some() {
         return Err(proxy_login());
     }
-    let mut response = match super::oidc::logout_target(&state, &headers).await {
+    let mut response = match super::oidc::logout_target(&state, &client, &headers).await {
         Some(redirect_url) => Json(LogoutRedirect { redirect_url }).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     };
