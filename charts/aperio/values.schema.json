@@ -47,7 +47,17 @@
       "properties": {
         "existingSecret": { "type": "string" },
         "sessionKeyKey": { "type": "string", "minLength": 1 },
-        "sessionKey": { "type": "string" }
+        "sessionKey": { "type": "string" },
+        "oidc": {
+          "type": "object",
+          "properties": {
+            "existingSecret": { "type": "string" },
+            "existingSecretKey": { "type": "string", "minLength": 1 },
+            "clientSecret": { "type": "string" },
+            "publicClient": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
       }
     },
     "config": {
@@ -108,7 +118,7 @@
         "auth": {
           "type": "object",
           "properties": {
-            "provider": { "type": "string", "enum": ["", "none", "ldap", "local", "proxy"] },
+            "provider": { "type": "string", "enum": ["", "none", "ldap", "local", "proxy", "oidc"] },
             "ldap": {
               "type": "object",
               "properties": {
@@ -146,6 +156,25 @@
                     "additionalProperties": false
                   }
                 }
+              },
+              "additionalProperties": false
+            },
+            "oidc": {
+              "type": "object",
+              "properties": {
+                "issuer": { "type": "string", "pattern": "^https?://" },
+                "client_id": { "type": "string", "minLength": 1 },
+                "client_auth": { "type": "string", "enum": ["basic", "post"] },
+                "scopes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+                "username_claim": { "type": "string", "minLength": 1 },
+                "groups_claim": { "type": "string", "minLength": 1 },
+                "allowed_groups": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+                "external_url": { "type": "string", "pattern": "^https?://" },
+                "redirect_url": { "type": "string", "pattern": "^https?://.*/api/auth/oidc/callback$" },
+                "display_name": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "ca_file": { "type": "string" },
+                "clock_skew_secs": { "type": "integer", "minimum": 0, "maximum": 600 },
+                "logout_redirect": { "type": "boolean" }
               },
               "additionalProperties": false
             }
