@@ -21,6 +21,7 @@ export type ActionId =
   | 'ilm.policy.write'
   | 'ilm.operate'
   | 'ilm.index'
+  | 'ilm.bulk'
   | 'templates.read'
   | 'templates.write'
   | 'snapshots.read'
@@ -133,6 +134,8 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'ilm.policy.write': { what: 'change ILM policies', need: 'the cluster privilege "manage_ilm"', ror: 'cluster:admin/ilm/put and cluster:admin/ilm/delete', indexScoped: false },
   'ilm.operate': { what: 'start or stop ILM', need: 'the cluster privilege "manage_ilm"', ror: 'cluster:admin/ilm/start and cluster:admin/ilm/stop', indexScoped: false },
   'ilm.index': { what: 'change the ILM state of an index', need: 'the index privilege "manage_ilm" (retry, remove), the cluster privilege "manage_ilm" (move a step) and the index privilege "manage" (assign a policy)', ror: 'indices:admin/ilm/retry, indices:admin/ilm/remove_policy, cluster:admin/ilm/_move/post and indices:admin/settings/update', indexScoped: true, indexPrivilege: 'manage_ilm' },
+  // UNVERIFIED: documented names, to be confirmed from a real 403 (a bulk change is one request per batch of indices).
+  'ilm.bulk': { what: 'change the ILM policy of many indices', need: 'the index privilege "manage" on the indices (assigning a policy) and "manage_ilm" (removing it)', ror: 'indices:admin/settings/update (assign) and indices:admin/ilm/remove_policy (remove)', indexScoped: false },
   'templates.read': { what: 'read templates', need: 'the cluster privilege "monitor"', ror: 'indices:admin/index_template/get, cluster:admin/component_template/get and indices:admin/template/get', indexScoped: false },
   'templates.write': { what: 'change templates', need: 'the cluster privilege "manage_index_templates"', ror: 'indices:admin/index_template/put, indices:admin/index_template/delete, cluster:admin/component_template/put, cluster:admin/component_template/delete, indices:admin/template/put and indices:admin/template/delete', indexScoped: false },
   'snapshots.read': { what: 'read repositories and snapshots', need: 'the cluster privilege "monitor_snapshot"', ror: 'cluster:admin/repository/get, cluster:admin/snapshot/get and cluster:admin/snapshot/status', indexScoped: false },
@@ -598,6 +601,7 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
     return null;
   }
   if (a === 'ilm') {
+    if (b === 'bulk') return c === 'apply' ? write('ilm.bulk') : read(c === 'template-plan' ? 'templates.read' : 'ilm.explain.read');
     if (b === 'start' || b === 'stop') return write('ilm.operate');
     if (b === 'policies' && c && (verb === 'PUT' || verb === 'DELETE')) return write('ilm.policy.write');
     if (b === 'indices' && c && d) return write('ilm.index', [c]);

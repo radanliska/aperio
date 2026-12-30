@@ -36,6 +36,8 @@ pub mod gridrate;
 pub mod healthcheck;
 pub mod hotspots;
 pub mod ilm;
+pub mod ilmbulk;
+pub mod ilmtemplate;
 pub mod mergewatch;
 pub mod nodefill;
 pub mod nodenet;

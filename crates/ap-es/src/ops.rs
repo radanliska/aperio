@@ -111,6 +111,12 @@ pub enum Action {
         only_expunge_deletes: bool,
     },
     ClearCache,
+    /// Writes `index.lifecycle.name` of every index (`PUT {names}/_settings`).
+    IlmSet {
+        policy: String,
+    },
+    /// Takes the ILM policy away (`POST {names}/_ilm/remove`).
+    IlmRemove,
 }
 
 impl Action {
@@ -164,6 +170,8 @@ impl Action {
             Self::Refresh => (WriteMethod::Post, "/_refresh", base.to_owned()),
             Self::Flush => (WriteMethod::Post, "/_flush", base.to_owned()),
             Self::ClearCache => (WriteMethod::Post, "/_cache/clear", base.to_owned()),
+            Self::IlmSet { .. } => (WriteMethod::Put, "/_settings", base.to_owned()),
+            Self::IlmRemove => (WriteMethod::Post, "/_ilm/remove", base.to_owned()),
             Self::Forcemerge {
                 max_num_segments,
                 only_expunge_deletes,
@@ -180,6 +188,18 @@ impl Action {
         }
     }
 
+    /// The JSON body of the request, for the actions that have one.
+    fn body(&self) -> Option<bytes::Bytes> {
+        match self {
+            Self::IlmSet { policy } => serde_json::to_vec(&serde_json::json!({
+                "index.lifecycle.name": policy
+            }))
+            .ok()
+            .map(bytes::Bytes::from),
+            _ => None,
+        }
+    }
+
     fn timeout(&self) -> Duration {
         match self {
             // A merge or a close can take minutes on big indices.
@@ -191,7 +211,10 @@ impl Action {
 
     /// True for actions answered with `acknowledged`.
     fn acknowledged(&self) -> bool {
-        matches!(self, Self::Open | Self::Close | Self::Delete)
+        matches!(
+            self,
+            Self::Open | Self::Close | Self::Delete | Self::IlmSet { .. }
+        )
     }
 }
 
@@ -255,6 +278,24 @@ fn partial_failures(action: &Action, body: &Value, names: &[String]) -> Vec<OpFa
         }
         return failures;
     }
+    if body.get("has_failures") == Some(&Value::Bool(true)) {
+        // `_ilm/remove`: the indices it could not change are named.
+        let listed: Vec<&str> = body
+            .get("failed_indexes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let all: Vec<&str> = if listed.is_empty() {
+            names.iter().map(String::as_str).collect()
+        } else {
+            listed
+        };
+        for n in all {
+            push(failure(n, 500, "the policy could not be removed"));
+        }
+    }
     if let Some(indices) = body.get("indices").and_then(Value::as_object) {
         for (name, v) in indices {
             if v.get("closed") == Some(&Value::Bool(false)) {
@@ -316,7 +357,13 @@ impl Shared {
         let path = format!("/{joined}{suffix}?{query}");
         let body = self
             .client
-            .send_write(&self.auth, method, &path, None, self.action.timeout())
+            .send_write(
+                &self.auth,
+                method,
+                &path,
+                self.action.body(),
+                self.action.timeout(),
+            )
             .await?;
         let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
         Ok(partial_failures(&self.action, &parsed, names))

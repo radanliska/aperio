@@ -1358,6 +1358,33 @@ impl ExplainTable {
         self.search.of(&self.rows, Flags::Plain)
     }
 
+    /// The rows that pass the text, phase, policy, and unmanaged filters of `query` (sort and
+    /// paging are ignored), in name order. Pure CPU.
+    pub fn matching(&self, query: &IlmIndexQuery) -> Result<Vec<&IlmIndexRow>, QueryError> {
+        validate_index_query(query)?;
+        let phase = query.phase.as_deref().filter(|s| !s.is_empty());
+        let policy = query.policy.as_deref().filter(|s| !s.is_empty());
+        let unmanaged = query.only_unmanaged == Some(true);
+        let managed_only = query.only_managed.unwrap_or(true) && !unmanaged;
+        let failed_only = query.only_errors == Some(true);
+        let terms = Terms::new(query.q.as_deref());
+        let text = self.search_text();
+        Ok(self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(i, r)| {
+                (!unmanaged || !r.managed)
+                    && (!managed_only || r.managed)
+                    && (!failed_only || r.failed)
+                    && phase.is_none_or(|p| r.phase.as_deref() == Some(p))
+                    && policy.is_none_or(|p| r.policy.as_deref() == Some(p))
+                    && (terms.is_any() || terms.matches(text.get(*i)))
+            })
+            .map(|(_, r)| r)
+            .collect())
+    }
+
     /// Text, phase and policy filter, sort and cut one window. Pure CPU: see [`index_window`].
     pub fn window(&self, query: &IlmIndexQuery) -> Result<IlmIndexWindow, QueryError> {
         validate_index_query(query)?;

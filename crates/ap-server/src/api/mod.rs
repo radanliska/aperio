@@ -40,6 +40,7 @@ pub mod forcemerge;
 pub mod grid;
 pub mod healthcheck;
 pub mod ilm;
+pub mod ilmbulk;
 pub mod node_detail;
 pub mod ops;
 pub mod opsinsight;
@@ -262,6 +263,18 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(ilm::WRITE_BODY_LIMIT)),
         )
         .route("/c/{c}/ilm/indices", get(ilm::indices))
+        .route(
+            "/c/{c}/ilm/bulk/preview",
+            post(ilmbulk::preview).layer(DefaultBodyLimit::max(ilmbulk::BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/ilm/bulk/apply",
+            post(ilmbulk::apply).layer(DefaultBodyLimit::max(ilmbulk::BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/ilm/bulk/template-plan",
+            post(ilmbulk::template_plan).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
         .route("/c/{c}/indices/{name}/ilm", get(ilm::of_index))
         .route(
             "/c/{c}/ilm/indices/{name}/retry",

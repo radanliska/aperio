@@ -69,6 +69,8 @@ pub mod nodemetrics;
 pub use nodemetrics::*;
 pub mod capacity;
 pub use capacity::*;
+pub mod ilmbulk;
+pub use ilmbulk::*;
 
 pub mod debug;
 pub use debug::*;
