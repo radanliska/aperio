@@ -16,14 +16,15 @@ export type IlmTab = 'policies' | 'indices';
 
 /**
  * `policies` (default), `indices`, `indices:<index>`, or `policy:<policy>` (the Indices tab filtered to one
- * policy). An index name never holds a colon; a policy name may, so everything after the first colon is the name.
+ * policy), or `unmanaged` (the Indices tab with only the indices that have no policy). An index name never holds a colon; a policy name may, so everything after the first colon is the name.
  */
-export function parseIlmArg(arg: string | undefined): { tab: IlmTab; index: string | undefined; policy?: string | undefined } {
+export function parseIlmArg(arg: string | undefined): { tab: IlmTab; index: string | undefined; policy?: string | undefined; unmanaged?: boolean } {
   if (arg === undefined || arg === '') return { tab: 'policies', index: undefined };
   const colon = arg.indexOf(':');
   const head = colon < 0 ? arg : arg.slice(0, colon);
   const rest = colon < 0 ? '' : arg.slice(colon + 1);
   if (head === 'indices') return { tab: 'indices', index: rest === '' ? undefined : rest };
+  if (arg === 'unmanaged') return { tab: 'indices', index: undefined, unmanaged: true };
   if (head === 'policy') return { tab: 'indices', index: undefined, policy: rest === '' ? undefined : rest };
   return { tab: 'policies', index: undefined };
 }
@@ -31,6 +32,11 @@ export function parseIlmArg(arg: string | undefined): { tab: IlmTab; index: stri
 export function ilmHash(cluster: string, tab: IlmTab, index?: string): string {
   if (tab === 'policies') return clusterHash(cluster, 'ilm');
   return clusterHash(cluster, 'ilm', index === undefined ? 'indices' : `indices:${index}`);
+}
+
+/** The Indices tab showing only the indices that have no policy. */
+export function ilmUnmanagedHash(cluster: string): string {
+  return clusterHash(cluster, 'ilm', 'unmanaged');
 }
 
 /** The Indices tab filtered to the indices a policy manages. */
@@ -90,6 +96,8 @@ export interface IndexListQuery {
   phase: string;
   onlyErrors: boolean;
   includeUnmanaged: boolean;
+  /** Only the indices that have no policy (replaces `includeUnmanaged`). */
+  onlyUnmanaged: boolean;
   /** A column of `IlmIndexRow`; empty keeps the name order. */
   sort: string;
   dir: 'asc' | 'desc';
@@ -98,7 +106,7 @@ export interface IndexListQuery {
 export const INDEX_SORT_FIELDS: readonly string[] = ['index', 'policy', 'phase', 'action', 'step', 'age', 'failed', 'docs', 'pri_size', 'size'];
 
 export function emptyIndexQuery(): IndexListQuery {
-  return { q: '', policy: '', phase: '', onlyErrors: false, includeUnmanaged: false, sort: '', dir: 'asc' };
+  return { q: '', policy: '', phase: '', onlyErrors: false, includeUnmanaged: false, onlyUnmanaged: false, sort: '', dir: 'asc' };
 }
 
 /** Query-string parameters of `GET ilm/indices`; defaults are left out (managed only is the server's default). */
@@ -112,13 +120,14 @@ export function indexParams(query: IndexListQuery, offset: number, limit: number
     policy: query.policy.trim() || undefined,
     phase: query.phase || undefined,
     only_errors: query.onlyErrors ? true : undefined,
-    only_managed: query.includeUnmanaged ? false : undefined,
+    only_managed: query.includeUnmanaged && !query.onlyUnmanaged ? false : undefined,
+    only_unmanaged: query.onlyUnmanaged ? true : undefined,
   };
 }
 
 /** True when any filter narrows the table (the "Reset filters" button shows then). */
 export function hasIndexFilters(query: IndexListQuery): boolean {
-  return query.q.trim() !== '' || query.policy.trim() !== '' || query.phase !== '' || query.onlyErrors || query.includeUnmanaged;
+  return query.q.trim() !== '' || query.policy.trim() !== '' || query.phase !== '' || query.onlyErrors || query.includeUnmanaged || query.onlyUnmanaged;
 }
 
 // ---- policies ----

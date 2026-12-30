@@ -996,7 +996,9 @@ impl ExplainFetch {
                 check_q(query.q.as_deref().unwrap_or(""))?;
                 "*".to_owned()
             },
-            only_managed: query.only_managed.unwrap_or(true),
+            // The unmanaged-only mode needs the unmanaged rows too; the window drops the others.
+            only_managed: query.only_managed.unwrap_or(true)
+                && !query.only_unmanaged.unwrap_or(false),
             only_errors: query.only_errors.unwrap_or(false),
         })
     }
@@ -1302,6 +1304,16 @@ impl IndexColumn {
 /// Checks the filters of a query that run on the table, before anything is fetched.
 pub fn validate_index_query(query: &IlmIndexQuery) -> Result<(), QueryError> {
     parse_dir(query.dir.as_deref())?;
+    if query.only_unmanaged == Some(true) {
+        if query.only_managed == Some(true) {
+            return Err(bad("only_unmanaged conflicts with only_managed=true"));
+        }
+        if query.only_errors == Some(true) {
+            return Err(bad(
+                "only_unmanaged conflicts with only_errors: an unmanaged index has no lifecycle step",
+            ));
+        }
+    }
     if let Some(name) = query.sort.as_deref().filter(|s| !s.is_empty()) {
         IndexColumn::parse(name)?;
     }
@@ -1358,12 +1370,14 @@ impl ExplainTable {
         };
         let phase = query.phase.as_deref().filter(|s| !s.is_empty());
         let policy = query.policy.as_deref().filter(|s| !s.is_empty());
+        let unmanaged = query.only_unmanaged == Some(true);
         let terms = Terms::new(query.q.as_deref());
         let text = self.search_text();
         let mut ids: Vec<u32> = (0..self.rows.len() as u32)
             .filter(|&i| {
                 let r = &self.rows[i as usize];
-                phase.is_none_or(|p| r.phase.as_deref() == Some(p))
+                (!unmanaged || !r.managed)
+                    && phase.is_none_or(|p| r.phase.as_deref() == Some(p))
                     && policy.is_none_or(|p| r.policy.as_deref() == Some(p))
                     && (terms.is_any() || terms.matches(text.get(i as usize)))
             })

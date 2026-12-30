@@ -27,6 +27,7 @@
     anyPhase: 'Any phase',
     onlyErrors: 'Only errors',
     includeUnmanaged: 'Include unmanaged',
+    onlyUnmanaged: 'Only unmanaged',
     includeHint: 'Also list indices that have no policy. On a large cluster this reads every index that matches the name filter: give a name filter first.',
     includeHintLabel: 'About unmanaged indices',
     reset: 'Reset filters',
@@ -62,12 +63,14 @@
     focus?: string | undefined;
     /** A policy to filter by (from a link); the filter can be cleared as usual. */
     policy?: string | undefined;
+    /** Start with only the indices that have no policy (from a link). */
+    unmanaged?: boolean;
   }
 
-  let { ctx, focus, policy }: Props = $props();
+  let { ctx, focus, policy, unmanaged = false }: Props = $props();
 
   const apiBase = untrack(() => ctx.apiBase);
-  let query = $state<IndexListQuery>({ ...emptyIndexQuery(), q: untrack(() => focus ?? ''), includeUnmanaged: untrack(() => focus !== undefined), policy: untrack(() => policy ?? '') });
+  let query = $state<IndexListQuery>({ ...emptyIndexQuery(), q: untrack(() => focus ?? ''), includeUnmanaged: untrack(() => focus !== undefined), policy: untrack(() => policy ?? ''), onlyUnmanaged: untrack(() => unmanaged) });
   let truncated = $state(false);
   let rowsShown = $state(0);
   let takenAt = $state<number | null>(null);
@@ -172,8 +175,9 @@
         {#each INDEX_PHASES as p (p)}<option value={p}>{p}</option>{/each}
       </select>
     </label>
-    <label class="chk"><input type="checkbox" bind:checked={query.onlyErrors} data-testid="ilm-index-errors" />{TEXT.onlyErrors}</label>
-    <label class="chk"><input type="checkbox" bind:checked={query.includeUnmanaged} data-testid="ilm-index-unmanaged" />{TEXT.includeUnmanaged}</label>
+    <label class="chk"><input type="checkbox" bind:checked={query.onlyErrors} disabled={query.onlyUnmanaged} data-testid="ilm-index-errors" />{TEXT.onlyErrors}</label>
+    <label class="chk"><input type="checkbox" bind:checked={query.includeUnmanaged} disabled={query.onlyUnmanaged} data-testid="ilm-index-unmanaged" />{TEXT.includeUnmanaged}</label>
+    <label class="chk"><input type="checkbox" bind:checked={query.onlyUnmanaged} onchange={() => { if (query.onlyUnmanaged) query.onlyErrors = false; }} data-testid="ilm-index-only-unmanaged" />{TEXT.onlyUnmanaged}</label>
     <Hint text={TEXT.includeHint} label={TEXT.includeHintLabel} />
     {#if filtered}<button type="button" onclick={reset} data-testid="ilm-index-reset">{TEXT.reset}</button>{/if}
     <button type="button" onclick={() => void ctx.refreshNow()}>{TEXT.refresh}</button>
