@@ -2,6 +2,15 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.9.0 (unreleased)
+
+### Added
+- **Only unmanaged indices:** ILM > Indices has an *Only unmanaged* mode (`GET ilm/indices?only_unmanaged=true`, validated on the server: it conflicts with `only_managed=true` and `only_errors`), and the *Indices without an ILM policy* health check links to it.
+- **Roll over a data stream:** `POST /api/c/{c}/data-streams/{name}/rollover` (optional dry run and conditions) from the list row and the detail header; the confirmation names the write index and generation and the result shows the old index, the new index, and each condition.
+- **Delete a data stream:** `DELETE /api/c/{c}/data-streams/{name}` for one literal name, behind a type-the-name confirmation that says all backing indices are deleted.
+- **Bulk ILM policy change:** assign, switch, or remove the policy of a filtered set of indices, of a data stream, of all indices of a policy, or of the Indices selection (`POST ilm/bulk/preview`, `.../apply`, `.../template-plan`). An impact preview (tiers before and after, indices that stay, skipped indices, warnings) comes first, wide changes need an explicit confirmation, the run streams per-index results, and for a data stream the index template can be updated in one click with a diff or opened in the Templates editor.
+- **Mock Elasticsearch:** data stream rollover and delete, and `_ilm/remove` over a list of indices.
+
 ## 0.8.0 (2026-12-09)
 
 ### Added
