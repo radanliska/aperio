@@ -2,6 +2,17 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.9.0 (unreleased)
+
+### Added
+- **Release dry run:** the Release workflow has a `dry_run` input (default on) that builds and starts the four binaries and the image for both architectures and uploads artifacts without pushing an image, tagging, or creating a release.
+- **Release checks:** every binary is held to the 20 MB limit and started (`scripts/smoke-binary.sh`), the pushed manifests are checked for `linux/amd64`, `linux/arm64`, and the two allowed tags, and the release is created only after `scripts/verify-release-assets.sh` finds all four binaries with matching checksums.
+- **Supply-chain checks:** CodeQL (Rust and TypeScript), OpenSSF Scorecard, `cargo deny check` (`deny.toml`), `cargo audit`, and `npm audit` run in GitHub Actions on changes and every Monday; findings appear in the Security tab where the tool supports it, and a known vulnerability fails the run. README badges for CodeQL and Scorecard.
+
+### Changed
+- **Workflow permissions:** every workflow and job asks only for the permissions it uses.
+- **Dependencies:** `serde`, `serde_json` (patched advisories RUSTSEC-2026-0649, 0650, 0659), and `pin-project-lite` moved to current releases.
+
 ## 0.8.0 (2026-12-09)
 
 ### Added

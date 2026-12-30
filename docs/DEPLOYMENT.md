@@ -11,6 +11,15 @@ Self-contained guide for running aperio: the Docker image, the standalone binary
 
 **Release assets.** A release tag builds four binaries in GitHub Actions, each on a runner of its own architecture and started once there before it counts (`.github/workflows/release.yml`): `aperio-linux-x86_64` and `aperio-linux-arm64` (static musl, built by the Dockerfile), `aperio-macos-arm64` and `aperio-macos-x86_64` (built natively), each with a `.sha256` file. The multi-arch image (`linux/amd64`, `linux/arm64`) is pushed only when all four passed and is started on both architectures after the push. The Linux arm64 and macOS builds are made and tested by that workflow only; the local script builds `linux/amd64`.
 
+**Release procedure and what was tested.** The workflow `.github/workflows/release.yml` runs in two modes.
+
+- *Dry run* (Actions, Release, Run workflow, `dry_run` ticked, the default): builds the four binaries on runners of their own architecture (`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15`, `macos-15-intel`), checks each against the 20 MB size limit, starts each one and requires `/healthz` and the embedded page to answer (`scripts/smoke-binary.sh`), builds the runtime image for `linux/amd64` and `linux/arm64`, and starts each image with `--healthcheck`. The binaries and checksums are uploaded as workflow artifacts. It never logs in to a registry, pushes an image, tags, or creates a release.
+- *Release* (a pushed tag `vX.Y.Z` whose version equals the workspace version): the same builds, then the multi-arch image is pushed with only the tags `X.Y.Z` and `latest` (a pre-release tag gets no `latest`), every pushed tag is checked to carry both `linux/amd64` and `linux/arm64` and no other tag name, the pushed image is started on both architectures, `scripts/verify-release-assets.sh` requires all four binaries with matching `.sha256` files (and no other file), and only then the GitHub release is created. A missing binary, checksum, or platform fails the run before anything is published.
+
+Run `scripts/verify-release-assets.sh <dir>` on downloaded assets to repeat the check. The macOS binaries are not signed or notarized, so Gatekeeper warns when a downloaded binary is first opened.
+
+What was tested where: `scripts/smoke-binary.sh` and `scripts/verify-release-assets.sh` were run locally (the first against a macOS arm64 build of the server, the second against fake assets with a missing file); the workflow files were checked for valid YAML only. The workflows themselves were not executed outside GitHub, so the runner labels, the arm64 and Intel macOS builds, the image push, and the manifest check are proven only by the first dry run on GitHub.
+
 Nothing is pushed anywhere by the scripts; section 3.5 shows how to publish the image and hand it to a colleague. The image exists for `linux/amd64` only: on an Apple Silicon Mac Docker runs it emulated (QEMU), which works (health check, login, event streams, shutdown were exercised that way) but is slower. On a native x86_64 host the image and the static binary run without emulation.
 
 ## 2. Building
@@ -444,7 +453,7 @@ Accounts do not have to be administrators. The application runs every request as
 - LDAP StartTLS is not available; use `ldaps://`.
 - Builds are not bit-reproducible until `rust-embed` gets `deterministic-timestamps` (section 2).
 - The Linux x86_64 binary and image have been run under QEMU emulation on an Apple Silicon Mac.
-- Windows is not a target; Linux arm64 and Intel Mac release builds are not published yet.
+- Windows is not a target. The Linux arm64, macOS arm64, and macOS x86_64 builds are made and started only by the release workflow on GitHub; they have not been run by hand from this repository's tooling.
 
 ## 12. Kubernetes and Argo CD
 
