@@ -2,6 +2,7 @@
 //! that drives the axum `Router` with `oneshot`.
 #![allow(dead_code)]
 
+pub mod real;
 pub mod sse;
 
 use std::sync::Arc;

@@ -139,11 +139,11 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'ilm.policy.write': { what: 'change ILM policies', need: 'the cluster privilege "manage_ilm"', ror: 'cluster:admin/ilm/put and cluster:admin/ilm/delete', indexScoped: false },
   'ilm.operate': { what: 'start or stop ILM', need: 'the cluster privilege "manage_ilm"', ror: 'cluster:admin/ilm/start and cluster:admin/ilm/stop', indexScoped: false },
   'ilm.index': { what: 'change the ILM state of an index', need: 'the index privilege "manage_ilm" (retry, remove), the cluster privilege "manage_ilm" (move a step) and the index privilege "manage" (assign a policy)', ror: 'indices:admin/ilm/retry, indices:admin/ilm/remove_policy, cluster:admin/ilm/_move/post and indices:admin/settings/update', indexScoped: true, indexPrivilege: 'manage_ilm' },
-  // UNVERIFIED: documented names, to be confirmed from a real 403 (a bulk change is one request per batch of indices).
+  // Read from real 403s of Elasticsearch 8.19: `PUT {indices}/_settings` names indices:admin/settings/update (granted by manage, all) and `POST {indices}/_ilm/remove` names indices:admin/ilm/remove_policy (granted by manage_ilm, manage, all). A bulk change is one request per batch of indices.
   'ilm.bulk': { what: 'change the ILM policy of many indices', need: 'the index privilege "manage" on the indices (assigning a policy) and "manage_ilm" (removing it)', ror: 'indices:admin/settings/update (assign) and indices:admin/ilm/remove_policy (remove)', indexScoped: false },
-  // Names of the privileges are Elasticsearch's documented ones; the ReadonlyREST action names follow the transport action names
-  // (`cluster:admin/slm/get` and `/status` are confirmed by the health check, the others are to be confirmed on a real 403).
-  'slm.read': { what: 'read snapshot lifecycle policies', need: 'the cluster privilege "read_slm"', ror: 'cluster:admin/slm/get, cluster:admin/slm/status and cluster:admin/slm/stats', indexScoped: false },
+  // Every SLM action name below was read from a real 403 of Elasticsearch 8.19 (an account with only the cluster privilege "monitor"):
+  // get and status are granted by read_slm, manage_slm, manage; stats, put, delete, execute, execute-retention, start and stop only by manage_slm and manage.
+  'slm.read': { what: 'read snapshot lifecycle policies', need: 'the cluster privilege "read_slm" (the statistics strip needs "manage_slm")', ror: 'cluster:admin/slm/get, cluster:admin/slm/status and cluster:admin/slm/stats', indexScoped: false },
   'slm.policy.write': { what: 'change snapshot lifecycle policies', need: 'the cluster privilege "manage_slm"', ror: 'cluster:admin/slm/put and cluster:admin/slm/delete', indexScoped: false },
   'slm.execute': { what: 'run a snapshot policy or its retention now', need: 'the cluster privilege "manage_slm"', ror: 'cluster:admin/slm/execute and cluster:admin/slm/execute-retention', indexScoped: false },
   'slm.operate': { what: 'start or stop SLM', need: 'the cluster privilege "manage_slm"', ror: 'cluster:admin/slm/start and cluster:admin/slm/stop', indexScoped: false },
@@ -163,11 +163,13 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'tasks.cancel': { what: 'cancel running tasks', need: 'the cluster privilege "cancel_task" (or "manage")', ror: 'cluster:admin/tasks/cancel', indexScoped: false },
   'search.profile': { what: 'run a profiled search', need: 'the index privilege "read" on the searched indices', ror: 'indices:data/read/search', indexScoped: false },
   'datastreams.assign': { what: 'add indices to a data stream', need: 'the index privilege "manage" on the data stream and the indices', ror: 'indices:admin/data_stream/modify', indexScoped: false },
-  // The two names below are the documented ones, not yet read from a real refusal: verify them live.
+  // Both names below were read from real 403s of Elasticsearch 8.19: indices:admin/rollover (granted by manage, manage_follow_index, all) and
+  // indices:admin/data_stream/delete (granted by delete_index, manage, all). An account with delete_index on the stream name alone can delete the
+  // stream with its backing indices (verified), so the backing indices need no separate privilege.
   'datastreams.rollover': { what: 'roll over a data stream', need: 'the index privilege "manage" on the data stream', ror: 'indices:admin/rollover', indexScoped: false },
-  'datastreams.delete': { what: 'delete a data stream with all its backing indices', need: 'the index privilege "delete_index" on the data stream (and its backing indices)', ror: 'indices:admin/data_stream/delete (the backing indices: indices:admin/delete)', indexScoped: false },
+  'datastreams.delete': { what: 'delete a data stream with all its backing indices', need: 'the index privilege "delete_index" on the data stream', ror: 'indices:admin/data_stream/delete', indexScoped: false },
   // Data explorer (5.38). The privilege and ReadonlyREST names are the standard actions, not yet read from a real refusal: correct them here.
-  // Console field-name autocomplete (5.17). UNVERIFIED: standard names, not yet read from a real refusal; the route reads _resolve/index and _mapping.
+  // Console field-name autocomplete (5.17). Read from real 403s of Elasticsearch 8.19: `GET _resolve/index/{target}` names indices:admin/resolve/index (granted by view_index_metadata, manage, read, all) and `GET {target}/_mapping` names indices:admin/mappings/get (view_index_metadata, manage, all).
   'console.fields': { what: 'list the field names of an index for the console autocomplete', need: 'the index privilege "view_index_metadata" on the index', ror: 'indices:admin/mappings/get and indices:admin/resolve/index', indexScoped: true, indexPrivilege: 'view_index_metadata' },
   'docs.read': { what: 'read documents', need: 'the index privileges "read" and "view_index_metadata" on the index', ror: 'indices:data/read/search, indices:data/read/get, indices:admin/mappings/get and indices:admin/resolve/index', indexScoped: true, indexPrivilege: 'read' },
   'docs.insert': { what: 'insert a document', need: 'the index privilege "create_doc" (or "index", "write")', ror: 'indices:data/write/index', indexScoped: true, indexPrivilege: 'write' },
