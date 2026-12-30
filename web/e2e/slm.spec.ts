@@ -188,7 +188,7 @@ test('without any policy the table explains what SLM is', async ({ page }) => {
     const res = await page.request.delete(api(`slm/policies/${name}`), { headers: { 'X-Requested-With': 'aperio' } });
     expect(res.ok(), name).toBe(true);
   }
-  await page.getByRole('button', { name: 'Refresh' }).click();
+  await page.getByTestId('slm-policies-toolbar').getByRole('button', { name: 'Refresh' }).click();
   await expect(page.getByText('SLM takes snapshots on a schedule and deletes old ones by a retention rule')).toBeVisible();
   await expect(page.getByTestId('slm-policy-new')).toBeEnabled();
 });

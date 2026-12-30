@@ -2,6 +2,12 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.9.0 (unreleased)
+
+### Added
+- **Snapshot lifecycle policies (SLM):** the Snapshots screen has a Policies tab: every policy with its schedule (the cron and a reading in words), repository, indices, retention, last success, last failure with its reason, next run, and snapshot counts, filtered, sorted, and paged on the server; create, edit, clone, and delete in a form with live checks and the exact request shown before anything is sent; Run now; the SLM mode with Start and Stop; Run retention now; and the statistics in one line. A refused status or statistics call degrades quietly, and an empty list explains what SLM is (`docs/ARCHITECTURE.md` 5.45). Needs the cluster privileges `read_slm` and `manage_slm` (the ReadonlyREST actions are in the access catalog).
+- **Mock Elasticsearch:** snapshot lifecycle policies with execute, status, start and stop, statistics, and the retention run.
+
 ## 0.8.0 (2026-12-09)
 
 ### Added

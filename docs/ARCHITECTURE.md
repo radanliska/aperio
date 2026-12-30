@@ -802,7 +802,7 @@ Tests: `ap-es` `templates::tests` (name validation, list parsing of the filter_p
 
 ### 5.22 ILM (additive)
 
-Thirteen routes behind the ILM screen, all under the signed-in user's own cluster account, the per-cluster in-flight cap, and the usual `c/{c}/` session and credentials rules; every write needs the CSRF header. SLM (snapshot lifecycle policies) is not part of it. Types: `crates/ap-api/src/ilm.rs`; parsing, validation, caches, and request building: `crates/ap-es/src/ilm.rs`; routes: `crates/ap-server/src/api/ilm.rs`. Nothing here reads `_cluster/state`.
+Thirteen routes behind the ILM screen, all under the signed-in user's own cluster account, the per-cluster in-flight cap, and the usual `c/{c}/` session and credentials rules; every write needs the CSRF header. SLM (snapshot lifecycle policies) is not part of it (5.45). Types: `crates/ap-api/src/ilm.rs`; parsing, validation, caches, and request building: `crates/ap-es/src/ilm.rs`; routes: `crates/ap-server/src/api/ilm.rs`. Nothing here reads `_cluster/state`.
 
 | Route | Purpose |
 |---|---|
@@ -847,7 +847,7 @@ Tests: `ap-es` `ilm::tests` (ISO dates, names, the name filter, phase summaries,
 
 ### 5.23 Repositories and snapshots (additive)
 
-Thirteen routes behind the Snapshots screen, all under the signed-in user's own cluster account, the per-cluster in-flight cap, and the usual `c/{c}/` session and credentials rules; every write needs the CSRF header. SLM (snapshot lifecycle policies) is not part of it. Types: `crates/ap-api/src/snapshots.rs`; logic: `crates/ap-es/src/snapshots.rs`; handlers: `crates/ap-server/src/api/snapshots.rs`.
+Thirteen routes behind the Snapshots screen, all under the signed-in user's own cluster account, the per-cluster in-flight cap, and the usual `c/{c}/` session and credentials rules; every write needs the CSRF header. SLM (snapshot lifecycle policies) is a tab of its own, see 5.45. Types: `crates/ap-api/src/snapshots.rs`; logic: `crates/ap-es/src/snapshots.rs`; handlers: `crates/ap-server/src/api/snapshots.rs`.
 
 | Route | Purpose |
 |---|---|
@@ -963,6 +963,8 @@ Controls that carry the gate: the index operations of the Indices screen and the
 | `index.open`, `index.close`, `index.delete`, `index.create`, `index.settings`, `aliases.write`, `datastreams.assign` | the index calls | index `manage` (`delete_index`, `create_index` for delete and create) | `indices:admin/open`, `indices:admin/close`, `indices:admin/delete`, `indices:admin/create`, `indices:admin/settings/update`, `indices:admin/aliases`, `indices:admin/data_stream/modify` |
 | `index.maintenance` | refresh, flush, force merge, clear cache | index `maintenance` (clear cache: `manage`) | `indices:admin/refresh*`, `indices:admin/flush*`, `indices:admin/forcemerge`, `indices:admin/cache/clear` |
 | `ilm.policy.write`, `ilm.operate` | `_ilm/policy` PUT and DELETE, `_ilm/start`, `_ilm/stop` | cluster `manage_ilm` | `cluster:admin/ilm/put`, `cluster:admin/ilm/delete`, `cluster:admin/ilm/start`, `cluster:admin/ilm/stop` |
+| `slm.read`: slm/status, stats, policies, policy | `_slm/status`, `_slm/stats`, `_slm/policy` | cluster `read_slm` | `cluster:admin/slm/status`, `cluster:admin/slm/stats` (not yet seen in a real refusal), `cluster:admin/slm/get` |
+| `slm.policy.write`, `slm.execute`, `slm.operate` | `_slm/policy/{id}` PUT and DELETE; `_slm/policy/{id}/_execute` and `_slm/_execute_retention`; `_slm/start`, `_slm/stop` | cluster `manage_slm` | `cluster:admin/slm/put`, `cluster:admin/slm/delete`; `cluster:admin/slm/execute`, `cluster:admin/slm/execute-retention`; `cluster:admin/slm/start`, `cluster:admin/slm/stop` (not yet seen in a real refusal) |
 | `ilm.index` | `_ilm/retry`, `_ilm/remove`, `_ilm/move`, `PUT {index}/_settings` | index `manage_ilm`; move: cluster `manage_ilm`; assign: index `manage` | `indices:admin/ilm/retry`, `indices:admin/ilm/remove_policy`, `cluster:admin/ilm/_move/post`, `indices:admin/settings/update` |
 | `templates.write` | template PUT and DELETE (index, component, legacy) | cluster `manage_index_templates` | `indices:admin/index_template/put` and `/delete`, `cluster:admin/component_template/put` and `/delete`, `indices:admin/template/put` and `/delete` |
 | `repositories.write`, `snapshots.create`, `snapshots.delete`, `snapshots.restore` | repository and snapshot writes | cluster `manage` (`create_snapshot` for create) | `cluster:admin/repository/*`, `cluster:admin/snapshot/create`, `cluster:admin/snapshot/delete`, `cluster:admin/snapshot/restore` |
@@ -1443,6 +1445,26 @@ An opt-in, entirely in the browser: no server route, no server push, no service 
 - **What it says.** A title and a body with the cluster name and the index or snapshot names (up to three, then "and N more"); never credentials or anything from a document. A snapshot or restore notification says the action "is not running any more": the outcome is not fetched, the Snapshots tab shows it.
 - **Code.** `web/src/lib/notify.ts` is pure and unit tested (`relocationEnded`, `keysGone`, `mergesEnded`, `shouldNotify`, `buildNotice`, `deliver` over an injectable environment); `web/src/lib/notifyBrowser.ts` is the thin adapter (permission, the `Notification` constructor, page state); `NotifyToggle.svelte` is the switch.
 - **What is tested.** `notify.test.ts` runs the decisions and a fake `Notification`; `web/e2e/notifications.spec.ts` (group `notifications` in `scripts/e2e.sh`) grants the permission to the browser context, replaces `window.Notification` with a recording stub before the page loads, hides the tab, and checks the stub was called once with the expected title, body, and tag when the relocation ends (the end is made by answering the tab's own request with the mock's real answer and no active recovery, because the mock never ends a relocation by itself). The tests cover the call Aperio makes to the Notification API; drawing the notification is the browser's own work. The e2e spec runs the relocation event; the decisions behind the force merge, snapshot, and restore events are covered by the unit tests.
+
+### 5.45 SLM: snapshot lifecycle policies (additive)
+
+The Policies tab of the Snapshots screen (`#/c/{c}/snapshots/policies`). Eight routes under the signed-in user's own cluster account, the per-cluster in-flight cap, and the usual `c/{c}/` session and credentials rules; every write needs the CSRF header. Types: `crates/ap-api/src/slm.rs`; parsing, windowing, validation, and request building: `crates/ap-es/src/slm.rs`; handlers: `crates/ap-server/src/api/slm.rs`. Nothing here reads `_cluster/state`.
+
+| Route | Purpose |
+|---|---|
+| `GET /api/c/{c}/slm/policies` | the paged, searched, sorted policy list (`GET _slm/policy`); `ETag` and `X-Aperio-Data-Age` like the other tables |
+| `GET`, `PUT`, `DELETE /api/c/{c}/slm/policies/{name}` | one policy as stored (for the editor); create or replace it; delete it |
+| `POST /api/c/{c}/slm/policies/{name}/execute` | `POST _slm/policy/{id}/_execute`: take a snapshot now; the answer carries `snapshot_name` |
+| `GET /api/c/{c}/slm/status`, `POST .../slm/start`, `POST .../slm/stop` | the operation mode (`RUNNING`, `STOPPING`, `STOPPED`) and its switch |
+| `GET /api/c/{c}/slm/stats` | the totals of `GET _slm/stats` (taken, failed, deleted, deletion failures, retention runs, failed, timed out) |
+| `POST /api/c/{c}/slm/retention` | `POST _slm/_execute_retention`: run the retention of every policy now |
+
+- **List.** `?offset&limit&sort&dir&q` with `sort` one of `name` (default), `schedule`, `repository`, `indices`, `last_success`, `last_failure`, `next_run`, `retention` (by the `expire_after` age), `taken`, `failed`, `modified`, `version`; a row without a value sorts last in both directions. `q` is the free-text filter of 5.43 over every column of the row (including the reason of the last failure and the snapshot being taken). A policy list is a handful of rows (at most 5,000 are kept), so the table is built and windowed inline; it is cached per (cluster, user) in the static class and dropped by every write, including one through the REST console.
+- **Row.** Id, version, modified, `schedule` (the cron as stored; the reading in words is made in the browser, so it is not searched), the snapshot name pattern, repository, `indices` (a few words), `include_global_state`, `partial`, the retention as text and as `expire_after`, `min_count`, `max_count`, last success and last failure (time, snapshot name; the failure's reason cut to 300 characters from the `details` JSON), next run, the snapshot in progress, and the per-policy counts of `stats`.
+- **Writes.** The body of a put is the one of Elasticsearch: `schedule`, `name`, `repository` required, `config` (`indices`, `ignore_unavailable`, `include_global_state`, `partial`, `feature_states`, `metadata`, `expand_wildcards`) and `retention` (`expire_after`, `min_count`, `max_count`) optional. The server checks the shape (six or seven cron fields, a lowercase or date-math snapshot name, a valid repository name, a positive time value, counts of at least 1 and `min_count` not above `max_count`) and nothing else: Elasticsearch has the last word, including the minimum interval of the schedule. The editor keeps `config` fields it has no control for when it edits a stored policy. Every write opens the review of the exact request first; stopping SLM, deleting a policy, and the retention run get the danger look and say what they do.
+- **Quiet degradation.** The strip with the mode and the statistics treats a refused or missing status as "not available to your account" (no error banner); the table shows the standard refusal sentence of 5.25 when the list itself is refused. An empty list says in one sentence what SLM is.
+- **Permission guidance.** Four actions: `slm.read` (`read_slm`), `slm.policy.write` (`manage_slm`), `slm.execute` (`manage_slm`, Run now and the retention run), `slm.operate` (`manage_slm`, Start and Stop); see the table in 5.25. They are part of the capabilities pre-check (`read_slm`, `manage_slm`).
+- **Mock.** `crates/ap-mockes/src/server/slm.rs` keeps the policies in memory (three at start); put, delete, execute (a success with a resolved snapshot name), start, stop, and the retention run change what the next read shows.
 
 ## 6. Frontend
 

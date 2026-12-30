@@ -167,7 +167,7 @@ Left to right, top to bottom:
 18. Relocating: shards moving now with progress and time left, moves per node, and the throttling limits.
 19. ILM: every policy with its phases and retention, and the ILM status.
 20. Capacity planner, ILM what-if: change the phase ages of a policy and see the data per tier before and after (analysis only).
-21. Snapshots: the snapshots of a repository with state, duration, and failed shards (the Repositories and Running tabs are next to it).
+21. Snapshots: the snapshots of a repository with state, duration, and failed shards (the Repositories, Policies, and Running tabs are next to it).
 22. Data Streams: backing indices, size, template, and retention (ILM policy or data stream lifecycle).
 23. Node detail: heap, CPU, load, disk, thread pools with rejections, garbage collection, and circuit breakers.
 24. Cluster settings: every setting with its default and source; dynamic ones are edited through a reviewed change.
@@ -205,7 +205,7 @@ Defined in [docs/SCOPE.md](docs/SCOPE.md); how each one was verified is in [docs
 - **Force merge advisor:** running force merges (also the Force merge preset of the running tasks), and a verdict per index (recommended, optional, not useful, write index) with segments per shard, deleted share, estimated reclaimed space and transient disk need, an ILM view with policy snippets, and the action through the existing force merge flow (`[force_merge]` thresholds).
 - **Search analysis:** live query shapes from running searches (literals masked, memory only), search statistics per index and node, a profiling inspector for a pasted query, a Slow log tab that groups the slow-log documents of a configured index (`[search_analysis]`) by the same masked shape, and checks for common query anti-patterns.
 - **ILM:** status with Start and Stop, policies (list with a Retention view (the retention per tier as a bar or as columns) and a Usage view (indices, data streams, templates, and the total size of the indices that use each policy), JSON editor with a phase view, starters, delete with the in-use warning), and the lifecycle state of managed indices (with document count, primary size, and total size) with Retry, Move to step, Remove policy, and Assign policy.
-- **Snapshots:** repositories (`fs`, `s3`, any other type as JSON; verify, clean up), the snapshot list with detail, create, delete (wildcards need the exact names confirmed), and restore with a preview; running snapshots and restores.
+- **Snapshots:** repositories (`fs`, `s3`, any other type as JSON; verify, clean up), the snapshot list with detail, create, delete (wildcards need the exact names confirmed), and restore with a preview; running snapshots and restores; **Policies**: snapshot lifecycle (SLM) policies with their schedule read in words, last success and failure, next run, and retention, create, edit, and delete, Run now, the SLM mode with Start and Stop, Run retention now, and the SLM statistics.
 - **Restricted accounts:** an account with few cluster privileges, or rights on some index prefixes only, gets a partial view instead of an error: the lists show what Elasticsearch (or ReadonlyREST) lets it see, node names come from the shard list and the health from the visible indices when the cluster endpoints are refused (labeled as such), every control it may not use stays visible but disabled with the reason, a "Limited access" indicator lists what is missing and why in Elasticsearch's own words, and the app never signs the user out because of missing permissions. What each screen needs is in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (section 10.1).
 - **Every table is sortable by each of its columns** (click or keyboard, an arrow, `aria-sort`); windowed tables are ordered on the server.
 - **Honest progress on slow reads:** the Overview first load, Force merge advisor, Health check, Hot spots, Search analysis, and Capacity planner show the real phase and elapsed time, and a percentage only when the work has measurable units; the indicator is the Aperio mark filling clockwise.
@@ -224,7 +224,7 @@ Defined in [docs/SCOPE.md](docs/SCOPE.md); how each one was verified is in [docs
 
 The Overview hides what is empty: no Unassigned row in the shard matrix and no unassigned column in the density map when nothing is unassigned, and Relocating shows one sentence when nothing is relocating. A successful sign-in is offered to the browser's password manager.
 
-Not implemented: SLM, console autocomplete, several requests in one console editor, legacy template writes, translations (the UI is English only); see `docs/SCOPE.md` section 4. Elasticsearch 7 and OpenSearch are not supported.
+Not implemented: console autocomplete, several requests in one console editor, legacy template writes, translations (the UI is English only); see `docs/SCOPE.md` section 4. Elasticsearch 7 and OpenSearch are not supported.
 
 ## Platforms
 
