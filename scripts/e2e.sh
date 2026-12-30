@@ -496,6 +496,8 @@ MOCK_EXTRA="--indices 300 --nodes 12" group cluster-settings 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group cluster-settings-perf 10s
 # First load of the Overview on a slow cluster: the mock holds back `_cat/shards` for 4 s.
 APERIO_MOCK_READ_DELAY_MS="_cat/shards=4000" MOCK_EXTRA="--indices 300 --nodes 12" group load-progress 10s
+# Stale-while-revalidate: a snapshot refresh takes 2.5 s; a later visit shows the old data at once and swaps in the new.
+APERIO_MOCK_READ_DELAY_MS="_cat/shards=2500" MOCK_EXTRA="--indices 300 --nodes 12" group stale-while-revalidate 2s
 # Honest progress of the slow reads: the health check runs its checks in groups (each held back a little), the force merge advisor waits on the ILM explain, the search statistics on the node statistics.
 APERIO_MOCK_READ_DELAY_MS="_cluster/pending_tasks=700,_license=700,_migration/deprecations=700,_ilm/explain=2500,_nodes/stats/indices/search=1800" MOCK_EXTRA="--indices 300 --nodes 12" group work-progress 10s
 APERIO_MOCK_READ_DELAY_MS="_cluster/pending_tasks=700,_license=700,_migration/deprecations=700,_ilm/explain=2500,_nodes/stats/indices/search=1800" MOCK_EXTRA="--indices 300 --nodes 12" group axe 10s
