@@ -1,7 +1,9 @@
+import { parseOidcErrorCode } from './oidcErrors';
+
 /** Pure hash-route parsing. `#/login`, `#/connect`, `#/diagnostics`, `#/c/<cluster>/<tab>`. */
 
 export type Route =
-  | { name: 'login'; next: string | undefined }
+  | { name: 'login'; next: string | undefined; error?: string }
   | { name: 'connect' }
   | { name: 'diagnostics' }
   | { name: 'cluster'; cluster: string; tab: string; arg?: string; sub?: string; q?: string }
@@ -25,7 +27,12 @@ export function parseHash(hash: string): Route {
     return segments.length === 1 ? { name: 'diagnostics' } : { name: 'notfound', hash };
   }
   if (head === 'login') {
-    return { name: 'login', next: safeNext(new URLSearchParams(queryPart).get('next')) };
+    // `?error=<code>` is the reason a single sign-on attempt came back (the server redirects there).
+    const params = new URLSearchParams(queryPart);
+    const route: Route = { name: 'login', next: safeNext(params.get('next')) };
+    const error = parseOidcErrorCode(params.get('error'));
+    if (error) route.error = error;
+    return route;
   }
   if (head === 'c' && segments.length >= 2 && segments.length <= 5) {
     try {

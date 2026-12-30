@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use ap_api::{UiSettings, UiTheme};
+use ap_api::{LoginInfo, LoginKind, UiSettings, UiTheme};
 use ap_config::ThemeSetting;
 use axum::Json;
 use axum::extract::State;
@@ -17,6 +17,16 @@ pub async fn get(State(state): State<Arc<AppState>>) -> Json<UiSettings> {
             ThemeSetting::System => UiTheme::System,
             ThemeSetting::Light => UiTheme::Light,
             ThemeSetting::Dark => UiTheme::Dark,
+        },
+        login: match state.auth.as_deref().and_then(|a| a.as_oidc()) {
+            Some(oidc) => LoginInfo {
+                kind: LoginKind::Oidc,
+                display_name: Some(oidc.display_name().to_owned()),
+            },
+            None => LoginInfo {
+                kind: LoginKind::Password,
+                display_name: None,
+            },
         },
     })
 }

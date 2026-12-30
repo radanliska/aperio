@@ -535,6 +535,21 @@ pub fn config_view(state: &AppState) -> Value {
                 }
                 v
             }),
+            // Never the secret or its file path: only whether one is configured.
+            "oidc": c.auth.oidc.as_ref().map(|o| json!({
+                "issuer": o.issuer,
+                "client_id": o.client_id,
+                "client_secret_configured": o.client_secret.is_some() || o.client_secret_file.is_some(),
+                "client_auth": format!("{:?}", o.client_auth).to_lowercase(),
+                "scopes": o.effective_scopes(),
+                "username_claim": o.username_claim,
+                "groups_claim": o.groups_claim,
+                "allowed_groups": o.allowed_groups.len(),
+                "public_url_configured": o.external_url.is_some() || o.redirect_url.is_some(),
+                "ca_file_set": !o.ca_file.is_empty(),
+                "clock_skew_secs": o.clock_skew_secs,
+                "logout_redirect": o.logout_redirect,
+            })),
         },
         "clusters": clusters,
         "ca_bundles": c.ca_bundles.iter().map(|b| b.name.clone()).collect::<Vec<_>>(),

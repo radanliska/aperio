@@ -10,3 +10,4 @@ ap-api = { version = "0.8.0", path = "../ap-api" }
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.1.8"
+url = "2.5.8"

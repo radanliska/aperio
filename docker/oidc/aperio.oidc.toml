@@ -1,0 +1,35 @@
+# Aperio against the Keycloak of docker/compose.oidc.yaml (docs/DEPLOYMENT.md 3.2.3). TEST DATA
+# ONLY: the secret is the one of the realm import.
+#
+#   target/release/ap-server --config docker/oidc/aperio.oidc.toml --insecure-cookies
+#
+# Aperio is on http://localhost:9110 (not 9100, which stays free for the dev app container).
+
+[server]
+listen = "127.0.0.1:9110"
+
+[auth]
+provider = "oidc"
+
+[auth.oidc]
+issuer = "http://localhost:8180/realms/aperio"
+client_id = "aperio"
+client_secret = "aperio-dev-secret"
+# The address of Aperio in the browser; the redirect URI registered in the realm is this plus
+# /api/auth/oidc/callback.
+external_url = "http://localhost:9110"
+display_name = "Keycloak"
+# The realm has no "groups" client scope: the groups claim comes from a mapper on the client, so
+# do not request a scope of that name.
+scopes = ["openid", "profile", "email"]
+groups_claim = "groups"
+allowed_groups = ["aperio-admins"]
+logout_redirect = true
+
+# Single sign-on gives Aperio no Elasticsearch password: the user types an account per cluster.
+[[clusters]]
+id = "es9"
+name = "Elasticsearch 9 (dev stack)"
+url = "https://localhost:9202"
+insecure = true
+auth = "basic"

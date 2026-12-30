@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use ap_api::{LoginRequest, Me};
+use ap_api::{LoginRequest, LogoutRedirect, Me};
 use ap_auth::session::{MAX_PASSWORD_LEN, MAX_USERNAME_LEN, unix_now};
 use ap_auth::{AuthError, Credentials, Session, SessionError};
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use crate::error::ApiErr;
@@ -64,6 +64,12 @@ pub async fn login(
     let Some(provider) = state.auth.as_ref() else {
         return Err(no_login());
     };
+    if provider.as_oidc().is_some() {
+        return Err(ApiErr::not_found(
+            "this server signs in with single sign-on: use the sign-in button of the login \
+             page (GET /api/auth/oidc/login)",
+        ));
+    }
     let started = std::time::Instant::now();
     let provider_name = provider.name();
     ap_debug::set_user(&request.username);
@@ -157,11 +163,19 @@ pub async fn login(
     Ok(response)
 }
 
-pub async fn logout(State(state): State<Arc<AppState>>) -> Result<Response, ApiErr> {
+/// Ends the Aperio session. With single sign-on and `auth.oidc.logout_redirect` the answer is 200
+/// with the address of the provider's end-session endpoint for the browser to go to; otherwise 204.
+pub async fn logout(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiErr> {
     if !state.login_required() {
         return Err(no_login());
     }
-    let mut response = StatusCode::NO_CONTENT.into_response();
+    let mut response = match super::oidc::logout_target(&state, &headers).await {
+        Some(redirect_url) => Json(LogoutRedirect { redirect_url }).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    };
     set_cookie(&mut response, &state.clear_session_cookie());
     Ok(response)
 }

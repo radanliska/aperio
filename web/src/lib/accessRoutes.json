@@ -27,6 +27,18 @@
   },
   {
    "method": "GET",
+   "path": "/auth/oidc/login",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "GET",
+   "path": "/auth/oidc/callback",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "GET",
    "path": "/auth/me",
    "access": [],
    "none": "the application's own route: it makes no Elasticsearch call"

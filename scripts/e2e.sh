@@ -37,6 +37,8 @@
 # (APERIO_E2E_AUTH_NOLOGIN_PORT) and with --dev-auth 9631 (APERIO_E2E_AUTH_LOGIN_PORT, cluster list hidden) and 9634 (APERIO_E2E_AUTH_PUBLIC_PORT, public list); cluster-auth-real:
 # ap-server 9632 (APERIO_E2E_REAL_AUTH_SERVER_PORT) and, when it answers, an Elasticsearch without
 # security on http://localhost:9203 (APERIO_E2E_OPEN_ES_URL); real-screens: ap-server 9633 (APERIO_E2E_REAL_SCREENS_SERVER_PORT).
+# oidc: the mock identity provider ap-mockidp on 127.0.0.1:9660 (APERIO_E2E_OIDC_IDP_PORT) and ap-server on 9661 (APERIO_E2E_OIDC_APP_PORT),
+# which the browser opens as http://localhost:9661 so the two are different sites (SameSite is real).
 # restricted: four mocks of accounts with partial rights (A 9640: no cluster privilege, B 9641: cluster monitor, C 9642: ReadonlyREST-like
 # refusals with 401, D 9643: an account whose _cat/nodes and _cluster/health are refused) and ap-server --dev-auth 9650.
 #
@@ -60,6 +62,8 @@ OFF="${APERIO_E2E_PORT_OFFSET:-0}"
 MOCK_PORT="${APERIO_E2E_MOCK_PORT:-$((OFF + 9600))}"
 SERVER_PORT="${APERIO_E2E_SERVER_PORT:-$((OFF + 9610))}"
 REAL_PORT="${APERIO_E2E_REAL_SERVER_PORT:-$((OFF + 9611))}"
+OIDC_IDP_PORT="${APERIO_E2E_OIDC_IDP_PORT:-$((OFF + 9660))}"
+OIDC_APP_PORT="${APERIO_E2E_OIDC_APP_PORT:-$((OFF + 9661))}"
 AUTH_MOCK_A_PORT="${APERIO_E2E_AUTH_MOCK_A_PORT:-$((OFF + 9620))}"
 AUTH_MOCK_B_PORT="${APERIO_E2E_AUTH_MOCK_B_PORT:-$((OFF + 9621))}"
 AUTH_MOCK_C_PORT="${APERIO_E2E_AUTH_MOCK_C_PORT:-$((OFF + 9622))}"
@@ -76,6 +80,7 @@ REAL_AUTH_PORT="${APERIO_E2E_REAL_AUTH_SERVER_PORT:-$((OFF + 9632))}"
 REAL_SCREENS_PORT="${APERIO_E2E_REAL_SCREENS_SERVER_PORT:-$((OFF + 9633))}"
 OPEN_ES_URL="${APERIO_E2E_OPEN_ES_URL:-http://localhost:9203}"
 MOCK_BIN="${ROOT}/target/release/ap-mockes"
+MOCKIDP_BIN="${ROOT}/target/release/ap-mockidp"
 SERVER_BIN="${ROOT}/target/release/ap-server"
 # Exactly 32 bytes, base64: fixed so a restarted ap-server accepts the old session cookie.
 SESSION_KEY="$(printf 'e2e-fixed-session-key-32-bytes!!' | base64)"
@@ -331,8 +336,8 @@ if [[ "${BUILD}" == 1 ]]; then
   echo ">> building the frontend (web/dist)"
   [[ -d web/node_modules ]] || npm --prefix web ci
   npm --prefix web run build > "${WORK}/build-web.log" 2>&1 || { tail -20 "${WORK}/build-web.log"; exit 1; }
-  echo ">> building ap-mockes and ap-server (release, embeds web/dist)"
-  cargo build --release -p ap-mockes -p ap-server 2> "${WORK}/build-cargo.log" || { tail -30 "${WORK}/build-cargo.log"; exit 1; }
+  echo ">> building ap-mockes, ap-server and ap-mockidp (release, embeds web/dist)"
+  cargo build --release -p ap-mockes -p ap-server -p ap-mockidp 2> "${WORK}/build-cargo.log" || { tail -30 "${WORK}/build-cargo.log"; exit 1; }
 fi
 [[ -x "${MOCK_BIN}" && -x "${SERVER_BIN}" ]] || { echo "release binaries are missing: run without --skip-build" >&2; exit 1; }
 
@@ -746,6 +751,51 @@ group_cluster_auth() {
   stop_auth_mock d
 }
 group_cluster_auth
+
+# OpenID Connect sign-in: the mock identity provider on 127.0.0.1 and ap-server (opened as localhost, so another site) with one mock ES.
+group_oidc() {
+  wanted oidc || return 0
+  echo ">> oidc.spec.ts (ap-mockidp on 127.0.0.1:${OIDC_IDP_PORT}, ap-server opened as localhost:${OIDC_APP_PORT})"
+  [[ -x "${MOCKIDP_BIN}" ]] || { echo "ap-mockidp is missing: run without --skip-build" >&2; return 1; }
+  MOCK_EXTRA="--indices 200 --nodes 6" start_mock oidc
+  require_free "${OIDC_IDP_PORT}" APERIO_E2E_OIDC_IDP_PORT
+  "${MOCKIDP_BIN}" --listen "127.0.0.1:${OIDC_IDP_PORT}" --public-host 127.0.0.1 --client-id aperio --client-secret e2e-secret \
+    --redirect-uri "http://localhost:${OIDC_APP_PORT}/api/auth/oidc/callback" > "${WORK}/oidc-idp.log" 2>&1 &
+  echo $! > "${WORK}/oidc-idp.pid"
+  wait_http "http://127.0.0.1:${OIDC_IDP_PORT}/.well-known/openid-configuration" "the mock identity provider"
+  cat > "${WORK}/oidc.toml" <<EOF
+[server]
+listen = "127.0.0.1:${OIDC_APP_PORT}"
+
+# The login screen comes first (the cluster list is public by default).
+[ui]
+public_cluster_list = false
+
+[auth]
+provider = "oidc"
+
+[auth.oidc]
+issuer = "http://127.0.0.1:${OIDC_IDP_PORT}"
+client_id = "aperio"
+client_secret = "e2e-secret"
+external_url = "http://localhost:${OIDC_APP_PORT}"
+display_name = "Mock IdP"
+logout_redirect = true
+
+[[clusters]]
+id = "mock"
+name = "Mock"
+url = "http://127.0.0.1:${MOCK_PORT}"
+auth = "basic"
+EOF
+  start_server "${WORK}/oidc.toml" "${OIDC_APP_PORT}" oidc "--insecure-cookies"
+  run_spec oidc oidc.spec.ts APERIO_E2E_URL="http://localhost:${OIDC_APP_PORT}/" APERIO_E2E_IDP="http://127.0.0.1:${OIDC_IDP_PORT}"
+  stop_server oidc
+  if [[ -f "${WORK}/oidc-idp.pid" ]]; then kill_pid "$(cat "${WORK}/oidc-idp.pid")"; fi
+  rm -f "${WORK}/oidc-idp.pid"
+  stop_mock
+}
+group_oidc
 
 # ---------------------------------------------------------------- Search analysis, cluster switcher, tab sessions, branding, menu groups
 # Search analysis: one fresh mock and two servers, one without and one with `[search_analysis] slowlog_index = "slowlog-demo"`.

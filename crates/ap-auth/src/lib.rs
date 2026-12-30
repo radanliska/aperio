@@ -1,20 +1,24 @@
 //! Authentication interface (see `docs/ARCHITECTURE.md` chapter 4).
 //!
-//! The [`AuthProvider`] trait and identity types, the [`ldap::LdapProvider`] and the stateless
-//! encrypted session cookie ([`session`]). Other providers (OIDC, local accounts, proxy header)
-//! are added as further implementations without touching the rest of the app.
+//! The [`AuthProvider`] trait and identity types, the [`ldap::LdapProvider`], the
+//! [`oidc::OidcProvider`] (single sign-on), and the stateless encrypted session cookie
+//! ([`session`]). Other providers (local accounts, proxy header) are added as further
+//! implementations without touching the rest of the app.
 
 use async_trait::async_trait;
 
 pub mod ldap;
+pub mod oidc;
 pub mod session;
 
 pub use ldap::LdapProvider;
+pub use oidc::{OidcError, OidcErrorCode, OidcProvider};
 pub use session::{
     CLUSTER_COOKIE_PREFIX, COOKIE_NAME, MAX_COOKIE_MAX_AGE, MAX_TAB_COOKIES, NEVER_THRESHOLD,
-    Session, SessionCodec, SessionError, SessionKey, TAB_COOKIE_PREFIX, TabCookie, TabId,
-    clear_cookie_header, cluster_cookie_name, is_cookie_path_safe, parse_cookie, set_cookie_header,
-    tab_cookie_name, tab_cookies_in, tab_cookies_to_expire, tab_id_of_cookie_name,
+    SameSite, Session, SessionCodec, SessionError, SessionKey, TAB_COOKIE_PREFIX, TabCookie, TabId,
+    clear_cookie_header, clear_cookie_header_with, cluster_cookie_name, is_cookie_path_safe,
+    parse_cookie, set_cookie_header, set_cookie_header_with, tab_cookie_name, tab_cookies_in,
+    tab_cookies_to_expire, tab_id_of_cookie_name,
 };
 
 /// Credentials as submitted to `POST /api/auth/login`. Never log this type.
@@ -62,6 +66,20 @@ pub trait AuthProvider: Send + Sync {
     }
 
     async fn authenticate(&self, credentials: &Credentials) -> Result<Identity, AuthError>;
+
+    /// Whether the user's typed password is a credential Elasticsearch accepts, so that a cluster
+    /// in mode `login` can forward it. True for the password logins (LDAP); false for a provider
+    /// that proves who the user is without a password (OpenID Connect), whose session carries an
+    /// empty password.
+    fn forwards_credentials(&self) -> bool {
+        true
+    }
+
+    /// The OpenID Connect provider behind this login, for the redirect routes
+    /// (`/api/auth/oidc/*`); `None` for a login by username and password.
+    fn as_oidc(&self) -> Option<&oidc::OidcProvider> {
+        None
+    }
 }
 
 #[cfg(test)]

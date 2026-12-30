@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ap_auth::{AuthProvider, LdapProvider};
+use ap_auth::{AuthProvider, LdapProvider, OidcProvider, SessionKey};
 use ap_config::{Config, ProviderKind, ThemeSetting};
 use ap_server::devauth::DevAuthProvider;
 use ap_server::secret::MasterKey;
@@ -20,6 +20,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum AuthChoice {
     Ldap,
+    Oidc,
     None,
 }
 
@@ -32,8 +33,9 @@ struct Cli {
     /// Overrides `server.listen`.
     #[arg(long, env = "APERIO_LISTEN")]
     listen: Option<String>,
-    /// Application login provider: `ldap` or `none` (no login screen; clusters then take their
-    /// credentials themselves, see `[[clusters]] auth`). Overrides `auth.provider` of the file.
+    /// Application login provider: `ldap`, `oidc` (single sign-on, see `[auth.oidc]`), or `none`
+    /// (no login screen; clusters then take their credentials themselves, see
+    /// `[[clusters]] auth`). Overrides `auth.provider` of the file.
     #[arg(long, env = "APERIO_AUTH", value_enum)]
     auth: Option<AuthChoice>,
     /// DEVELOPMENT ONLY: accept any non-empty username and password instead of LDAP, so the
@@ -141,7 +143,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return healthcheck(listen, &config.server.base_path);
     }
 
-    let auth = build_auth(&cli, &config)?;
+    let master_key = MasterKey::load(config.server.session_key_file.as_deref())?;
+    let auth = build_auth(&cli, &config, &master_key.session_key())?;
     if auth.is_none() && config.has_open_cluster(false) {
         warn_no_login(&config);
     }
@@ -160,7 +163,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         true
     };
 
-    let master_key = MasterKey::load(config.server.session_key_file.as_deref())?;
     let base_path = config.server.base_path.clone();
     let state = Arc::new(AppState::new(
         config,
@@ -217,7 +219,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 /// The application login provider: `--dev-auth`, else `--auth` / `APERIO_AUTH`, else
 /// `auth.provider` of the file. `None` means no application login.
-fn build_auth(cli: &Cli, config: &Config) -> Result<Option<Arc<dyn AuthProvider>>, StartupError> {
+fn build_auth(
+    cli: &Cli,
+    config: &Config,
+    key: &SessionKey,
+) -> Result<Option<Arc<dyn AuthProvider>>, StartupError> {
     if cli.dev_auth {
         if cli.auth == Some(AuthChoice::None) {
             return Err(StartupError(
@@ -234,6 +240,7 @@ fn build_auth(cli: &Cli, config: &Config) -> Result<Option<Arc<dyn AuthProvider>
     }
     let kind = match cli.auth {
         Some(AuthChoice::Ldap) => ProviderKind::Ldap,
+        Some(AuthChoice::Oidc) => ProviderKind::Oidc,
         Some(AuthChoice::None) => ProviderKind::None,
         None => config
             .auth
@@ -245,7 +252,30 @@ fn build_auth(cli: &Cli, config: &Config) -> Result<Option<Arc<dyn AuthProvider>
             if config.auth.ldap.is_some() {
                 tracing::warn!("auth.provider is \"none\": the [auth.ldap] section is ignored");
             }
+            if config.auth.oidc.is_some() {
+                tracing::warn!("auth.provider is \"none\": the [auth.oidc] section is ignored");
+            }
             Ok(None)
+        }
+        ProviderKind::Oidc => {
+            let oidc = config.auth.oidc.as_ref().ok_or_else(|| {
+                StartupError(
+                    "no login method configured: provider oidc needs an [auth.oidc] section in \
+                     the config file (issuer, client_id, ...)"
+                        .to_owned(),
+                )
+            })?;
+            let provider = OidcProvider::new(oidc, &config.server.base_path, key)
+                .map_err(|e| StartupError(e.to_string()))?;
+            if !provider.public_url_configured() {
+                tracing::warn!(
+                    "auth.oidc.external_url is not set: the callback URL is taken from each \
+                     request (X-Forwarded-Proto, X-Forwarded-Host, Host). Set it when Aperio is \
+                     behind a reverse proxy, and register <external URL>/api/auth/oidc/callback \
+                     at the identity provider"
+                );
+            }
+            Ok(Some(Arc::new(provider)))
         }
         ProviderKind::Ldap => {
             let ldap = config.auth.ldap.as_ref().ok_or_else(|| {

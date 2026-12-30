@@ -229,6 +229,8 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/auth/login", &["POST"]),
     ("/auth/logout", &["POST"]),
     ("/auth/me", &["GET"]),
+    ("/auth/oidc/login", &["GET"]),
+    ("/auth/oidc/callback", &["GET"]),
     ("/clusters", &["GET"]),
     ("/connect", &["POST"]),
     ("/connection-test", &["POST"]),
@@ -456,7 +458,12 @@ async fn every_mutating_route_requires_the_csrf_header() {
 fn is_public(template: &str, method: &str) -> bool {
     matches!(
         template,
-        "/healthz" | "/ui" | "/auth/login" | "/auth/logout"
+        "/healthz"
+            | "/ui"
+            | "/auth/login"
+            | "/auth/logout"
+            | "/auth/oidc/login"
+            | "/auth/oidc/callback"
     ) || (template == "/c/{c}/session" && method == "DELETE")
 }
 

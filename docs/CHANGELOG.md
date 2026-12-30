@@ -6,6 +6,14 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 
 ### Added
 - **Events: filter by kind:** the Events screen has one toggle chip per event kind (Added, Deleted, Index health, Status, Index shards, Joined, Left, Master, Cluster health, Counts, Relocating, Moved), all on by default, each with a live count of the entries the text filter lets through. The chips are buttons with `aria-pressed`, wrap at 320 px, combine with the text filter, and the selection is kept in `localStorage` (`ap.eventKinds`; it replaces the four group chips).
+- **OpenID Connect login:** `auth.provider = "oidc"` with an `[auth.oidc]` section signs users in through an identity provider (authorization code flow with PKCE S256, `state`, and `nonce`, always on). The server discovers the endpoints from the issuer, verifies the ID token signature (RS/PS/ES/EdDSA), issuer, audience, expiry, and nonce, and can restrict access with `groups_claim` and `allowed_groups`. The login screen shows "Sign in with <display name>" and a message for each stable error code. The client secret comes from `APERIO_OIDC_CLIENT_SECRET` or `client_secret_file` and is never logged. Clusters must use `basic` or `none`; `login` is refused at the start. See `docs/CONFIGURATION.md` (`auth.oidc.*`, sections 6.1 and 6.2) and `docs/ARCHITECTURE.md` (4.1).
+- **Mock identity provider:** the `ap-mockidp` crate (a library and a binary) serves discovery, JWKS, authorize, token, and logout with switchable faults, for tests.
+- **Keycloak test stack:** `docker/compose.oidc.yaml`, `docker/oidc/aperio-realm.json`, and `docker/oidc/aperio.oidc.toml` prepare a Keycloak for a manual check (`docs/DEPLOYMENT.md` 3.2.3).
+
+### Changed
+- `GET /api/ui` has a `login` object (`kind`: `password` or `oidc`, and `display_name`).
+- `POST /api/auth/logout` answers `200` with `{"redirect_url": ...}` instead of `204` when `logout_redirect` is on and the provider advertises an `end_session_endpoint`.
+- The session cookie stays `SameSite=Strict`; the short-lived flow cookie of the sign-in (`ap_oidc`, 10 minutes) is `SameSite=Lax` because the identity provider returns the browser with a cross-site navigation.
 
 ### Fixed
 - **Column widths no longer grow while scrolling:** a fitted column (numbers such as Data > ILM > Indices "Total size") asked for its own drawn width plus a pixel every time a row scrolled into view, so repeated scrolling kept widening it. A column now asks for room only for a real cut (more than rounding), for the content width, and never beyond 420 px.

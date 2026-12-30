@@ -1,12 +1,21 @@
 import type { ClustersResponse } from '../api-types/ClustersResponse';
+import type { LoginInfo } from '../api-types/LoginInfo';
 import type { LoginRequest } from '../api-types/LoginRequest';
+import type { LogoutRedirect } from '../api-types/LogoutRedirect';
 import type { Me } from '../api-types/Me';
-import { ApiError, api, request, setUnauthorizedHandler } from './api';
+import type { UiSettings } from '../api-types/UiSettings';
+import { ApiError, api, apiUrl, request, setUnauthorizedHandler } from './api';
 import { access } from './access.svelte';
 import { clusters } from './clusters.svelte';
 import { loadLastCluster } from './prefs';
 import { clusterHash, loginHash, safeNext } from './route';
 import { navigate, router } from './router.svelte';
+
+/** Where a user lands after signing in: the page asked for, else the last cluster, else the picker. */
+export function landingHash(next?: string): string {
+  const last = loadLastCluster();
+  return safeNext(next) ?? (last ? clusterHash(last) : '#/connect');
+}
 
 export type AuthState = 'unknown' | 'anon' | 'authed' | 'error';
 
@@ -25,6 +34,12 @@ class Auth {
    * only a `login` cluster asks for the application login. Meaningful in the state `anon`.
    */
   browse = $state(false);
+  /**
+   * How the login screen signs in (`GET api/ui`, public): a username and password form, or a button
+   * that leaves for the identity provider (single sign-on). Null until the server has answered;
+   * a failure to ask counts as the password form.
+   */
+  loginInfo = $state.raw<LoginInfo | null>(null);
   /** Set when `init` could not reach the server. */
   error = $state.raw<unknown>(null);
 
@@ -116,6 +131,26 @@ class Auth {
     this.state = 'authed';
   }
 
+  /** Learns how to sign in. Never throws. */
+  async loadLoginInfo(): Promise<void> {
+    if (this.loginInfo) return;
+    try {
+      const ui = await request<UiSettings>('api/ui', { noAuthRedirect: true });
+      this.loginInfo = ui.login ?? { kind: 'password', display_name: null };
+    } catch {
+      this.loginInfo = { kind: 'password', display_name: null };
+    }
+  }
+
+  /**
+   * Single sign-on: leaves for the identity provider through the server (`GET api/auth/oidc/login`),
+   * which comes back to `#/login` (or `next`) once the user has signed in there.
+   */
+  signInWithSso(next?: string): void {
+    const target = safeNext(next);
+    location.assign(apiUrl('api/auth/oidc/login', target ? { next: target } : undefined));
+  }
+
   /** Throws the ApiError (401 wrong credentials, 429 throttled, 503 directory down). */
   async login(username: string, password: string, next?: string): Promise<void> {
     const body: LoginRequest = { username, password };
@@ -125,14 +160,16 @@ class Auth {
     this.notice = null;
     access.resetAll();
     clusters.data = null; // what an anonymous caller saw (no CA bundle names) is not the signed-in list
-    const last = loadLastCluster();
-    navigate(safeNext(next) ?? (last ? clusterHash(last) : '#/connect'), true);
+    navigate(landingHash(next), true);
   }
 
   async logout(): Promise<void> {
     if (!this.loginRequired) return; // there is no application session to end
+    let leaveFor: string | undefined;
     try {
-      await api.post<void>('api/auth/logout', undefined, undefined, true);
+      // 204, or 200 with the provider's end-session address when single sign-on ends there too.
+      const answer = await api.post<LogoutRedirect | undefined>('api/auth/logout', undefined, undefined, true);
+      if (answer?.redirect_url && /^https?:\/\//i.test(answer.redirect_url)) leaveFor = answer.redirect_url;
     } catch {
       // The cookie may be gone already; the UI signs out regardless.
     }
@@ -142,6 +179,10 @@ class Auth {
     clusters.data = null;
     this.browse = await this.probeBrowse();
     this.state = 'anon';
+    if (leaveFor) {
+      location.assign(leaveFor);
+      return;
+    }
     navigate(this.browse ? '#/connect' : loginHash(), true);
   }
 
