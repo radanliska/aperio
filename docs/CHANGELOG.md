@@ -2,6 +2,14 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.9.0 (unreleased)
+
+### Added
+- **Events: filter by kind:** the Events screen has one toggle chip per event kind (Added, Deleted, Index health, Status, Index shards, Joined, Left, Master, Cluster health, Counts, Relocating, Moved), all on by default, each with a live count of the entries the text filter lets through. The chips are buttons with `aria-pressed`, wrap at 320 px, combine with the text filter, and the selection is kept in `localStorage` (`ap.eventKinds`; it replaces the four group chips).
+
+### Fixed
+- **Column widths no longer grow while scrolling:** a fitted column (numbers such as Data > ILM > Indices "Total size") asked for its own drawn width plus a pixel every time a row scrolled into view, so repeated scrolling kept widening it. A column now asks for room only for a real cut (more than rounding), for the content width, and never beyond 420 px.
+
 ## 0.8.0 (2026-12-09)
 
 ### Added

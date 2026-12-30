@@ -4,23 +4,23 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import { linkHref, openLink } from '../lib/eventlinks';
   import {
-    ALL_GROUPS,
+    ALL_KINDS,
     EVENT_CAP,
-    EVENT_GROUPS,
+    EVENT_KINDS,
+    countByKind,
     filterEntries,
     type EventEntry,
-    type EventGroup,
     type Segment,
   } from '../lib/events-model';
   import { formatDateTime } from '../lib/format';
-  import { loadEventGroups, saveEventGroups } from '../lib/prefs';
+  import { loadEventKinds, saveEventKinds } from '../lib/prefs';
 
   let { ctx }: { ctx: ClusterContext } = $props();
 
   const ROW = 32;
   const live = untrack(() => ctx.live);
 
-  let enabled = $state<string[]>(loadEventGroups(ALL_GROUPS));
+  let enabled = $state<string[]>(loadEventKinds(ALL_KINDS));
   let text = $state('');
   let scroller = $state<HTMLDivElement>();
 
@@ -30,14 +30,16 @@
     return () => live.setViewing(false);
   });
 
-  const enabledSet = $derived(new Set(enabled as EventGroup[]));
+  const enabledSet = $derived(new Set(enabled));
   const visible = $derived(filterEntries(live.entries, enabledSet, text));
   const total = $derived(live.entries.length);
-  const filtered = $derived(enabled.length < ALL_GROUPS.length || text.trim() !== '');
+  const filtered = $derived(enabled.length < ALL_KINDS.length || text.trim() !== '');
 
-  function toggleGroup(id: EventGroup) {
+  const counts = $derived(countByKind(live.entries, text));
+
+  function toggleKind(id: string) {
     enabled = enabled.includes(id) ? enabled.filter((g) => g !== id) : [...enabled, id];
-    saveEventGroups(enabled);
+    saveEventKinds(enabled);
   }
 
   const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
@@ -84,10 +86,10 @@
 
 <div class="events">
   <div class="toolbar">
-    <div class="chips" role="group" aria-label="Event kinds">
-      {#each EVENT_GROUPS as g (g.id)}
-        <button type="button" class="chip" aria-pressed={enabledSet.has(g.id)} onclick={() => toggleGroup(g.id)}>
-          {g.label}
+    <div class="chips" role="group" aria-label="Filter by event kind">
+      {#each EVENT_KINDS as k (k.id)}
+        <button type="button" class="chip" data-kind={k.id} aria-pressed={enabledSet.has(k.id)} onclick={() => toggleKind(k.id)}>
+          {k.label} <span class="n" data-testid="events-kind-count">{(counts[k.id] ?? 0).toLocaleString('en-US')}</span>
         </button>
       {/each}
     </div>
@@ -101,8 +103,8 @@
         class="link"
         onclick={() => {
           text = '';
-          enabled = [...ALL_GROUPS];
-          saveEventGroups(enabled);
+          enabled = [...ALL_KINDS];
+          saveEventKinds(enabled);
         }}>Reset filters</button
       >
     {/if}
@@ -204,8 +206,14 @@
     flex-wrap: wrap;
   }
   .chips {
-    display: inline-flex;
+    display: flex;
+    flex-wrap: wrap;
     gap: 4px;
+    max-width: 100%;
+  }
+  .chip .n {
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
   }
   .chip {
     padding: 2px 10px;

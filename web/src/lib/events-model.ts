@@ -20,6 +20,24 @@ export const EVENT_GROUPS: ReadonlyArray<{ id: EventGroup; label: string }> = [
 
 export const ALL_GROUPS: readonly EventGroup[] = EVENT_GROUPS.map((g) => g.id);
 
+/** Every kind the server emits (the filter chips), in the order of the groups. */
+export const EVENT_KINDS: ReadonlyArray<{ id: string; label: string; group: EventGroup }> = [
+  { id: 'index_added', label: 'Added', group: 'index' },
+  { id: 'index_deleted', label: 'Deleted', group: 'index' },
+  { id: 'index_health_changed', label: 'Index health', group: 'index' },
+  { id: 'index_status_changed', label: 'Status', group: 'index' },
+  { id: 'index_shards_changed', label: 'Index shards', group: 'index' },
+  { id: 'node_joined', label: 'Joined', group: 'node' },
+  { id: 'node_left', label: 'Left', group: 'node' },
+  { id: 'master_changed', label: 'Master', group: 'node' },
+  { id: 'cluster_health_changed', label: 'Cluster health', group: 'cluster' },
+  { id: 'shard_counts_changed', label: 'Counts', group: 'cluster' },
+  { id: 'shard_relocating', label: 'Relocating', group: 'shard' },
+  { id: 'shard_moved', label: 'Moved', group: 'shard' },
+];
+
+export const ALL_KINDS: readonly string[] = EVENT_KINDS.map((k) => k.id);
+
 /** Newest entries kept in the log; older ones are dropped. */
 export const EVENT_CAP = 2000;
 
@@ -40,6 +58,8 @@ export interface EventEntry {
   /** The server's event kind, `omitted`, or `marker`. */
   kind: string;
   group: EntryGroup;
+  /** The kind an `omitted` summary stands for (the kind filter and counts use it); the entry's own kind otherwise. */
+  of?: string;
   severity: Severity;
   /** Short badge text. */
   label: string;
@@ -242,6 +262,7 @@ function build(
   kind: string,
   group: EntryGroup,
   d: Described,
+  of?: string,
 ): EventEntry {
   return {
     seq,
@@ -249,6 +270,7 @@ function build(
     takenAt,
     kind,
     group,
+    ...(of !== undefined ? { of } : {}),
     severity: d.severity,
     label: KIND_LABEL[kind] ?? kindPhrase(kind),
     segments: d.segments,
@@ -270,7 +292,7 @@ export function entriesOfChange(msg: SseChange, nextSeq: () => number): EventEnt
       severity: severityOfKind(o.kind),
       segments: [t(`and ${o.count.toLocaleString('en-US')} more ${kindPhrase(o.kind)} ${o.count === 1 ? 'event' : 'events'} (not listed)`)],
     };
-    out.push(build(nextSeq(), msg.version, msg.taken_at, 'omitted', groupOfKind(o.kind), d));
+    out.push(build(nextSeq(), msg.version, msg.taken_at, 'omitted', groupOfKind(o.kind), d, o.kind));
   }
   for (let i = msg.events.length - 1; i >= 0; i--) {
     const ev = msg.events[i];
@@ -286,12 +308,12 @@ export function markerEntry(seq: number, takenAt: number, text: string, severity
 }
 
 /**
- * Filters and orders entries for display: newest first, only enabled groups (markers always
+ * Filters and orders entries for display: newest first, only enabled kinds (markers always
  * pass), and an optional case-insensitive substring over the sentence.
  */
 export function filterEntries(
   entries: readonly EventEntry[],
-  groups: ReadonlySet<EventGroup>,
+  kinds: ReadonlySet<string>,
   text: string,
 ): EventEntry[] {
   const needle = text.trim().toLowerCase();
@@ -299,11 +321,30 @@ export function filterEntries(
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i];
     if (!e) continue;
-    if (e.group !== 'system' && !groups.has(e.group)) continue;
+    if (e.group !== 'system' && !kinds.has(e.of ?? e.kind)) continue;
     if (needle && !e.text.toLowerCase().includes(needle)) continue;
     out.push(e);
   }
   return out;
+}
+
+/** How many entries each kind has among those the text filter lets through (the live counts on the chips). */
+export function countByKind(entries: readonly EventEntry[], text: string): Record<string, number> {
+  const needle = text.trim().toLowerCase();
+  const out: Record<string, number> = {};
+  for (const e of entries) {
+    if (e.group === 'system') continue;
+    if (needle && !e.text.toLowerCase().includes(needle)) continue;
+    const k = e.of ?? e.kind;
+    out[k] = (out[k] ?? 0) + 1;
+  }
+  return out;
+}
+
+/** The kinds kept from a stored list: unknown values are dropped, a missing list means all. */
+export function sanitizeKinds(stored: unknown): string[] {
+  if (!Array.isArray(stored)) return [...ALL_KINDS];
+  return stored.filter((k): k is string => typeof k === 'string' && ALL_KINDS.includes(k));
 }
 
 /**

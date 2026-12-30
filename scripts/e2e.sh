@@ -635,6 +635,8 @@ group events 1s \
   APERIO_E2E_MOCK="${MOCK_URL}" APERIO_E2E_BACKEND="http://127.0.0.1:${SERVER_PORT}" \
   APERIO_E2E_RESTART_CMD="${WORK}/app-server.sh"
 
+group events-kinds 5s
+
 # ---------------------------------------------------------------- authentication modes per cluster
 # Three small mocks (A: elastic/changeme, B: other/otherpass, C: open) and two fresh servers:
 # one without an application login (--auth none) and one with it (--dev-auth). The spec signs in
