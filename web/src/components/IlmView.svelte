@@ -88,7 +88,7 @@
       <IlmIndices {ctx} focus={route.index} policy={route.policy} unmanaged={route.unmanaged ?? false} />
     {/key}
   {:else}
-    <IlmPolicies {ctx} />
+    <IlmPolicies {ctx} openPolicy={route.view} />
   {/if}
 </div>
 

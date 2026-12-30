@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { entityHref } from '../lib/entityLinks';
   import Loading from './Loading.svelte';
   import type { SlowlogThresholdsResponse } from '../api-types/SlowlogThresholdsResponse';
   import { api } from '../lib/api';
@@ -112,7 +113,7 @@
     {#if allOff}<p class="note" data-testid="thresholds-all-off">{TEXT.allOff}</p>{/if}
     <p class="note">{TEXT.howTo}</p>
     <p class="note">
-      <a class="editlink" href={clusterHash(ctx.id, 'index', shown, 'settings')} title={TEXT.editTitle} data-testid="thresholds-edit">{TEXT.edit}</a>
+      <a class="editlink" href={entityHref(ctx.id, 'index', shown, 'settings')} title={TEXT.editTitle} data-testid="thresholds-edit">{TEXT.edit}</a>
     </p>
   {/if}
 </section>

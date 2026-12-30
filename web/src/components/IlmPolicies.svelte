@@ -23,6 +23,8 @@
   } from '../lib/ilm';
   import { AGE_NOTE, barSegments, cellTitle, deleteText, retentionText, retentionTitle, tierSpan, tierText } from '../lib/ilmRetention';
   import { loadPolicyView, loadRetentionView, savePolicyView, saveRetentionView, type PolicyView, type RetentionView } from '../lib/prefs';
+  import { clusterHash } from '../lib/route';
+  import { navigate } from '../lib/router.svelte';
   import { WindowedList } from '../lib/windowed.svelte';
   import AccessReason from './AccessReason.svelte';
   import Hint from './Hint.svelte';
@@ -88,7 +90,7 @@
     problem: (m: string) => `Could not read the policy: ${m}`,
   };
 
-  let { ctx }: { ctx: ClusterContext } = $props();
+  let { ctx, openPolicy }: { ctx: ClusterContext; openPolicy?: string } = $props();
 
   let policyView = $state<PolicyView>(loadPolicyView());
   function choosePolicyView(v: PolicyView) {
@@ -250,6 +252,44 @@
       }
     } catch (e) {
       problem = TEXT.problem(ilmErrorText(e));
+    }
+  }
+
+  // A link from another table (`ilm/view:<policy>`) opens that policy for viewing once. When the dialog
+  // closes, the route goes back to the plain Policies tab (replacing the entry, so Back still returns to the
+  // table that linked and a reload does not reopen the dialog).
+  let openedFor = '';
+  let openedByRoute = false;
+  $effect(() => {
+    const closed = dialog === null;
+    if (openedByRoute && closed) {
+      openedByRoute = false;
+      navigate(clusterHash(ctx.id, 'ilm'), true);
+    }
+  });
+  $effect(() => {
+    const name = openPolicy;
+    if (!name || name === openedFor) return;
+    openedFor = name;
+    untrack(() => void openByName(name));
+  });
+
+  async function openByName(name: string) {
+    problem = '';
+    try {
+      const d = await api.get<IlmPolicyDetail>(`${apiBase}/ilm/policies/${encodeURIComponent(name)}`);
+      dialog = {
+        kind: 'policy',
+        mode: 'view',
+        name,
+        text: policyBodyText(d.policy),
+        version: d.version,
+        inUse: { indices: d.in_use_by.indices_total, dataStreams: d.in_use_by.data_streams_total, templates: d.in_use_by.templates_total },
+      };
+      openedByRoute = true;
+    } catch (e) {
+      problem = TEXT.problem(ilmErrorText(e));
+      navigate(clusterHash(ctx.id, 'ilm'), true);
     }
   }
 

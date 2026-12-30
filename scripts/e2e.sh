@@ -496,6 +496,8 @@ MOCK_EXTRA="${SMALL} --mixed-nodes" group filter-all-columns 10s
 MOCK_EXTRA="${SMALL}" group zone-filter 10s
 group node-type-perf 10s
 MOCK_EXTRA="${SMALL}" group cat-recovery 10s
+# Numbers, IPs and versions of the generic Cat tables sort by value, not as text.
+MOCK_EXTRA="${SMALL}" group typed-sort 10s
 # Cluster settings editor (backlog item 5): a small mock is enough (it lists about 900 settings regardless).
 MOCK_EXTRA="--indices 300 --nodes 12" group cluster-settings 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group cluster-settings-perf 10s
@@ -549,6 +551,8 @@ MOCK_EXTRA="--indices 300 --nodes 12" group templates 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group datastreams 10s
 # Assign indices to a data stream (the mock serves _data_stream/_modify) and the ILM policy field of the index settings editor.
 MOCK_EXTRA="--indices 300 --nodes 12" group datastreams-assign 10s
+# Cross-links: a name in a table opens the detail of that item (data stream backing indices, template, ILM policy).
+MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group cross-links 10s
 # The Data explorer: the mock serves 1,000 deterministic documents for every explorer-* index (in memory, fresh per group).
 MOCK_EXTRA="--indices 300 --nodes 12" group data-explorer 10s
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group ilm-settings-edit 10s

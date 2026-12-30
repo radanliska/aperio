@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
+  import { entityHref } from '../lib/entityLinks';
   import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   // The paged, searchable, sortable list of data streams.
   import { untrack } from 'svelte';
@@ -214,7 +216,7 @@
 <VirtualTable {list} {columns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} {minWidth} {emptyText}>
   {#snippet cell(row: DataStreamRow, col: Column)}
     {#if col.key === 'name'}
-      <a class="mono strong name" href={clusterHash(ctx.id, 'datastreams', row.name)} title={TEXT.open(row.name)} data-testid="ds-open">{row.name}</a>
+      <a class="mono strong name" href={entityHref(ctx.id, 'datastream', row.name)} title={TEXT.open(row.name)} data-testid="ds-open">{row.name}</a>
       {#if row.hidden}<span class="badge" title={TEXT.hiddenTitle}>{TEXT.hiddenBadge}</span>{/if}
     {:else if col.key === 'status'}
       <HealthDot status={row.status} />
@@ -231,7 +233,7 @@
     {:else if col.key === 'search'}
       <span class:muted={row.search_per_s === null} title={row.search_per_s === null ? WAIT_NOTE : undefined} data-testid="ds-search-rate">{formatBareRate(row.search_per_s)}</span>
     {:else if col.key === 'template'}
-      <span class="mono" class:muted={!row.template} title={row.template ?? undefined}>{row.template ?? TEXT.none}</span>
+      <span class="mono" class:muted={!row.template} title={row.template ?? undefined}>{#if row.template}<EntityLink cluster={ctx.id} kind="template" name={row.template} testid="ds-template-link" />{:else}{TEXT.none}{/if}</span>
     {:else if col.key === 'retention'}
       {@const r = retentionInfo(row.retention_kind, row.retention, row.ilm_policy)}
       <span class="ret" class:muted={r.kind === 'none'} title={retentionLabel(row.retention_kind, row.retention, row.ilm_policy)}>

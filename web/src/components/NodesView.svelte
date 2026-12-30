@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { entityHref } from '../lib/entityLinks';
   import { untrack } from 'svelte';
   import type { NodeRow } from '../api-types/NodeRow';
   import type { NodeDiskFillResponse } from '../api-types/NodeDiskFillResponse';
@@ -412,7 +413,7 @@
   >
     {#snippet cell(row: NodeRow, col: Column)}
       {#if col.key === 'name'}
-        <a class="mono namelink" title={row.name} href={clusterHash(ctx.id, 'node', row.name)}>{row.name}</a>
+        <a class="mono namelink" title={row.name} href={entityHref(ctx.id, 'node', row.name)}>{row.name}</a>
       {:else if col.key === 'ip'}
         <span class="mono">{row.ip || EM_DASH}</span>
       {:else if col.key === 'zone'}

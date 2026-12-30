@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
+  import { entityHref } from '../lib/entityLinks';
   import Loading from './Loading.svelte';
   import { onDestroy, untrack } from 'svelte';
   import type { HotNodesResponse } from '../api-types/HotNodesResponse';
@@ -329,7 +331,7 @@
                 {#each rows as n (n.node)}
                   <tr data-testid="hotnodes-row" class:hotrow={n.hot}>
                     <td>
-                      <a href={clusterHash(ctx.id, 'node', n.node)}>{n.node}</a>
+                      <EntityLink cluster={ctx.id} kind="node" name={n.node} />
                       {#if n.hot}<span class="badge crit" data-testid="hotnodes-hot">{TEXT.hot}</span>{/if}
                     </td>
                     <td class="ratecell">
@@ -424,10 +426,10 @@
           <tbody>
             {#each sortedShards as r (`${r.index}/${r.shard}/${r.primary}/${r.node}`)}
               <tr data-testid="hotshards-row">
-                <td class="mono"><a href={clusterHash(ctx.id, 'index', r.index)}>{r.index}</a></td>
+                <td class="mono"><EntityLink cluster={ctx.id} kind="index" name={r.index} /></td>
                 <td class="num">{r.shard}</td>
                 <td>{shardKind(r.primary)}</td>
-                <td>{#if r.node}<a href={clusterHash(ctx.id, 'node', r.node)}>{r.node}</a>{:else}{EM_DASH}{/if}</td>
+                <td>{#if r.node}<EntityLink cluster={ctx.id} kind="node" name={r.node} />{:else}{EM_DASH}{/if}</td>
                 <td class="ratecell">
                   <div class="bar" aria-hidden="true"><span class="fill" style:width="{barPercent(r.indexing_per_s, shardMax)}%"></span></div>
                   <span class="rv">{formatDocsRate(r.indexing_per_s)}</span>
@@ -487,7 +489,7 @@
           {#each sortedSkew as s (s.shard)}
             <tr data-testid="skew-row">
               <td class="num">{s.shard}</td>
-              <td>{#if s.node}<a href={clusterHash(ctx.id, 'node', s.node)}>{s.node}</a>{:else}{EM_DASH}{/if}</td>
+              <td>{#if s.node}<EntityLink cluster={ctx.id} kind="node" name={s.node} />{:else}{EM_DASH}{/if}</td>
               <td class="ratecell">
                 <div class="bar" role="img" aria-label={skewBarText('docs', s.shard, s.docs === null ? EM_DASH : formatInt(s.docs), factorOf(s.docs, skew.docs_average))}>
                   <span class="fill" style:width="{barPercent(s.docs, skewDocsMax)}%"></span>
@@ -553,7 +555,7 @@
             <tbody>
               {#each sortPlace(t.nodes).slice(0, nodesAll ? undefined : NODES_SHOWN) as n (n.node)}
                 <tr>
-                  <td><a href={clusterHash(ctx.id, 'node', n.node)}>{n.node}</a></td>
+                  <td><EntityLink cluster={ctx.id} kind="node" name={n.node} /></td>
                   <td class="ratecell">
                     <div class="bar" aria-hidden="true">
                       <span class="fill" style:width="{barPercent(n.shards, placeMax)}%"></span>

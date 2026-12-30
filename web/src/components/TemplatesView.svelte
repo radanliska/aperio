@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { router } from '../lib/router.svelte';
   // The Templates screen: the three kinds as sub-tabs (composable, component, legacy), a list per kind, and the
   // editor for one template. Every write opens a review of the exact request first.
   import { untrack } from 'svelte';
@@ -48,6 +49,25 @@
     composable: emptyQuery(),
     component: emptyQuery(),
     legacy: emptyQuery(),
+  });
+  // A `?q=<name>` in the route (a link from the data stream table) filters the composable templates to that name.
+  const routeQ = (): string => {
+    const r = router.route;
+    return r.name === 'cluster' && r.tab === 'templates' ? (r.q ?? '') : '';
+  };
+  let lastRouteQ = untrack(routeQ);
+  if (lastRouteQ) queries.composable.q = lastRouteQ;
+  $effect(() => {
+    const q = routeQ();
+    untrack(() => {
+      if (q !== lastRouteQ) {
+        lastRouteQ = q;
+        if (q) {
+          queries.composable.q = q;
+          tab = 'composable';
+        }
+      }
+    });
   });
   // Creating (and, in the list, editing and deleting) needs one cluster privilege: one reason for all.
   const gate = $derived(access.gate('templates.write'));

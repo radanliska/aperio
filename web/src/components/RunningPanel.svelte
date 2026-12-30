@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
   import Loading from './Loading.svelte';
   import type { RestoreShard } from '../api-types/RestoreShard';
   import type { RestoresResponse } from '../api-types/RestoresResponse';
@@ -163,7 +164,7 @@
                     <tr>
                       <td>{sh.shard}</td>
                       <td>{sh.stage}</td>
-                      <td class="mono">{sh.target_node ?? EM_DASH}</td>
+                      <td class="mono">{#if sh.target_node}<EntityLink cluster={ctx.id} kind="node" name={sh.target_node} />{:else}{EM_DASH}{/if}</td>
                       <td class="bar"><ProgressBar value={sh.bytes_percent} label={TEXT.shardBar(r.index, sh.shard)} detail={TEXT.bytes(sh.bytes_recovered, sh.bytes_total)} /></td>
                       <td>{formatElapsed(sh.time_ms)}</td>
                     </tr>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
   import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import { untrack } from 'svelte';
   import type { IlmIndexRow } from '../api-types/IlmIndexRow';
@@ -212,7 +213,11 @@
             data-testid="ilm-index-open">{row.index}</button
           >
         {:else if col.key === 'policy'}
-          <span class="mono" class:muted={!row.managed} title={row.policy ?? ''}>{row.policy ?? EM_DASH}</span>
+          {#if row.policy}
+            <span class="mono" class:muted={!row.managed} title={row.policy}><EntityLink cluster={ctx.id} kind="ilm-policy" name={row.policy} testid="ilm-index-policy-link" /></span>
+          {:else}
+            <span class="mono muted">{EM_DASH}</span>
+          {/if}
         {:else if col.key === 'phase'}
           <span class="phase {row.phase ?? ''}" data-testid="ilm-cell-phase">{row.phase ?? EM_DASH}</span>
         {:else if col.key === 'action'}

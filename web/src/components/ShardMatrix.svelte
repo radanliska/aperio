@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { entityHref } from '../lib/entityLinks';
   import { onMount, untrack } from 'svelte';
   import type { OverviewIndex } from '../api-types/OverviewIndex';
   import type { OverviewNode } from '../api-types/OverviewNode';
@@ -646,7 +647,7 @@
                       aria-expanded={menuCol === i}
                       onclick={() => toggleMenu(i)}><span aria-hidden="true">&#8942;</span></button
                     >
-                    <a class="iname" href={clusterHash(ctx.id, 'index', index.name)} title={index.name} aria-label={index.name} data-nokeys>{shortIndexName(index.name, colW)}</a>
+                    <a class="iname" href={entityHref(ctx.id, 'index', index.name)} title={index.name} aria-label={index.name} data-nokeys>{shortIndexName(index.name, colW)}</a>
                   </div>
                   {#if index.closed}
                     <div class="istat"><span class="hmark none" aria-hidden="true"></span><span class="badge-closed" data-testid="closed-badge">closed</span></div>
@@ -679,7 +680,7 @@
                           onclick={() => runAction(o.action, index.name)}>{o.label}</button
                         >
                       {/each}
-                      <a role="menuitem" class="mi" href={clusterHash(ctx.id, 'index', index.name)} data-testid="menu-details" onclick={closeMenu}>Details</a>
+                      <a role="menuitem" class="mi" href={entityHref(ctx.id, 'index', index.name)} data-testid="menu-details" onclick={closeMenu}>Details</a>
                     </div>
                   {/if}
                 </div>
@@ -719,7 +720,7 @@
                       <div class="nmain">
                         <div class="n1">
                           {#if node.master}<span class="star" title="Elected master node" role="img" aria-label="elected master">&#9733;</span>{/if}
-                          <a class="nname" href={clusterHash(ctx.id, 'node', node.name)} title={node.name} data-nokeys>{node.name}</a>
+                          <a class="nname" href={entityHref(ctx.id, 'node', node.name)} title={node.name} data-nokeys>{node.name}</a>
                         </div>
                         <div class="n2">
                           <span class="ip" title={node.ip}>{node.ip}</span>

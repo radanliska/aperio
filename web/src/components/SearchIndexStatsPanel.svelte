@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
+  import { entityHref } from '../lib/entityLinks';
   import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import { onDestroy, untrack } from 'svelte';
   import type { SearchIndexStatsResponse } from '../api-types/SearchIndexStatsResponse';
@@ -144,7 +146,7 @@
           <tbody>
             {#each data.rows as r (r.index)}
               <tr data-testid="searchstats-row">
-                <td class="mono wrap"><a href={clusterHash(ctx.id, 'index', r.index)}>{r.index}</a></td>
+                <td class="mono wrap"><EntityLink cluster={ctx.id} kind="index" name={r.index} /></td>
                 <td class="num">{formatAvgMs(r.avg_query_ms)}</td>
                 <td class="num">{formatInt(r.queries)}</td>
                 <td class="num">{formatDuration(r.query_ms)}</td>
@@ -181,7 +183,7 @@
           <tbody>
             {#each nodeSort.apply(data.nodes, nodeValue, (n) => n.node) as n (n.node)}
               <tr data-testid="searchstats-node-row">
-                <td class="wrap"><a href={clusterHash(ctx.id, 'node', n.node)}>{n.node}</a></td>
+                <td class="wrap"><EntityLink cluster={ctx.id} kind="node" name={n.node} /></td>
                 <td class="num">{formatAvgMs(n.avg_query_ms)}</td>
                 <td class="num">{formatInt(n.open_contexts)}</td>
                 <td class="num">{formatHitRatio(n.query_cache_hit_percent)} <span class="word">({hitRatioWord(n.query_cache_hit_percent)})</span></td>

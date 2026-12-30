@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
+  import { entityHref } from '../lib/entityLinks';
   import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
@@ -289,7 +291,7 @@
               <tbody>
                 {#each nodeWindow as n (n.node)}
                   <tr data-testid="rates-node-row">
-                    <td><a href={clusterHash(ctx.id, 'node', n.node)}>{n.node}</a></td>
+                    <td><EntityLink cluster={ctx.id} kind="node" name={n.node} /></td>
                     <td class="ratecell">
                       <div class="bar" aria-hidden="true"><span class="fill" style:width="{rateBarWidth(n.indexing_per_s, nodeMax)}%"></span></div>
                       <span class="rv">{formatDocsRate(n.indexing_per_s)}</span>
@@ -361,7 +363,7 @@
                 {#each busy.rows as r (('index' in r ? r.index : r.data_stream))}
                   {@const name = 'index' in r ? r.index : r.data_stream}
                   <tr data-testid="busiest-row">
-                    <td class="mono"><a href={clusterHash(ctx.id, busyScope === 'datastreams' ? 'datastreams' : 'index', name)}>{name}</a></td>
+                    <td class="mono"><a href={entityHref(ctx.id, busyScope === 'datastreams' ? 'datastream' : 'index', name)}>{name}</a></td>
                     <td class="ratecell">
                       <div class="bar" aria-hidden="true"><span class="fill" style:width="{rateBarWidth(r.indexing_per_s, busyIndexingMax)}%"></span></div>
                       <span class="rv">{formatDocsRate(r.indexing_per_s)}</span>

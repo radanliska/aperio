@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
+  import { entityHref } from '../lib/entityLinks';
   import ElapsedProgress from './ElapsedProgress.svelte';
   // "Move between tiers": which indices go to which tier, and what that does to the capacity of each
   // tier and how long the recoveries take. Nothing is moved: the server only reads statistics.
@@ -386,7 +388,7 @@
       <ul class="plain" data-testid="cap-unplaceable">
         {#each r.unplaceable as u (u.index)}
           <li>
-            <a class="mono" href={clusterHash(ctx.id, 'index', u.index)}>{u.index}</a>
+            <span class="mono"><EntityLink cluster={ctx.id} kind="index" name={u.index} /></span>
             <span class="muted">{TEXT.unplaceableRow(u.copies, u.target_nodes)}</span>
           </li>
         {/each}
@@ -408,7 +410,7 @@
           <tbody>
             {#each topSort.apply(r.top, topValue, (i) => i.name) as i (i.name)}
               <tr>
-                <td><a class="mono" href={clusterHash(ctx.id, 'index', i.name)} title={TEXT.openIndex(i.name)} data-testid="cap-index-link">{i.name}</a></td>
+                <td><a class="mono" href={entityHref(ctx.id, 'index', i.name)} title={TEXT.openIndex(i.name)} data-testid="cap-index-link">{i.name}</a></td>
                 <td class="num" title={TEXT.exact(i.total_bytes)}>{formatBytes(i.total_bytes)}</td>
                 <td class="num" title={TEXT.exact(i.primary_bytes)}>{formatBytes(i.primary_bytes)}</td>
                 <td class="num">{formatInt(i.shards_moving)}</td>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { entityHref } from '../lib/entityLinks';
   import type { CreateIndexAck } from '../api-types/CreateIndexAck';
   import {
     applyMappingTemplate,
@@ -216,7 +217,7 @@
       <h3 id="create-done-title" role="status">{TEXT.doneTitle(st.created.name)}</h3>
       <p>{TEXT.doneAck(st.created.ack)}</p>
       <div class="buttons">
-        <a class="btn primary" href={clusterHash(ctx.id, 'index', st.created.name)} data-testid="create-open-index">{TEXT.open}</a>
+        <a class="btn primary" href={entityHref(ctx.id, 'index', st.created.name)} data-testid="create-open-index">{TEXT.open}</a>
         <a class="btn" href={clusterHash(ctx.id, 'aliases')} data-testid="create-open-aliases">{TEXT.aliasesLink}</a>
         <button type="button" onclick={another} data-testid="create-another">{TEXT.another}</button>
       </div>

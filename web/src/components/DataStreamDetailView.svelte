@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
+  import { entityHref } from '../lib/entityLinks';
   import Loading from './Loading.svelte';
   // One data stream: the facts of the stream and its backing indices (oldest first, the write index
   // marked). Each index name links to the index detail screen.
@@ -42,6 +44,7 @@
     columns: { name: 'Index', generation: 'Gen.', tier: 'Tier', policy: 'ILM policy', health: 'Health', size: 'Size', docs: 'Docs' },
     writeIndex: 'write index',
     openIndex: (n: string) => `Open index ${n}`,
+    openPolicy: (n: string) => `Open the ILM policy ${n}`,
     exactBytes: (n: number) => `${formatInt(n)} bytes`,
     reload: 'Reload',
     assign: 'Assign indices',
@@ -179,12 +182,12 @@
             {#each backing as b (b.name)}
               <tr class:write={b.write_index}>
                 <td>
-                  <a class="mono" href={clusterHash(ctx.id, 'index', b.name)} title={TEXT.openIndex(b.name)} data-testid="ds-index-link">{b.name}</a>
+                  <span class="mono"><EntityLink cluster={ctx.id} kind="index" name={b.name} title={TEXT.openIndex(b.name)} testid="ds-index-link" /></span>
                   {#if b.write_index}<span class="badge write-badge" data-testid="ds-write-index">{TEXT.writeIndex}</span>{/if}
                 </td>
                 <td class="num">{backingGeneration(b.name) ?? EM_DASH}</td>
                 <td>{b.tier ?? EM_DASH}</td>
-                <td class="mono">{b.ilm_policy ?? EM_DASH}</td>
+                <td class="mono">{#if b.ilm_policy}<EntityLink cluster={ctx.id} kind="ilm-policy" name={b.ilm_policy} title={TEXT.openPolicy(b.ilm_policy)} testid="ds-policy-link" />{:else}{EM_DASH}{/if}</td>
                 <td><HealthDot status={b.health} /></td>
                 <td class="num" title={b.size_bytes === null ? undefined : TEXT.exactBytes(b.size_bytes)}>{formatBytes(b.size_bytes)}</td>
                 <td class="num">{b.docs === null ? EM_DASH : formatInt(b.docs)}</td>

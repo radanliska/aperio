@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
   import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
@@ -265,10 +266,10 @@
               <span class="pr" class:primary={row.primary} title={row.primary ? 'primary' : 'replica'}>{row.primary ? 'P' : 'R'}</span>
             {/if}
           {:else if col.key === 'from'}
-            {#if row.from}<span class="mono" title={row.from}>{row.from}</span>{:else}<span class="muted">{EM_DASH}</span>{/if}
+            {#if row.from}<span class="mono" title={row.from}><EntityLink cluster={ctx.id} kind="node" name={row.from} /></span>{:else}<span class="muted">{EM_DASH}</span>{/if}
           {:else if col.key === 'to'}
             <span class="arrow" aria-hidden="true">&rarr;</span>
-            {#if row.to}<span class="mono" title={row.to}>{row.to}</span>{:else}<span class="muted">{EM_DASH}</span>{/if}
+            {#if row.to}<span class="mono" title={row.to}><EntityLink cluster={ctx.id} kind="node" name={row.to} /></span>{:else}<span class="muted">{EM_DASH}</span>{/if}
           {:else if col.key === 'bytes'}
             <span class="mono size" class:unknown={row.bytes === null} title={row.bytes === null ? MOVE_SIZE_UNKNOWN_HELP : 'Estimated size of this copy (last snapshot)'}
               >{moveSizeText(row.bytes)}</span

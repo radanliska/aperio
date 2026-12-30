@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { IndexingPressureResponse } from '../api-types/IndexingPressureResponse';
@@ -101,7 +102,7 @@
             {@const lvl = pressureLevel(r.combined_percent)}
             {@const rej = r.coordinating_rejections + r.primary_rejections + r.replica_rejections}
             <tr data-testid="pressure-row">
-              <td>{r.node}</td>
+              <td><EntityLink cluster={ctx.id} kind="node" name={r.node} /></td>
               <td class="memcell">
                 <div class="bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(barWidth(r.combined_percent))} aria-label="{r.node} indexing memory">
                   <span class="fill {lvl}" style:width="{barWidth(r.combined_percent)}%"></span>

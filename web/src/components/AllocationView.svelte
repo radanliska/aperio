@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
   import { untrack } from 'svelte';
   import type { AllocationResponse } from '../api-types/AllocationResponse';
   import type { AllocationRow } from '../api-types/AllocationRow';
@@ -165,8 +166,8 @@
 
 {#snippet summaryCells(r: AllocationRow)}
   <td class="mono keep" data-label="State">{r.state}{#if r.kind === 'undesired'} <span class="muted">(move planned)</span>{/if}</td>
-  <td class="mono" data-label="Current node">{dash(r.node)}</td>
-  <td class="mono" data-label="Desired node">{dash(r.desired)}</td>
+  <td class="mono" data-label="Current node">{#if r.node}<EntityLink cluster={clusterId} kind="node" name={r.node} />{:else}{EM_DASH}{/if}</td>
+  <td class="mono" data-label="Desired node">{#if r.desired}<EntityLink cluster={clusterId} kind="node" name={r.desired} />{:else}{EM_DASH}{/if}</td>
   <td class="reason" data-label="Reason">{reasonText(r)}</td>
   <td data-label="Certainty">
     {#if headline(r)}<Uncertainty level={headline(r)!.uncertainty} />{:else}{EM_DASH}{/if}
@@ -282,7 +283,7 @@
                     onclick={() => toggle(key)}
                     data-testid="alloc-expand"><span aria-hidden="true">{shown ? '▾' : '▸'}</span></button
                   >
-                  <span class="mono">{r.index}</span>
+                  <span class="mono"><EntityLink cluster={clusterId} kind="index" name={r.index} /></span>
                 </th>
                 <td class="num" data-label="Shard">{r.shard}</td>
                 <td class="keep" data-label="Copy">{r.primary ? TEXT.primary : TEXT.replica}</td>

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
+  import { entityHref } from '../lib/entityLinks';
   import Loading from './Loading.svelte';
   import type { ShardRow } from '../api-types/ShardRow';
   import { access } from '../lib/access.svelte';
@@ -90,7 +92,7 @@
   <header>
     {#if info.kind === 'index'}
       <h2 title={info.name}>
-        <a href={clusterHash(ctx.id, 'index', info.name)}>{info.name}</a>
+        <EntityLink cluster={ctx.id} kind="index" name={info.name} />
       </h2>
     {:else}
       <h2>{formatInt(info.count)} {info.count === 1 ? 'index' : 'indices'}</h2>
@@ -107,7 +109,7 @@
         {#if info.node === null}
           <span class="unassigned">unassigned column</span>
         {:else}
-          <a class="mono" href={clusterHash(ctx.id, 'node', info.node)}>{info.node}</a>
+          <span class="mono"><EntityLink cluster={ctx.id} kind="node" name={info.node} /></span>
         {/if}
       {/if}
     </p>
@@ -151,7 +153,7 @@
                 <td class="num">{formatBytes(s.store_bytes)}</td>
                 <td class="node">
                   {#if s.node}
-                    <a class="mono" href={clusterHash(ctx.id, 'node', s.node)}>{s.node}</a>
+                    <span class="mono"><EntityLink cluster={ctx.id} kind="node" name={s.node} /></span>
                     {#if s.relocating_to}<span class="muted"> &rarr; {s.relocating_to}</span>{/if}
                     {#if canRelocate(s)}
                       <button
@@ -247,7 +249,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  h2 a {
+  h2 :global(a) {
     color: var(--text);
   }
   .close {
