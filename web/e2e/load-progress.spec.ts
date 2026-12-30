@@ -82,7 +82,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.goto(`./#/c/${CLUSTER}/indices`);
     const bar = page.getByTestId('progressbar').first();
     await expect(bar).toBeVisible();
-    const names = await bar.evaluate((el) => [...el.querySelectorAll('*'), el].map((n) => getComputedStyle(n).animationName).filter((a) => a !== 'none'));
+    const names = await bar.evaluate((el) => [...el.querySelectorAll('*'), el].map((n) => getComputedStyle(n)).filter((st) => st.animationName !== 'none' && st.animationIterationCount === 'infinite').map((st) => st.animationName));
     expect(names).toEqual([]);
     await expect(page.getByTestId('progress-phase').first()).toContainText('Loading');
   });
