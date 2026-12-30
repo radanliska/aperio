@@ -197,6 +197,7 @@ async fn unreachable_cluster_is_unavailable() {
             base_url: "http://127.0.0.1:1".into(),
             insecure: false,
             ca_pem: None,
+            client_identity: None,
         },
         ap_es::ClientOptions::default(),
     )
@@ -562,6 +563,7 @@ async fn an_outage_fails_the_refresh_even_when_another_source_was_refused() {
             base_url: "http://127.0.0.1:1".into(),
             insecure: false,
             ca_pem: None,
+            client_identity: None,
         },
         ap_es::ClientOptions::default(),
     )

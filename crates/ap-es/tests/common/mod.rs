@@ -43,6 +43,7 @@ impl TestMock {
                 base_url: self.url.clone(),
                 insecure: false,
                 ca_pem: None,
+                client_identity: None,
             },
             options,
         )

@@ -11,6 +11,7 @@ const RESPONSE: ClustersResponse = {
   ],
   safeguards: { allow_custom_urls: true, allow_insecure: true, ca_bundles: [] } as unknown as ClustersResponse['safeguards'],
   login_required: true,
+  login_forwards_credentials: true,
 };
 
 beforeEach(() => {

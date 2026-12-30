@@ -6,10 +6,12 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Request, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue};
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::{HeaderName, HeaderValue};
 use axum::middleware::Next;
 use axum::response::Response;
+
+use crate::edge::{Edge, PeerAddr};
 
 /// The Content-Security-Policy of every response.
 ///
@@ -30,8 +32,8 @@ pub const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), 
 usb=(), serial=(), bluetooth=(), display-capture=(), accelerometer=(), gyroscope=(), \
 magnetometer=()";
 
-/// One year; no `includeSubDomains` or `preload` (the operator may host other things on the
-/// parent domain).
+/// One year, the default `server.hsts_max_age_secs`; no `includeSubDomains` or `preload` (the
+/// operator may host other things on the parent domain).
 pub const HSTS_VALUE: &str = "max-age=31536000";
 
 const STATIC_HEADERS: [(&str, &str); 7] = [
@@ -44,20 +46,24 @@ const STATIC_HEADERS: [(&str, &str); 7] = [
     ("cross-origin-resource-policy", "same-origin"),
 ];
 
-/// Behind a TLS-terminating proxy the request arrives as plain http with
-/// `X-Forwarded-Proto: https`. Only the first (client-facing) value counts.
-pub fn forwarded_https(headers: &HeaderMap) -> bool {
-    headers
-        .get(HeaderName::from_static("x-forwarded-proto"))
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
-}
-
-/// Adds the headers above to the response. `Strict-Transport-Security` is added only when
-/// `server.hsts` is on and the request came in over https (`X-Forwarded-Proto: https`).
-pub async fn security_headers(State(hsts): State<Arc<bool>>, req: Request, next: Next) -> Response {
-    let https = *hsts && forwarded_https(req.headers());
+/// The first thing every request meets: reads who is connecting ([`crate::edge`]), takes the login
+/// headers off requests whose peer may not assert an identity, and puts the [`ClientInfo`] into
+/// the request extensions. On the way out it adds the headers above; `Strict-Transport-Security`
+/// only when the request reached the browser over https (own TLS, or a trusted proxy that says so)
+/// and `server.hsts` is not `false`; and the `Secure` flag to every cookie of such a request.
+pub async fn security_headers(
+    State(edge): State<Arc<Edge>>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<PeerAddr>>()
+        .map(|ConnectInfo(PeerAddr(addr))| *addr);
+    let info = edge.inspect(peer, req.headers());
+    edge.strip_untrusted_login_headers(req.headers_mut(), &info);
+    let https = info.https;
+    req.extensions_mut().insert(info);
     let mut response = next.run(req).await;
     let headers = response.headers_mut();
     for (name, value) in STATIC_HEADERS {
@@ -67,10 +73,12 @@ pub async fn security_headers(State(hsts): State<Arc<bool>>, req: Request, next:
         );
     }
     if https {
-        headers.insert(
-            HeaderName::from_static("strict-transport-security"),
-            HeaderValue::from_static(HSTS_VALUE),
-        );
+        if let Some(max_age) = edge.hsts_max_age
+            && let Ok(value) = HeaderValue::from_str(&format!("max-age={max_age}"))
+        {
+            headers.insert(HeaderName::from_static("strict-transport-security"), value);
+        }
+        crate::edge::secure_cookies(headers);
     }
     response
 }
@@ -78,22 +86,6 @@ pub async fn security_headers(State(hsts): State<Arc<bool>>, req: Request, next:
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn forwarded_proto_parsing() {
-        let h = |v: &str| {
-            let mut m = HeaderMap::new();
-            m.insert("x-forwarded-proto", HeaderValue::from_str(v).unwrap());
-            m
-        };
-        assert!(forwarded_https(&h("https")));
-        assert!(forwarded_https(&h("HTTPS")));
-        assert!(forwarded_https(&h(" https , http")));
-        assert!(!forwarded_https(&h("http")));
-        assert!(!forwarded_https(&h("http, https")));
-        assert!(!forwarded_https(&h("httpss")));
-        assert!(!forwarded_https(&HeaderMap::new()));
-    }
 
     #[test]
     fn policy_is_strict() {

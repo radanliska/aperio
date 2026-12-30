@@ -36,6 +36,7 @@ async fn client() -> (EsClient, Seen) {
             base_url: format!("http://{addr}"),
             insecure: false,
             ca_pem: None,
+            client_identity: None,
         },
         ClientOptions::default(),
     )

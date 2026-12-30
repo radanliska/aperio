@@ -101,7 +101,9 @@
 
   {#if auth.loginRequired && auth.user}
     <span class="user" title="Signed in as {auth.user}">{auth.user}</span>
-    <button type="button" onclick={() => auth.logout()}><SignOutIcon />Sign out</button>
+    {#if auth.provider !== 'proxy' || auth.logoutUrl}
+      <button type="button" onclick={() => auth.logout()}><SignOutIcon />Sign out</button>
+    {/if}
   {:else if auth.loginRequired && auth.state === 'anon' && auth.browse}
     <a class="signin" data-testid="app-signin" href={loginHash(router.hash)} title="Sign in to the application (needed for clusters that use the application login)">Sign in</a>
   {/if}

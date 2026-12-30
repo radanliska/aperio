@@ -6,4 +6,10 @@ export type ClustersResponse = { clusters: Array<ClusterInfo>, safeguards: Safeg
 /**
  * False when the server has no application login (`auth.provider = "none"`).
  */
-login_required: boolean, };
+login_required: boolean, 
+/**
+ * Whether the application login's password is also an Elasticsearch password, so that a
+ * cluster can use mode `login`: true for LDAP, false for local accounts, a proxy login and
+ * OpenID Connect.
+ */
+login_forwards_credentials: boolean, };

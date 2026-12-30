@@ -1,0 +1,55 @@
+# Elasticsearch 8 that REQUIRES a client certificate (mutual TLS) and maps it to a role through a PKI
+# realm, for trying the `client_cert_file` / `client_key_file` settings of a cluster. A TEST stack: it
+# is an overlay of compose.yaml (same project), behind the profile `pki`, so the plain
+# `docker compose -f docker/compose.yaml up -d` is unaffected. Written, but not yet run against a
+# live Elasticsearch: see the notes in docs/DEPLOYMENT.md (7.4).
+#
+# Only ONE Elasticsearch cluster runs at a time (the Docker VM is small): stop the dev stack first
+# (`scripts/stack.sh down`), then
+#   docker/gen-pki-certs.sh                                   # once: test CAs and client certificates
+#   docker compose -f docker/compose.yaml -f docker/compose.pki.yaml --profile pki up -d es8-pki
+#   docker/setup-pki.sh                                       # once: maps the certificate to a role
+# https://localhost:9204 answers only to a client that presents docker/certs/pki/client.crt, as user
+# `aperio-client` (PKI realm `pki1`, role mapped to superuser), or as `elastic` / changeme with the
+# certificate. Aperio: docker/aperio.docker-pki.toml. Stop it again with `scripts/stack.sh down`
+# or `docker compose -f docker/compose.yaml -f docker/compose.pki.yaml --profile pki stop es8-pki`.
+#
+# Test the connection doctor against it with the other certificates of gen-pki-certs.sh: none
+# (server requires a certificate), untrusted.crt (rejected), expired.crt (expired).
+name: aperio-dev
+
+services:
+  es8-pki:
+    profiles: ["pki"]
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.12
+    environment:
+      discovery.type: single-node
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-changeme}
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+      xpack.license.self_generated.type: trial
+      # TLS of the HTTP layer asks every client for a certificate and trusts the CA of docker/certs/pki.
+      xpack.security.http.ssl.client_authentication: required
+      xpack.security.http.ssl.certificate_authorities: /usr/share/elasticsearch/config/pki/client-ca.pem
+      # The PKI realm turns the certificate's CN into the user name (`aperio-client`).
+      xpack.security.authc.realms.pki.pki1.order: "2"
+      xpack.security.authc.realms.pki.pki1.certificate_authorities: /usr/share/elasticsearch/config/pki/client-ca.pem
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+    ports: ["127.0.0.1:9204:9200"]
+    volumes:
+      - es8-pki-data:/usr/share/elasticsearch/data
+      - es8-pki-config:/usr/share/elasticsearch/config
+      # Bind mounts inside the config volume.
+      - ./certs/pki/client-ca.pem:/usr/share/elasticsearch/config/pki/client-ca.pem:ro
+      - ./certs/pki/client.crt:/usr/share/elasticsearch/config/pki/client.crt:ro
+      - ./certs/pki/client.key:/usr/share/elasticsearch/config/pki/client.key:ro
+    healthcheck:
+      # The health check needs the certificate as well, now that the server requires one.
+      test: ["CMD-SHELL", "curl -sk --cert /usr/share/elasticsearch/config/pki/client.crt --key /usr/share/elasticsearch/config/pki/client.key -u elastic:$${ELASTIC_PASSWORD} https://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  es8-pki-data:
+  es8-pki-config:

@@ -126,6 +126,8 @@ impl Config {
                 "cache.max_stale_secs must be 0 (off) or between 10 and 86400".into(),
             ));
         }
+        self.server.validate()?;
+        self.auth.validate(&self.server)?;
         self.console.validate()?;
         self.debug.validate()?;
         self.health_check.validate()?;
@@ -161,6 +163,24 @@ impl Config {
                     cluster.id
                 )));
             }
+            if cluster.client_cert_file.is_empty() != cluster.client_key_file.is_empty() {
+                return Err(ConfigError::Invalid(format!(
+                    "cluster {:?}: client_cert_file and client_key_file must be set together",
+                    cluster.id
+                )));
+            }
+            if !cluster.client_cert_file.is_empty()
+                && !cluster
+                    .url
+                    .trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("https://")
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "cluster {:?} sets a client certificate but its url is not https",
+                    cluster.id
+                )));
+            }
             if !self.safeguards.allow_insecure && cluster.insecure {
                 return Err(ConfigError::Invalid(format!(
                     "cluster {:?} sets insecure = true but safeguards.allow_insecure is false",
@@ -189,27 +209,32 @@ impl Config {
             .unwrap_or(false)
     }
 
-    /// [`Config::cluster_auth_modes_for`] for the two logins of before OpenID Connect:
-    /// `login_available` means a login by username and password (LDAP or `--dev-auth`).
+    /// [`Config::cluster_auth_modes_for`] for a plain yes or no: `login_available` means a login
+    /// by username and password that is also an Elasticsearch account (LDAP or `--dev-auth`).
     pub fn cluster_auth_modes(
         &self,
         login_available: bool,
     ) -> Result<Vec<ClusterAuthMode>, ConfigError> {
-        self.cluster_auth_modes_for(if login_available {
-            LoginSupport::Credentials
-        } else {
-            LoginSupport::None
-        })
+        self.cluster_auth_modes_for(
+            if login_available {
+                LoginSupport::Credentials
+            } else {
+                LoginSupport::None
+            },
+            "none",
+        )
     }
 
     /// The credentials mode of each predefined cluster, in config order, given what the
-    /// application login provides. A cluster without an `auth` key gets [`default_cluster_auth`].
-    /// A cluster that asks for `login` while there is no application login, or a login without a
-    /// password to forward (OpenID Connect), is an error: its credentials would have nowhere to
-    /// come from.
+    /// application login provides (`provider` names the login in the error message). A cluster
+    /// without an `auth` key gets [`default_cluster_auth`]. A cluster that asks for `login` while
+    /// there is no application login, or a login without an Elasticsearch password to forward
+    /// (OpenID Connect, local accounts, proxy login), is an error: its credentials would have
+    /// nowhere to come from. This is the one place that rule lives.
     pub fn cluster_auth_modes_for(
         &self,
         login: LoginSupport,
+        provider: &str,
     ) -> Result<Vec<ClusterAuthMode>, ConfigError> {
         self.clusters
             .iter()
@@ -225,9 +250,9 @@ impl Config {
                     }
                     Some(ClusterAuthMode::Login) if login == LoginSupport::Identity => {
                         return Err(ConfigError::Invalid(format!(
-                            "cluster {:?} sets auth = \"login\" but the application login is \
-                             OpenID Connect, which gives Aperio no Elasticsearch password to \
-                             forward: use auth = \"basic\" (the user types an Elasticsearch \
+                            "cluster {:?} sets auth = \"login\" but auth.provider is \
+                             {provider:?}, which has no Elasticsearch password to send to the \
+                             cluster: use auth = \"basic\" (the user types an Elasticsearch \
                              account for the cluster) or auth = \"none\" for it",
                             cluster.id
                         )));
@@ -267,10 +292,27 @@ pub struct ServerConfig {
     pub listen: String,
     pub base_path: String,
     pub session_key_file: Option<String>,
-    /// Send `Strict-Transport-Security` on responses to requests that arrived over https
-    /// (`X-Forwarded-Proto: https` from the TLS-terminating proxy). Off by default.
-    pub hsts: bool,
+    /// PEM certificate chain of the built-in TLS listener (leaf first). Set together with
+    /// `tls_key_file`; both empty (the default) serves plain http, for use behind a
+    /// TLS-terminating proxy.
+    pub tls_cert_file: String,
+    /// PEM private key (PKCS#8, PKCS#1, or SEC1) of `tls_cert_file`. Never passphrase-protected.
+    pub tls_key_file: String,
+    /// `Strict-Transport-Security` on responses to requests that arrived over https: the server's
+    /// own TLS, or a trusted proxy that reports https. Unset: on. `false` never sends it. (Before
+    /// 0.9.0 the default was off and the header was trusted from any client.)
+    pub hsts: Option<bool>,
+    /// `max-age` of the HSTS header in seconds (default one year). Never `includeSubDomains` or
+    /// `preload`.
+    pub hsts_max_age_secs: u32,
+    /// Reverse proxies whose `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, and
+    /// `Forwarded` headers are believed: CIDR ranges or single addresses, matched against the TCP
+    /// peer address. Empty (the default): those headers are ignored.
+    pub trusted_proxies: Vec<String>,
 }
+
+/// One year, the default of `server.hsts_max_age_secs`.
+pub const DEFAULT_HSTS_MAX_AGE_SECS: u32 = 31_536_000;
 
 impl Default for ServerConfig {
     fn default() -> Self {
@@ -278,8 +320,88 @@ impl Default for ServerConfig {
             listen: "0.0.0.0:9000".into(),
             base_path: "/".into(),
             session_key_file: None,
-            hsts: false,
+            tls_cert_file: String::new(),
+            tls_key_file: String::new(),
+            hsts: None,
+            hsts_max_age_secs: DEFAULT_HSTS_MAX_AGE_SECS,
+            trusted_proxies: Vec::new(),
         }
+    }
+}
+
+impl ServerConfig {
+    /// Whether the server terminates TLS itself.
+    pub fn tls_enabled(&self) -> bool {
+        !self.tls_cert_file.is_empty()
+    }
+
+    /// Whether `Strict-Transport-Security` may be sent (when the request is https).
+    pub fn hsts_enabled(&self) -> bool {
+        self.hsts.unwrap_or(true)
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        if self.tls_cert_file.is_empty() != self.tls_key_file.is_empty() {
+            return Err(ConfigError::Invalid(
+                "server.tls_cert_file and server.tls_key_file must be set together".into(),
+            ));
+        }
+        TrustedProxies::parse(&self.trusted_proxies, "server.trusted_proxies")?;
+        Ok(())
+    }
+}
+
+/// A list of reverse proxies, as CIDR ranges and single addresses. One concept for both
+/// `[server] trusted_proxies` (forwarded headers) and `[auth.proxy] trusted_proxies` (login
+/// headers). The match is always against the TCP peer address of the connection, never against a
+/// value a client can write into a header.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrustedProxies {
+    nets: Vec<ipnet::IpNet>,
+}
+
+impl TrustedProxies {
+    /// Parses `entries` (`10.0.0.0/8`, `192.168.1.5`, `fd00::/8`, `::1`). `key` names the setting
+    /// in the error message. A range that covers every address (`0.0.0.0/0`, `::/0`) is refused:
+    /// it would make the list trust every client.
+    pub fn parse(entries: &[String], key: &str) -> Result<Self, ConfigError> {
+        let mut nets = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let text = entry.trim();
+            let net = if text.contains('/') {
+                text.parse::<ipnet::IpNet>().ok()
+            } else {
+                text.trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .parse::<std::net::IpAddr>()
+                    .ok()
+                    .map(ipnet::IpNet::from)
+            };
+            let Some(net) = net else {
+                return Err(ConfigError::Invalid(format!(
+                    "{key}: {entry:?} is not an IP address or a CIDR range"
+                )));
+            };
+            if net.prefix_len() == 0 {
+                return Err(ConfigError::Invalid(format!(
+                    "{key}: {entry:?} matches every address, which would trust every client; \
+                     list the addresses of your proxies"
+                )));
+            }
+            nets.push(net.trunc());
+        }
+        Ok(Self { nets })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nets.is_empty()
+    }
+
+    /// Whether `ip` is one of the proxies. An IPv4-mapped IPv6 address (what a dual-stack socket
+    /// reports for an IPv4 peer) counts as the IPv4 address.
+    pub fn contains(&self, ip: std::net::IpAddr) -> bool {
+        let ip = ip.to_canonical();
+        self.nets.iter().any(|net| net.contains(&ip))
     }
 }
 
@@ -1041,12 +1163,17 @@ impl Default for DebugConfig {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AuthConfig {
-    /// `"ldap"`, `"oidc"`, or `"none"`. Unset: `ldap` when an `[auth.ldap]` section exists (so an
-    /// upgraded file keeps its login screen), otherwise `none`. A bare `[auth.oidc]` section does
-    /// not switch the login on: OpenID Connect has to be named.
+    /// `"ldap"`, `"local"`, `"proxy"`, `"oidc"`, or `"none"`. Unset: `ldap` when an `[auth.ldap]`
+    /// section exists (so an upgraded file keeps its login screen), otherwise `none`. A bare
+    /// `[auth.oidc]`, `[auth.proxy]` or `[auth.local]` section does not switch a login on (the
+    /// provider has to be named).
     pub provider: Option<String>,
     pub ldap: Option<LdapConfig>,
     pub oidc: Option<OidcConfig>,
+    /// `provider = "proxy"`: the user comes from headers set by an authenticating reverse proxy.
+    pub proxy: Option<ProxyConfig>,
+    /// `provider = "local"`: users and Argon2id password hashes in this file.
+    pub local: Option<LocalConfig>,
 }
 
 /// The application login providers `auth.provider` can name.
@@ -1055,6 +1182,10 @@ pub enum ProviderKind {
     Ldap,
     /// Single sign-on with an OpenID Connect identity provider (authorization code with PKCE).
     Oidc,
+    /// Users and Argon2id password hashes in the config file.
+    Local,
+    /// The user comes from headers of a trusted authenticating reverse proxy.
+    Proxy,
     /// No application login at all.
     None,
 }
@@ -1065,10 +1196,10 @@ pub enum ProviderKind {
 pub enum LoginSupport {
     /// No application login.
     None,
-    /// A login by username and password (LDAP, `--dev-auth`): `login` clusters get that account.
+    /// A login by username and password that is also an Elasticsearch account (LDAP, `--dev-auth`): `login` clusters get that account.
     Credentials,
     /// A login that proves who the user is but hands over no Elasticsearch password (OpenID
-    /// Connect): a cluster in mode `login` cannot work.
+    /// Connect, local accounts, proxy login): a cluster in mode `login` cannot work.
     Identity,
 }
 
@@ -1085,9 +1216,11 @@ impl ProviderKind {
         match name {
             "ldap" => Ok(Self::Ldap),
             "oidc" => Ok(Self::Oidc),
+            "local" => Ok(Self::Local),
+            "proxy" => Ok(Self::Proxy),
             "none" => Ok(Self::None),
             other => Err(ConfigError::Invalid(format!(
-                "unsupported auth.provider {other:?} (use \"ldap\", \"oidc\" or \"none\")"
+                "unsupported auth.provider {other:?} (use \"ldap\", \"local\", \"proxy\", \"oidc\" or \"none\")"
             ))),
         }
     }
@@ -1096,13 +1229,59 @@ impl ProviderKind {
     pub fn login_support(self) -> LoginSupport {
         match self {
             Self::Ldap => LoginSupport::Credentials,
-            Self::Oidc => LoginSupport::Identity,
+            // No password reaches Elasticsearch from these: a local account's password is
+            // checked against the config file, a proxy login has none, OpenID Connect sends the
+            // user to an identity provider.
+            Self::Oidc | Self::Local | Self::Proxy => LoginSupport::Identity,
             Self::None => LoginSupport::None,
         }
     }
 }
 
 impl AuthConfig {
+    /// Checks the sections of the providers. Whether the provider the command line selects
+    /// instead of `provider` is complete is checked by the provider's own constructor.
+    fn validate(&self, server: &ServerConfig) -> Result<(), ConfigError> {
+        // An unknown provider is reported where the provider is chosen (`--dev-auth` never
+        // looks at it), so it is not an error of the file as such.
+        let Ok(kind) = self.kind() else {
+            return Ok(());
+        };
+        for (present, section, wanted) in [
+            (self.proxy.is_some(), "[auth.proxy]", ProviderKind::Proxy),
+            (self.local.is_some(), "[auth.local]", ProviderKind::Local),
+        ] {
+            if present && matches!(kind, ProviderKind::None) {
+                return Err(ConfigError::Invalid(format!(
+                    "{section} is present but auth.provider is not set to \"{wanted}\": set it, \
+                     or remove the section (a login must never be switched off by accident)"
+                )));
+            }
+        }
+        match kind {
+            ProviderKind::Proxy => {
+                let proxy = self.proxy.as_ref().ok_or_else(|| {
+                    ConfigError::Invalid(
+                        "auth.provider \"proxy\" needs an [auth.proxy] section with trusted_proxies"
+                            .into(),
+                    )
+                })?;
+                proxy.validate(server)?;
+            }
+            ProviderKind::Local => {
+                let local = self.local.as_ref().ok_or_else(|| {
+                    ConfigError::Invalid(
+                        "auth.provider \"local\" needs at least one [[auth.local.users]] entry"
+                            .into(),
+                    )
+                })?;
+                local.validate()?;
+            }
+            ProviderKind::Ldap | ProviderKind::Oidc | ProviderKind::None => {}
+        }
+        Ok(())
+    }
+
     /// The configured provider. When `provider` is not set: `ldap` if an `[auth.ldap]` section
     /// exists, otherwise `none`.
     pub fn kind(&self) -> Result<ProviderKind, ConfigError> {
@@ -1119,6 +1298,8 @@ impl AuthConfig {
         match self.kind() {
             Ok(ProviderKind::Ldap) => "ldap".to_owned(),
             Ok(ProviderKind::Oidc) => "oidc".to_owned(),
+            Ok(ProviderKind::Local) => "local".to_owned(),
+            Ok(ProviderKind::Proxy) => "proxy".to_owned(),
             Ok(ProviderKind::None) => "none".to_owned(),
             Err(_) => self.provider.clone().unwrap_or_default(),
         }
@@ -1136,6 +1317,242 @@ pub struct LdapConfig {
     /// Custom CA bundle for LDAPS (company or local certificate).
     #[serde(default)]
     pub ca_file: String,
+}
+
+/// `[auth.proxy]`: login by a trusted authenticating reverse proxy (oauth2-proxy, Authelia,
+/// an Apache or nginx module, an ingress with external auth).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProxyConfig {
+    /// Header carrying the user name.
+    pub user_header: String,
+    /// Header carrying the groups of the user (informational: Elasticsearch decides access).
+    pub groups_header: String,
+    /// Separator of the values in `groups_header`.
+    pub groups_separator: String,
+    /// Header carrying the e-mail address (informational).
+    pub email_header: String,
+    /// The proxies whose connection is believed. Empty: the `[server] trusted_proxies` list
+    /// applies; both empty is refused at start.
+    pub trusted_proxies: Vec<String>,
+    /// Where the browser goes after "Sign out" (the proxy's sign-out address). Empty: the user
+    /// menu has no sign-out entry.
+    pub logout_url: String,
+}
+
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self {
+            user_header: "X-Forwarded-User".into(),
+            groups_header: String::new(),
+            groups_separator: ",".into(),
+            email_header: String::new(),
+            trusted_proxies: Vec::new(),
+            logout_url: String::new(),
+        }
+    }
+}
+
+/// `[auth.local]`: accounts kept in the config file.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LocalConfig {
+    pub users: Vec<LocalUser>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalUser {
+    pub name: String,
+    /// Argon2id hash in PHC string format (`$argon2id$v=19$m=...`), made with `aperio hash-password`.
+    pub password_hash: String,
+    #[serde(default)]
+    pub groups: Vec<String>,
+}
+
+/// Whether `name` is a valid HTTP header name (an RFC 9110 token).
+fn is_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 100
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
+
+/// Headers that already mean something to the server or the network and must not be taken for a
+/// user name.
+const RESERVED_HEADERS: &[&str] = &[
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "set-cookie",
+    "host",
+    "content-length",
+    "content-type",
+    "transfer-encoding",
+    "connection",
+    "upgrade",
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-proto",
+    "x-forwarded-host",
+    "x-requested-with",
+];
+
+impl ProxyConfig {
+    /// The header names, lower-cased (HTTP header names are case-insensitive).
+    pub fn user_header_lower(&self) -> String {
+        self.user_header.trim().to_ascii_lowercase()
+    }
+
+    pub fn groups_header_lower(&self) -> Option<String> {
+        let name = self.groups_header.trim().to_ascii_lowercase();
+        (!name.is_empty()).then_some(name)
+    }
+
+    pub fn email_header_lower(&self) -> Option<String> {
+        let name = self.email_header.trim().to_ascii_lowercase();
+        (!name.is_empty()).then_some(name)
+    }
+
+    /// Validates the section and returns the proxies the login headers are believed from: this
+    /// section's `trusted_proxies`, else `server.trusted_proxies`. Both empty is an error: a
+    /// proxy login that believes anyone would let any client sign in as any user.
+    pub fn validate(&self, server: &ServerConfig) -> Result<TrustedProxies, ConfigError> {
+        let invalid = |msg: String| Err(ConfigError::Invalid(msg));
+        let user = self.user_header_lower();
+        if !is_header_name(&user) {
+            return invalid(format!(
+                "auth.proxy.user_header {:?} is not a valid header name",
+                self.user_header
+            ));
+        }
+        let mut names = vec![user];
+        for (key, value) in [
+            ("groups_header", self.groups_header_lower()),
+            ("email_header", self.email_header_lower()),
+        ] {
+            if let Some(name) = value {
+                if !is_header_name(&name) {
+                    return invalid(format!("auth.proxy.{key} is not a valid header name"));
+                }
+                names.push(name);
+            }
+        }
+        if let Some(reserved) = names
+            .iter()
+            .find(|n| RESERVED_HEADERS.contains(&n.as_str()))
+        {
+            return invalid(format!(
+                "auth.proxy: the header {reserved:?} carries something else (a credential, the \
+                 request framing, or a forwarding fact) and cannot name the user"
+            ));
+        }
+        let distinct: std::collections::HashSet<&String> = names.iter().collect();
+        if distinct.len() != names.len() {
+            return invalid("auth.proxy header names must differ from each other".into());
+        }
+        if self.groups_header_lower().is_some() && self.groups_separator.is_empty() {
+            return invalid("auth.proxy.groups_separator must not be empty".into());
+        }
+        if !self.logout_url.is_empty() {
+            let url = &self.logout_url;
+            let ok =
+                (url.starts_with("https://") || url.starts_with("http://") || url.starts_with('/'))
+                    && !url.starts_with("//")
+                    && !url.chars().any(|c| c.is_control() || c.is_whitespace());
+            if !ok {
+                return invalid(
+                    "auth.proxy.logout_url must be an http(s) URL or a path starting with a single /"
+                        .into(),
+                );
+            }
+        }
+        let own = TrustedProxies::parse(&self.trusted_proxies, "auth.proxy.trusted_proxies")?;
+        let trusted = if own.is_empty() {
+            TrustedProxies::parse(&server.trusted_proxies, "server.trusted_proxies")?
+        } else {
+            own
+        };
+        if trusted.is_empty() {
+            return invalid(
+                "auth.provider \"proxy\" needs auth.proxy.trusted_proxies (or server.trusted_proxies): \
+                 the user header is only believed from those addresses, and an empty list would \
+                 let any client sign in as anyone"
+                    .into(),
+            );
+        }
+        Ok(trusted)
+    }
+}
+
+/// Longest user name and hash accepted in `[[auth.local.users]]`.
+const MAX_LOCAL_NAME: usize = 256;
+
+impl LocalConfig {
+    fn validate(&self) -> Result<(), ConfigError> {
+        let invalid = |msg: String| Err(ConfigError::Invalid(msg));
+        if self.users.is_empty() {
+            return invalid(
+                "auth.provider \"local\" needs at least one [[auth.local.users]] entry".into(),
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        for user in &self.users {
+            let name = user.name.as_str();
+            if name.is_empty()
+                || name.len() > MAX_LOCAL_NAME
+                || name != name.trim()
+                || name.chars().any(|c| c.is_control() || c == ':')
+            {
+                return invalid(format!(
+                    "auth.local.users: name {name:?} must be 1 to {MAX_LOCAL_NAME} characters, \
+                     without control characters, ':' or surrounding spaces"
+                ));
+            }
+            if !seen.insert(name.to_lowercase()) {
+                return invalid(format!(
+                    "auth.local.users: duplicate name {name:?} (names are compared without regard to case)"
+                ));
+            }
+            if !user.password_hash.starts_with("$argon2id$") {
+                return invalid(format!(
+                    "auth.local.users: the password_hash of {name:?} must be an Argon2id hash in \
+                     PHC format ($argon2id$...); make one with `aperio hash-password`"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for ProviderKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Ldap => "ldap",
+            Self::Oidc => "oidc",
+            Self::Local => "local",
+            Self::Proxy => "proxy",
+            Self::None => "none",
+        })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1156,6 +1573,14 @@ pub struct ClusterConfig {
     pub insecure: bool,
     #[serde(default)]
     pub ca_file: String,
+    /// PEM client certificate (chain, leaf first) presented to the cluster when it asks for one
+    /// (mutual TLS: `xpack.security.http.ssl.client_authentication`). Set together with
+    /// `client_key_file`; only for predefined clusters, never for a typed URL.
+    #[serde(default)]
+    pub client_cert_file: String,
+    /// PEM private key of `client_cert_file`. A passphrase-protected key is not supported.
+    #[serde(default)]
+    pub client_key_file: String,
     /// Where requests to this cluster get their credentials: `login`, `basic`, or `none`. When
     /// absent: `login` with an application login (LDAP), otherwise `basic` (see
     /// [`default_cluster_auth`]).
@@ -1356,15 +1781,207 @@ ca_file = ""
     }
 
     #[test]
-    fn hsts_is_off_by_default_and_configurable() {
-        assert!(!Config::from_toml("").unwrap().server.hsts);
-        assert!(
-            Config::from_toml("[server]\nhsts = true")
-                .unwrap()
-                .server
-                .hsts
-        );
+    fn hsts_is_on_when_https_and_configurable() {
+        let default = Config::from_toml("").unwrap().server;
+        assert_eq!(default.hsts, None);
+        assert!(default.hsts_enabled());
+        assert_eq!(default.hsts_max_age_secs, DEFAULT_HSTS_MAX_AGE_SECS);
+        assert!(!default.tls_enabled());
+        let off = Config::from_toml("[server]\nhsts = false\nhsts_max_age_secs = 600").unwrap();
+        assert!(!off.server.hsts_enabled());
+        assert_eq!(off.server.hsts_max_age_secs, 600);
         assert!(Config::from_toml("[server]\nhsts = \"yes\"").is_err());
+    }
+
+    #[test]
+    fn tls_files_come_as_a_pair() {
+        let on = Config::from_toml("[server]\ntls_cert_file = \"c.pem\"\ntls_key_file = \"k.pem\"")
+            .unwrap();
+        assert!(on.server.tls_enabled());
+        for bad in [
+            "[server]\ntls_cert_file = \"c.pem\"",
+            "[server]\ntls_key_file = \"k.pem\"",
+        ] {
+            assert!(Config::from_toml(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn trusted_proxies_parse_and_match_the_peer() {
+        let list = |entries: &[&str]| {
+            TrustedProxies::parse(
+                &entries.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+                "test",
+            )
+        };
+        let t = list(&[
+            "10.0.0.0/8",
+            "192.168.1.5",
+            "fd00::/8",
+            "::1",
+            "[2001:db8::7]",
+        ])
+        .unwrap();
+        for yes in [
+            "10.1.2.3",
+            "192.168.1.5",
+            "fd00::9",
+            "::1",
+            "2001:db8::7",
+            "::ffff:10.0.0.9",
+        ] {
+            assert!(t.contains(yes.parse().unwrap()), "{yes}");
+        }
+        for no in [
+            "11.0.0.1",
+            "192.168.1.6",
+            "fe80::1",
+            "2001:db8::8",
+            "::ffff:11.0.0.9",
+        ] {
+            assert!(!t.contains(no.parse().unwrap()), "{no}");
+        }
+        assert!(list(&[]).unwrap().is_empty());
+        for bad in [
+            "nope",
+            "10.0.0.0/33",
+            "0.0.0.0/0",
+            "::/0",
+            "",
+            "example.com",
+        ] {
+            assert!(list(&[bad]).is_err(), "{bad}");
+        }
+        // A host part in a range is cut off.
+        assert!(
+            list(&["10.1.2.3/8"])
+                .unwrap()
+                .contains("10.9.9.9".parse().unwrap())
+        );
+        assert!(Config::from_toml("[server]\ntrusted_proxies = [\"x\"]").is_err());
+    }
+
+    #[test]
+    fn client_certificate_settings_are_validated() {
+        let cluster = |extra: &str, url: &str| {
+            format!("[[clusters]]\nid = \"a\"\nname = \"A\"\nurl = \"{url}\"\n{extra}")
+        };
+        let pair = "client_cert_file = \"c.pem\"\nclient_key_file = \"k.pem\"\n";
+        let ok = Config::from_toml(&cluster(pair, "https://es:9200")).unwrap();
+        assert_eq!(ok.clusters[0].client_cert_file, "c.pem");
+        assert!(
+            Config::from_toml(&cluster("", "https://es:9200"))
+                .unwrap()
+                .clusters[0]
+                .client_key_file
+                .is_empty()
+        );
+        assert!(
+            Config::from_toml(&cluster("client_cert_file = \"c.pem\"\n", "https://es")).is_err()
+        );
+        assert!(
+            Config::from_toml(&cluster("client_key_file = \"k.pem\"\n", "https://es")).is_err()
+        );
+        assert!(Config::from_toml(&cluster(pair, "http://es:9200")).is_err());
+    }
+
+    #[test]
+    fn proxy_provider_section_is_validated() {
+        let proxy = |body: &str| format!("[auth]\nprovider = \"proxy\"\n[auth.proxy]\n{body}");
+        let ok = Config::from_toml(&proxy("trusted_proxies = [\"10.0.0.0/8\"]")).unwrap();
+        assert_eq!(ok.auth.kind().unwrap(), ProviderKind::Proxy);
+        let section = ok.auth.proxy.as_ref().unwrap();
+        assert_eq!(section.user_header_lower(), "x-forwarded-user");
+        assert_eq!(section.groups_separator, ",");
+        // The server-wide list stands in for an empty one.
+        let shared = Config::from_toml(
+            "[server]\ntrusted_proxies = [\"10.0.0.1\"]\n[auth]\nprovider = \"proxy\"\n[auth.proxy]\n",
+        );
+        assert!(shared.is_ok(), "{shared:?}");
+        for bad in [
+            // Empty list everywhere: the header would be believed from anyone.
+            proxy(""),
+            "[auth]\nprovider = \"proxy\"".to_owned(),
+            proxy("trusted_proxies = [\"10.0.0.0/8\"]\nuser_header = \"X User\""),
+            proxy("trusted_proxies = [\"10.0.0.0/8\"]\nuser_header = \"\""),
+            proxy("trusted_proxies = [\"10.0.0.0/8\"]\nuser_header = \"Authorization\""),
+            proxy("trusted_proxies = [\"10.0.0.0/8\"]\nemail_header = \"Cookie\""),
+            proxy("trusted_proxies = [\"10.0.0.0/8\"]\ngroups_header = \"X-Forwarded-User\""),
+            proxy(
+                "trusted_proxies = [\"10.0.0.0/8\"]\ngroups_header = \"g\"\ngroups_separator = \"\"",
+            ),
+            proxy("trusted_proxies = [\"10.0.0.0/8\"]\nlogout_url = \"javascript:alert(1)\""),
+            proxy("trusted_proxies = [\"10.0.0.0/8\"]\nlogout_url = \"//evil.example\""),
+            // A section without the provider would leave the server open.
+            "[auth.proxy]\ntrusted_proxies = [\"10.0.0.0/8\"]".to_owned(),
+        ] {
+            assert!(Config::from_toml(&bad).is_err(), "{bad}");
+        }
+        let url = Config::from_toml(&proxy(
+            "trusted_proxies = [\"10.0.0.0/8\"]\nlogout_url = \"/oauth2/sign_out\"",
+        ));
+        assert!(url.is_ok());
+    }
+
+    #[test]
+    fn local_provider_section_is_validated() {
+        let hash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
+        let users = |body: &str| format!("[auth]\nprovider = \"local\"\n{body}");
+        let one = format!(
+            "[[auth.local.users]]\nname = \"alice\"\npassword_hash = \"{hash}\"\ngroups = [\"ops\"]\n"
+        );
+        let ok = Config::from_toml(&users(&one)).unwrap();
+        assert_eq!(ok.auth.kind().unwrap(), ProviderKind::Local);
+        assert_eq!(ok.auth.local.as_ref().unwrap().users[0].groups, ["ops"]);
+        let dup =
+            format!("{one}[[auth.local.users]]\nname = \"Alice\"\npassword_hash = \"{hash}\"\n");
+        for bad in [
+            users(""),
+            users(&dup),
+            users("[[auth.local.users]]\nname = \"bob\"\npassword_hash = \"plain\"\n"),
+            users(
+                "[[auth.local.users]]\nname = \"bob\"\npassword_hash = \"$argon2i$v=19$m=1,t=1,p=1$a$b\"\n",
+            ),
+            users(&format!(
+                "[[auth.local.users]]\nname = \"a:b\"\npassword_hash = \"{hash}\"\n"
+            )),
+            users(&format!(
+                "[[auth.local.users]]\nname = \"\"\npassword_hash = \"{hash}\"\n"
+            )),
+            one.clone(),
+        ] {
+            assert!(Config::from_toml(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn login_mode_needs_a_provider_that_has_a_password_to_forward() {
+        let config = Config::from_toml(
+            "[[clusters]]\nid = \"a\"\nname = \"A\"\nurl = \"https://a\"\nauth = \"login\"\n\
+             [[clusters]]\nid = \"b\"\nname = \"B\"\nurl = \"https://b\"\n",
+        )
+        .unwrap();
+        assert!(
+            config
+                .cluster_auth_modes_for(LoginSupport::Identity, "local")
+                .is_err()
+        );
+        let ok = Config::from_toml("[[clusters]]\nid = \"b\"\nname = \"B\"\nurl = \"https://b\"\n")
+            .unwrap();
+        assert_eq!(
+            ok.cluster_auth_modes_for(LoginSupport::Identity, "proxy")
+                .unwrap(),
+            [ClusterAuthMode::Basic]
+        );
+        assert_eq!(
+            ok.cluster_auth_modes_for(LoginSupport::Credentials, "ldap")
+                .unwrap(),
+            [ClusterAuthMode::Login]
+        );
+        for kind in [ProviderKind::Local, ProviderKind::Proxy, ProviderKind::Oidc] {
+            assert_eq!(kind.login_support(), LoginSupport::Identity);
+        }
+        assert_eq!(ProviderKind::None.login_support(), LoginSupport::None);
     }
 
     #[test]
@@ -1504,18 +2121,19 @@ insecure = true
     fn login_clusters_are_refused_with_an_oidc_login() {
         let config = Config::from_toml(TWO_CLUSTERS).unwrap();
         let err = config
-            .cluster_auth_modes_for(LoginSupport::Identity)
+            .cluster_auth_modes_for(LoginSupport::Identity, "oidc")
             .unwrap_err()
             .to_string();
         assert!(
-            err.contains("\"d\"") && err.contains("OpenID Connect") && err.contains("basic"),
+            err.contains("\"d\"") && err.contains("\"oidc\"") && err.contains("basic"),
             "{err}"
         );
         // Without the `login` cluster, a cluster that names no mode is `basic`.
         let ok = Config::from_toml(&TWO_CLUSTERS.replace("auth = \"login\"", "auth = \"basic\""))
             .unwrap();
         assert_eq!(
-            ok.cluster_auth_modes_for(LoginSupport::Identity).unwrap(),
+            ok.cluster_auth_modes_for(LoginSupport::Identity, "oidc")
+                .unwrap(),
             [
                 ClusterAuthMode::Basic,
                 ClusterAuthMode::None,

@@ -41,6 +41,7 @@ async fn start(creds: Option<(&str, &str)>) -> (EsClient, Arc<AppState>) {
             base_url: url,
             insecure: false,
             ca_pem: None,
+            client_identity: None,
         },
         ClientOptions::default(),
     )

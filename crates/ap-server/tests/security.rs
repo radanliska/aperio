@@ -88,17 +88,15 @@ async fn every_kind_of_response_carries_the_security_headers() {
 }
 
 #[tokio::test]
-async fn hsts_only_when_enabled_and_forwarded_as_https() {
-    let on = dev_harness("[server]\nhsts = true").await;
-    let r = on
-        .get_with("/healthz", &[("x-forwarded-proto", "https")])
-        .await;
+async fn hsts_only_when_a_trusted_proxy_reports_https() {
+    let https = [("x-forwarded-proto", "https")];
+    let trusted = "[server]\ntrusted_proxies = [\"10.0.0.0/8\"]";
+    let on = dev_harness(trusted).await.with_peer("10.0.0.5");
+    let r = on.get_with("/healthz", &https).await;
     assert_eq!(hdr(&r, "strict-transport-security"), HSTS_VALUE);
     assert_eq!(HSTS_VALUE, "max-age=31536000");
     // Also on API errors.
-    let r = on
-        .get_with("/api/auth/me", &[("x-forwarded-proto", "https")])
-        .await;
+    let r = on.get_with("/api/auth/me", &https).await;
     assert!(r.header("strict-transport-security").is_some());
     for proto in [None, Some("http"), Some("http, https"), Some("ftp")] {
         let headers: Vec<(&str, &str)> = proto
@@ -111,12 +109,37 @@ async fn hsts_only_when_enabled_and_forwarded_as_https() {
             "{proto:?}: HSTS over a connection that is not https"
         );
     }
-    // Default: off even behind an https proxy.
-    let off = dev_harness("").await;
-    let r = off
-        .get_with("/healthz", &[("x-forwarded-proto", "https")])
-        .await;
+    // The same header from a peer that is not a trusted proxy (or from no known peer at all) is
+    // a client's claim, not a fact: no HSTS.
+    for peer in [Some("203.0.113.9"), None] {
+        let mut h = dev_harness(trusted).await;
+        if let Some(ip) = peer {
+            h = h.with_peer(ip);
+        }
+        let r = h.get_with("/healthz", &https).await;
+        assert!(r.header("strict-transport-security").is_none(), "{peer:?}");
+    }
+    // Without a trusted proxy list, even `hsts = true` (the 0.8 way to switch it on) sends nothing.
+    let none = dev_harness("[server]\nhsts = true")
+        .await
+        .with_peer("10.0.0.5");
+    let r = none.get_with("/healthz", &https).await;
     assert!(r.header("strict-transport-security").is_none());
+    // `hsts = false` switches it off behind a trusted proxy; the age is configurable.
+    let off = dev_harness(&format!("{trusted}\nhsts = false"))
+        .await
+        .with_peer("10.0.0.5");
+    assert!(
+        off.get_with("/healthz", &https)
+            .await
+            .header("strict-transport-security")
+            .is_none()
+    );
+    let short = dev_harness(&format!("{trusted}\nhsts_max_age_secs = 600"))
+        .await
+        .with_peer("10.0.0.5");
+    let r = short.get_with("/healthz", &https).await;
+    assert_eq!(hdr(&r, "strict-transport-security"), "max-age=600");
 }
 
 // ------------------------------------------------------------------ static files

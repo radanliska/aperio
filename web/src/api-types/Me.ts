@@ -12,4 +12,21 @@ username: string | null,
 /**
  * False when the server runs without an application login (`provider = "none"`).
  */
-login_required: boolean, };
+login_required: boolean, 
+/**
+ * The login provider when it is one that has no login form: `"proxy"` (the identity comes
+ * from a trusted reverse proxy). Absent for the form logins (LDAP, local accounts).
+ */
+provider?: string, 
+/**
+ * Where "Sign out" leads for a proxy login (`[auth.proxy] logout_url`).
+ */
+logout_url?: string, 
+/**
+ * The e-mail address a proxy login reported (informational).
+ */
+email?: string, 
+/**
+ * The groups a proxy or local login reported (informational: Elasticsearch decides access).
+ */
+groups?: Array<string>, };

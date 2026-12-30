@@ -27,6 +27,8 @@ const SECTIONS: &[(&str, &str)] = &[
     ("auth", "[auth]"),
     ("auth.ldap", "[auth.ldap]"),
     ("auth.oidc", "[auth.oidc]"),
+    ("auth.proxy", "[auth.proxy]"),
+    ("auth.local.users[]", "[[auth.local.users]]"),
     ("clusters[]", "[[clusters]]"),
     ("ca_bundles[]", "[[ca_bundles]]"),
 ];
@@ -81,9 +83,9 @@ fn every_documented_key_exists_and_every_key_is_documented() {
         let fields = struct_fields(header);
         assert!(!fields.is_empty(), "no fields learned for {header}");
         for field in fields {
-            // `auth` has nested tables: `ldap` and `oidc` are documented as `auth.ldap.*` and
-            // `auth.oidc.*`, not as keys.
-            if *prefix == "auth" && matches!(field.as_str(), "ldap" | "oidc") {
+            // `auth` has nested tables: `ldap`, `oidc`, `proxy`, and `local` are documented as
+            // `auth.ldap.*`, `auth.oidc.*`, `auth.proxy.*`, and `auth.local.users[].*`, not as keys.
+            if *prefix == "auth" && matches!(field.as_str(), "ldap" | "oidc" | "proxy" | "local") {
                 continue;
             }
             expected.insert(format!("{prefix}.{field}"));

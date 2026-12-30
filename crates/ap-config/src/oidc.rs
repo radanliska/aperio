@@ -57,8 +57,8 @@ pub struct OidcConfig {
     /// The public URL of the application, as the browser reaches it (scheme, host, and the path
     /// prefix of a reverse proxy; for example `https://aperio.example.com/aperio`). The callback
     /// is this URL plus [`CALLBACK_SUFFIX`]. Unset (and without `redirect_url`) the URL is taken
-    /// from the request (`X-Forwarded-Proto`, `X-Forwarded-Host`, `Host`), which is fine for a
-    /// first try but should be fixed in the file behind a proxy.
+    /// from the request (the scheme and host a proxy of `server.trusted_proxies` reports, else
+    /// `Host`), which is fine for a first try but should be fixed in the file behind a proxy.
     pub external_url: Option<String>,
     /// The full callback URL, when it cannot be derived from `external_url`. It has to end with
     /// [`CALLBACK_SUFFIX`].

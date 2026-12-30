@@ -35,11 +35,19 @@ class Auth {
    */
   browse = $state(false);
   /**
-   * How the login screen signs in (`GET api/ui`, public): a username and password form, or a button
-   * that leaves for the identity provider (single sign-on). Null until the server has answered;
-   * a failure to ask counts as the password form.
+   * How the login screen signs in (`GET api/ui`, public): a username and password form, a button
+   * that leaves for the identity provider (single sign-on), or no form at all (a proxy signs in).
+   * Null until the server has answered; a failure to ask counts as the password form.
    */
   loginInfo = $state.raw<LoginInfo | null>(null);
+  /**
+   * The login provider when it has no login form: `'proxy'` (a trusted reverse proxy signs users
+   * in and the server reads the identity from its headers). Null for the form logins and without a
+   * login. Learned from `GET api/auth/me`.
+   */
+  provider = $state<string | null>(null);
+  /** Where "Sign out" leads for a proxy login (`[auth.proxy] logout_url`); null when none is set. */
+  logoutUrl = $state<string | null>(null);
   /** Set when `init` could not reach the server. */
   error = $state.raw<unknown>(null);
 
@@ -62,6 +70,14 @@ class Auth {
       // Not `api.get`: the global 401 handler would go to the login screen before the cluster list
       // has been asked for (a public list keeps the visitor on the picker).
       const me = await request<Me>('api/auth/me', { noAuthRedirect: true });
+      if (isProxyWithoutIdentity(me)) {
+        // The proxy login answers 200 with no user when the request carried no trusted identity.
+        this.applyProxyMe(me);
+        this.browse = await this.probeBrowse();
+        this.state = 'anon';
+        if (!this.browse) this.handleUnauthorized();
+        return;
+      }
       this.applyMe(me);
     } catch (e) {
       if (e instanceof ApiError && e.isUnauthorized) {
@@ -113,6 +129,13 @@ class Auth {
   private async runSessionCheck(): Promise<boolean> {
     try {
       const me = await request<Me>('api/auth/me', { noAuthRedirect: true });
+      if (isProxyWithoutIdentity(me)) {
+        // The proxy no longer sends an identity: the same as an expired session.
+        this.applyProxyMe(me);
+        this.notice = 'session_ended_inactive';
+        this.handleUnauthorized();
+        return false;
+      }
       this.applyMe(me);
       return true;
     } catch (e) {
@@ -128,6 +151,8 @@ class Auth {
   private applyMe(me: Me): void {
     this.loginRequired = me.login_required !== false;
     this.user = this.loginRequired ? me.username : null;
+    this.provider = me.provider ?? null;
+    this.logoutUrl = me.logout_url ?? null;
     this.state = 'authed';
   }
 
@@ -151,6 +176,13 @@ class Auth {
     location.assign(apiUrl('api/auth/oidc/login', target ? { next: target } : undefined));
   }
 
+  private applyProxyMe(me: Me): void {
+    this.loginRequired = true;
+    this.user = null;
+    this.provider = me.provider ?? 'proxy';
+    this.logoutUrl = me.logout_url ?? null;
+  }
+
   /** Throws the ApiError (401 wrong credentials, 429 throttled, 503 directory down). */
   async login(username: string, password: string, next?: string): Promise<void> {
     const body: LoginRequest = { username, password };
@@ -165,6 +197,11 @@ class Auth {
 
   async logout(): Promise<void> {
     if (!this.loginRequired) return; // there is no application session to end
+    if (this.provider === 'proxy') {
+      // Aperio keeps no session of its own: signing out is the proxy's business.
+      if (this.logoutUrl) location.assign(this.logoutUrl);
+      return;
+    }
     let leaveFor: string | undefined;
     try {
       // 204, or 200 with the provider's end-session address when single sign-on ends there too.
@@ -194,6 +231,11 @@ class Auth {
     this.state = 'anon';
     if (router.route.name !== 'login') navigate(loginHash(router.hash), true);
   }
+}
+
+/** A proxy login that answered 200 without a user: the request carried no trusted identity. */
+function isProxyWithoutIdentity(me: Me): boolean {
+  return me.provider === 'proxy' && me.username === null && me.login_required !== false;
 }
 
 export const auth = new Auth();

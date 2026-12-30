@@ -49,6 +49,7 @@ pub async fn list(
             },
         },
         login_required: state.login_required(),
+        login_forwards_credentials: state.login_forwards_credentials(),
     }))
 }
 
