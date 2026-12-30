@@ -411,6 +411,18 @@ async fn the_table_lists_managed_indices_by_default_and_all_on_request() {
 }
 
 #[tokio::test]
+async fn only_unmanaged_lists_the_indices_without_a_policy() {
+    let (h, _mock) = setup(600, 78).await;
+    let w = ok(&h, "/api/c/mock/ilm/indices?only_unmanaged=true&limit=500").await;
+    assert!(w["matched"].as_u64().unwrap() > 0);
+    assert!(rows(&w).iter().all(|r| r["managed"] == false));
+    let r = h
+        .get("/api/c/mock/ilm/indices?only_unmanaged=true&only_errors=true")
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn filters_sort_and_paging_run_on_the_server() {
     let (h, _mock) = setup(600, 78).await;
     let all = ok(&h, "/api/c/mock/ilm/indices?limit=500").await;
