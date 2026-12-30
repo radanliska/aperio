@@ -66,3 +66,24 @@ test('the loading indicator of the Indices table keeps its text on one line', as
   const m = await measure();
   expect(m.h).toBeLessThan(m.lh * 1.6);
 });
+
+/**
+ * With `prefers-reduced-motion` the mark of the indicator does not pulse (no animation, a steady
+ * opacity), in both themes, while the text and the elapsed seconds stay.
+ */
+for (const scheme of ['light', 'dark'] as const) {
+  test(`${scheme} theme: the indicator does not animate with reduced motion`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: scheme });
+    await login(page);
+    await page.route(/\/indices\?/, async (route) => {
+      await new Promise((r) => setTimeout(r, 3_000));
+      await route.continue();
+    });
+    await page.goto(`./#/c/${CLUSTER}/indices`);
+    const bar = page.getByTestId('progressbar').first();
+    await expect(bar).toBeVisible();
+    const names = await bar.evaluate((el) => [...el.querySelectorAll('*'), el].map((n) => getComputedStyle(n).animationName).filter((a) => a !== 'none'));
+    expect(names).toEqual([]);
+    await expect(page.getByTestId('progress-phase').first()).toContainText('Loading');
+  });
+}

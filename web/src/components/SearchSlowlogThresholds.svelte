@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import type { SlowlogThresholdsResponse } from '../api-types/SlowlogThresholdsResponse';
   import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
@@ -82,7 +83,7 @@
     <button type="submit" disabled={loading} data-testid="thresholds-show">{TEXT.show}</button>
   </form>
   {#if problem}<p class="note problem" role="alert" data-testid="thresholds-problem">{problem}</p>{/if}
-  {#if loading}<p class="note" role="status">{TEXT.loading}</p>{/if}
+  {#if loading}<p class="note"><Loading text={TEXT.loading} /></p>{/if}
   {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
 
   {#if data}

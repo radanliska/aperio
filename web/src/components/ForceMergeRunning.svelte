@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // The force merges running now, one row per index, from GET forcemerge/running. It refreshes
   // itself (every 5 s while a merge runs, every 20 s otherwise, never in a hidden tab) and on the
   // "Refresh now" of the top bar. There is no overall percent and no time estimate on purpose (see
@@ -126,7 +127,7 @@
   {#if error && !data}
     <ErrorView {error} onretry={() => void load()} />
   {:else if !data}
-    <p class="muted pad">{TEXT.loading}</p>
+    <p class="muted pad"><Loading text={TEXT.loading} /></p>
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
     {#if data.stats_problem}

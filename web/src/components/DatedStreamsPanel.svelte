@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // Every group of dated data streams, a window at a time from the server (the check itself lists
   // only the first ten): the groups that still grow first, filters, sorting by every column, a list
   // of names to copy, a link to Data Streams, and a per-browser ignore list.
@@ -144,7 +145,7 @@
   {#if error && !page}
     <ErrorView {error} onretry={() => void load()} />
   {:else if !page}
-    <p class="note" role="status">{TEXT.loading}</p>
+    <p class="note"><Loading text={TEXT.loading} /></p>
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
     {#if page.groups.length === 0}

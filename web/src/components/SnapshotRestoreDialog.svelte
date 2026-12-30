@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // Restore a snapshot: which indices, how they are renamed, the options, a live preview from the
   // server (source -> target, and a warning for every index that already exists open, which
   // Elasticsearch refuses to restore over), then a review of the exact request, then Send. Focus is
@@ -201,7 +202,7 @@
           {#if previewError}
             <p class="bad" role="alert" data-testid="restore-preview-error">{TEXT.previewFailed(previewError)}</p>
           {:else if preview === null}
-            <p class="muted" role="status">{TEXT.previewLoading}</p>
+            <p class="muted"><Loading text={TEXT.previewLoading} /></p>
           {:else if summary}
             <p class="sum" role="status" aria-busy={previewing} data-testid="restore-summary">{TEXT.summary(summary.matched, preview.snapshot_indices)}</p>
             {#if preview.rename_error}<p class="warnline" data-testid="restore-rename-error">{preview.rename_error}</p>{/if}
