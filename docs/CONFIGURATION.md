@@ -50,7 +50,23 @@ Each table row is one key; the first column is `section.key`. Tables of arrays (
 | `server.listen` | string, `"0.0.0.0:9000"` | listen address, `ip:port` (a host name is not accepted). Overridden by `--listen` / `APERIO_LISTEN` |
 | `server.base_path` | string, `"/"` | URL prefix to serve under, for example `"/aperio/"`. Must start and end with `/`. Assets are relative and the API base comes from `document.baseURI`, so the proxy must pass the full path through unchanged (`DEPLOYMENT.md` section 8) |
 | `server.session_key_file` | string, unset | file with the session key: exactly 32 raw bytes, or base64 text (standard or URL-safe, padded or not). Used only when `APERIO_SESSION_KEY` is not set. Without any key a random one is generated at start with a warning: sessions then end at every restart and cannot be shared between replicas |
-| `server.hsts` | bool, `false` | send `Strict-Transport-Security: max-age=31536000` on responses to requests carrying `X-Forwarded-Proto: https`. The app speaks plain http behind the TLS-terminating proxy, so without that header from the proxy nothing is sent. No `includeSubDomains`, no `preload` |
+| `server.tls_cert_file` | string, `""` | PEM certificate chain (leaf first) of the built-in TLS listener. Set together with `server.tls_key_file`; both empty (the default) serves plain http, for use behind a TLS-terminating proxy. Read at start and again on `SIGHUP` (section 4.1.1) |
+| `server.tls_key_file` | string, `""` | PEM private key (PKCS#8, PKCS#1, or SEC1) of the certificate. A passphrase-protected key is refused with a message that shows how to decrypt it. A key file readable by group or others (anything beyond `0600`/`0400`) starts with a warning; the key is never logged |
+| `server.hsts` | bool, unset (on) | `Strict-Transport-Security` on responses to requests that arrived over https: through the server's own TLS, or through a trusted proxy (`server.trusted_proxies`) that reports `https`. Unset means on, `false` never sends it. Before 0.9.0 the default was off and `X-Forwarded-Proto` was believed from any client; now it is believed only from a trusted proxy |
+| `server.hsts_max_age_secs` | integer seconds, `31536000` | the `max-age` of the header (one year). Never `includeSubDomains`, never `preload` |
+| `server.trusted_proxies` | array of strings, `[]` | reverse proxies whose `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, and `Forwarded` headers are believed: IP addresses and CIDR ranges (`"10.0.0.0/8"`, `"192.168.1.5"`, `"fd00::/8"`). The match is against the **TCP peer address** of the connection, never against a header. Empty: the headers are ignored. `0.0.0.0/0` and `::/0` are refused (they would trust every client). Section 4.1.1 |
+
+#### 4.1.1 Built-in TLS, HSTS, and trusted proxies
+
+**Own TLS.** With `tls_cert_file` and `tls_key_file` the server speaks https itself (rustls, TLS 1.2 and 1.3, HTTP/1.1; no OpenSSL). Both files are checked at start (readable, a certificate chain, a key that matches the leaf), and a failure stops the start with a message naming the file. `SIGHUP` re-reads both files and replaces the certificate for new connections (running ones keep theirs); a bad pair on reload is logged and the old certificate stays. With TLS on, the `Secure` cookie flag is always set (`--insecure-cookies` is ignored) and `--healthcheck` probes over TLS (the certificate is not verified: it only asks the server on the loopback whether it is up). Plain http behind a proxy keeps working exactly as before when no certificate is configured.
+
+**Trusted proxies.** `server.trusted_proxies` decides when the forwarded headers count: only when the TCP peer address of the connection is in the list. The peer address, not `X-Forwarded-For`, decides trust, so a client cannot make itself trusted by writing a header, and with several proxies in a chain every hop that connects to Aperio must be listed (the last one is the peer). For a trusted peer:
+
+- the **client address** is the first address of `X-Forwarded-For` (or the `for=` values of `Forwarded`) read from the right that is not itself a trusted proxy, or the leftmost one when every address is trusted. It is used in the failed-login throttle (`[auth.local]`) and in the debug events. A value that is not an IP address is ignored;
+- the **scheme** is the first value of `X-Forwarded-Proto` (or `proto=` of `Forwarded`); `https` makes the request count as https for HSTS and for the `Secure` flag of cookies;
+- the **host** is `X-Forwarded-Host` (or `host=`), used to build external URLs.
+
+From any other peer these headers are ignored. HSTS is sent when the request is https this way and `server.hsts` is not `false`.
 
 ### 4.2 `[safeguards]` (defaults permit everything)
 
@@ -97,10 +113,44 @@ When a presented cookie is rejected the server logs one `info` line per reason p
 
 | Key | Type, default | Meaning |
 |---|---|---|
-| `auth.provider` | string, unset (see below) | application login provider: `"ldap"` or `"none"`; anything else stops the start. Unset means `"none"`, except that an `[auth.ldap]` section makes it `"ldap"` (compatibility, see below). `"none"` is no application login at all (no login screen, `GET /api/auth/me` always answers 200 with `login_required: false`, the login endpoints answer 404), for deployments where every cluster has its own credentials (section 4.8). Overridden by `--auth` / `APERIO_AUTH`; `--dev-auth` replaces the provider for local development |
+| `auth.provider` | string, unset (see below) | application login provider: `"ldap"`, `"local"`, `"proxy"`, or `"none"`; anything else stops the start. Unset means `"none"`, except that an `[auth.ldap]` section makes it `"ldap"` (compatibility, see below). `"local"` and `"proxy"` are never implied: an `[auth.local]` or `[auth.proxy]` section without the provider stops the start, so a login is never switched off by a forgotten line (section 4.5.1 and 4.5.2). `"none"` is no application login at all (no login screen, `GET /api/auth/me` always answers 200 with `login_required: false`, the login endpoints answer 404), for deployments where every cluster has its own credentials (section 4.8). Overridden by `--auth` / `APERIO_AUTH`; `--dev-auth` replaces the provider for local development |
 | `auth.ldap.url` | string, required in `[auth.ldap]` | `ldaps://host:port` or `ldap://host:port`; any other scheme stops the start. Plain `ldap://` sends passwords unencrypted (a warning is logged at start). **StartTLS is not implemented** |
 | `auth.ldap.user_dn_template` | string, required in `[auth.ldap]` | the bind identity, with `{username}` replaced by the typed name (see 6). Must contain `{username}` |
 | `auth.ldap.ca_file` | string, `""` | PEM file with extra CA certificates for `ldaps://`, added to the platform trust store. Ignored (with a warning) for `ldap://` |
+| `auth.proxy.user_header` | string, `"X-Forwarded-User"` | header that carries the user name (section 4.5.1). Names are case-insensitive |
+| `auth.proxy.groups_header` | string, `""` | header that carries the user's groups; empty ignores groups. Informational: Elasticsearch decides access |
+| `auth.proxy.groups_separator` | string, `","` | separator of the values in `groups_header` |
+| `auth.proxy.email_header` | string, `""` | header that carries the e-mail address; empty ignores it. Informational |
+| `auth.proxy.trusted_proxies` | array of strings, `[]` | the proxies whose connection is believed (IP addresses and CIDR ranges, matched against the TCP peer). Empty: `server.trusted_proxies` applies. Both empty stops the start: an empty list would let any client sign in as anyone |
+| `auth.proxy.logout_url` | string, `""` | where "Sign out" leads: the proxy's sign-out address (`https://...` or a path such as `/oauth2/sign_out`). Empty: no sign-out entry in the user menu |
+| `auth.local.users[].name` | string, required | the login name: 1 to 256 characters, no control characters, no `:`, unique without regard to case (section 4.5.2) |
+| `auth.local.users[].password_hash` | string, required | Argon2id hash in PHC format (`$argon2id$v=19$m=19456,t=2,p=1$...`), made with `aperio hash-password`. Other Argon2 variants and plain text are refused at start |
+| `auth.local.users[].groups` | array of strings, `[]` | informational groups of the user |
+
+#### 4.5.1 `auth.provider = "proxy"` (login by a trusted reverse proxy)
+
+An authenticating proxy (oauth2-proxy, Authelia, an Apache or nginx module, an ingress with external auth) signs the user in and passes the name on in a header. Aperio then has no login screen and no password.
+
+- **Trust.** The headers are believed only when the TCP peer address of the connection is in the trusted list (`auth.proxy.trusted_proxies`, else `server.trusted_proxies`). The peer address decides, not `X-Forwarded-For`: list the address of the proxy that connects to Aperio. From any other peer the configured headers are removed from the request before anything else sees them, and the request is treated as not signed in (`401`). An empty list stops the start.
+- **No session cookie.** The identity is taken from the headers of every request. There is nothing to expire or revoke in Aperio: when the proxy stops sending the header, or sends another user, the next request is that. (A browser tab open in an event stream is ended with the session after `session.max_age`.) A leftover `ap_session` cookie is ignored and deleted.
+- **Header values** must be one occurrence, at most 256 bytes for the name, without control characters and without `:`; a duplicate or invalid header counts as not signed in. A group list is split on the separator and each entry is trimmed; empty entries are dropped.
+- **Clusters** must be `basic` or `none`: there is no Elasticsearch password to forward, so a cluster with `auth = "login"` stops the start. Unset means `basic`.
+- `/api/auth/login` answers 404; `GET /api/auth/me` answers 200 with `username: null` when the request carries no trusted identity, and the UI then says that sign-in is done by the proxy. With `logout_url` set, the user menu leads there.
+- Do not expose Aperio's own port to clients: only the proxy may reach it (firewall, network policy, or `listen = "127.0.0.1:..."`), and the proxy must overwrite the user header on every request.
+
+#### 4.5.2 `auth.provider = "local"` (accounts in the config file)
+
+```toml
+[auth]
+provider = "local"
+
+[[auth.local.users]]
+name = "alice"
+password_hash = "$argon2id$v=19$m=19456,t=2,p=1$..."   # aperio hash-password
+groups = ["ops"]
+```
+
+Make the hash with `aperio hash-password`: it reads the password from the terminal without echo (twice), or one line from standard input when piped, and prints the PHC string. Defaults are Argon2id with 19 MiB, 2 passes, 1 lane. The check is constant time per account, an unknown name runs a dummy verification of the same cost (no user enumeration by timing), and the answer for a wrong password, an unknown name, and a missing user is the same `401`. Failed logins are throttled in memory, per replica: 5 per user name per 5 minutes (as with LDAP) and 20 per client address per 5 minutes (the effective address, see `server.trusted_proxies`); beyond that the answer is `429` with `Retry-After` and no hash is computed. A success does not reset the per-address counter. Passwords and hashes are never logged. Clusters must be `basic` or `none` (the local password is not an Elasticsearch password).
 
 **The default.** Nothing needs to be configured to start: without `auth.provider` and without an `[auth.ldap]` section the provider is `none`, there is no login screen, and every cluster takes an Elasticsearch account typed for it (cluster mode `basic`, section 4.8). **Compatibility rule:** when an `[auth.ldap]` section exists and `auth.provider` is not set, the provider stays `ldap`, so a file written for an earlier version keeps its login screen. Before, a file with neither `[auth]` nor `[auth.ldap]` refused to start ("no login method configured"); now it starts with provider `none`. With an explicit `provider = "ldap"`, without an `[auth.ldap]` section and without `--dev-auth`, the server still refuses to start ("no login method configured"). With provider `none` an `[auth.ldap]` section is ignored (with a warning). `--auth` / `APERIO_AUTH` and `--dev-auth` keep their precedence over the file. The start warns about a server without an application login only when a predefined cluster has mode `none` (no credentials at all); a `basic` cluster needs an account, so there is nothing to warn about. LDAP timeouts are fixed: 10 s to connect, 15 s for a whole login. The LDAP login is the advanced option, see section 6 and the examples in section 4.8.
 
@@ -113,6 +163,8 @@ When a presented cookie is rejected the server logs one `info` line per reason p
 | `clusters[].url` | string, required | base URL of Elasticsearch, `http` or `https`, no user info, a path prefix is allowed (`https://es.example.com:9200`) |
 | `clusters[].insecure` | bool, `false` | do not verify the certificate, like `curl --insecure`; flagged visibly in the UI. Conflicts with `safeguards.allow_insecure = false` (start fails) |
 | `clusters[].ca_file` | string, `""` | PEM file with the CA(s) to trust for this cluster (added to the platform store, which stays trusted) |
+| `clusters[].client_cert_file` | string, `""` | PEM client certificate (chain, leaf first) for **mutual TLS**: presented to the cluster when it asks for one (`xpack.security.http.ssl.client_authentication: required` or `optional`). Set together with `client_key_file`; the url must be `https`. Works with `insecure` and with `ca_file`. Only predefined clusters get one: a typed URL never does (the files are on the server, and a user must not be able to send the server's identity to a host of their choice) |
+| `clusters[].client_key_file` | string, `""` | PEM private key (PKCS#8, PKCS#1, or SEC1) of the client certificate. **A passphrase-protected key is not supported** (decrypt it first: `openssl pkey -in encrypted.key -out client.key`, then `chmod 600`). Both files are read once at start and checked (readable, certificate and key match); a key readable by group or others starts with a warning; the key is never logged |
 | `clusters[].auth` | string, unset | where the cluster's credentials come from: `"login"`, `"basic"`, or `"none"` (section 4.8). Unset: `basic` without an application login (the default setup), `login` when an application login exists (LDAP or `--dev-auth`). `login` without an application login stops the start, naming the cluster |
 | `clusters[].auth_check` | string, `"authenticate"` | how the account typed for a `basic` cluster is verified at sign-in: `"authenticate"` calls `GET /_security/_authenticate` (Elasticsearch's own security); `"root"` calls `GET /` and treats a 200 as accepted and a 401 as refused, for a cluster whose access control sits in front of Elasticsearch (the ReadonlyREST plugin or a proxy) and that has no `_security` API. Any other value, or `"root"` on a cluster whose mode is not `basic`, stops the start. A typed URL chooses the same check in the Connect form ("Account check", sent as `auth_check` in `POST /api/connect`) |
 | `clusters[].prefetch` | bool, unset | `false` turns the browser's background prefetch off for this cluster (a fragile production cluster); unset follows `ui.prefetch`. `true` does not override `ui.prefetch = false` |

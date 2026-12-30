@@ -129,6 +129,7 @@ name = "ap-config"
 version = "0.8.0"
 dependencies = [
  "ap-api",
+ "ipnet",
  "serde",
  "thiserror",
  "toml",
