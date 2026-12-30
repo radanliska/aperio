@@ -1,5 +1,4 @@
-//! What the Health check reads besides the cluster data: the license, snapshot lifecycle
-//! policies, index blocks (`GET {index}/_settings/{names}`), and the `--broken` switch that
+//! What the Health check reads besides the cluster data: the license, index blocks (`GET {index}/_settings/{names}`), and the `--broken` switch that
 //! makes the whole cluster unhealthy (see [`AppState::set_broken`]).
 
 use axum::routing::get;
@@ -14,9 +13,6 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/_license", get(license))
         .route("/_migration/deprecations", get(deprecations))
-        .route("/_slm/policy", get(slm_policies))
-        .route("/_slm/policy/{name}", get(slm_policy))
-        .route("/_slm/status", get(slm_status))
         .route("/{index}/_settings/{names}", get(settings_named))
 }
 
@@ -28,6 +24,7 @@ impl AppState {
     /// file descriptor, and master queue figures.
     pub fn set_broken(&self) {
         self.insight.set_broken();
+        self.slm.set_broken();
         self.mutate(Cluster::make_broken);
         let mut settings = self.settings.lock().expect("settings lock poisoned");
         settings.persistent.insert(
@@ -145,80 +142,6 @@ async fn license(State(st): Shared, q: Params) -> Response {
         lic["max_nodes"] = json!(1000);
     }
     ok_json(json!({"license": lic}), &q)
-}
-
-// ---- snapshot lifecycle ---------------------------------------------------------------------
-
-/// The one policy. By default its last run succeeded (a failure is in its history, a day ago);
-/// broken, the last run failed an hour ago and the success before it is more than a day old.
-fn slm_policy_value(broken: bool) -> Value {
-    let now = wall_ms();
-    let hour = 3_600_000;
-    let (success, failure) = if broken {
-        (now - 30 * hour, now - hour)
-    } else {
-        (now - 2 * hour, now - 20 * hour)
-    };
-    let next = now + 6 * hour;
-    json!({
-        "version": 3,
-        "modified_date_millis": now - 90 * 24 * hour,
-        "policy": {
-            "name": "<nightly-{now/d}>",
-            "schedule": "0 30 1 * * ?",
-            "repository": "ap-fs",
-            "config": {"indices": ["*"], "include_global_state": false},
-            "retention": {"expire_after": "30d", "min_count": 5, "max_count": 50},
-        },
-        "last_success": {
-            "snapshot_name": "nightly-2026.10.28-ab12cd",
-            "start_time": success - 120_000,
-            "time": success,
-        },
-        "last_failure": {
-            "snapshot_name": "nightly-2026.10.27-ef34gh",
-            "time": failure,
-            "details": "{\"type\":\"snapshot_exception\",\"reason\":\"[ap-fs:nightly-2026.10.27-ef34gh] failed to create snapshot: repository is read-only\"}",
-        },
-        "next_execution_millis": next,
-        "next_execution": iso_millis(next),
-        "stats": {
-            "policy": "nightly",
-            "snapshots_taken": 118,
-            "snapshots_failed": 2,
-            "snapshots_deleted": 88,
-            "snapshot_deletion_failures": 0,
-        },
-    })
-}
-
-async fn slm_policies(State(st): Shared, q: Params) -> Response {
-    ok_json(
-        json!({"nightly": slm_policy_value(st.insight.broken())}),
-        &q,
-    )
-}
-
-async fn slm_policy(
-    State(st): Shared,
-    Path(name): Path<String>,
-    q: Params,
-) -> Result<Response, ApiError> {
-    if name != "nightly" {
-        return Err(ApiError::new(
-            StatusCode::NOT_FOUND,
-            "resource_not_found_exception",
-            format!("snapshot lifecycle policy or policies [{name}] not found"),
-        ));
-    }
-    Ok(ok_json(
-        json!({"nightly": slm_policy_value(st.insight.broken())}),
-        &q,
-    ))
-}
-
-async fn slm_status(q: Params) -> Response {
-    ok_json(json!({"operation_mode": "RUNNING"}), &q)
 }
 
 // ---- index settings by name -----------------------------------------------------------------
