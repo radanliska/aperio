@@ -135,12 +135,14 @@ impl OidcErrorCode {
                  claim the provider sends, or request the scope that carries it."
             }
             Self::MissingGroupsClaim => {
-                "auth.oidc.allowed_groups is set but the ID token has no groups claim: check \
-                 auth.oidc.groups_claim and add the groups mapper or scope at the provider."
+                "auth.oidc.allowed_groups is set but the provider announces a groups overage (too \
+                 many groups for the token): assign groups to the application or use app roles."
             }
             Self::NotInAllowedGroups => {
                 "You are not a member of a group that may sign in to Aperio \
-                 (auth.oidc.allowed_groups): ask an administrator for access."
+                 (auth.oidc.allowed_groups): ask an administrator for access. If everybody is \
+                 refused, the provider may not send the groups claim: check auth.oidc.groups_claim \
+                 and the groups mapper."
             }
             Self::RedirectUriMismatch => {
                 "The provider does not accept the callback URL: register exactly \

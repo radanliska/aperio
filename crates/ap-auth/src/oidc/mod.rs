@@ -901,16 +901,22 @@ impl OidcProvider {
         if !self.settings.allowed_groups.is_empty() {
             let Some(groups) = &groups else {
                 let overage = claims.contains_key("_claim_names");
-                return Err(OidcError::new(
-                    OidcErrorCode::MissingGroupsClaim,
-                    if overage {
+                if overage {
+                    return Err(OidcError::new(
+                        OidcErrorCode::MissingGroupsClaim,
                         "the ID token has no groups claim (it announces a groups overage: the \
                          provider sent too many groups; assign groups to the application or \
-                         use app roles)"
-                            .to_owned()
-                    } else {
-                        "the ID token has no groups claim".to_owned()
-                    },
+                         use app roles)",
+                    ));
+                }
+                // Some providers (Keycloak) leave the claim out for a user without groups, so a
+                // missing claim is the answer "in none of the allowed groups". The detail tells the
+                // administrator about the other cause (no groups mapper at the provider): if every
+                // user is refused, look at `auth.oidc.groups_claim` and the mapper.
+                return Err(OidcError::new(
+                    OidcErrorCode::NotInAllowedGroups,
+                    "the ID token has no groups claim: the user has no groups, or the provider \
+                     does not send the claim (check auth.oidc.groups_claim and the groups mapper)",
                 ));
             };
             if !groups

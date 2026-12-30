@@ -60,11 +60,11 @@ export const OIDC_ERRORS: Record<string, OidcErrorText> = {
   },
   missing_groups_claim: {
     title: 'The provider did not send your groups.',
-    hint: 'Access is limited to groups, but the identity token has none. An administrator should check auth.oidc.groups_claim and the groups mapper.',
+    hint: 'Access is limited to groups, but the provider sent too many groups for the identity token. An administrator should assign groups to the application or use app roles.',
   },
   not_in_allowed_groups: {
     title: 'You are not allowed to sign in to Aperio.',
-    hint: 'Your account is not in a group that has access. Ask an administrator to add you.',
+    hint: 'Your account is not in a group that has access. Ask an administrator to add you. If everybody is refused, an administrator should check auth.oidc.groups_claim and the groups mapper.',
   },
   redirect_uri_mismatch: {
     title: 'The provider does not accept this application’s address.',

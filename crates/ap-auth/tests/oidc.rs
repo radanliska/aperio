@@ -383,10 +383,12 @@ async fn username_and_group_claims() {
         code_of(sign_in_as(&provider, Some("bob")).await),
         OidcErrorCode::NotInAllowedGroups
     );
+    // A token without the claim (Keycloak leaves it out for a user without groups) is a refusal,
+    // not a configuration error.
     idp.set_fault(Fault::NoGroups);
     assert_eq!(
         code_of(sign_in_as(&provider, Some("alice")).await),
-        OidcErrorCode::MissingGroupsClaim
+        OidcErrorCode::NotInAllowedGroups
     );
 }
 

@@ -478,8 +478,8 @@ The identity provider sends the browser back with a **cross-site top-level GET**
 | `expired_token` | the token has expired: the sign-in took too long, or the Aperio server's clock is ahead |
 | `clock_skew` | the clocks of the server and the provider differ by more than `clock_skew_secs` (the `Date` of the provider's answer, `nbf`, or `iat` says so) |
 | `missing_username_claim` | the token has no usable user name: set `username_claim` or the scopes |
-| `missing_groups_claim` | `allowed_groups` is set but the token has no groups claim: check `groups_claim` and the groups mapper (Entra ID may send a groups overage instead) |
-| `not_in_allowed_groups` | the user is in none of `allowed_groups` |
+| `missing_groups_claim` | `allowed_groups` is set and the provider announces a groups overage (too many groups for the token, Entra ID): assign groups to the application or use app roles |
+| `not_in_allowed_groups` | the user is in none of `allowed_groups`; a token without the groups claim counts as no groups (Keycloak leaves the claim out for a user without groups), the log line then says so: if every user is refused, check `groups_claim` and the groups mapper |
 | `redirect_uri_mismatch` | the provider does not accept the callback URL: register `<external_url>/api/auth/oidc/callback` exactly |
 | `idp_unreachable_tls` | the TLS certificate of the provider is not trusted: add its CA with `auth.oidc.ca_file` |
 | `idp_unreachable` | the provider could not be reached (network, proxy, timeout, 10 s) |

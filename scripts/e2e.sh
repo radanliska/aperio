@@ -114,7 +114,8 @@ done
 #   NOT_IN_FULL_RUN: spec files that a plain run does not execute, with the reason.
 #     readme-screenshots, site-screenshots  image generators, run only with --only (they rewrite docs/img)
 #     detail-real, overview-real, cluster-auth-real, real-screens  need the docker dev stack, run only with --real
-NOT_IN_FULL_RUN=(readme-screenshots site-screenshots detail-real overview-real cluster-auth-real real-screens)
+#     oidc-keycloak  needs the Keycloak of docker/compose.oidc.yaml on 8180, runs with --real (skipped when Keycloak is down) or --only
+NOT_IN_FULL_RUN=(readme-screenshots site-screenshots detail-real overview-real cluster-auth-real real-screens oidc-keycloak)
 check_spec_coverage() {
   local code f name missing=() x
   code="$(grep -vE '^[[:space:]]*#' "${BASH_SOURCE[0]}")"
@@ -809,6 +810,25 @@ EOF
   stop_mock
 }
 group_oidc
+
+
+# oidc-keycloak: the OpenID Connect sign-in against a REAL Keycloak (docker/compose.oidc.yaml) in a real browser. Runs with --real
+# when Keycloak answers on 8180, or on request with --only oidc-keycloak. The application is on the fixed port 9110 of
+# docker/oidc/aperio.oidc.toml (the realm registers that redirect address).
+group_oidc_keycloak() {
+  if [[ ${#ONLY[@]} -gt 0 ]]; then wanted_real oidc-keycloak || return 0; else [[ "${REAL}" == 1 ]] || return 0; fi
+  local kc="${APERIO_E2E_KEYCLOAK_URL:-http://localhost:8180}"
+  if ! curl -fsS -m 5 -o /dev/null "${kc}/realms/aperio/.well-known/openid-configuration" 2>/dev/null; then
+    echo ">> oidc-keycloak: ${kc} is not reachable (docker compose -f docker/compose.oidc.yaml up -d), skipped"
+    printf '%s\t%s\t0\t0\t0\t0\t0\n' "oidc-keycloak" "SKIP" >> "${SUMMARY}"
+    return 0
+  fi
+  echo ">> oidc-keycloak.spec.ts (Keycloak ${kc}, ap-server on localhost:9110)"
+  start_server "${ROOT}/docker/oidc/aperio.oidc.toml" 9110 oidc-keycloak "--insecure-cookies"
+  run_spec oidc-keycloak oidc-keycloak.spec.ts APERIO_E2E_URL="http://localhost:9110/" APERIO_E2E_KEYCLOAK="${kc}"
+  stop_server oidc-keycloak
+}
+group_oidc_keycloak
 
 
 # ---------------------------------------------------------------- Application login: local accounts, trusted proxy
