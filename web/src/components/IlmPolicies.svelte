@@ -26,6 +26,7 @@
   import { WindowedList } from '../lib/windowed.svelte';
   import AccessReason from './AccessReason.svelte';
   import Hint from './Hint.svelte';
+  import IlmBulkDialog from './IlmBulkDialog.svelte';
   import IlmPhaseChips from './IlmPhaseChips.svelte';
   import IlmPolicyDialog from './IlmPolicyDialog.svelte';
   import IlmReview from './IlmReview.svelte';
@@ -37,6 +38,8 @@
     introLabel: 'About policies',
     search: 'Filter policies',
     create: 'New policy',
+    move: 'Move indices…',
+    moveTitle: (n: string) => `Move every index of ${n} to another policy, or remove the policy from them, after a preview of the impact`,
     refresh: 'Refresh',
     checked: 'Checked',
     count: (matched: number, total: number) =>
@@ -114,6 +117,7 @@
     | { kind: 'policy'; mode: 'view' | 'edit' | 'create'; name: string; text: string; version: number | null; inUse?: { indices: number; dataStreams: number; templates: number } }
     | { kind: 'review'; write: IlmWrite; inUse?: { indices: number; dataStreams: number; templates: number } };
   let dialog = $state<Dialog | null>(null);
+  let moving = $state.raw<IlmPolicyRow | null>(null);
 
   const list = new WindowedList<IlmPolicyRow, PolicyListQuery>({
     query: untrack(() => ({ ...query })),
@@ -178,7 +182,7 @@
   ];
   const nameColumn: Column = { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(160px, 1.4fr)' };
   const phasesColumn: Column = { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)', fit: true };
-  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '236px' };
+  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '340px' };
   const usageColumns: Column[] = [
     { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '100px', align: 'right' },
     { key: 'data', label: TEXT.columns.data, sort: 'data', width: '120px', align: 'right' },
@@ -374,6 +378,7 @@
           <button type="button" class="mini" title={TEXT.viewTitle(row.name)} onclick={() => void open(row, 'view')} data-testid="ilm-policy-view">{TEXT.view}</button>
           <button type="button" class="mini" disabled={gate.disabled} aria-describedby={gate.describedby} title={gate.reason ?? TEXT.editTitle(row.name)} onclick={() => void open(row, 'edit')} data-testid="ilm-policy-edit-row">{TEXT.edit}</button>
           <button type="button" class="mini" disabled={gate.disabled} aria-describedby={gate.describedby} title={gate.reason ?? TEXT.cloneTitle(row.name)} onclick={() => void open(row, 'clone')} data-testid="ilm-policy-clone-row">{TEXT.clone}</button>
+          <button type="button" class="mini" disabled={row.in_use_indices === 0} title={TEXT.moveTitle(row.name)} onclick={() => (moving = row)} data-testid="ilm-policy-move">{TEXT.move}</button>
           <button
             type="button"
             class="mini danger"
@@ -412,6 +417,10 @@
   {/key}
 {:else if dialog?.kind === 'review'}
   <IlmReview {apiBase} write={dialog.write} inUse={dialog.inUse} onsent={sent} oncancel={() => (dialog = null)} />
+{/if}
+
+{#if moving}
+  <IlmBulkDialog {ctx} target={{ policy: moving.name }} count={moving.in_use_indices} onclose={() => (moving = null)} ondone={() => list.refresh()} />
 {/if}
 
 <style>

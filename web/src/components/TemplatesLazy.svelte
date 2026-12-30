@@ -8,7 +8,7 @@
     failed: 'The templates screen could not be loaded. Check the connection and reload the page.',
   };
 
-  let { ctx }: { ctx: ClusterContext } = $props();
+  let { ctx, arg }: { ctx: ClusterContext; arg?: string } = $props();
   const view = import('./TemplatesView.svelte');
 </script>
 
@@ -16,7 +16,7 @@
   <div class="state"><Loading text={TEXT.loading} /></div>
 {:then module}
   {@const View = module.default}
-  <View {ctx} />
+  <View {ctx} {arg} />
 {:catch}
   <p class="state" role="alert">{TEXT.failed}</p>
 {/await}

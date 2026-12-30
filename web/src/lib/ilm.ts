@@ -4,6 +4,7 @@
  * hand-written policy, and the bodies and review text of every write. No texts live here that the
  * user reads as sentences: problems are codes the components turn into words.
  */
+import type { IlmIndexQuery } from '../api-types/IlmIndexQuery';
 import type { IlmIndexRow } from '../api-types/IlmIndexRow';
 import type { IlmMoveRequest } from '../api-types/IlmMoveRequest';
 import type { IlmPhaseSummary } from '../api-types/IlmPhaseSummary';
@@ -122,6 +123,22 @@ export function indexParams(query: IndexListQuery, offset: number, limit: number
     only_errors: query.onlyErrors ? true : undefined,
     only_managed: query.includeUnmanaged && !query.onlyUnmanaged ? false : undefined,
     only_unmanaged: query.onlyUnmanaged ? true : undefined,
+  };
+}
+
+/** The filters of the table as the server's `IlmIndexQuery` (no paging or sorting): the target of a bulk change. */
+export function bulkFilter(query: IndexListQuery): IlmIndexQuery {
+  return {
+    offset: null,
+    limit: null,
+    sort: null,
+    dir: null,
+    q: query.q.trim() || null,
+    only_managed: query.includeUnmanaged && !query.onlyUnmanaged ? false : null,
+    only_unmanaged: query.onlyUnmanaged ? true : null,
+    only_errors: query.onlyErrors ? true : null,
+    phase: query.phase || null,
+    policy: query.policy.trim() || null,
   };
 }
 

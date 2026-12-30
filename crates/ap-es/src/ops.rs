@@ -674,6 +674,37 @@ mod tests {
     }
 
     #[test]
+    fn the_ilm_actions_write_the_setting_or_remove_the_policy() {
+        let set = Action::IlmSet {
+            policy: "p1".to_owned(),
+        };
+        let (m, suffix, q) = set.request();
+        assert_eq!((m, suffix), (WriteMethod::Put, "/_settings"));
+        assert!(q.contains("expand_wildcards=none") && q.contains("ignore_unavailable=false"));
+        let body: Value = serde_json::from_slice(&set.body().unwrap()).unwrap();
+        assert_eq!(body, json!({"index.lifecycle.name": "p1"}));
+        assert!(set.acknowledged());
+        let (m, suffix, q) = Action::IlmRemove.request();
+        assert_eq!((m, suffix), (WriteMethod::Post, "/_ilm/remove"));
+        assert!(q.contains("expand_wildcards=none"));
+        assert!(Action::IlmRemove.body().is_none());
+    }
+
+    #[test]
+    fn a_removal_that_has_failures_names_the_indices() {
+        let names: Vec<String> = ["a", "b"].map(str::to_owned).to_vec();
+        let body = json!({"has_failures": true, "failed_indexes": ["b"]});
+        let f = partial_failures(&Action::IlmRemove, &body, &names);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].index, "b");
+        // Failures without a list fail the whole batch rather than being lost.
+        let f = partial_failures(&Action::IlmRemove, &json!({"has_failures": true}), &names);
+        assert_eq!(f.len(), 2);
+        let ok = json!({"has_failures": false, "failed_indexes": []});
+        assert!(partial_failures(&Action::IlmRemove, &ok, &names).is_empty());
+    }
+
+    #[test]
     fn partial_failures_are_attributed_per_index() {
         let names: Vec<String> = ["a", "b", "c"].map(str::to_owned).to_vec();
         // refresh with shard failures: two shards of "b", one of "c"

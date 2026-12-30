@@ -8,10 +8,11 @@
   import type { ClusterContext } from '../lib/cluster.svelte';
   import type { SortState } from '../lib/sorting';
   import { EM_DASH, formatBytes, formatDateTime, formatInt } from '../lib/format';
-  import { INDEX_PHASES, emptyIndexQuery, hasIndexFilters, indexParams, type IndexListQuery } from '../lib/ilm';
+  import { INDEX_PHASES, bulkFilter, emptyIndexQuery, hasIndexFilters, indexParams, type IndexListQuery } from '../lib/ilm';
   import { WindowedList } from '../lib/windowed.svelte';
   import ElapsedProgress from './ElapsedProgress.svelte';
   import Hint from './Hint.svelte';
+  import IlmBulkDialog from './IlmBulkDialog.svelte';
   import IlmIndexDrawer from './IlmIndexDrawer.svelte';
   import IndexCombobox from './IndexCombobox.svelte';
   import VirtualTable, { type Column } from './VirtualTable.svelte';
@@ -31,6 +32,8 @@
     includeHint: 'Also list indices that have no policy. On a large cluster this reads every index that matches the name filter: give a name filter first.',
     includeHintLabel: 'About unmanaged indices',
     reset: 'Reset filters',
+    bulk: 'Change policy…',
+    bulkTitle: 'Assign, change, or remove the policy of every index the filters match, after a preview of the impact',
     refresh: 'Refresh',
     checked: 'Checked',
     count: (matched: number, total: number) =>
@@ -76,6 +79,7 @@
   let takenAt = $state<number | null>(null);
   let policyNames = $state.raw<string[]>([]);
   let selected = $state<string | null>(untrack(() => focus ?? null));
+  let bulk = $state(false);
 
   const list = new WindowedList<IlmIndexRow, IndexListQuery>({
     query: untrack(() => ({ ...query })),
@@ -180,6 +184,7 @@
     <label class="chk"><input type="checkbox" bind:checked={query.onlyUnmanaged} onchange={() => { if (query.onlyUnmanaged) query.onlyErrors = false; }} data-testid="ilm-index-only-unmanaged" />{TEXT.onlyUnmanaged}</label>
     <Hint text={TEXT.includeHint} label={TEXT.includeHintLabel} />
     {#if filtered}<button type="button" onclick={reset} data-testid="ilm-index-reset">{TEXT.reset}</button>{/if}
+    <button type="button" disabled={!matched} title={TEXT.bulkTitle} onclick={() => (bulk = true)} data-testid="ilm-bulk-open">{TEXT.bulk}</button>
     <button type="button" onclick={() => void ctx.refreshNow()}>{TEXT.refresh}</button>
     <Hint text={TEXT.intro} label={TEXT.introLabel} />
     {#if matched === null}
@@ -250,6 +255,10 @@
     <IlmIndexDrawer {apiBase} clusterId={ctx.id} index={selected} onclose={() => (selected = null)} onchanged={() => list.refresh()} />
   {/if}
 </div>
+
+{#if bulk}
+  <IlmBulkDialog {ctx} target={{ ilm_filter: bulkFilter(query) }} count={matched ?? undefined} onclose={() => (bulk = false)} ondone={() => list.refresh()} />
+{/if}
 
 <style>
   .view {

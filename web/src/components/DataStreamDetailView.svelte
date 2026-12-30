@@ -12,6 +12,7 @@
   import { navigate } from '../lib/router.svelte';
   import DataStreamAssignDialog from './DataStreamAssignDialog.svelte';
   import DataStreamDeleteDialog from './DataStreamDeleteDialog.svelte';
+  import IlmBulkDialog from './IlmBulkDialog.svelte';
   import DataStreamRolloverDialog from './DataStreamRolloverDialog.svelte';
   import ErrorView from './ErrorView.svelte';
   import HealthDot from './HealthDot.svelte';
@@ -45,6 +46,8 @@
     reload: 'Reload',
     assign: 'Assign indices',
     assignTitle: 'Add existing indices to this data stream',
+    ilmPolicy: 'ILM policy…',
+    ilmPolicyTitle: 'Change the ILM policy of all backing indices, after a preview of the impact',
     rollover: 'Roll over',
     rolloverTitle: 'Roll over: create a new write index',
     remove: 'Delete',
@@ -108,6 +111,7 @@
   ];
   let assigning = $state(false);
   let rolling = $state(false);
+  let policing = $state(false);
   let deleting = $state(false);
   const notFound = $derived(error instanceof ApiError && error.status === 404);
 </script>
@@ -122,6 +126,7 @@
       <span class="spacer"></span>
       {#if detail}
         <button type="button" onclick={() => (assigning = true)} title={TEXT.assignTitle} data-testid="ds-assign">{TEXT.assign}</button>
+        <button type="button" onclick={() => (policing = true)} title={TEXT.ilmPolicyTitle} data-testid="ds-ilm-policy">{TEXT.ilmPolicy}</button>
         <button type="button" onclick={() => (rolling = true)} title={TEXT.rolloverTitle} data-testid="ds-rollover">{TEXT.rollover}</button>
         <button type="button" class="danger" onclick={() => (deleting = true)} title={TEXT.removeTitle} data-testid="ds-delete">{TEXT.remove}</button>
       {/if}
@@ -191,6 +196,10 @@
     </section>
   {/if}
 </div>
+
+{#if policing && detail}
+  <IlmBulkDialog {ctx} target={{ data_stream: detail.name }} count={detail.backing.length} onclose={() => (policing = false)} ondone={() => void load(true)} />
+{/if}
 
 {#if rolling && detail}
   <DataStreamRolloverDialog apiBase={ctx.apiBase} stream={detail.name} onclose={() => (rolling = false)} ondone={() => void load(true)} />

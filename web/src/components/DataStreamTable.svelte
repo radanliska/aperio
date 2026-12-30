@@ -23,6 +23,7 @@
   import { WindowedList } from '../lib/windowed.svelte';
   import DataStreamAssignDialog from './DataStreamAssignDialog.svelte';
   import DataStreamDeleteDialog from './DataStreamDeleteDialog.svelte';
+  import IlmBulkDialog from './IlmBulkDialog.svelte';
   import DataStreamRolloverDialog from './DataStreamRolloverDialog.svelte';
   import HealthDot from './HealthDot.svelte';
   import Hint from './Hint.svelte';
@@ -64,6 +65,8 @@
       'Documents indexed and search queries per second, summed over the backing indices of the stream, from the same sampled counters as Rates (approximate; they appear after the second refresh, and indexing counts every copy of a document). A backing index that was renamed or restored under another name is not attributed to its stream, so such a stream may show less than it does, or a dash.',
     ratesHintLabel: 'About the rate columns',
     assign: 'Assign indices',
+    ilmPolicy: 'ILM policy…',
+    ilmPolicyTitle: (name: string) => `Change the ILM policy of all backing indices of ${name}, after a preview of the impact`,
     rollover: 'Roll over',
     rolloverTitle: (name: string) => `Roll over ${name}: create a new write index`,
     remove: 'Delete',
@@ -162,12 +165,13 @@
       { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(210px, 1.2fr)', fit: true },
     ];
     if (query.lastWrite) cols.push({ key: 'last_write', label: TEXT.columns.last_write, sort: 'last_write', width: '120px' });
-    cols.push({ key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '280px' });
+    cols.push({ key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '400px' });
     return cols;
   });
-  const minWidth = $derived((query.lastWrite ? 1520 : 1380) + (ratesLoaded ? 200 : 0));
+  const minWidth = $derived((query.lastWrite ? 1640 : 1500) + (ratesLoaded ? 200 : 0));
   let assigning = $state.raw<DataStreamRow | null>(null);
   let rolling = $state.raw<DataStreamRow | null>(null);
+  let policing = $state.raw<DataStreamRow | null>(null);
   let deleting = $state.raw<DataStreamRow | null>(null);
 
   const onsort = (next: SortState) => Object.assign(query, next);
@@ -236,6 +240,7 @@
       </span>
     {:else if col.key === 'actions'}
       <button type="button" class="act" title={TEXT.assignTitle(row.name)} onclick={() => (assigning = row)} data-testid="ds-assign">{TEXT.assign}</button>
+      <button type="button" class="act" title={TEXT.ilmPolicyTitle(row.name)} onclick={() => (policing = row)} data-testid="ds-ilm-policy">{TEXT.ilmPolicy}</button>
       <button type="button" class="act" title={TEXT.rolloverTitle(row.name)} onclick={() => (rolling = row)} data-testid="ds-rollover">{TEXT.rollover}</button>
       <button type="button" class="act danger" title={TEXT.removeTitle(row.name)} onclick={() => (deleting = row)} data-testid="ds-delete">{TEXT.remove}</button>
     {:else if col.key === 'last_write'}
@@ -245,6 +250,18 @@
     {/if}
   {/snippet}
 </VirtualTable>
+
+{#if policing}
+  <IlmBulkDialog
+    {ctx}
+    target={{ data_stream: policing.name }}
+    count={policing.indices}
+    onclose={() => (policing = null)}
+    ondone={() => {
+      list.refresh();
+    }}
+  />
+{/if}
 
 {#if rolling}
   <DataStreamRolloverDialog
