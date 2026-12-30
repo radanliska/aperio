@@ -2,6 +2,18 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.9.0 (unreleased)
+
+### Added
+- **OpenID Connect login:** `auth.provider = "oidc"` with an `[auth.oidc]` section signs users in through an identity provider (authorization code flow with PKCE S256, `state`, and `nonce`, always on). The server discovers the endpoints from the issuer, verifies the ID token signature (RS/PS/ES/EdDSA), issuer, audience, expiry, and nonce, and can restrict access with `groups_claim` and `allowed_groups`. The login screen shows "Sign in with <display name>" and a message for each stable error code. The client secret comes from `APERIO_OIDC_CLIENT_SECRET` or `client_secret_file` and is never logged. Clusters must use `basic` or `none`; `login` is refused at the start. See `docs/CONFIGURATION.md` (`auth.oidc.*`, sections 6.1 and 6.2) and `docs/ARCHITECTURE.md` (4.1).
+- **Mock identity provider:** the `ap-mockidp` crate (a library and a binary) serves discovery, JWKS, authorize, token, and logout with switchable faults, for tests.
+- **Keycloak test stack:** `docker/compose.oidc.yaml`, `docker/oidc/aperio-realm.json`, and `docker/oidc/aperio.oidc.toml` prepare a Keycloak for a manual check (`docs/DEPLOYMENT.md` 3.2.3).
+
+### Changed
+- `GET /api/ui` has a `login` object (`kind`: `password` or `oidc`, and `display_name`).
+- `POST /api/auth/logout` answers `200` with `{"redirect_url": ...}` instead of `204` when `logout_redirect` is on and the provider advertises an `end_session_endpoint`.
+- The session cookie stays `SameSite=Strict`; the short-lived flow cookie of the sign-in (`ap_oidc`, 10 minutes) is `SameSite=Lax` because the identity provider returns the browser with a cross-site navigation.
+
 ## 0.8.0 (2026-12-09)
 
 ### Added

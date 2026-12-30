@@ -225,6 +225,33 @@ file = "/etc/aperio/corp-ca.pem"
 # clusters with different accounts) and the directory should only decide who may open Aperio.
 # Without any application login (the simple setup) set nothing or use `provider = "none"`.
 
+# ======================================================================================
+# ADVANCED: OpenID Connect single sign-on (optional)
+# ======================================================================================
+# `provider = "oidc"` sends the browser to an OpenID Connect identity provider (Keycloak, Entra
+# ID, Okta, Google, ...) and back (authorization code flow with PKCE). Aperio receives no
+# password, so every cluster must use auth = "basic" (an Elasticsearch account typed per
+# cluster) or auth = "none"; auth = "login" stops the start. Full reference: docs/CONFIGURATION.md
+# (auth.oidc.*, section 6). Replace the simple [[clusters]] above with this.
+#
+#   [auth]
+#   provider = "oidc"
+#
+#   [auth.oidc]
+#   issuer = "https://idp.example.com/realms/aperio"   # discovery: <issuer>/.well-known/openid-configuration
+#   client_id = "aperio"
+#   # The secret is read from APERIO_OIDC_CLIENT_SECRET (or client_secret_file); keep it out of this file.
+#   external_url = "https://aperio.example.com"        # the address of Aperio in the browser
+#   display_name = "Company SSO"                       # the button says "Sign in with Company SSO"
+#   groups_claim = "groups"                            # optional: with allowed_groups, restricts who may enter
+#   allowed_groups = ["aperio-users"]
+#
+#   [[clusters]]
+#   id = "prod"
+#   name = "Production"
+#   url = "https://es-prod.example.com:9200"
+#   auth = "basic"
+
 # Local development without LDAP, against the mock ES (see crates/ap-mockes/README.md):
 #   ap-server --dev-auth --insecure-cookies --listen 127.0.0.1:9100 --config dev.toml
 # --dev-auth (APERIO_DEV_AUTH=1, also accepted: true/yes/on) accepts ANY non-empty username and password. Never use it

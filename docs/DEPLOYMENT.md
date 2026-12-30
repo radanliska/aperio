@@ -213,6 +213,19 @@ scripts/real-matrix.sh ror8m ror9m   # one stack after the other, ends with no E
 
 The tests that need this shape (`crates/ap-server/tests/real_multinode.rs`, plus the capability-based tier checks in `real_ilm`, `real_filters` and `real_relocations`) decide by what the cluster reports (dedicated data tiers, a voting-only master, the `zone` attribute on every data node with two values), never by the stack name, and print `SKIPPED` elsewhere. They check: the two copies of every shard are in different zones (cluster and application), a provoked move into the zone of the other copy is refused by the awareness rule and a move within its own zone is accepted, active and planned moves stay inside their zone while 30 indices are pushed from hot to warm, the ILM move from hot to warm keeps the zone rule, the voting-only master shows as `mv` and matches the `master` role filter, the role filters of the tiers, the restricted accounts `reader` and `limited` on ten nodes, and, behind `APERIO_REAL_WRITE=1`, stopping the data nodes of `dc2` (the application shows yellow and the unassigned shards, the cluster recovers to green after they start again; the zone is always brought back).
 
+### 3.2.3 Single sign-on test stack (Keycloak)
+
+`docker/compose.oidc.yaml` starts a Keycloak 26 with a realm for the single sign-on login (CONFIGURATION 6.2) on `http://localhost:8180` (host port 8180 only; its own Docker network; it does not touch the dev stacks or the ports 9100, 9200, 9400):
+
+```bash
+docker compose -f docker/compose.oidc.yaml up -d
+cargo build --release -p ap-server        # after `npm --prefix web run build`
+target/release/ap-server --config docker/oidc/aperio.oidc.toml --insecure-cookies    # http://localhost:9110
+docker compose -f docker/compose.oidc.yaml down
+```
+
+The realm `aperio` has the client `aperio` (secret `aperio-dev-secret`, PKCE `S256`, redirect URIs for `http://localhost:9110` and `http://localhost:9100`), the users `alice` and `bob` (password `secret`), and the group `aperio-admins` (alice only), which a mapper on the client puts into the `groups` claim of the ID token. `docker/oidc/aperio.oidc.toml` lets only that group in, so `bob` is refused with `not_in_allowed_groups`. Run Aperio on the host, as shown: the issuer is `http://localhost:8180/realms/aperio` for the browser, and Aperio must reach it under the same name (`KC_HOSTNAME` fixes the issuer; a container would need another name for Keycloak and would then see `issuer_mismatch`). The realm and the secret are test data only. Which identity providers the login was tried with is in CONFIGURATION 6.2.
+
 ### 3.3 Standalone binary
 
 ```bash
@@ -299,7 +312,8 @@ Notes for the colleague: on a Linux host the mounted key file must be readable b
 | `APERIO_SESSION_KEY` | session key, base64 (also accepts URL-safe and unpadded base64), 32 bytes; takes precedence over `server.session_key_file` |
 | `APERIO_CONFIG` | config file path; set to `/etc/aperio/aperio.toml` in the image |
 | `APERIO_LISTEN` | listen address; not set in the image, so `server.listen` applies (an env value wins over the config file) |
-| `APERIO_AUTH` | `ldap` or `none`; optional, the default is `none` unless the config has an `[auth.ldap]` section (see 3.1) |
+| `APERIO_AUTH` | `ldap`, `oidc`, or `none`; optional, the default is `none` unless the config has an `[auth.ldap]` section (see 3.1) |
+| `APERIO_OIDC_CLIENT_SECRET` | the client secret of the single sign-on login (CONFIGURATION 6.2); wins over `auth.oidc.client_secret_file` and `auth.oidc.client_secret` |
 | `APERIO_DEV_AUTH` | `1`, `true`, `yes`, `on` (or `0`, `false`, `no`, `off`) |
 | `APERIO_INSECURE_COOKIES` | same values |
 | `APERIO_DEBUG` | `1`, `true`, `yes`, `on`, `debug`, `trace` switch the extended debug mode on at that level; `0`, `false`, `no`, `off` force it off. For troubleshooting a deployment (`docker run -e APERIO_DEBUG=1 ...`, then `docker logs`, or download the bundle from the Diagnostics screen); it records no credentials |
@@ -339,6 +353,7 @@ Put the app behind a TLS-terminating proxy; it speaks plain http itself.
 
 - **TLS and the cookie.** The session cookie is always `HttpOnly; SameSite=Strict; Secure` (behind a proxy the app cannot know the original scheme, so `Secure` is never dropped except with `--insecure-cookies` on a loopback listener). Browsers refuse to store a `Secure` cookie from a plain http origin except on `localhost`/`127.0.0.1` in Chrome and Firefox (Safari is stricter), so users must reach the app over `https://` (otherwise sign-in works but every following request is 401 `cluster_unauthenticated`; see [GETTING-STARTED.md](GETTING-STARTED.md) section 6). `scripts/aperio-setup.sh` sets up such a proxy.
 - **`X-Forwarded-Proto`.** Only used for HSTS: with `server.hsts = true` the app sends `Strict-Transport-Security: max-age=31536000` on responses to requests that carry `X-Forwarded-Proto: https`. Set the header at the proxy and make sure clients cannot supply their own (the proxy must overwrite it). `Host`, `X-Forwarded-For` are not interpreted (the login throttle is keyed by username, not by client address).
+- **Single sign-on behind the proxy.** Set `auth.oidc.external_url` to the address of the browser's address bar (with the sub-path, if any) and register `<external_url>/api/auth/oidc/callback` at the identity provider. Without it Aperio derives the address from `X-Forwarded-Proto`, `X-Forwarded-Host`, and `Host`, so the proxy must send them (the nginx example below sends `Host` and `X-Forwarded-Proto`); a warning at start says when it is not set. The cookie of a sign-in in progress is `SameSite=Lax` and limited to `<prefix>/api/auth/oidc/`, the session cookie stays `Strict` (CONFIGURATION 6.2).
 - **SSE and streaming responses.** The event stream (`/api/c/<id>/events`) and the NDJSON progress of bulk operations must not be buffered. The app already sends `X-Accel-Buffering: no` and `Cache-Control: no-store` on them, which nginx honors per response, but set it explicitly anyway. The server sends a keepalive comment every 15 s, so any idle timeout longer than that (for example 60 s) keeps the stream open; a proxy that closes idle upstream connections earlier makes the browser reconnect with `Last-Event-ID` and costs a refresh. Use a read timeout of at least several minutes (an hour is fine).
 - **Compression.** The app gzips/zstd-compresses API answers except SSE and NDJSON, and serves its web files precompressed with Brotli (`Content-Encoding: br`, `Vary: Accept-Encoding`; plain bytes for clients without Brotli); do not compress again at the proxy for `text/event-stream`.
 - **Limits.** `axum` sets no header read timeout, so the proxy should apply client timeouts and connection limits (ARCHITECTURE chapter 8, review finding 15). Request bodies are small (8 KiB for login and connect, up to 8 MiB for the JSON of templates and create index, 10 MiB for the console, whose limit is configurable); the console envelope is twice `console.max_request_bytes` plus 8 KiB (about 20 MiB by default), so the example sets `client_max_body_size 32m`; raise it with that setting.

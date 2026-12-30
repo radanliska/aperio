@@ -189,7 +189,7 @@ Credentials belong to the **cluster**, not to the application (Cerebro style). T
 
 ### 4.1 Application login
 
-The provider is `auth.provider` = `ldap` or `none` (`--auth` / `APERIO_AUTH` override it), or `--dev-auth` for development.
+The provider is `auth.provider` = `ldap`, `oidc`, or `none` (`--auth` / `APERIO_AUTH` override it), or `--dev-auth` for development. The numbered flow below is the password login (LDAP); the OpenID Connect flow follows it.
 
 1. `POST /api/auth/login {username, password}`.
 2. `AuthProvider::authenticate` verifies the user. Today that is `LdapProvider` (`ldap3`). **There is no service account**: everything runs under the signing-in user's own account. The provider builds the user DN from a configured template (`user_dn_template`, e.g. `cn={username},ou=users,dc=example,dc=com`) and binds with the submitted password. A successful bind is the only login check; there is no group filter, and ES decides what the user may do. LDAP connections use `ldaps://` or plain `ldap://`, with an optional custom CA bundle (`ca_file`) for company or local certificates.
@@ -199,7 +199,45 @@ The provider is `auth.provider` = `ldap` or `none` (`--auth` / `APERIO_AUTH` ove
 6. Failed logins are throttled (see chapter 8). `--dev-auth` replaces LDAP with a provider that accepts any non-empty credentials; it exists only for local development against `ap-mockes`.
 7. **Without an application login** (`provider = "none"`): there is no login screen and no application session. `GET /api/auth/me` answers `200 {"username": null, "login_required": false}` and never 401; `POST /api/auth/login` and `POST /api/auth/logout` answer `404 not_found`. A leftover `ap_session` cookie is ignored and cleared. Any listen address is allowed (the owner's decision): the start logs a loud warning that anyone who can reach the server can use it, and says whether `safeguards.allow_custom_urls` (with an empty or non-empty `custom_url_allowlist`) lets them make the server connect to arbitrary URLs. With an application login the opposite holds: its session gates **every** `/api` route (4.2); the cluster credentials are in addition to it, never instead of it.
 
-The `AuthProvider` trait returns an identity (`username`, optionally groups). Other providers (OIDC, local accounts, proxy header) are added as further implementations. For OIDC and the proxy header there is an extra question of **how credentials for ES are obtained** (service account, API key, or `run_as`); that part must be extended when they are added.
+The `AuthProvider` trait returns an identity (`username`, optionally groups). Other providers (local accounts, proxy header) are added as further implementations. Two trait methods describe what a provider is: `forwards_credentials()` (true for a password login, false for OpenID Connect: whether a cluster in mode `login` can forward the typed password) and `as_oidc()` (the redirect routes). `AppState::login_support()` turns them into `LoginSupport` (`None`, `Credentials`, `Identity`), which decides the default mode of a cluster (`basic` unless the login forwards credentials) and refuses `login` clusters at start and for typed URLs when there is no password to forward. For the proxy header there is still the extra question of **how credentials for ES are obtained** (service account, API key, or `run_as`); that part must be extended when it is added.
+
+**Single sign-on with OpenID Connect** (`ap_auth::oidc`, `crates/ap-server/src/api/oidc.rs`; configuration in CONFIGURATION 4.5 and 6.2). The identity is proven by an identity provider; no password is typed in Aperio and none reaches Elasticsearch, so clusters use `basic` or `none`. The server stays stateless:
+
+```
+Browser                         Aperio                                  Identity provider
+   | GET /api/auth/oidc/login?next=#/c/prod/indices                              |
+   |------------------------------>| discovery (cached 1 h)                       |
+   |                               | state, nonce, PKCE verifier = random         |
+   |   303 -> authorization_endpoint?response_type=code&client_id&redirect_uri   |
+   |<------------------------------|   &scope&state&nonce&code_challenge(S256)    |
+   |   Set-Cookie: ap_oidc=<sealed state, nonce, verifier, redirect_uri, next>;   |
+   |               HttpOnly; Secure; SameSite=Lax; Path=<prefix>/api/auth/oidc/   |
+   |------------------------------------------------------------------------->   |
+   |                                       (the user signs in at the provider)    |
+   |   303 -> <redirect_uri>?code=...&state=...    (cross-site top-level GET)     |
+   |<-------------------------------------------------------------------------   |
+   | GET /api/auth/oidc/callback?code&state   Cookie: ap_oidc (Lax: sent)         |
+   |------------------------------>| unseal cookie, compare state                 |
+   |                               | POST token_endpoint (code, code_verifier,    |
+   |                               |      redirect_uri, client auth) ------------>|
+   |                               |<---------------- id_token (access token unused)
+   |                               | verify: signature (JWKS, refresh on unknown  |
+   |                               |   kid), iss, aud/azp, exp, nbf, iat, nonce   |
+   |                               | username claim, groups claim, allowed_groups |
+   |   303 -> <app>/<next or #/login>                                             |
+   |   Set-Cookie: ap_session=<username, empty password>; Strict                  |
+   |   Set-Cookie: ap_oidc=; Max-Age=0                                            |
+   |<------------------------------|  (ID token, code, access token dropped)      |
+```
+
+- **Two cookies, two `SameSite` values.** `ap_session` stays `Strict`. The callback is a cross-site top-level navigation, on which a `Strict` cookie is not sent, so the sign-in state needs its own cookie, `ap_oidc`: `Lax`, `HttpOnly`, `Secure` like the session cookie, ten minutes, `Path` = the directory of the callback (derived from the callback URL, so it follows `external_url` behind a prefix-stripping proxy). It is sealed with XChaCha20-Poly1305 under a key derived from the server secret (`aperio-oidc-flow-v1`, its own associated data, so it never decrypts as a session or tab cookie) and holds `state`, `nonce`, the PKCE verifier, the callback URL, the return page, and the issue time. The callback deletes it, on failure too. The first page after the callback is reached by a redirect chain that started cross-site, so the browser may not send the `Strict` session cookie on that one request; it needs none (it is the static page), and every call the page then makes is same-site.
+- **The session carries only the identity** (`Session::new(username, "", now)`): no groups, no tokens, an empty password. `allowed_groups` is checked once, at sign-in.
+- **Verification** is `ring` plus about 300 lines (`oidc/jwt.rs`): only `RS256/384/512`, `PS256/384/512`, `ES256/384`, `EdDSA`; `none`, HMAC, and `crit` headers are refused; the key must fit the algorithm and the `kid`; a token whose algorithm the provider does not announce is refused. The `openidconnect` crate was not used: its HTTP client is `oauth2` on `reqwest` 0.12 (this app uses 0.13), and it pulls in the pure-Rust `rsa`, `p256`, `p384`, `ed25519-dalek`, `chrono`, and `serde_with` crates, all of which `ring` (already in the tree for rustls) makes unnecessary, at a cost to the binary size limit.
+- **Open redirects.** The `next` target is accepted only as `#/...` printable ASCII, not `#/login`, at most 512 bytes; the redirect after sign-in goes to the application address (configured, or derived from the request after the `Host` was checked to be a host name) plus that target. A failure redirects to `#/login?error=<code>` with a code from a closed list, never text from the provider.
+- **Provider calls** use one `reqwest` client (rustls, ring; platform roots plus `auth.oidc.ca_file`), 10 s timeout, no redirects, answers capped at 1 MiB. The key set is fetched again at most every 30 seconds for an unknown `kid`. When the provider's `Date` header shows its clock is more than `clock_skew_secs` away, an `expired_token` becomes `clock_skew`.
+- **Logout** is `POST /api/auth/logout` as before (204); with `logout_redirect` and an advertised `end_session_endpoint` it answers 200 `{"redirect_url": ...}` and the web app navigates there. No `id_token_hint` (it would have to live in the cookie or on the server).
+- **Routes** `GET /api/auth/oidc/login` and `GET /api/auth/oidc/callback` are public (no session), make no Elasticsearch call (`none` in `accessRoutes.json`), and share the login concurrency cap; `POST /api/auth/login` answers 404 with a message that points to the button. `GET /api/ui` carries `login: {kind: "password" | "oidc", display_name}` for the login screen.
+- **Tests:** `crates/ap-auth/tests/oidc.rs` and `crates/ap-server/tests/oidc.rs` run the whole flow against `ap-mockidp` (a mock provider with switchable faults for every error code, in all nine signature algorithms), `log_leak_oidc.rs` checks the logs, and `web/e2e/oidc.spec.ts` runs it in a browser with the application on `localhost` and the provider on `127.0.0.1` (different sites, so the `SameSite` behavior is real).
 
 Note: for the credential pass-through of mode `login` to work, ES must authenticate users against the same AD. To the best of my knowledge, the LDAP/AD realm in ES requires a paid subscription (Platinum) or a trial license. To be verified on your clusters; see the open points. Mode `basic` has no such requirement: it works with native, file, or any other realm accounts.
 

@@ -8,7 +8,7 @@ The "ES API" column lists the calls each screen is built on. Exact parameters ar
 
 | Module | Behavior | ES API |
 |---|---|---|
-| **Connect and sign-in** | Choose a predefined cluster or type a URL. A "do not verify certificate" toggle (with a warning) and named CA bundles. Authentication is chosen **per cluster**: the application login (LDAP/AD, optional) forwarded to the cluster (`login`), an Elasticsearch account typed for that cluster (`basic`, verified with `_security/_authenticate` or, with `auth_check = "root"`, with `GET /` for ReadonlyREST or a proxy), or none (`none`). With an application login the picker comes first and only `login` clusters need the LDAP sign-in (`[ui] public_cluster_list`, default on). | `GET _security/_authenticate`, `GET /` |
+| **Connect and sign-in** | Choose a predefined cluster or type a URL. A "do not verify certificate" toggle (with a warning) and named CA bundles. Authentication is chosen **per cluster**: the application login (LDAP/AD, optional) forwarded to the cluster (`login`; single sign-on has no password to forward, so its clusters use `basic` or `none`), an Elasticsearch account typed for that cluster (`basic`, verified with `_security/_authenticate` or, with `auth_check = "root"`, with `GET /` for ReadonlyREST or a proxy), or none (`none`). With an application login the picker comes first and only `login` clusters need the LDAP sign-in (`[ui] public_cluster_list`, default on). | `GET _security/_authenticate`, `GET /` |
 | **Overview, index list** | Virtualized list with filter (name, health, status), sorting, and bulk selection. Filtering, sorting, and paging on the server. | `_cat/indices`, `_cluster/health` |
 | **Overview, shards** | Cerebro-style paged matrix: node rows, a page of index columns with arrows to page, every shard a numbered square (primary and replica distinct), index actions menu, tooltip, side panel. The default view. | `_cat/shards`, `_cat/nodes`, `_cat/indices` |
 | **Overview, density map** | Index x node grid on a canvas for thousands of indices. Zoom, aggregation when zoomed out, colors by health and shard state, tooltip on hover. The second view of the Overview tab. | `_cat/shards`, `_cat/nodes` |
@@ -32,7 +32,7 @@ The "ES API" column lists the calls each screen is built on. Exact parameters ar
 | **Cluster changes** | A live list of events: new and deleted indices, joined and left nodes, master change, health changes, and shard relocations. Detected by comparing snapshots, delivered over SSE. | derived from `_cat/*` and `_cluster/health` |
 
 Cross-cutting in the MVP:
-- **LDAP/AD login** with a pluggable interface for other providers.
+- **Application login:** LDAP/AD (a password, optionally forwarded to Elasticsearch) or **single sign-on with OpenID Connect** (authorization code with PKCE; who may open Aperio, optionally limited by groups; Elasticsearch accounts are typed per cluster), behind a pluggable interface for other providers.
 - **A single role** that can do everything is the design target, but **accounts with partial rights are first class**: the application shows everything the account may see, greys out (with a reason) every control the account may not use, never signs the user out or blocks the app because of missing permissions, and says what does not work and why (a "Limited access" indicator and panel, labeled derived figures, explanatory panels for refused reads, capability checks and learned refusals; ARCHITECTURE 5.24 and 5.25, DEPLOYMENT 10.1). Permission errors (403) from ES are shown clearly.
 - **Safeguards** `allow_custom_urls`, allowlist, and `allow_insecure` (defaults permit everything).
 - **TOML configuration**, no database.
@@ -67,6 +67,7 @@ Added since, all read-only unless stated (details in CHANGELOG):
 - Analysis: several texts in the UI, templates as a source of analyzers.
 - Language packs and translations: **the UI is English only.**
 - LDAP StartTLS and a list of user DN templates (ACCEPTANCE section 3).
+- OpenID Connect: forwarding the identity to Elasticsearch (an Elasticsearch account is typed per cluster, never derived from the ID token), SAML, a Microsoft Entra ID preset, claims that are only in the UserInfo endpoint, group overage resolution, and `id_token_hint` on sign-out.
 
 ## 5. Out of scope
 - ES 7.x and OpenSearch.
