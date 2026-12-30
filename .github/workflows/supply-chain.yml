@@ -1,0 +1,53 @@
+name: Supply chain
+
+# Known vulnerabilities and license policy of the dependencies. Runs on every change to a lock
+# file or to the policy, and every Monday, so a new advisory for an unchanged tree is found too.
+# A finding fails the run. Dependabot proposes the updates (`.github/dependabot.yml`).
+
+on:
+  push:
+    branches: [main]
+    paths: ['Cargo.lock', 'Cargo.toml', 'deny.toml', 'web/package-lock.json', '.github/workflows/supply-chain.yml']
+  pull_request:
+    paths: ['Cargo.lock', 'Cargo.toml', 'deny.toml', 'web/package-lock.json', '.github/workflows/supply-chain.yml']
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo-audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: rustsec/audit-check@v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  cargo-deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2.1.5
+        with:
+          command: check
+          arguments: --all-features
+
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Fails on any known vulnerability in the locked tree, development packages included.
+      - run: npm --prefix web audit
