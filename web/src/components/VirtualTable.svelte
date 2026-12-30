@@ -45,6 +45,7 @@
   import { tick, untrack } from 'svelte';
   import type { WindowedList } from '../lib/windowed.svelte';
   import ErrorView from './ErrorView.svelte';
+  import { fitRequest, mergeGrow } from '../lib/columnFit';
   import Hint from './Hint.svelte';
 
   interface Props {
@@ -183,11 +184,12 @@
         for (const d of Array.from(el.querySelectorAll<HTMLElement>('*'))) {
           if (d.scrollWidth > d.clientWidth && getComputedStyle(d).overflowX !== 'visible') extra = Math.max(extra, d.scrollWidth - d.clientWidth);
         }
-        if (extra <= 0) return;
-        let need = Math.ceil(el.clientWidth + extra) + 1;
+        let need = fitRequest(el.clientWidth, extra);
+        if (need === null) return;
         if (capped) need = Math.min(need, Math.floor(room(c)));
-        if (need > Math.max(baseMin(c), next[c.key] ?? 0)) {
-          next[c.key] = need;
+        const grown = mergeGrow(next[c.key], need, baseMin(c));
+        if (grown !== null) {
+          next[c.key] = grown;
           changed = true;
         }
       });
