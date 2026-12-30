@@ -283,7 +283,7 @@ pub async fn assign(
     // The stream list, the policy usage, and the snapshots (settings changed) are stale now.
     state.data_stream_cache.invalidate_cluster(&creds.cluster);
     state.ilm_cache.invalidate_cluster(&creds.cluster);
-    state.caches.invalidate_cluster(&creds.cluster);
+    state.invalidate_cluster_data(&creds.cluster);
     Ok(Json(answer))
 }
 

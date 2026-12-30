@@ -388,8 +388,12 @@ fn read_delays() -> &'static [(String, u64)] {
     })
 }
 
-async fn read_delay_layer(req: Request, next: Next) -> Response {
+async fn read_delay_layer(State(st): Shared, req: Request, next: Next) -> Response {
     if req.method() == axum::http::Method::GET {
+        let runtime = st.faults.read_delay();
+        if !runtime.is_zero() && !req.uri().path().starts_with("/_ap_mock/") {
+            tokio::time::sleep(runtime).await;
+        }
         let path = req.uri().path();
         let wait = read_delays()
             .iter()
@@ -489,7 +493,10 @@ pub fn app(state: Arc<AppState>) -> Router {
             Arc::clone(&state),
             auth_layer,
         ))
-        .layer(middleware::from_fn(read_delay_layer))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            read_delay_layer,
+        ))
         .layer(CompressionLayer::new())
         .layer(middleware::from_fn(product_header_layer))
         .layer(middleware::from_fn_with_state(

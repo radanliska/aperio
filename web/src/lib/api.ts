@@ -28,6 +28,7 @@ export function apiUrl(path: string, query?: Record<string, string | number | bo
 import type { Diagnosis } from '../api-types/Diagnosis';
 import type { EsErrorInfo } from '../api-types/EsErrorInfo';
 import type { ErrorKind } from '../api-types/ErrorKind';
+import { parseAgeSecs, parseDataState, type DataStateEvent } from './staleness';
 import { TAB_HEADER, getTabId } from './tabid';
 import { isOn as diagOn, now as diagNow, record as diagRecord, routePath } from './diag';
 
@@ -284,6 +285,32 @@ export function setDebugHeaderObserver(observer: DebugHeaderObserver | undefined
   debugHeaderObserver = observer;
 }
 
+type DataStateListener = (event: DataStateEvent) => void;
+const dataStateListeners = new Set<DataStateListener>();
+
+/**
+ * Calls `listener` with the data state of every answer of a cluster route that carries
+ * `X-Aperio-Data-State` (stale-while-revalidate, ARCHITECTURE 3.7). Returns the unsubscribe function.
+ */
+export function onDataState(listener: DataStateListener): () => void {
+  dataStateListeners.add(listener);
+  return () => dataStateListeners.delete(listener);
+}
+
+function noteDataState(res: Response, path: string): void {
+  if (dataStateListeners.size === 0 || !isClusterPath(path)) return;
+  const state = parseDataState(res.headers.get('x-aperio-data-state'));
+  if (state === null) return;
+  const event: DataStateEvent = { clusterId: clusterIdOfPath(path), state, ageSecs: parseAgeSecs(res.headers.get('x-aperio-data-age')) };
+  for (const l of [...dataStateListeners]) {
+    try {
+      l(event);
+    } catch {
+      // a listener must never break a request
+    }
+  }
+}
+
 function noteDebugHeader(res: Response): void {
   if (!debugHeaderObserver) return;
   try {
@@ -443,6 +470,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
   }
   traceRequest(t0, method, path, res.status);
   observe(method, path, opts);
+  noteDataState(res, path);
 
   if (res.status === 204) return undefined as T;
   const text = await res.text();

@@ -239,7 +239,7 @@ pub async fn put_settings(
     state.allocation_cache.changed(&creds.cluster);
     if settings_affect_snapshot(settings.keys()) {
         // The list shows replica counts and health: make the next read refetch.
-        state.caches.invalidate_cluster(&creds.cluster);
+        state.invalidate_cluster_data(&creds.cluster);
     }
     Ok(Json(ack))
 }

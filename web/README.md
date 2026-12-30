@@ -157,6 +157,8 @@ const stop = ctx.onInvalidate((changed: readonly string[]) => {
 
 `onInvalidate` hooks run once per new snapshot version: for `invalidate` events with a non-empty `changed`, after a full invalidation (all four sections), and when the timer or the refresh button finds a newer version (all four sections). They do not run while the tab is hidden (the shell refetches by version on show) or for versions already handled. Return the unregister function from the effect.
 
+**Stale data (stale-while-revalidate, ARCHITECTURE 3.7).** The server answers `summary`, `indices`, `nodes`, `overview`, `grid`, `shards`, and `cat/{api}` from its cache at once even when the cache is past its interval, and says so in `X-Aperio-Data-State` (`fresh | refreshing | unreachable`) and `X-Aperio-Data-Age`. `api.ts` hands every such answer to `onDataState`; the cluster context keeps it in `ctx.freshness` (the top bar shows `staleNotice(ctx.freshness)`, test id `data-age`) and, after `refreshing`, asks again with the waits of `CatchUp` (`lib/staleness.ts`) until an answer is `fresh`. A screen needs nothing of its own: the lists keep their held pages and the Overview keeps its page while the new ones load, so there is no loading state when data exists. `unreachable` only shows the warning (no faster polling).
+
 The Events tab (`EventsView`) shows `ctx.live.entries` (newest 2000, newest first), with kind groups (remembered in `localStorage`), text filter, pause/resume, clear, and an unseen badge on the tab. Index and node names link to the Indices/Nodes tab filtered by the name (`lib/eventlinks.ts`; swap its bodies for the detail routes).
 
 ### Events e2e

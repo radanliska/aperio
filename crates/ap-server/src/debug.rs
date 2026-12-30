@@ -511,6 +511,7 @@ pub fn config_view(state: &AppState) -> Value {
             "max_entries": c.cache.max_entries,
             "cat_max_bytes": c.cache.cat_max_bytes,
             "cat_max_entries_per_user": c.cache.cat_max_entries_per_user,
+            "max_stale_secs": c.cache.max_stale_secs,
         },
         "console": {
             "max_request_bytes": c.console.max_request_bytes,
@@ -656,6 +657,20 @@ fn parse_lines(lines: Vec<String>) -> Vec<Value> {
         .collect()
 }
 
+/// The counters of the stale-while-revalidate path (counts and one error class, never a message).
+fn swr_view(c: &ap_es::cache::SwrCounters) -> Value {
+    json!({
+        "stale_served": c.stale_served,
+        "background_refreshes": c.background_refreshes,
+        "refresh_failures": c.refresh_failures,
+        "reads_that_waited": c.waited,
+        "last_failure": c.last_failure.as_ref().map(|f| json!({
+            "category": f.category,
+            "seconds_ago": f.age_secs,
+        })),
+    })
+}
+
 /// Hit ratio and stale-served counters of the two TTL classes since the start (counts only).
 fn cache_classes_view(state: &AppState) -> Value {
     let one = |stats: &ap_es::ttlcache::ClassStats| {
@@ -672,6 +687,7 @@ fn cache_classes_view(state: &AppState) -> Value {
     json!({
         "static": one(&state.cache_classes.static_stats),
         "dynamic": one(&state.cache_classes.dynamic_stats),
+        "cat_tables": swr_view(&state.cat_cache.counters()),
     })
 }
 
@@ -692,6 +708,7 @@ fn clusters_view(state: &AppState, server_events: &[Value]) -> Vec<Value> {
             "cache_entries": info.entries,
             "cache_snapshots": info.with_snapshot,
             "event_subscribers": info.subscribers,
+            "snapshot_refresh": swr_view(&info.swr),
             "snapshot": info.snapshot.map(|s| json!({
                 "version": s.version,
                 "taken_at": s.taken_at,

@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -676,7 +676,8 @@ pub async fn fetch_cat_with(
 
 #[derive(Default)]
 struct State {
-    table: Option<(Arc<CatTable>, Instant)>,
+    /// The table, when its fetch finished, and the entry's generation at the start of that fetch.
+    table: Option<(Arc<CatTable>, Instant, u64)>,
     error: Option<(EsError, Instant)>,
 }
 
@@ -685,19 +686,55 @@ struct Entry {
     last_used_ms: AtomicU64,
     /// Estimated size of the cached table (0 while there is none).
     bytes: AtomicUsize,
+    /// A copy of `state.table` that can be read while a fetch holds the state lock.
+    published: Mutex<Option<(Arc<CatTable>, Instant, u64)>>,
+    /// Bumped by [`CatCache::invalidate_cluster`]: a table of an older generation is never served,
+    /// stale or not.
+    generation: AtomicU64,
+    /// A background refresh is queued or running.
+    refreshing: AtomicBool,
+    /// The last refresh failed and none has succeeded since.
+    failing: AtomicBool,
 }
 
 /// (cluster, user, api, `h`, `active_only` requested as true).
 type Key = (String, String, String, String, bool);
 
+/// A table and how current it is ([`CatCache::get_swr`]).
+pub struct CatServed {
+    pub table: Arc<CatTable>,
+    pub state: crate::cache::DataState,
+}
+
+/// Clears the `refreshing` flag of an entry when its background task ends (also when aborted).
+struct RefreshGuard(Arc<Entry>);
+
+impl Drop for RefreshGuard {
+    fn drop(&mut self) {
+        self.0.refreshing.store(false, Ordering::Release);
+    }
+}
+
+/// A background refresh of a table that takes longer than this is abandoned.
+const BACKGROUND_CAP: Duration = Duration::from_secs(120);
+
 /// Short-TTL cache of cat tables per (cluster, user, api, `h`), with single-flight: callers that
-/// arrive while a fetch is running wait for it and share its result.
+/// arrive while a fetch is running wait for it and share its result. With a hard limit
+/// ([`CatCache::with_max_stale`]) [`CatCache::get_swr`] serves a table past its TTL at once while
+/// one background task refreshes it.
 pub struct CatCache {
     ttl: Duration,
+    /// Tables older than this are never served by [`CatCache::get_swr`]; zero = no stale serving.
+    max_stale: Duration,
     max_bytes: usize,
     max_per_user: usize,
     epoch: Instant,
     entries: Mutex<HashMap<Key, Arc<Entry>>>,
+    stale_served: AtomicU64,
+    background_refreshes: AtomicU64,
+    refresh_failures: AtomicU64,
+    waited: AtomicU64,
+    last_failure: Mutex<Option<(String, Instant)>>,
 }
 
 impl Default for CatCache {
@@ -717,15 +754,66 @@ impl CatCache {
     pub fn with_limits(ttl: Duration, max_bytes: usize, max_per_user: usize) -> Self {
         Self {
             ttl,
+            max_stale: Duration::ZERO,
             max_bytes,
             max_per_user: max_per_user.max(1),
             epoch: Instant::now(),
             entries: Mutex::new(HashMap::new()),
+            stale_served: AtomicU64::new(0),
+            background_refreshes: AtomicU64::new(0),
+            refresh_failures: AtomicU64::new(0),
+            waited: AtomicU64::new(0),
+            last_failure: Mutex::new(None),
         }
+    }
+
+    /// Allows [`CatCache::get_swr`] to serve a table up to `max_stale` old (zero: never stale).
+    pub fn with_max_stale(mut self, max_stale: Duration) -> Self {
+        self.max_stale = if max_stale.is_zero() {
+            Duration::ZERO
+        } else {
+            max_stale.max(self.ttl)
+        };
+        self
     }
 
     fn now_ms(&self) -> u64 {
         u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn key(
+        cluster: &str,
+        user_key: &str,
+        api: &str,
+        h: Option<&str>,
+        active_only: Option<bool>,
+    ) -> Key {
+        (
+            cluster.to_owned(),
+            user_key.to_owned(),
+            api.to_owned(),
+            h.unwrap_or("").to_owned(),
+            active_only == Some(true),
+        )
+    }
+
+    fn entry(&self, key: &Key) -> Arc<Entry> {
+        let now = self.now_ms();
+        let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        Self::evict(&mut map, now);
+        let entry = map.entry(key.clone()).or_insert_with(|| {
+            Arc::new(Entry {
+                state: tokio::sync::Mutex::new(State::default()),
+                last_used_ms: AtomicU64::new(now),
+                bytes: AtomicUsize::new(0),
+                published: Mutex::new(None),
+                generation: AtomicU64::new(0),
+                refreshing: AtomicBool::new(false),
+                failing: AtomicBool::new(false),
+            })
+        });
+        entry.last_used_ms.store(now, Ordering::Relaxed);
+        Arc::clone(entry)
     }
 
     /// The table for `api`, fetched when the cached one is older than the TTL. `user_key` must
@@ -757,39 +845,152 @@ impl CatCache {
     ) -> Result<Arc<CatTable>, EsError> {
         // Validates the api, `h`, and `active_only` before any caching.
         cat_path_with(api, h, active_only).map_err(|e| EsError::Config(e.to_string()))?;
-        let key: Key = (
-            cluster.to_owned(),
-            user_key.to_owned(),
-            api.to_owned(),
-            h.unwrap_or("").to_owned(),
-            active_only == Some(true),
-        );
-        let entry = {
-            let now = self.now_ms();
-            let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            Self::evict(&mut map, now);
-            let entry = map.entry(key.clone()).or_insert_with(|| {
-                Arc::new(Entry {
-                    state: tokio::sync::Mutex::new(State::default()),
-                    last_used_ms: AtomicU64::new(now),
-                    bytes: AtomicUsize::new(0),
-                })
-            });
-            entry.last_used_ms.store(now, Ordering::Relaxed);
-            Arc::clone(entry)
+        let key = Self::key(cluster, user_key, api, h, active_only);
+        let entry = self.entry(&key);
+        self.load(&key, &entry, client, auth, api, h, active_only)
+            .await
+    }
+
+    /// Like [`CatCache::get_with`], but a table past its TTL and younger than the hard limit is
+    /// answered at once while one background task refreshes it (the task owns a copy of `auth`
+    /// and the background form of `client`, and stores nothing else). A read waits for a fetch
+    /// only when nothing servable is held: the first load, after a change
+    /// ([`CatCache::invalidate_cluster`]), past the hard limit, or with the limit off.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn get_swr(
+        self: &Arc<Self>,
+        client: &EsClient,
+        auth: &BasicAuth,
+        cluster: &str,
+        user_key: &str,
+        api: &str,
+        h: Option<&str>,
+        active_only: Option<bool>,
+    ) -> Result<CatServed, EsError> {
+        use crate::cache::DataState;
+        cat_path_with(api, h, active_only).map_err(|e| EsError::Config(e.to_string()))?;
+        let key = Self::key(cluster, user_key, api, h, active_only);
+        let entry = self.entry(&key);
+        let held = entry
+            .published
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some((table, at, generation)) = held
+            && generation == entry.generation.load(Ordering::Acquire)
+        {
+            let age = at.elapsed();
+            let failing = entry.failing.load(Ordering::Acquire);
+            let unreachable_or = |otherwise| {
+                if failing {
+                    DataState::Unreachable
+                } else {
+                    otherwise
+                }
+            };
+            if age < self.ttl {
+                ap_debug::note_cache("hit");
+                return Ok(CatServed {
+                    table,
+                    state: unreachable_or(DataState::Fresh),
+                });
+            }
+            if !self.max_stale.is_zero() && age < self.max_stale {
+                self.stale_served.fetch_add(1, Ordering::Relaxed);
+                ap_debug::note_cache("stale");
+                self.start_background(&key, &entry, client, auth, api, h, active_only);
+                return Ok(CatServed {
+                    table,
+                    state: unreachable_or(DataState::Refreshing),
+                });
+            }
+        }
+        self.waited.fetch_add(1, Ordering::Relaxed);
+        let table = self
+            .load(&key, &entry, client, auth, api, h, active_only)
+            .await?;
+        let state = if entry.failing.load(Ordering::Acquire) {
+            DataState::Unreachable
+        } else {
+            DataState::Fresh
         };
-        // Holding the lock across the fetch is the single-flight: the others queue here and
-        // find a fresh table (or the shared error) when they get in.
+        Ok(CatServed { table, state })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_background(
+        self: &Arc<Self>,
+        key: &Key,
+        entry: &Arc<Entry>,
+        client: &EsClient,
+        auth: &BasicAuth,
+        api: &str,
+        h: Option<&str>,
+        active_only: Option<bool>,
+    ) {
+        if entry.refreshing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.background_refreshes.fetch_add(1, Ordering::Relaxed);
+        let guard = RefreshGuard(Arc::clone(entry));
+        let (cache, entry, key) = (Arc::clone(self), Arc::clone(entry), key.clone());
+        let (client, auth) = (client.scoped(true), auth.clone());
+        let (api, h) = (api.to_owned(), h.map(str::to_owned));
+        tokio::spawn(ap_debug::with_current(async move {
+            let _guard = guard;
+            let run = cache.load(
+                &key,
+                &entry,
+                &client,
+                &auth,
+                &api,
+                h.as_deref(),
+                active_only,
+            );
+            if tokio::time::timeout(BACKGROUND_CAP, run).await.is_err() {
+                cache.note_failure("timeout");
+                entry.failing.store(true, Ordering::Release);
+            }
+        }));
+    }
+
+    fn note_failure(&self, category: &str) {
+        self.refresh_failures.fetch_add(1, Ordering::Relaxed);
+        *self.last_failure.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((category.to_owned(), Instant::now()));
+    }
+
+    /// Single-flight fetch: holds the entry's lock across the fetch, the others queue here and
+    /// find a fresh table (or the shared error) when they get in.
+    #[allow(clippy::too_many_arguments)]
+    async fn load(
+        &self,
+        key: &Key,
+        entry: &Arc<Entry>,
+        client: &EsClient,
+        auth: &BasicAuth,
+        api: &str,
+        h: Option<&str>,
+        active_only: Option<bool>,
+    ) -> Result<Arc<CatTable>, EsError> {
         let waited = ap_debug::on().then(std::time::Instant::now);
         let mut state = entry.state.lock().await;
-        if let Some((table, at)) = &state.table
+        let generation = entry.generation.load(Ordering::Acquire);
+        if let Some((table, at, table_gen)) = &state.table
             && at.elapsed() < self.ttl
+            && *table_gen == generation
         {
             ap_debug::note_cache(crate::debug::cache_outcome(waited));
             return Ok(Arc::clone(table));
         }
+        // While an old table is kept for stale serving, a failure is retried at the TTL pace.
+        let error_ttl = if state.table.is_some() {
+            self.ttl.max(ERROR_TTL)
+        } else {
+            ERROR_TTL
+        };
         if let Some((error, at)) = &state.error
-            && at.elapsed() < ERROR_TTL
+            && at.elapsed() < error_ttl
         {
             ap_debug::note_cache("coalesced_error");
             return Err(error.clone());
@@ -798,19 +999,61 @@ impl CatCache {
         match fetch_cat_with(client, auth, api, h, active_only).await {
             Ok(table) => {
                 let table = Arc::new(table);
-                state.table = Some((Arc::clone(&table), Instant::now()));
+                let held = (Arc::clone(&table), Instant::now(), generation);
+                *entry.published.lock().unwrap_or_else(|e| e.into_inner()) = Some(held.clone());
+                state.table = Some(held);
                 state.error = None;
+                entry.failing.store(false, Ordering::Release);
                 entry.bytes.store(table.byte_size(), Ordering::Relaxed);
-                self.enforce_limits(&key, &entry);
+                self.enforce_limits(key, entry);
                 Ok(table)
             }
             Err(error) => {
-                // Never serve another user's or an old table after a refusal.
-                state.table = None;
-                entry.bytes.store(0, Ordering::Relaxed);
+                self.note_failure(&crate::cache::failure_category(&error));
+                if error.allows_stale() && !self.max_stale.is_zero() && state.table.is_some() {
+                    // The cluster is down or overloaded: keep the old table for stale serving
+                    // (it ages out at the hard limit) and say so.
+                    entry.failing.store(true, Ordering::Release);
+                } else {
+                    // Never serve another user's or an old table after a refusal.
+                    state.table = None;
+                    *entry.published.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    entry.bytes.store(0, Ordering::Relaxed);
+                    entry.failing.store(false, Ordering::Release);
+                }
                 state.error = Some((error.clone(), Instant::now()));
                 Err(error)
             }
+        }
+    }
+
+    /// Marks every table of `cluster` (all accounts) as predating a change: none is served
+    /// again, stale or not, and the next read fetches. Call after a mutation.
+    pub fn invalidate_cluster(&self, cluster: &str) {
+        let map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        for (key, entry) in map.iter() {
+            if key.0 == cluster {
+                entry.generation.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+    }
+
+    /// What the stale-while-revalidate path did so far (Diagnostics).
+    pub fn counters(&self) -> crate::cache::SwrCounters {
+        crate::cache::SwrCounters {
+            stale_served: self.stale_served.load(Ordering::Relaxed),
+            background_refreshes: self.background_refreshes.load(Ordering::Relaxed),
+            refresh_failures: self.refresh_failures.load(Ordering::Relaxed),
+            waited: self.waited.load(Ordering::Relaxed),
+            last_failure: self
+                .last_failure
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|(category, at)| crate::cache::RefreshFailure {
+                    category: category.clone(),
+                    age_secs: at.elapsed().as_secs(),
+                }),
         }
     }
 

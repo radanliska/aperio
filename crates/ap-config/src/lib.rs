@@ -119,6 +119,13 @@ impl Config {
                 "cache.cat_max_entries_per_user must be between 1 and 32".into(),
             ));
         }
+        if self.cache.max_stale_secs != 0
+            && !cache_defaults::MAX_STALE_RANGE.contains(&self.cache.max_stale_secs)
+        {
+            return Err(ConfigError::Invalid(
+                "cache.max_stale_secs must be 0 (off) or between 10 and 86400".into(),
+            ));
+        }
         self.console.validate()?;
         self.debug.validate()?;
         self.health_check.validate()?;
@@ -349,6 +356,11 @@ pub struct CacheConfig {
     pub cat_max_bytes: u64,
     /// Cap on the `_cat` tables one account holds per cluster.
     pub cat_max_entries_per_user: usize,
+    /// Hard limit in seconds on the age of a cluster snapshot or `_cat` table that is served
+    /// while it is refreshed in the background (stale-while-revalidate) or while the cluster
+    /// cannot be reached. Beyond it a read waits for a fresh answer. 0 turns serving stale
+    /// data off.
+    pub max_stale_secs: u32,
 }
 
 /// Ranges and defaults of the cache TTLs, in one place.
@@ -358,6 +370,8 @@ pub mod cache_defaults {
     pub const MAX_ENTRIES: usize = 64;
     pub const CAT_MAX_BYTES: u64 = 256 * 1024 * 1024;
     pub const CAT_MAX_ENTRIES_PER_USER: usize = 16;
+    pub const MAX_STALE_SECS: u32 = 120;
+    pub const MAX_STALE_RANGE: std::ops::RangeInclusive<u32> = 10..=86_400;
     pub const CAT_MAX_BYTES_RANGE: std::ops::RangeInclusive<u64> = (16 << 20)..=(64 << 30);
 }
 
@@ -371,6 +385,7 @@ impl Default for CacheConfig {
             max_entries: cache_defaults::MAX_ENTRIES,
             cat_max_bytes: cache_defaults::CAT_MAX_BYTES,
             cat_max_entries_per_user: cache_defaults::CAT_MAX_ENTRIES_PER_USER,
+            max_stale_secs: cache_defaults::MAX_STALE_SECS,
         }
     }
 }
@@ -1360,6 +1375,8 @@ ca_file = ""
             "[cache]\nmax_inflight_per_cluster = 100000",
             "[cache]\ncat_max_bytes = 1000",
             "[cache]\ncat_max_entries_per_user = 0",
+            "[cache]\nmax_stale_secs = 5",
+            "[cache]\nmax_stale_secs = 100000",
             "[session]\nidle_timeout = \"0s\"",
             "[session]\nmax_age = \"0m\"",
             "[session]\nmax_age = \"99999999999999999d\"",

@@ -424,6 +424,25 @@ pub(crate) fn set_data_age(response: &mut Response, age: std::time::Duration) {
     );
 }
 
+/// Response header with how current the data of an answer is: `fresh`, `refreshing` (an older
+/// cached answer while the server refreshes in the background), or `unreachable` (an older cached
+/// answer because the last refresh failed). The browser keeps its screen, shows the age, and asks
+/// again after `refreshing` (ARCHITECTURE 3.7).
+pub const DATA_STATE_HEADER: &str = "x-aperio-data-state";
+
+/// Sets [`DATA_STATE_HEADER`] and [`DATA_AGE_HEADER`] (from `taken_at_ms`) on `response`.
+pub(crate) fn set_data_state(
+    response: &mut Response,
+    state: ap_es::cache::DataState,
+    taken_at_ms: i64,
+) {
+    response.headers_mut().insert(
+        axum::http::HeaderName::from_static(DATA_STATE_HEADER),
+        HeaderValue::from_static(state.as_str()),
+    );
+    set_data_age(response, snapshot_age(taken_at_ms));
+}
+
 /// Age of a cluster snapshot taken at `taken_at_ms` (unix milliseconds).
 fn snapshot_age(taken_at_ms: i64) -> std::time::Duration {
     let now = std::time::SystemTime::now()
@@ -443,6 +462,22 @@ async fn load_snapshot(
     let snapshot = cache.get(&creds.auth).await?;
     ap_debug::note("snapshot_version", snapshot.version);
     Ok(snapshot)
+}
+
+/// Like [`load_snapshot`], for the list screens: a snapshot past its interval is answered at once
+/// while one background task refreshes it (`cache.max_stale_secs`), with the state to report in
+/// [`set_data_state`]. A read waits only when nothing servable is held (the first load, a change
+/// made through Aperio, the hard limit).
+async fn load_snapshot_swr(
+    state: &AppState,
+    creds: &ClusterCreds,
+) -> Result<(Arc<ClusterSnapshot>, ap_es::cache::DataState), ApiErr> {
+    let cache = state
+        .caches
+        .get_or_create(&creds.cluster, &creds.cache_key, &creds.client);
+    let served = cache.get_swr(&creds.auth).await?;
+    ap_debug::note("snapshot_version", served.snapshot.version);
+    Ok((served.snapshot, served.state))
 }
 
 /// True when `If-None-Match` matches the tag of (`version`, this URL).

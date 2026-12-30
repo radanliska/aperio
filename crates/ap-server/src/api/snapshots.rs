@@ -281,7 +281,7 @@ pub async fn restore(
     log_write(&creds, "snapshot restore", 1, result.is_ok(), started);
     let answer = result?;
     // The restored indices show up in the lists, and the recoveries start.
-    state.caches.invalidate_cluster(&creds.cluster);
+    state.invalidate_cluster_data(&creds.cluster);
     state
         .relocation_cache
         .active

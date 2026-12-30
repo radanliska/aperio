@@ -146,7 +146,7 @@ pub async fn console(
             if !matches!(checked.method, ConsoleMethod::Get | ConsoleMethod::Head)
                 && (200..300).contains(&reply.status)
             {
-                state.caches.invalidate_cluster(&creds.cluster);
+                state.invalidate_cluster_data(&creds.cluster);
                 state.alias_cache.invalidate_cluster(&creds.cluster);
                 state.snapshot_cache.invalidate_cluster(&creds.cluster);
                 state.repository_cache.invalidate_cluster(&creds.cluster);

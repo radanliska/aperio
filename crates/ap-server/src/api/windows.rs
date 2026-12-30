@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
 
-use super::{etagged_json, load_snapshot};
+use super::{etagged_json, load_snapshot_swr, set_data_state};
 use crate::cluster_auth::ClusterCreds;
 use crate::error::ApiErr;
 use crate::extract::ApiQuery;
@@ -34,7 +34,7 @@ pub async fn indices(
     // (single-flight, 2 s). A refusal or a timeout leaves the table without rate columns, it never
     // fails the list.
     let want_rates = query.rates.unwrap_or(false);
-    let (snapshot, rates) = tokio::join!(load_snapshot(&state, &creds), async {
+    let (snapshot, rates) = tokio::join!(load_snapshot_swr(&state, &creds), async {
         if !want_rates {
             return None;
         }
@@ -51,8 +51,7 @@ pub async fn indices(
             }
         }
     });
-    let snapshot = snapshot?;
-    let age = super::snapshot_age(snapshot.taken_at);
+    let (snapshot, data_state) = snapshot?;
     // A new sample of the rates changes the answer, so it changes the tag.
     let version = snapshot.version
         ^ rates
@@ -82,7 +81,7 @@ pub async fn indices(
         note_window(window.total, window.matched, window.rows.len());
         Ok(window)
     })?;
-    super::set_data_age(&mut response, age);
+    set_data_state(&mut response, data_state, snapshot.taken_at);
     Ok(response)
 }
 
@@ -159,8 +158,7 @@ pub async fn nodes(
     // filter too: their figures come from the same shared, cached reads as the columns. Asked only
     // while a text is typed; a refusal leaves that column out of the search.
     let (extra, extra_taken_at) = node_extra_text(&state, &creds, &query).await;
-    let snapshot = load_snapshot(&state, &creds).await;
-    let snapshot = snapshot?;
+    let (snapshot, data_state) = load_snapshot_swr(&state, &creds).await?;
     // The marks are part of the answer, so a change of the watermarks changes the tag, and so does a
     // new sample of the rates or of the traffic when the order depends on them.
     let tag_version = snapshot.version
@@ -168,7 +166,6 @@ pub async fn nodes(
         ^ (rates_taken_at as u64).rotate_left(42)
         ^ (net_taken_at as u64).rotate_left(7)
         ^ (extra_taken_at as u64).rotate_left(13);
-    let age = super::snapshot_age(snapshot.taken_at);
     let mut response = etagged_json(&headers, &uri, tag_version, || {
         let window = ap_es::nodes_window_full(
             &snapshot,
@@ -181,7 +178,7 @@ pub async fn nodes(
         note_window(window.total, window.matched, window.rows.len());
         Ok(window)
     })?;
-    super::set_data_age(&mut response, age);
+    set_data_state(&mut response, data_state, snapshot.taken_at);
     Ok(response)
 }
 
