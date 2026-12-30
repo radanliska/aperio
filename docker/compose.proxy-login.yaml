@@ -1,0 +1,59 @@
+# Aperio behind an nginx that signs users in and passes the name on, for trying `auth.provider = "proxy"`
+# (docs/DEPLOYMENT.md 7.2). An overlay of compose.yaml (same project, so the app can reach es8), behind
+# the profile `proxylogin`. Written, but not yet run against a real nginx.
+#
+#   docker compose -f docker/compose.yaml up -d es8              # the cluster the app connects to (one ES at a time)
+#   scripts/build-linux.sh                                       # builds aperio:dev
+#   export APERIO_SESSION_KEY=$(openssl rand -base64 32)
+#   docker compose -f docker/compose.yaml -f docker/compose.proxy-login.yaml --profile proxylogin up -d app-proxy nginx
+#   open http://localhost:9180                                    # nginx asks for a user name: carol / proxy-secret
+#
+# Only nginx is published (host port 9180). The app has NO published port: a request that bypassed
+# nginx would carry no trusted peer address, so the user header would be stripped and ignored. The two
+# containers share the network `edge` with a fixed subnet, which is what `trusted_proxies` in
+# aperio.docker-proxy.toml lists (the peer address of nginx), so no other container can sign anyone in.
+# Test the safety rules with:
+#   curl -si http://localhost:9180/api/auth/me                                     # 401 from nginx (no account)
+#   curl -si -u carol:proxy-secret http://localhost:9180/api/auth/me               # 200, username carol
+#   curl -si -u carol:proxy-secret -H 'X-Forwarded-User: mallory' http://localhost:9180/api/auth/me   # still carol
+#   docker compose -f docker/compose.yaml -f docker/compose.proxy-login.yaml exec nginx \
+#     wget -qO- --header 'X-Forwarded-User: mallory' http://app-proxy:9000/api/auth/me   # from the container network:
+#       # nginx's own address is trusted, so this one DOES become mallory: that is the trust model; only the
+#       # proxy may reach the port. From any container that is not in `trusted_proxies` the header is dropped.
+name: aperio-dev
+
+services:
+  app-proxy:
+    profiles: ["proxylogin"]
+    image: ${APERIO_IMAGE:-aperio:dev}
+    platform: linux/amd64
+    environment:
+      APERIO_SESSION_KEY: "${APERIO_SESSION_KEY:?set it: export APERIO_SESSION_KEY=$$(openssl rand -base64 32)}"
+    volumes:
+      - ./aperio.docker-proxy.toml:/etc/aperio/aperio.toml:ro
+    networks:
+      edge: {}
+      default: {}
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  nginx:
+    profiles: ["proxylogin"]
+    image: nginx:1.27-alpine
+    ports: ["127.0.0.1:9180:8080"]
+    volumes:
+      - ./nginx/proxy-login.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/htpasswd:/etc/nginx/htpasswd:ro
+    networks:
+      edge: {}
+    depends_on: [app-proxy]
+    restart: unless-stopped
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.29.180.0/24
