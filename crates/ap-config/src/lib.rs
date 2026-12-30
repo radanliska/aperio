@@ -124,7 +124,8 @@ impl Config {
         self.health_check.validate()?;
         self.force_merge.validate()?;
         self.search_analysis.validate()?;
-        if self.auth.kind()? == ProviderKind::Oidc
+        // An unknown provider name is reported where the provider is chosen, not here (--dev-auth ignores it).
+        if self.auth.kind().ok() == Some(ProviderKind::Oidc)
             && let Some(oidc) = &self.auth.oidc
         {
             oidc.validate()?;

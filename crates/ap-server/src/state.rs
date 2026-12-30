@@ -9,7 +9,7 @@ use ap_auth::{
     AuthProvider, COOKIE_NAME, SessionCodec, TabId, clear_cookie_header, cluster_cookie_name,
     is_cookie_path_safe, set_cookie_header, tab_cookie_name,
 };
-use ap_config::{Config, CredentialCheck, default_cluster_auth};
+use ap_config::{Config, CredentialCheck, LoginSupport, default_cluster_auth};
 use ap_es::{BasicAuth, CacheRegistry, CacheSettings, ClientOptions, EsClient, EsTarget};
 use url::Url;
 
@@ -142,9 +142,10 @@ impl AppState {
         auth: Option<Arc<dyn AuthProvider>>,
         options: StateOptions,
     ) -> Result<Self, StartupError> {
-        // Fails when a cluster asks for `login` and there is no application login.
+        // Fails when a cluster asks for `login` and there is no application login, or the login
+        // has no password to forward (OpenID Connect).
         let modes = config
-            .cluster_auth_modes(auth.is_some())
+            .cluster_auth_modes_for(login_support_of(auth.as_deref()))
             .map_err(|e| StartupError(e.to_string()))?;
         let client_options = ClientOptions::from_cache_config(&config.cache);
 
@@ -307,9 +308,20 @@ impl AppState {
         )
     }
 
-    /// True when the server has an application login (LDAP or `--dev-auth`).
+    /// True when the server has an application login (LDAP, OpenID Connect, or `--dev-auth`).
     pub fn login_required(&self) -> bool {
         self.auth.is_some()
+    }
+
+    /// What the application login gives the clusters ([`LoginSupport`]).
+    pub fn login_support(&self) -> LoginSupport {
+        login_support_of(self.auth.as_deref())
+    }
+
+    /// True when the application login has a password that a cluster in mode `login` can forward
+    /// to Elasticsearch (LDAP, `--dev-auth`; not OpenID Connect).
+    pub fn login_forwards_credentials(&self) -> bool {
+        self.login_support() == LoginSupport::Credentials
     }
 
     /// The gate of a request to cluster `cluster` for a caller with (`has_session`) or without an
@@ -335,7 +347,7 @@ impl AppState {
 
     /// The mode a cluster gets when its definition does not say.
     pub fn default_cluster_auth(&self) -> ClusterAuthMode {
-        default_cluster_auth(self.login_required())
+        default_cluster_auth(self.login_forwards_credentials())
     }
 
     /// `Path` of the tab cookies: the API root, so the browser sends a tab's cookie to every
@@ -454,11 +466,14 @@ impl AppState {
             return Err(ApiErr::bad_request("unknown ca_bundle"));
         }
         let auth = auth.unwrap_or_else(|| self.default_cluster_auth());
-        if auth == ClusterAuthMode::Login && !self.login_required() {
-            return Err(ApiErr::bad_request(
+        if auth == ClusterAuthMode::Login && !self.login_forwards_credentials() {
+            return Err(ApiErr::bad_request(if self.login_required() {
+                "auth mode \"login\" needs an application login with a password, and this \
+                 server signs in with single sign-on; use \"basic\" or \"none\""
+            } else {
                 "auth mode \"login\" needs an application login, and this server has none; \
-                 use \"basic\" or \"none\"",
-            ));
+                 use \"basic\" or \"none\""
+            }));
         }
         if check != AccountCheck::Authenticate && auth != ClusterAuthMode::Basic {
             return Err(ApiErr::bad_request(
@@ -595,7 +610,40 @@ impl AppState {
 }
 
 /// Starts the periodic cleanup: releases idle snapshots and expired login-throttle records.
+/// What a login provider gives the clusters.
+fn login_support_of(auth: Option<&dyn AuthProvider>) -> LoginSupport {
+    match auth {
+        None => LoginSupport::None,
+        Some(provider) if provider.forwards_credentials() => LoginSupport::Credentials,
+        Some(_) => LoginSupport::Identity,
+    }
+}
+
+/// Fetches the discovery document and the key set of the OpenID Connect provider once, so a
+/// mistake in `[auth.oidc]` shows in the log at start. A provider that cannot be reached is a
+/// warning, never a reason to stop: it may come up later, and the login retries by itself.
+async fn check_oidc(state: Arc<AppState>) {
+    let Some(oidc) = state.auth.as_deref().and_then(|a| a.as_oidc()) else {
+        return;
+    };
+    match oidc.check().await {
+        Ok(report) => tracing::info!(
+            issuer = %report.issuer,
+            signing_keys = report.signing_keys,
+            end_session = report.end_session,
+            "OpenID Connect provider reachable"
+        ),
+        Err(e) => tracing::warn!(
+            code = %e.code,
+            detail = %e.detail,
+            "OpenID Connect provider check failed: {} (the login keeps retrying)",
+            e.code.hint()
+        ),
+    }
+}
+
 pub fn spawn_background_tasks(state: &Arc<AppState>) {
+    tokio::spawn(check_oidc(Arc::clone(state)));
     let state = Arc::clone(state);
     let period = state
         .config

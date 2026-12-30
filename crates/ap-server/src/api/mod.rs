@@ -41,6 +41,7 @@ pub mod grid;
 pub mod healthcheck;
 pub mod ilm;
 pub mod node_detail;
+pub mod oidc;
 pub mod ops;
 pub mod opsinsight;
 pub mod progress;
@@ -340,6 +341,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
+        .route("/auth/oidc/login", get(oidc::login))
+        .route("/auth/oidc/callback", get(oidc::callback))
         .route("/clusters", get(clusters::list))
         .route(
             "/debug",

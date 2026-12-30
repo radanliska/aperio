@@ -223,6 +223,14 @@ pub struct Me {
     pub login_required: bool,
 }
 
+/// The answer of `POST /api/auth/logout` (200) when signing out also ends the session at the
+/// identity provider: the browser leaves for `redirect_url`. Without it the answer is 204.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "LogoutRedirect.ts")]
+pub struct LogoutRedirect {
+    pub redirect_url: String,
+}
+
 /// Where the credentials for a cluster come from (ARCHITECTURE 4.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
