@@ -9,6 +9,7 @@
   import { storage } from '../lib/storage';
   import RepositoriesPanel from './RepositoriesPanel.svelte';
   import RunningPanel from './RunningPanel.svelte';
+  import SlmPolicies from './SlmPolicies.svelte';
   import SnapshotsPanel from './SnapshotsPanel.svelte';
 
   const TEXT = {
@@ -16,6 +17,7 @@
     repositories: 'Repositories',
     snapshots: 'Snapshots',
     running: 'Running',
+    policies: 'Policies',
     intro:
       'A repository is where snapshots are stored; a snapshot is a copy of indices (and, optionally, the cluster state) in one. Snapshots are incremental, so deleting one only frees the data no other snapshot uses. Every change opens a review of the exact request first.',
   };
@@ -24,7 +26,7 @@
 
   let { ctx, arg }: { ctx: ClusterContext; arg?: string } = $props();
 
-  const sub = $derived(arg === 'list' ? 'list' : arg === 'running' ? 'running' : 'repos');
+  const sub = $derived(arg === 'list' ? 'list' : arg === 'running' ? 'running' : arg === 'policies' ? 'policies' : 'repos');
   const apiBase = untrack(() => ctx.apiBase);
 
   let repos = $state.raw<RepositoryRow[] | null>(null);
@@ -58,12 +60,15 @@
     <a href={clusterHash(ctx.id, 'snapshots')} class:active={sub === 'repos'} aria-current={sub === 'repos' ? 'page' : undefined} data-testid="sub-repos">{TEXT.repositories}</a>
     <a href={clusterHash(ctx.id, 'snapshots', 'list')} class:active={sub === 'list'} aria-current={sub === 'list' ? 'page' : undefined} data-testid="sub-list">{TEXT.snapshots}</a>
     <a href={clusterHash(ctx.id, 'snapshots', 'running')} class:active={sub === 'running'} aria-current={sub === 'running' ? 'page' : undefined} data-testid="sub-running">{TEXT.running}</a>
+    <a href={clusterHash(ctx.id, 'snapshots', 'policies')} class:active={sub === 'policies'} aria-current={sub === 'policies' ? 'page' : undefined} data-testid="sub-policies">{TEXT.policies}</a>
   </nav>
 
   {#if sub === 'list'}
     <SnapshotsPanel {ctx} {apiBase} {repos} {repo} onchoose={choose} />
   {:else if sub === 'running'}
     <RunningPanel {ctx} {apiBase} />
+  {:else if sub === 'policies'}
+    <SlmPolicies {ctx} repositories={(repos ?? []).map((r) => r.name)} />
   {:else}
     <RepositoriesPanel {apiBase} {repos} error={reposError} intro={TEXT.intro} reload={loadRepos} onopen={(name) => { choose(name); location.hash = clusterHash(ctx.id, 'snapshots', 'list'); }} />
   {/if}

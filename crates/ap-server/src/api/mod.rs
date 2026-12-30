@@ -49,6 +49,7 @@ pub mod progress;
 pub mod relocating;
 pub mod searchanalysis;
 pub mod settings;
+pub mod slm;
 pub mod snapshots;
 pub mod summary;
 pub mod templates;
@@ -252,6 +253,23 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/c/{c}/snapshot-status", get(snapshots::status))
         .route("/c/{c}/restores", get(snapshots::restores))
+        .route("/c/{c}/slm/status", get(slm::get_status))
+        .route("/c/{c}/slm/stats", get(slm::get_stats))
+        .route("/c/{c}/slm/start", post(slm::start))
+        .route("/c/{c}/slm/stop", post(slm::stop))
+        .route("/c/{c}/slm/retention", post(slm::retention))
+        .route("/c/{c}/slm/policies", get(slm::policies))
+        .route(
+            "/c/{c}/slm/policies/{name}",
+            get(slm::policy)
+                .put(slm::put_policy)
+                .delete(slm::delete_policy)
+                .layer(DefaultBodyLimit::max(slm::WRITE_BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/slm/policies/{name}/execute",
+            post(slm::execute).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
         .route("/c/{c}/ilm/status", get(ilm::get_status))
         .route("/c/{c}/ilm/start", post(ilm::start))
         .route("/c/{c}/ilm/stop", post(ilm::stop))

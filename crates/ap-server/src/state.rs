@@ -87,6 +87,8 @@ pub struct AppState {
     pub repository_cache: ap_es::ttlcache::TtlCache<ap_api::RepositoryList>,
     /// The policy list and the explain tables of the ILM screen, a few seconds (ARCHITECTURE 5.20).
     pub ilm_cache: ap_es::ilm::IlmCaches,
+    /// The snapshot lifecycle policy list of the SLM tab, one per (cluster, user), static class (ARCHITECTURE 5.45).
+    pub slm_cache: ap_es::ttlcache::TtlCache<ap_es::slm::SlmTable>,
     /// The composable, component, and legacy template lists of the Templates screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.20).
     pub template_cache: ap_es::ttlcache::TtlCache<ap_es::templates::TemplateTables>,
     /// The data stream list of the Data Streams screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.28).
@@ -242,6 +244,7 @@ impl AppState {
             snapshot_cache: classes.dynamic_cache(),
             repository_cache: classes.static_cache(),
             ilm_cache: ap_es::ilm::IlmCaches::with_classes(&classes),
+            slm_cache: classes.static_cache(),
             template_cache: classes.static_cache(),
             data_stream_cache: classes.static_cache(),
             data_stream_stats_cache: ap_es::ttlcache::TtlCache::new(
@@ -674,6 +677,7 @@ pub fn spawn_background_tasks(state: &Arc<AppState>) {
             state.docs_cache.sweep();
             state.snapshot_cache.sweep();
             state.ilm_cache.sweep();
+            state.slm_cache.sweep();
             state.template_cache.sweep();
             state.data_stream_cache.sweep();
             state.data_stream_stats_cache.sweep();

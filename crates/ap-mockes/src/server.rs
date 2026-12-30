@@ -36,6 +36,7 @@ pub mod insight;
 pub mod relocation;
 mod restrict;
 pub mod security;
+pub mod slm;
 mod slowlog;
 pub mod snapshots;
 mod templates;
@@ -71,6 +72,7 @@ pub struct AppState {
     restrict: Restrict,
     aliases: aliases::Aliases,
     ilm: ilm::Ilm,
+    slm: slm::Slm,
     snapshots: snapshots::Snapshots,
     created: create::Created,
     templates: templates::Templates,
@@ -96,6 +98,7 @@ impl AppState {
             restrict: Restrict::default(),
             aliases,
             ilm: ilm::Ilm::default(),
+            slm: slm::Slm::default(),
             snapshots,
             created: create::Created::default(),
             templates: templates::Templates::seeded(),
@@ -129,6 +132,11 @@ impl AppState {
     /// Policies, managed indices, and the mode of ILM (tests, `--ilm-managed`).
     pub fn ilm(&self) -> &ilm::Ilm {
         &self.ilm
+    }
+
+    /// Snapshot lifecycle policies and their mode (tests).
+    pub fn slm(&self) -> &slm::Slm {
+        &self.slm
     }
 
     /// Repositories and snapshots (tests, `--snapshots`).
@@ -474,6 +482,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .merge(aliases::routes())
         .merge(snapshots::routes())
         .merge(ilm::routes())
+        .merge(slm::routes())
         .merge(templates::routes())
         .merge(datastreams::routes())
         .merge(insight::routes())

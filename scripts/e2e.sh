@@ -563,6 +563,8 @@ MOCK_EXTRA="--indices 300 --nodes 12" group nodes-watermarks 10s
 group node-shards 10s
 # Repositories and snapshots (backlog item 21): the mock seeds the repositories ap-fs (14 snapshots) and ap-s3; a snapshot or restore started in the test runs 30 s.
 MOCK_EXTRA="--indices 300 --nodes 12" group snapshots 10s
+# Snapshot lifecycle policies (the Policies tab of Snapshots): the mock seeds nightly, hourly-logs, and weekly-archive; writes change its state.
+MOCK_EXTRA="--indices 300 --nodes 12" group slm 10s
 MOCK_EXTRA="${SMALL} --relocating 300 --planned 400" group relocating-hints 10s
 MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --desired-balance not-found" group relocating-states 10s
 # Browser notifications when a long action ends: the Notification API is a recording stub, the end of a relocation is the mock's answer with no active recovery.
