@@ -47,6 +47,10 @@ jobs:
           helm lint charts/aperio --strict -f charts/aperio/ci/full-values.yaml
           helm template aperio charts/aperio -f charts/aperio/ci/full-values.yaml \
             | kubeconform -strict -summary -kubernetes-version 1.30.0
+          # the OpenID Connect login
+          helm lint charts/aperio --strict -f charts/aperio/ci/oidc-values.yaml
+          helm template aperio charts/aperio -f charts/aperio/ci/oidc-values.yaml \
+            | kubeconform -strict -summary -kubernetes-version 1.30.0
 
       - name: Rendered config of the full example
         run: |
