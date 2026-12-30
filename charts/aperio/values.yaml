@@ -60,6 +60,16 @@ secret:
   existingSecret: ""
   sessionKeyKey: session-key
   sessionKey: ""
+  # The OpenID Connect client secret (only with config.auth.provider: oidc). It is never written to
+  # the ConfigMap; the pod gets it as APERIO_OIDC_CLIENT_SECRET. Choose one:
+  #   existingSecret: a Secret you manage that holds the secret under existingSecretKey
+  #   clientSecret: the secret in clear text in your values (the chart stores it in the Secret
+  #                 "<release>-oidc"); discouraged, prefer existingSecret
+  # Leave both empty for a client that has no secret.
+  oidc:
+    existingSecret: ""
+    existingSecretKey: client-secret
+    clientSecret: ""
 
 # Written to aperio.toml. Sections that are empty are left out and the app defaults apply.
 config:
@@ -105,6 +115,8 @@ config:
     # "proxy": the ingress or a proxy in front signs users in and sends the name in a header; needs
     # trusted_proxies (see config.server) and nothing else may reach the pod (use networkPolicy).
     # Both: a cluster's `auth` must then be basic or none, not login.
+    # "oidc": single sign-on at an identity provider (config.auth.oidc below, client secret in
+    # secret.oidc.*); a cluster's `auth` must be basic or none, not login.
     provider: ""
     # Only for the LDAP login. Aperio binds as the user (no service account), so there is no bind
     # password to configure.
@@ -112,6 +124,24 @@ config:
       # url: "ldaps://ldap.example.com:636"
       # user_dn_template: "cn={username},ou=users,dc=example,dc=com"
       # ca_file: "/etc/aperio/ca/ldap-ca.pem"      # a file from extraCA
+    # Only with provider "oidc" (single sign-on; docs/CONFIGURATION.md section 6.2). The keys are
+    # those of [auth.oidc]; only the ones you set are rendered. The client secret does NOT go here:
+    # use secret.oidc.*. OIDC has no Elasticsearch password to forward, so every cluster needs
+    # `auth: basic` or `auth: none` (a cluster with `auth: login` stops the render).
+    oidc: {}
+      # issuer: "https://idp.example.com/realms/corp"         # required
+      # client_id: aperio                                     # required
+      # client_auth: basic                                    # basic | post
+      # scopes: ["openid", "profile", "email", "groups"]
+      # username_claim: preferred_username
+      # groups_claim: groups
+      # allowed_groups: ["aperio-admins"]
+      # external_url: "https://aperio.example.com"            # register <external_url>/api/auth/oidc/callback
+      # redirect_url: ""
+      # display_name: "Corp SSO"
+      # ca_file: "/etc/aperio/ca/idp-ca.pem"                  # a file from extraCA, for a private IdP CA
+      # clock_skew_secs: 60
+      # logout_redirect: false
     # Only for provider "proxy".
     proxy: {}
       # trusted_proxies: ["10.0.0.0/8"]            # or config.server.trusted_proxies
