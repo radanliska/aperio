@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { CancelTaskResponse } from '../api-types/CancelTaskResponse';
@@ -273,7 +274,7 @@
           <tbody>
             {#each data.rows as r (r.id)}
               <tr data-testid="tasks-row" data-id={r.id}>
-                <td>{r.node}</td>
+                <td><EntityLink cluster={ctx.id} kind="node" name={r.node} /></td>
                 <td class="mono">{r.action}</td>
                 <td class="desc" title={r.description ?? ''}>{truncate(r.description) || TEXT.none}</td>
                 <td class="num">{formatDuration(r.running_ms)}</td>

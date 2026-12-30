@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { entityHref } from '../lib/entityLinks';
   import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import { untrack } from 'svelte';
   import type { AliasRow } from '../api-types/AliasRow';
@@ -240,7 +241,7 @@
       {#if col.key === 'alias'}
         <span class="mono strong" title={row.alias}>{row.alias}</span>
       {:else if col.key === 'index'}
-        <a class="mono" href={clusterHash(ctx.id, 'index', row.index)} title={row.index}>{row.index}</a>
+        <a class="mono" href={entityHref(ctx.id, 'index', row.index)} title={row.index}>{row.index}</a>
       {:else if col.key === 'filter'}
         {#if row.filter}
           <button type="button" class="mini" title={TEXT.viewTitle(row.alias, row.index)} onclick={() => (dialog = { kind: 'filter', alias: row.alias, index: row.index })} data-testid="alias-view-filter">

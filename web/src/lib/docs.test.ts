@@ -42,7 +42,7 @@ describe('table columns and their header markers', () => {
   it('sorts a sortable column by the server sort field, numbers and dates start descending', () => {
     expect(cols.find((c) => c.key === 'title')).toMatchObject({ sort: 'title.keyword', kind: 'text' });
     expect(cols.find((c) => c.key === 'count')).toMatchObject({ sort: 'count', kind: 'number' });
-    expect(tableColumns(columns, ['stamp']).find((c) => c.key === 'stamp')).toMatchObject({ sort: 'stamp', kind: 'number' });
+    expect(tableColumns(columns, ['stamp']).find((c) => c.key === 'stamp')).toMatchObject({ sort: 'stamp', kind: 'date' });
   });
 
   it('marks every unsortable column as exempt with the reason of the server, never silently', () => {

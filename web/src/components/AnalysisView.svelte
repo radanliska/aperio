@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { onDestroy } from 'svelte';
   import type { AnalyzeResponse } from '../api-types/AnalyzeResponse';
   import type { IndexAnalysis } from '../api-types/IndexAnalysis';
@@ -186,7 +187,7 @@
         <span class="label">{TEXT.index}<Hint text={TEXT.indexHint} label="About the index" /></span>
         <IndexCombo bind:value={form.index} apiBase={ctx.apiBase} label={TEXT.index} placeholder={TEXT.indexPlaceholder} testid="analysis-index" />
         {#if infoLoading}
-          <span class="muted small" role="status">{TEXT.infoLoading}</span>
+          <span class="muted small"><Loading text={TEXT.infoLoading} /></span>
         {:else if infoError}
           <span class="problem small" data-testid="analysis-info-error">{TEXT.infoFailed} {infoError}</span>
         {:else if info}

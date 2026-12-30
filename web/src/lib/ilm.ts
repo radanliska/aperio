@@ -16,10 +16,10 @@ import { clusterHash } from './route';
 export type IlmTab = 'policies' | 'indices';
 
 /**
- * `policies` (default), `indices`, `indices:<index>`, or `policy:<policy>` (the Indices tab filtered to one
+ * `policies` (default), `view:<policy>` (the Policies tab with that policy opened), `indices`, `indices:<index>`, or `policy:<policy>` (the Indices tab filtered to one
  * policy), or `unmanaged` (the Indices tab with only the indices that have no policy). An index name never holds a colon; a policy name may, so everything after the first colon is the name.
  */
-export function parseIlmArg(arg: string | undefined): { tab: IlmTab; index: string | undefined; policy?: string | undefined; unmanaged?: boolean } {
+export function parseIlmArg(arg: string | undefined): { tab: IlmTab; index: string | undefined; policy?: string | undefined; unmanaged?: boolean; view?: string | undefined } {
   if (arg === undefined || arg === '') return { tab: 'policies', index: undefined };
   const colon = arg.indexOf(':');
   const head = colon < 0 ? arg : arg.slice(0, colon);
@@ -27,6 +27,8 @@ export function parseIlmArg(arg: string | undefined): { tab: IlmTab; index: stri
   if (head === 'indices') return { tab: 'indices', index: rest === '' ? undefined : rest };
   if (arg === 'unmanaged') return { tab: 'indices', index: undefined, unmanaged: true };
   if (head === 'policy') return { tab: 'indices', index: undefined, policy: rest === '' ? undefined : rest };
+  // `view:<policy>` opens the policy of that name on the Policies tab (cross-links from other tables).
+  if (head === 'view') return rest === '' ? { tab: 'policies', index: undefined } : { tab: 'policies', index: undefined, view: rest };
   return { tab: 'policies', index: undefined };
 }
 

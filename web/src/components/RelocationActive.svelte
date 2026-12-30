@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
+  import { entityHref } from '../lib/entityLinks';
   import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
@@ -251,7 +253,7 @@
               class="card"
               title="{n.name}: {n.incoming} incoming recoveries (this node is the target), {n.outgoing} outgoing (this node is the source). Bars show counts, not bytes."
             >
-              <a class="nm mono" href={clusterHash(ctx.id, 'node', n.name)}>{n.name}</a>
+              <span class="nm mono"><EntityLink cluster={ctx.id} kind="node" name={n.name} /></span>
               <span class="row"
                 ><span class="dir in" aria-hidden="true">&darr;</span><span class="track"><span class="fill in" style:width="{n.inPct}%"></span></span><span
                   class="n">{n.incoming}<span class="sr"> incoming</span></span
@@ -320,10 +322,10 @@
         {:else if col.key === 'stage'}
           <span class="mono">{row.stage || EM_DASH}</span>
         {:else if col.key === 'from'}
-          {#if row.source_node}<span class="mono" title={row.source_node}>{row.source_node}</span>{:else}<span class="muted">{EM_DASH}</span>{/if}
+          {#if row.source_node}<span class="mono" title={row.source_node}><EntityLink cluster={ctx.id} kind="node" name={row.source_node} /></span>{:else}<span class="muted">{EM_DASH}</span>{/if}
         {:else if col.key === 'to'}
           <span class="arrow" aria-hidden="true">&rarr;</span>
-          {#if row.target_node}<span class="mono" title={row.target_node}>{row.target_node}</span>{:else}<span class="muted">{EM_DASH}</span>{/if}
+          {#if row.target_node}<span class="mono" title={row.target_node}><EntityLink cluster={ctx.id} kind="node" name={row.target_node} /></span>{:else}<span class="muted">{EM_DASH}</span>{/if}
         {:else if col.key === 'bytes'}
           <ProgressBar
             value={progressOf(row)}

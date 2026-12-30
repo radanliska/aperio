@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { entityHref } from '../lib/entityLinks';
   import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import Hint from './Hint.svelte';
   // "Indices and shards" of one node: the shard copies it holds (one row per shard) or the indices
@@ -151,10 +152,10 @@
 <VirtualTable {list} {columns} sort={query.sort} dir={query.dir} {onsort} label={tableLabel} minWidth={query.view === 'shards' ? 900 : 700} {emptyText}>
   {#snippet cell(row: Row, col: Column)}
     {#if col.key === 'index'}
-      <a class="mono strong link" href={clusterHash(ctx.id, 'index', row.index)} title={TEXT.openIndex(row.index)} data-testid="ns-index">{row.index}</a>
+      <a class="mono strong link" href={entityHref(ctx.id, 'index', row.index)} title={TEXT.openIndex(row.index)} data-testid="ns-index">{row.index}</a>
     {:else if isShard(row)}
       {#if col.key === 'shard'}
-        <a class="link" href={clusterHash(ctx.id, 'index', row.index, 'shards')} title={TEXT.openShards(row.index)} data-testid="ns-shard-link">{row.shard}</a>
+        <a class="link" href={entityHref(ctx.id, 'index', row.index, 'shards')} title={TEXT.openShards(row.index)} data-testid="ns-shard-link">{row.shard}</a>
       {:else if col.key === 'copy'}
         <span>{row.primary ? TEXT.primary : TEXT.replica}</span>
       {:else if col.key === 'state'}
@@ -165,7 +166,7 @@
         <span class:muted={row.store_bytes === null}>{formatBytes(row.store_bytes)}</span>
       {:else if col.key === 'target'}
         {#if row.relocating_to}
-          <a class="mono link" href={clusterHash(ctx.id, 'node', row.relocating_to)} data-testid="ns-target">{row.relocating_to}</a>
+          <a class="mono link" href={entityHref(ctx.id, 'node', row.relocating_to)} data-testid="ns-target">{row.relocating_to}</a>
         {:else}<span class="muted">{EM_DASH}</span>{/if}
       {/if}
     {:else if col.key === 'shards'}

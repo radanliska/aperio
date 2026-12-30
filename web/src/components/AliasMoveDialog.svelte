@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // The guided "move an alias" flow: pick the alias, the index it leaves, and the index it goes to.
   // It builds the atomic remove-then-add pair and hands it to the review step; nothing is sent here.
   import { untrack } from 'svelte';
@@ -168,7 +169,7 @@
         {/each}
       </select>
       <span class="note" id="{uid}-note">
-        {#if alias.trim() === ''}{TEXT.fromNone}{:else if holdersLoading}{TEXT.fromLoading}{:else if holders.length === 0 && holdersFor === alias.trim()}{TEXT.fromEmpty}{/if}
+        {#if alias.trim() === ''}{TEXT.fromNone}{:else if holdersLoading}<Loading text={TEXT.fromLoading} />{:else if holders.length === 0 && holdersFor === alias.trim()}{TEXT.fromEmpty}{/if}
       </span>
     </label>
 
@@ -188,7 +189,7 @@
       </label>
     </div>
     <p class="err" role="alert" data-testid="alias-move-problem">{lookupError || shownProblem}</p>
-    {#if detailLoading}<p class="note" role="status">{TEXT.copyLoading}</p>{/if}
+    {#if detailLoading}<p class="note"><Loading text={TEXT.copyLoading} /></p>{/if}
   </div>
 </ConfirmDialog>
 

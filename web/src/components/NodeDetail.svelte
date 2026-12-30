@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { entityHref } from '../lib/entityLinks';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { NodeDetail } from '../api-types/NodeDetail';
@@ -124,7 +125,7 @@
     {#each NODE_SECTIONS as t (t.id)}
       <a
         role="tab"
-        href={clusterHash(ctx.id, 'node', name, nodeSectionHashSub(t.id))}
+        href={entityHref(ctx.id, 'node', name, nodeSectionHashSub(t.id))}
         aria-selected={section === t.id}
         class:active={section === t.id}
         data-testid="node-section-{t.id}">{t.label}</a

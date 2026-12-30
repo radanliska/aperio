@@ -30,6 +30,7 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - **Example configuration:** commented, complete example blocks for own TLS, trusted proxies, proxy login, local accounts, and client certificates in `config/aperio.example.toml`, checked by a test.
 - **Helm chart:** `config.server.trusted_proxies`, `hsts_max_age_secs`, `config.auth.proxy`, `config.auth.local.users`, and the client certificate keys of a cluster.
 - **Test stacks written for live checks (not yet run):** `docker/gen-pki-certs.sh`, `docker/compose.pki.yaml`, `docker/setup-pki.sh`, `docker/aperio.docker-pki.toml` (Elasticsearch 8 requiring a client certificate with a PKI realm) and `docker/compose.proxy-login.yaml` with `docker/nginx/` and `docker/aperio.docker-proxy.toml` (nginx in front of the app on port 9180).
+- **Names in tables open their detail:** the ILM policy of a backing index (Data > Data Streams > a stream) opens that policy, the template of a data stream opens that template, and the node and index names of the Allocation, Force merge, Indexing pressure, Running tasks, Restore, and Relocating tables open the node or index detail. One shared link (`EntityLink`, `entityHref`) builds every detail route, and `ilm/view:<policy>` is a new route that opens a policy for viewing.
 
 ### Changed
 - `GET /api/ui` has a `login` object (`kind`: `password`, `oidc`, or `proxy`, and `display_name`).
@@ -47,14 +48,8 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 ### Fixed
 - **Column widths no longer grow while scrolling:** a fitted column (numbers such as Data > ILM > Indices "Total size") asked for its own drawn width plus a pixel every time a row scrolled into view, so repeated scrolling kept widening it. A column now asks for room only for a real cut (more than rounding), for the content width, and never beyond 420 px.
 - **OpenID Connect behind a proxy:** when `auth.oidc.external_url` is not set, the callback address is built from the scheme and host that a proxy listed in `server.trusted_proxies` reports, else from the `Host` header. `X-Forwarded-Proto` and `X-Forwarded-Host` from any other client are no longer believed.
-
-### Tests
-- New: `crates/ap-es/tests/mtls.rs` (a TLS server that requires client certificates), `crates/ap-server/tests/{local_login,proxy_login,tls_server,edge}.rs`, the example-block test in `startup.rs`, and the Playwright specs `local-login` and `proxy-login` (groups of the same names in `scripts/e2e.sh`).
-- Run by hand on the compiled macOS arm64 release binary with `openssl` certificates: the https listener with HSTS, `--healthcheck` over TLS, a `SIGHUP` that swapped the certificate, and a `SIGHUP` with a mismatched pair that kept the old one; the certificates of `docker/gen-pki-certs.sh` verified with `openssl` and loaded by the start-up check; the example proxy and PKI configurations parsed; the compose files accepted by `docker compose config`.
-- Not yet run against live systems: a real Elasticsearch with client authentication and a PKI realm (the alert texts for the three client certificate diagnoses come from a local rustls server), a real nginx or oauth2-proxy in front of the proxy login.
-
-### Documentation
-- `docs/CONFIGURATION.md` (server TLS and trusted proxies 4.1.1, proxy and local accounts 4.5.1 and 4.5.2, client certificates in 4.6 and 7, startup errors), `docs/ARCHITECTURE.md` (4.1.1, 4.1.2, 4.3, 4.4, the new diagnosis codes), `docs/DEPLOYMENT.md` (7.1 to 7.4), `docs/SCOPE.md`, `docs/ACCEPTANCE.md` (1.5), and the README.
+- **Sizes, durations, percents, versions, dates, and IPs sort by value:** a column declares its kind (`number`, `bytes`, `duration`, `percent`, `version`, `date`) and the shared sort compares display strings by value (`999mb` before `1gb`, `500ms` before `2s`, `8.9.0` before `8.13.0`), with missing values (null, a dash) last in both directions and ties by name. The generic Cat tables detect the kind of each column on the server (sizes and durations with a unit, IPv4 addresses, versions), so `10.0.0.2` no longer sorts after `10.0.0.10`; the slow-log threshold column sorts as durations. A unit test lists every table column with its kind and fails for a numeric-sounding column declared as text.
+- **No bare loading text:** the remaining plain texts of loading states (alias move, dated streams, force merge, slow-log thresholds, index combobox, restore preview, analysis settings, and others) show the Aperio-mark indicator with elapsed seconds, never a percentage; a unit test fails for a new bare text, and a spec checks that the mark does not animate with reduced motion in both themes.
 
 ## 0.8.0 (2026-12-09)
 

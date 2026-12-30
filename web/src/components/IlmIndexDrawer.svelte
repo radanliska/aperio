@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { entityHref } from '../lib/entityLinks';
   import Loading from './Loading.svelte';
   // One index in full: the explain information and the actions on it. Opens beside the table. Retry is only
   // enabled for a failed step; Move to a step starts from the current step; Remove and Assign change who
@@ -133,7 +134,7 @@
 <aside class="drawer" bind:this={root} aria-label={TEXT.label(index)} data-testid="ilm-drawer">
   <header>
     <h2 class="mono" title={index}>{index}</h2>
-    <a href={clusterHash(clusterId, 'index', index)} data-testid="ilm-drawer-open-index">{TEXT.openIndex}</a>
+    <a href={entityHref(clusterId, 'index', index)} data-testid="ilm-drawer-open-index">{TEXT.openIndex}</a>
     <button type="button" onclick={() => void load()} disabled={loading}>{loading ? TEXT.reloading : TEXT.reload}</button>
     <button type="button" onclick={onclose} aria-label={TEXT.closeLabel} data-testid="ilm-drawer-close">{TEXT.close}</button>
   </header>

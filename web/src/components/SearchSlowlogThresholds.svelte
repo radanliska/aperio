@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { entityHref } from '../lib/entityLinks';
+  import Loading from './Loading.svelte';
   import type { SlowlogThresholdsResponse } from '../api-types/SlowlogThresholdsResponse';
   import { api } from '../lib/api';
   import type { ClusterContext } from '../lib/cluster.svelte';
@@ -82,7 +84,7 @@
     <button type="submit" disabled={loading} data-testid="thresholds-show">{TEXT.show}</button>
   </form>
   {#if problem}<p class="note problem" role="alert" data-testid="thresholds-problem">{problem}</p>{/if}
-  {#if loading}<p class="note" role="status">{TEXT.loading}</p>{/if}
+  {#if loading}<p class="note"><Loading text={TEXT.loading} /></p>{/if}
   {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
 
   {#if data}
@@ -91,7 +93,7 @@
         <thead>
           <tr>
             <SortTh label={TEXT.cols.key} {...ts.col('key')} />
-            <SortTh label={TEXT.cols.value} {...ts.col('value')} />
+            <SortTh label={TEXT.cols.value} {...ts.col('value', 'duration')} />
             <SortTh label={TEXT.cols.source} {...ts.col('source')} />
             <SortTh label={TEXT.cols.example} {...ts.col('example')} />
           </tr>
@@ -111,7 +113,7 @@
     {#if allOff}<p class="note" data-testid="thresholds-all-off">{TEXT.allOff}</p>{/if}
     <p class="note">{TEXT.howTo}</p>
     <p class="note">
-      <a class="editlink" href={clusterHash(ctx.id, 'index', shown, 'settings')} title={TEXT.editTitle} data-testid="thresholds-edit">{TEXT.edit}</a>
+      <a class="editlink" href={entityHref(ctx.id, 'index', shown, 'settings')} title={TEXT.editTitle} data-testid="thresholds-edit">{TEXT.edit}</a>
     </p>
   {/if}
 </section>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { entityHref } from '../lib/entityLinks';
   import { untrack } from 'svelte';
   import type { IndexRow } from '../api-types/IndexRow';
   import type { ClusterContext } from '../lib/cluster.svelte';
@@ -191,7 +192,7 @@
   function openIndex(e: SubmitEvent) {
     e.preventDefault();
     const name = openName.trim();
-    if (name) navigate(clusterHash(ctx.id, 'index', name));
+    if (name) navigate(entityHref(ctx.id, 'index', name));
   }
 
   /** Tooltip of a rate cell: what it counts, and why it may be a dash. */
@@ -313,7 +314,7 @@
   >
     {#snippet cell(row: IndexRow, col: Column)}
       {#if col.key === 'name'}
-        <a class="mono namelink" class:dim={row.status === 'close'} title={row.name} href={clusterHash(ctx.id, 'index', row.name)}>{row.name}</a>
+        <a class="mono namelink" class:dim={row.status === 'close'} title={row.name} href={entityHref(ctx.id, 'index', row.name)}>{row.name}</a>
       {:else if col.key === 'health'}
         <HealthDot status={row.health} />
       {:else if col.key === 'status'}
@@ -333,7 +334,7 @@
       {:else if col.key === 'created'}
         {formatDateTime(row.created)}
       {:else if col.key === 'actions'}
-        <a class="editlink" href={clusterHash(ctx.id, 'index', row.name, 'settings')} title="Edit the settings of {row.name}, including its ILM policy" aria-label="Edit settings of {row.name}" data-testid="index-edit">Edit</a>
+        <a class="editlink" href={entityHref(ctx.id, 'index', row.name, 'settings')} title="Edit the settings of {row.name}, including its ILM policy" aria-label="Edit settings of {row.name}" data-testid="index-edit">Edit</a>
         <a class="editlink" href={clusterHash(ctx.id, 'explorer', row.name)} title="Browse, search, and edit the documents of {row.name}" aria-label="Explore documents of {row.name}" data-testid="index-explore">Explore</a>
       {/if}
     {/snippet}

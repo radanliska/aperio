@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
+  import { entityHref } from '../lib/entityLinks';
   import type { ShardRow } from '../api-types/ShardRow';
   import { clusterHash } from '../lib/route';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
@@ -30,10 +32,10 @@
         <div class="num">{s.docs === null ? EM_DASH : formatInt(s.docs)}</div>
         <div class="num">{formatBytes(s.store_bytes)}</div>
         <div class="node">
-          {#if s.node}<a href={clusterHash(clusterId, 'node', s.node)} class="mono">{s.node}</a>{:else}{EM_DASH}{/if}
+          {#if s.node}<span class="mono"><EntityLink cluster={clusterId} kind="node" name={s.node} /></span>{:else}{EM_DASH}{/if}
         </div>
         <div class="detail">
-          {#if s.relocating_to}moving to <a href={clusterHash(clusterId, 'node', s.relocating_to)} class="mono">{s.relocating_to}</a>{/if}
+          {#if s.relocating_to}moving to <span class="mono"><EntityLink cluster={clusterId} kind="node" name={s.relocating_to} /></span>{/if}
           {#if s.unassigned_reason}<code>{s.unassigned_reason}</code>{/if}
         </div>
       </div>

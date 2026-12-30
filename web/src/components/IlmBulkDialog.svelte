@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { entityHref } from '../lib/entityLinks';
   import Loading from './Loading.svelte';
   // The bulk ILM policy change, in steps: choose (assign or change a policy, or remove it), the
   // impact preview (which indices, current policy to new policy, what it does to each tier, what is
@@ -383,7 +384,7 @@
               <span class="mono">{s.name}</span>
               <span class="muted">{formatInt(s.indices)} {s.indices === 1 ? 'index' : 'indices'}; template {s.template ?? TEXT.noTemplate}</span>
               {#if s.template}
-                <a href={`${clusterHash(ctx.id, 'templates', `composable:${s.template}`)}`} target="_blank" rel="noopener" data-testid="ilm-bulk-open-template">{TEXT.openTemplate}</a>
+                <a href={entityHref(ctx.id, 'template', s.template)} target="_blank" rel="noopener" data-testid="ilm-bulk-open-template">{TEXT.openTemplate}</a>
               {/if}
               {#if pv.mode === 'set'}
                 <button type="button" disabled={p === 'loading'} onclick={() => void planTemplate(s.name).then(() => { const pl = planOf(s.name); if (pl) reviewing = pl; })} data-testid="ilm-bulk-change-template">{p === 'loading' ? TEXT.planning : TEXT.changeTemplate}</button>

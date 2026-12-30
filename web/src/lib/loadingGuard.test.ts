@@ -21,6 +21,16 @@ describe('loading states', () => {
     expect(bad).toEqual([]);
   });
 
+  it('renders no loading text constant as plain markup (use the indicator with that text)', () => {
+    const bad: string[] = [];
+    for (const [path, src] of Object.entries(files)) {
+      if (path.endsWith('/Loading.svelte')) continue;
+      const markup = src.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '');
+      if (/>\s*\{[A-Za-z.]*\.(\w*[lL]oading|idle)\}\s*</.test(markup)) bad.push(path);
+    }
+    expect(bad).toEqual([]);
+  });
+
   it('shows the indicator wherever a component has a "Loading" string', () => {
     const bad: string[] = [];
     for (const [path, src] of Object.entries(files)) {

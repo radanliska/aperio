@@ -1,10 +1,10 @@
 <script lang="ts">
   // The one sortable column header of the UI, for tables made of <table> elements: a <th scope="col">
-  // with a button (Enter and Space work as on any button), `aria-sort`, and an arrow. Numbers start
-  // descending, text ascending. A column that cannot be sorted passes `exempt` with the reason; the
+  // with a button (Enter and Space work as on any button), `aria-sort`, and an arrow. Numbers, sizes, durations, percents and dates start
+  // descending, text and versions ascending. A column that cannot be sorted passes `exempt` with the reason; the
   // header then carries `data-sort-exempt` so the smoke test knows it is deliberate.
   import type { Snippet } from 'svelte';
-  import { ariaSortOf, nextSortState, type SortDir, type SortKind, type SortState } from '../lib/sorting';
+  import { ariaSortOf, isNumericKind, nextSortState, type SortDir, type SortKind, type SortState } from '../lib/sorting';
 
   interface Props {
     label: string;
@@ -29,9 +29,9 @@
 </script>
 
 {#if exempt}
-  <th scope="col" class="{kind === 'number' ? 'num' : ''} {extra}" data-sort-exempt={exempt} {title}>{label}{@render children?.()}</th>
+  <th scope="col" class="{isNumericKind(kind) ? 'num' : ''} {extra}" data-sort-exempt={exempt} {title}>{label}{@render children?.()}</th>
 {:else}
-  <th scope="col" class="{kind === 'number' ? 'num' : ''} {extra}" aria-sort={ariaSortOf(current, key)} {title}>
+  <th scope="col" class="{isNumericKind(kind) ? 'num' : ''} {extra}" aria-sort={ariaSortOf(current, key)} {title}>
     <button type="button" class="sortbtn" data-sort-key={key} onclick={() => onsort?.(nextSortState(current, key, kind))}>
       {label}<span class="arrow" aria-hidden="true" data-dir={sort === key ? dir : undefined}></span>
     </button>

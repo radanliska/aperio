@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // "Start from": nothing, a copy of an existing index (settings and mappings, without the keys
   // Elasticsearch fills in itself), or the index template that would apply to the typed name.
   import { onDestroy } from 'svelte';
@@ -194,7 +195,7 @@
       {:else if previewError}
         <ErrorView error={previewError} compact />
       {:else if previewLoading || preview === null}
-        <p class="note" role="status" data-testid="create-template-state">{TEXT.templateLoading}</p>
+        <p class="note" data-testid="create-template-state"><Loading text={TEXT.templateLoading} /></p>
       {:else if !preview.matched}
         <p class="note" data-testid="create-template-none">{TEXT.noTemplate(previewFor)}</p>
       {:else}

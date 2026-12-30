@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
   import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
   import { onDestroy, untrack } from 'svelte';
   import type { ForceMergeResponse } from '../api-types/ForceMergeResponse';
@@ -262,7 +263,7 @@
                   />
                 </td>
                 <th scope="row" class="name" data-label="Index">
-                  <span class="mono">{r.index}</span>
+                  <span class="mono"><EntityLink cluster={ctx.id} kind="index" name={r.index} /></span>
                   <span class="meta">{formatBytes(r.size_bytes)}, {r.primaries}p/{r.replicas}r{#if r.policy}, {r.policy}{/if}{#if r.age_days !== null}, {daysText(r.age_days)} old{/if}</span>
                 </th>
                 <td data-label="Verdict"><span class="verdict {r.verdict}"><span aria-hidden="true">{verdictSymbol(r.verdict)}</span> {verdictLabel(r.verdict)}</span></td>

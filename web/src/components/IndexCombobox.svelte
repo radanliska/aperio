@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   // A text field with a server-side search over index names, or alias names with `kind="alias"`
   // (ARIA combobox, list popup). The value
   // is whatever is typed; picking a suggestion fills it in. At most 12 suggestions are asked for,
@@ -170,7 +171,7 @@
       {#if status === 'ready' && items.length === 0}
         <li class="note" role="presentation">{TEXT.none}</li>
       {:else if status === 'loading' && items.length === 0}
-        <li class="note" role="presentation">{TEXT.loading}</li>
+        <li class="note" role="presentation"><Loading text={TEXT.loading} /></li>
       {:else if status === 'error'}
         <li class="note" role="presentation">{TEXT.failed}</li>
       {/if}
