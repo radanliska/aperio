@@ -387,76 +387,6 @@ async fn stats(State(st): Shared, q: Params) -> Result<Response, ApiError> {
     Ok(ok_json(value, &q))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::generator::{GenOptions, generate};
-
-    fn cluster(indices: usize) -> Cluster {
-        generate(&GenOptions {
-            indices,
-            nodes: 12,
-            ..GenOptions::default()
-        })
-    }
-
-    #[test]
-    fn backing_names_split_into_stream_and_generation() {
-        assert_eq!(
-            split_backing_name(".ds-logs-app-2026.10.01-000007"),
-            Some(("logs-app", 7))
-        );
-        assert_eq!(
-            split_backing_name(".ds-.internal.logs-x-2026.10.01-000001"),
-            Some((".internal.logs-x", 1))
-        );
-        assert_eq!(split_backing_name("logs-app-2026.10.01-000007"), None);
-        assert_eq!(split_backing_name(".ds-logs-nodate"), None);
-    }
-
-    #[test]
-    fn every_preset_has_streams_with_two_to_twelve_backing_indices() {
-        for n in [60, 400, 5_000] {
-            let c = cluster(n);
-            let found = streams(&c, &Members::default());
-            assert!(found.len() >= 3, "{n} indices: {} streams", found.len());
-            for s in &found {
-                assert!((2..=12).contains(&s.backing.len()), "{}", s.name);
-                assert!(s.generation >= s.backing.len() as u64);
-                for w in s.backing.windows(2) {
-                    assert!(
-                        c.indices[w[0] as usize].created_ms <= c.indices[w[1] as usize].created_ms
-                    );
-                }
-            }
-            assert_eq!(c.indices.len(), n);
-        }
-    }
-
-    #[test]
-    fn the_big_preset_has_about_three_thousand_streams_some_hidden() {
-        let c = generate(&GenOptions::default());
-        let found = streams(&c, &Members::default());
-        assert!((2_500..=3_500).contains(&found.len()), "{}", found.len());
-        assert!(found.iter().any(|s| s.name.starts_with('.')));
-        assert!(
-            found
-                .iter()
-                .any(|s| matches!(s.retention(), Retention::Ilm(_)))
-        );
-        assert!(
-            found
-                .iter()
-                .any(|s| matches!(s.retention(), Retention::Dsl(Some(_))))
-        );
-        assert!(
-            found
-                .iter()
-                .any(|s| matches!(s.retention(), Retention::None))
-        );
-    }
-}
-
 fn not_found_stream(name: &str) -> ApiError {
     ApiError::new(
         StatusCode::NOT_FOUND,
@@ -555,69 +485,66 @@ async fn rollover(
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        let plan = |c: &Cluster| -> Result<
-                (String, String, bool, Vec<(String, bool)>, u16, u8),
-                ApiError,
-            > {
-                let found = matching(&st, c, Some(&name));
-                let stream = found
-                    .iter()
-                    .find(|s| s.name == name)
-                    .ok_or_else(|| not_found_stream(&name))?;
-                let write = &c.indices[*stream.backing.last().unwrap_or(&0) as usize];
-                let mut met = Vec::new();
-                for (key, value) in &conditions {
-                    let text = value
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| value.to_string());
-                    let ok = match key.as_str() {
-                        "max_age" => {
-                            let limit = parse_millis(&text).ok_or_else(|| {
-                                ApiError::bad_request(format!(
-                                    "failed to parse [max_age] value [{text}]"
-                                ))
-                            })?;
-                            NOW_MS - write.created_ms >= limit
-                        }
-                        "max_docs" => {
-                            let limit = value.as_u64().ok_or_else(|| {
-                                ApiError::bad_request("[max_docs] must be a number")
-                            })?;
-                            write.docs >= limit
-                        }
-                        "max_primary_shard_size" => {
-                            let limit = parse_bytes(&text).ok_or_else(|| {
-                                ApiError::bad_request(format!(
-                                    "failed to parse [max_primary_shard_size] value [{text}]"
-                                ))
-                            })?;
-                            write.pri_store as f64 / f64::from(write.pri.max(1)) >= limit
-                        }
-                        other => {
-                            return Err(ApiError::bad_request(format!(
-                                "unknown condition [{other}]"
-                            )));
-                        }
-                    };
-                    met.push((format!("[{key}: {text}]"), ok));
-                }
-                let roll = met.is_empty() || met.iter().any(|(_, ok)| *ok);
-                let new_name = format!(
-                    ".ds-{}-{}-{:06}",
-                    stream.name,
-                    date_dots(NOW_MS.div_euclid(DAY_MS)),
-                    stream.generation + 1
-                );
-                Ok((
-                    write.name.clone(),
-                    new_name,
-                    roll,
-                    met,
-                    write.pri,
-                    write.rep,
-                ))
-            };
+        let plan = |c: &Cluster| -> Result<RolloverPlan, ApiError> {
+            let found = matching(&st, c, Some(&name));
+            let stream = found
+                .iter()
+                .find(|s| s.name == name)
+                .ok_or_else(|| not_found_stream(&name))?;
+            let write = &c.indices[*stream.backing.last().unwrap_or(&0) as usize];
+            let mut met = Vec::new();
+            for (key, value) in &conditions {
+                let text = value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value.to_string());
+                let ok = match key.as_str() {
+                    "max_age" => {
+                        let limit = parse_millis(&text).ok_or_else(|| {
+                            ApiError::bad_request(format!(
+                                "failed to parse [max_age] value [{text}]"
+                            ))
+                        })?;
+                        NOW_MS - write.created_ms >= limit
+                    }
+                    "max_docs" => {
+                        let limit = value
+                            .as_u64()
+                            .ok_or_else(|| ApiError::bad_request("[max_docs] must be a number"))?;
+                        write.docs >= limit
+                    }
+                    "max_primary_shard_size" => {
+                        let limit = parse_bytes(&text).ok_or_else(|| {
+                            ApiError::bad_request(format!(
+                                "failed to parse [max_primary_shard_size] value [{text}]"
+                            ))
+                        })?;
+                        write.pri_store as f64 / f64::from(write.pri.max(1)) >= limit
+                    }
+                    other => {
+                        return Err(ApiError::bad_request(format!(
+                            "unknown condition [{other}]"
+                        )));
+                    }
+                };
+                met.push((format!("[{key}: {text}]"), ok));
+            }
+            let roll = met.is_empty() || met.iter().any(|(_, ok)| *ok);
+            let new_name = format!(
+                ".ds-{}-{}-{:06}",
+                stream.name,
+                date_dots(NOW_MS.div_euclid(DAY_MS)),
+                stream.generation + 1
+            );
+            Ok((
+                write.name.clone(),
+                new_name,
+                roll,
+                met,
+                write.pri,
+                write.rep,
+            ))
+        };
         let (old, new, roll, met, pri, rep) = if dry_run {
             plan(&st.snapshot_full())?
         } else {
@@ -645,4 +572,77 @@ async fn rollover(
     })
     .await??;
     Ok(ok_json(value, &q.0))
+}
+
+/// What a rollover would do: stream, old index, rolled over or not, conditions, shards, replicas.
+type RolloverPlan = (String, String, bool, Vec<(String, bool)>, u16, u8);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generator::{GenOptions, generate};
+
+    fn cluster(indices: usize) -> Cluster {
+        generate(&GenOptions {
+            indices,
+            nodes: 12,
+            ..GenOptions::default()
+        })
+    }
+
+    #[test]
+    fn backing_names_split_into_stream_and_generation() {
+        assert_eq!(
+            split_backing_name(".ds-logs-app-2026.10.01-000007"),
+            Some(("logs-app", 7))
+        );
+        assert_eq!(
+            split_backing_name(".ds-.internal.logs-x-2026.10.01-000001"),
+            Some((".internal.logs-x", 1))
+        );
+        assert_eq!(split_backing_name("logs-app-2026.10.01-000007"), None);
+        assert_eq!(split_backing_name(".ds-logs-nodate"), None);
+    }
+
+    #[test]
+    fn every_preset_has_streams_with_two_to_twelve_backing_indices() {
+        for n in [60, 400, 5_000] {
+            let c = cluster(n);
+            let found = streams(&c, &Members::default());
+            assert!(found.len() >= 3, "{n} indices: {} streams", found.len());
+            for s in &found {
+                assert!((2..=12).contains(&s.backing.len()), "{}", s.name);
+                assert!(s.generation >= s.backing.len() as u64);
+                for w in s.backing.windows(2) {
+                    assert!(
+                        c.indices[w[0] as usize].created_ms <= c.indices[w[1] as usize].created_ms
+                    );
+                }
+            }
+            assert_eq!(c.indices.len(), n);
+        }
+    }
+
+    #[test]
+    fn the_big_preset_has_about_three_thousand_streams_some_hidden() {
+        let c = generate(&GenOptions::default());
+        let found = streams(&c, &Members::default());
+        assert!((2_500..=3_500).contains(&found.len()), "{}", found.len());
+        assert!(found.iter().any(|s| s.name.starts_with('.')));
+        assert!(
+            found
+                .iter()
+                .any(|s| matches!(s.retention(), Retention::Ilm(_)))
+        );
+        assert!(
+            found
+                .iter()
+                .any(|s| matches!(s.retention(), Retention::Dsl(Some(_))))
+        );
+        assert!(
+            found
+                .iter()
+                .any(|s| matches!(s.retention(), Retention::None))
+        );
+    }
 }
