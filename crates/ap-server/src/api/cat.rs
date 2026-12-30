@@ -33,9 +33,9 @@ pub async fn table(
     // Validates the api name, `h`, and `active_only` before anything else (400, never a request to ES).
     cat_path_with(&api, query.h.as_deref(), query.active_only)?;
     let (client, auth) = es_context(&creds)?;
-    let table = state
+    let served = state
         .cat_cache
-        .get_with(
+        .get_swr(
             &client,
             &auth,
             &creds.cluster,
@@ -45,6 +45,8 @@ pub async fn table(
             query.active_only,
         )
         .await?;
+    let (table, data_state) = (served.table, served.state);
+    let taken_at = table.taken_at;
 
     let version = u64::try_from(table.taken_at).unwrap_or(0);
     let tag = etag(
@@ -69,5 +71,6 @@ pub async fn table(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-cache"),
     );
+    super::set_data_state(&mut response, data_state, taken_at);
     Ok(response)
 }

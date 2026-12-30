@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use ap_api::{GridQuery, OverviewQuery, ShardsQuery, SnapshotProgress};
 use ap_es::gridrate::Freshness;
-use ap_es::{ClusterSnapshot, etag, etag_matches};
+use ap_es::{etag, etag_matches};
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 
-use super::{etagged_json, load_snapshot};
+use super::{etagged_json, load_snapshot_swr, set_data_state};
 use crate::cluster_auth::ClusterCreds;
 use crate::error::ApiErr;
 use crate::extract::ApiQuery;
@@ -70,7 +70,8 @@ pub async fn grid(
     uri: Uri,
 ) -> Result<Response, ApiErr> {
     let metric = ap_es::grid::Metric::parse(query.metric.as_deref())?;
-    let snapshot: Arc<ClusterSnapshot> = load_snapshot(&state, &creds).await?;
+    let (snapshot, data_state) = load_snapshot_swr(&state, &creds).await?;
+    let taken_at = snapshot.taken_at;
     let rates = (metric == ap_es::grid::Metric::Rate)
         .then(|| {
             state
@@ -86,7 +87,9 @@ pub async fn grid(
     let (tag, fresh) =
         conditional_scoped(&headers, &uri, snapshot.version, &freshness.etag_scope());
     if fresh {
-        return Ok(with_etag(StatusCode::NOT_MODIFIED.into_response(), &tag));
+        let mut response = with_etag(StatusCode::NOT_MODIFIED.into_response(), &tag);
+        set_data_state(&mut response, data_state, taken_at);
+        return Ok(response);
     }
     let timed = ap_debug::on().then(std::time::Instant::now);
     let body = tokio::task::spawn_blocking(move || {
@@ -105,7 +108,9 @@ pub async fn grid(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
     );
-    Ok(with_etag(response, &tag))
+    let mut response = with_etag(response, &tag);
+    set_data_state(&mut response, data_state, taken_at);
+    Ok(response)
 }
 
 /// The shards of one index: small (one index), answered inline.
@@ -120,11 +125,13 @@ pub async fn shards(
         .index
         .filter(|i| !i.is_empty())
         .ok_or_else(|| ApiErr::bad_request("the index query parameter is required"))?;
-    let snapshot = load_snapshot(&state, &creds).await?;
-    etagged_json(&headers, &uri, snapshot.version, || {
+    let (snapshot, data_state) = load_snapshot_swr(&state, &creds).await?;
+    let mut response = etagged_json(&headers, &uri, snapshot.version, || {
         ap_es::shards_of(&snapshot, &index)
             .ok_or_else(|| ApiErr::not_found("no such index in the current snapshot"))
-    })
+    })?;
+    set_data_state(&mut response, data_state, snapshot.taken_at);
+    Ok(response)
 }
 
 /// A page of the Cerebro-style overview (5.14): the selection of up to 60 indices with their
@@ -136,10 +143,13 @@ pub async fn overview(
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Response, ApiErr> {
-    let snapshot: Arc<ClusterSnapshot> = load_snapshot(&state, &creds).await?;
+    let (snapshot, data_state) = load_snapshot_swr(&state, &creds).await?;
+    let taken_at = snapshot.taken_at;
     let (tag, fresh) = conditional(&headers, &uri, snapshot.version);
     if fresh {
-        return Ok(with_etag(StatusCode::NOT_MODIFIED.into_response(), &tag));
+        let mut response = with_etag(StatusCode::NOT_MODIFIED.into_response(), &tag);
+        set_data_state(&mut response, data_state, taken_at);
+        return Ok(response);
     }
     let timed = ap_debug::on().then(std::time::Instant::now);
     let body = tokio::task::spawn_blocking(move || {
@@ -158,7 +168,9 @@ pub async fn overview(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
     );
-    Ok(with_etag(response, &tag))
+    let mut response = with_etag(response, &tag);
+    set_data_state(&mut response, data_state, taken_at);
+    Ok(response)
 }
 
 /// What the debug layer reports about an answer computed on the blocking pool.

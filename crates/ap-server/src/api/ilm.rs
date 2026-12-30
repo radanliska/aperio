@@ -102,7 +102,7 @@ async fn write(
     let answer = result?;
     state.ilm_cache.invalidate_cluster(&creds.cluster);
     if snapshots {
-        state.caches.invalidate_cluster(&creds.cluster);
+        state.invalidate_cluster_data(&creds.cluster);
     }
     Ok(Json(answer))
 }

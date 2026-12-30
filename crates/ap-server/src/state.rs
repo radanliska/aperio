@@ -76,7 +76,7 @@ pub struct AppState {
     /// The TTL classes (`[cache]`) of the list-screen caches below and their hit counters.
     pub cache_classes: ap_es::ttlcache::CacheClasses,
     /// Short-lived `_cat` tables of the Cat browser (ARCHITECTURE 5.10).
-    pub cat_cache: ap_es::cat::CatCache,
+    pub cat_cache: Arc<ap_es::cat::CatCache>,
     /// The alias list of the Aliases screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.18).
     pub alias_cache: ap_es::ttlcache::TtlCache<ap_es::aliases::AliasTable>,
     /// The mapping and resolved indices of a Data explorer target per (cluster, user, target), 30 seconds (ARCHITECTURE 5.38).
@@ -136,6 +136,14 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Drops what the lists show of `cluster` after a change made through Aperio: every user's
+    /// cluster snapshot and every `_cat` table is marked as predating the change, so the next
+    /// read (also while a stale answer would otherwise be served) fetches a new one.
+    pub fn invalidate_cluster_data(&self, cluster: &str) {
+        self.caches.invalidate_cluster(cluster);
+        self.cat_cache.invalidate_cluster(cluster);
+    }
+
     /// Builds the state: clients for the predefined clusters, CA bundles, allowlist, keys.
     pub fn new(
         config: Config,
@@ -220,10 +228,13 @@ impl AppState {
         let classes = ap_es::ttlcache::CacheClasses::from_config(&config.cache);
         Ok(Self {
             caches: CacheRegistry::new(CacheSettings::from_config(&config.cache)),
-            cat_cache: ap_es::cat::CatCache::with_limits(
-                ap_es::cat::DEFAULT_TTL,
-                usize::try_from(config.cache.cat_max_bytes).unwrap_or(usize::MAX),
-                config.cache.cat_max_entries_per_user,
+            cat_cache: Arc::new(
+                ap_es::cat::CatCache::with_limits(
+                    ap_es::cat::DEFAULT_TTL,
+                    usize::try_from(config.cache.cat_max_bytes).unwrap_or(usize::MAX),
+                    config.cache.cat_max_entries_per_user,
+                )
+                .with_max_stale(Duration::from_secs(u64::from(config.cache.max_stale_secs))),
             ),
             alias_cache: classes.static_cache(),
             docs_cache: ap_es::docs::new_cache(),

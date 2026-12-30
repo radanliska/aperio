@@ -28,6 +28,11 @@ impl TestMock {
             .unwrap_or(0)
     }
 
+    /// Fault injection of the mock (delays, refusals, a broken front).
+    pub fn faults(&self) -> &ap_mockes::server::Faults {
+        self.state.faults()
+    }
+
     pub fn client(&self) -> EsClient {
         self.client_with(ClientOptions::default())
     }

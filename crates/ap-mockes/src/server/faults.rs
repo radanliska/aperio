@@ -156,6 +156,7 @@ impl Front {
 pub struct Faults {
     front: Mutex<Option<Front>>,
     delay_ms: AtomicU64,
+    read_delay_ms: AtomicU64,
     unavailable: AtomicBool,
     reject_auth: AtomicBool,
     refusals_as_403: AtomicBool,
@@ -187,6 +188,19 @@ impl Faults {
             u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
             Ordering::Relaxed,
         );
+    }
+
+    /// Delays every `GET` by `delay` before it is handled (on top of `APERIO_MOCK_READ_DELAY_MS`),
+    /// to imitate a slow cluster in a test; zero turns it off.
+    pub fn set_read_delay(&self, delay: Duration) {
+        self.read_delay_ms.store(
+            u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
+    }
+
+    pub(super) fn read_delay(&self) -> Duration {
+        Duration::from_millis(self.read_delay_ms.load(Ordering::Relaxed))
     }
 
     /// Answers every write request with 503 while `on`.
