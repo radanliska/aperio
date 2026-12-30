@@ -40,7 +40,7 @@
     introLabel: 'About policies',
     search: 'Filter policies',
     create: 'New policy',
-    move: 'Move indices…',
+    move: 'Move…',
     moveTitle: (n: string) => `Move every index of ${n} to another policy, or remove the policy from them, after a preview of the impact`,
     refresh: 'Refresh',
     checked: 'Checked',
@@ -173,7 +173,7 @@
   }
 
   const retentionColumns: Column[] = [
-    { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(300px, 2fr)', fit: true },
+    { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(330px, 2fr)', fit: true },
   ];
   const tierColumns: Column[] = [
     { key: 'hot', label: TEXT.columns.hot, sort: 'hot', width: '72px', align: 'right' },
@@ -184,7 +184,7 @@
   ];
   const nameColumn: Column = { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(160px, 1.4fr)' };
   const phasesColumn: Column = { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)', fit: true };
-  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '340px' };
+  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '270px' };
   const usageColumns: Column[] = [
     { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '100px', align: 'right' },
     { key: 'data', label: TEXT.columns.data, sort: 'data', width: '120px', align: 'right' },
@@ -205,7 +205,7 @@
           actionsColumn,
         ],
   );
-  const tableMinWidth = $derived(policyView === 'usage' ? 1056 : retentionView === 'bar' ? 1152 : 1244);
+  const tableMinWidth = $derived(policyView === 'usage' ? 1090 : retentionView === 'bar' ? 1216 : 1278);
   $effect(() => {
     // The sizes are asked for only in the Usage view (the retention view never waits for them).
     const usage = policyView === 'usage';
@@ -549,10 +549,10 @@
   }
   .acts {
     display: inline-flex;
-    gap: 6px;
+    gap: 4px;
   }
   .mini {
-    padding: 0 8px;
+    padding: 0 6px;
     font-size: 12px;
     line-height: 20px;
   }

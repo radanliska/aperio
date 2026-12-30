@@ -95,7 +95,10 @@ impl Stream {
     }
 
     fn hidden(&self) -> bool {
-        self.name.starts_with('.') || (self.hash / 100).is_multiple_of(97)
+        // The dated streams (see `dated.rs`) carry a date in the name, so a hash of the name would hide a
+        // different one each day; they stay visible so that the group counts are the same every day.
+        self.name.starts_with('.')
+            || (!self.name.contains("-dated-") && (self.hash / 100).is_multiple_of(97))
     }
 
     fn system(&self) -> bool {
