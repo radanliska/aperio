@@ -51,7 +51,7 @@ test('the index name of a backing index opens the index detail', async ({ page }
   await expect(page).toHaveURL(new RegExp(`#/c/${CLUSTER}/index/`));
 });
 
-test('the template of a data stream opens the templates filtered to its name', async ({ page }) => {
+test('the template of a data stream opens that template', async ({ page }) => {
   await login(page);
   await page.goto(`./#/c/${CLUSTER}/grid`);
   await goToTab(page, 'Data Streams');
@@ -59,6 +59,6 @@ test('the template of a data stream opens the templates filtered to its name', a
   if ((await link.count()) === 0) test.skip(true, 'the mock streams name no template');
   const name = await link.innerText();
   await link.click();
-  await expect(page).toHaveURL(new RegExp(`#/c/${CLUSTER}/templates`));
-  await expect(page.getByTestId('tpl-search')).toHaveValue(name);
+  await expect(page).toHaveURL(new RegExp(`#/c/${CLUSTER}/templates/composable%3A`));
+  await expect(page.getByText(name).first()).toBeVisible();
 });

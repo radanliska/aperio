@@ -16,7 +16,7 @@ export const ENTITY_ROUTES: Record<EntityKind, { tab: string; note: string }> = 
   node: { tab: 'node', note: 'Node detail (`#/c/<cluster>/node/<name>`).' },
   datastream: { tab: 'datastreams', note: 'Data stream detail (`#/c/<cluster>/datastreams/<name>`).' },
   'ilm-policy': { tab: 'ilm', note: 'ILM > Policies with the policy opened for viewing (`#/c/<cluster>/ilm/view:<name>`).' },
-  template: { tab: 'templates', note: 'Data > Templates filtered to the template name (`#/c/<cluster>/templates?q=<name>`).' },
+  template: { tab: 'templates', note: 'Data > Templates with the composable template opened in the editor (`#/c/<cluster>/templates/composable:<name>`).' },
 };
 
 /** The ILM route argument that opens the policy `name` for viewing. */
@@ -33,7 +33,7 @@ export function entityHref(cluster: string, kind: EntityKind, name: string, sub?
     case 'ilm-policy':
       return clusterHash(cluster, 'ilm', ilmViewArg(name));
     case 'template':
-      return clusterHash(cluster, 'templates', undefined, undefined, name);
+      return clusterHash(cluster, 'templates', `composable:${name}`);
   }
 }
 
@@ -58,6 +58,10 @@ export const NAME_COLUMN_TARGETS: Record<string, EntityKind | { none: string }> 
   'ForceMergeRunning.svelte:index': 'index',
   'HotspotsPanel.svelte:index': 'index',
   'HotspotsPanel.svelte:node': 'node',
+  'IlmBulkDialog.svelte:index': { none: 'a preview of the indices a bulk change touches, inside the dialog' },
+  'IlmBulkDialog.svelte:indices': { none: 'a number of items, not a name' },
+  'IlmBulkDialog.svelte:policy': { none: 'a preview inside the dialog; the policy is the one being changed' },
+  'IlmBulkDialog.svelte:stream': { none: 'a preview of the data streams a bulk change touches, inside the dialog' },
   'IlmIndices.svelte:index': { none: 'opens the ILM drawer of the index in place (the drawer links to the index detail)' },
   'IlmIndices.svelte:policy': 'ilm-policy',
   'IlmPolicies.svelte:indices': { none: 'a count that links to the indices of the policy' },

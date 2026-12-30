@@ -12,7 +12,7 @@ describe('entity routes', () => {
     expect(entityHref('prod', 'index', 'a/b c', 'shards')).toBe('#/c/prod/index/a%2Fb%20c/shards');
     expect(entityHref('m.x y', 'node', 'node-1')).toBe('#/c/m.x%20y/node/node-1');
     expect(entityHref('prod', 'datastream', 'logs-app-prod')).toBe('#/c/prod/datastreams/logs-app-prod');
-    expect(entityHref('prod', 'template', 'logs template')).toBe('#/c/prod/templates?q=logs%20template');
+    expect(entityHref('prod', 'template', 'logs template')).toBe('#/c/prod/templates/composable%3Alogs%20template');
   });
 
   it('opens an ILM policy by a name with a colon, a slash or a space, and the route reads it back', () => {
