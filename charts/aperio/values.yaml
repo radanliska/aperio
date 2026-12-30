@@ -65,12 +65,11 @@ secret:
   #   existingSecret: a Secret you manage that holds the secret under existingSecretKey
   #   clientSecret: the secret in clear text in your values (the chart stores it in the Secret
   #                 "<release>-oidc"); discouraged, prefer existingSecret
-  # publicClient: true runs a public client (PKCE only) with no secret; most providers refuse that.
+  # Leave both empty for a client that has no secret.
   oidc:
     existingSecret: ""
     existingSecretKey: client-secret
     clientSecret: ""
-    publicClient: false
 
 # Written to aperio.toml. Sections that are empty are left out and the app defaults apply.
 config:

@@ -104,9 +104,6 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if and .Values.secret.oidc.existingSecret .Values.secret.oidc.clientSecret }}
 {{- fail "set only one of secret.oidc.clientSecret and secret.oidc.existingSecret" }}
 {{- end }}
-{{- if and (not .Values.secret.oidc.existingSecret) (not .Values.secret.oidc.clientSecret) (not .Values.secret.oidc.publicClient) }}
-{{- fail "the OpenID Connect login needs a client secret: set secret.oidc.clientSecret or secret.oidc.existingSecret (secret.oidc.publicClient: true for a public client without a secret)" }}
-{{- end }}
 {{- range .Values.config.clusters }}
 {{- if eq (toString .auth) "login" }}
 {{- fail (printf "cluster %q sets auth = \"login\" but auth.provider is \"oidc\", which has no Elasticsearch password to send to the cluster: use auth = \"basic\" (the user types an Elasticsearch account for the cluster) or auth = \"none\" for it" .id) }}

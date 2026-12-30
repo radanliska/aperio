@@ -53,8 +53,7 @@
           "properties": {
             "existingSecret": { "type": "string" },
             "existingSecretKey": { "type": "string", "minLength": 1 },
-            "clientSecret": { "type": "string" },
-            "publicClient": { "type": "boolean" }
+            "clientSecret": { "type": "string" }
           },
           "additionalProperties": false
         }
