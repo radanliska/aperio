@@ -56,6 +56,8 @@ pub use ilm::*;
 pub mod analysis;
 pub use analysis::*;
 
+pub mod slm;
+pub use slm::*;
 pub mod snapshots;
 pub use snapshots::*;
 

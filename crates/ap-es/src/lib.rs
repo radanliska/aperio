@@ -52,6 +52,7 @@ pub mod routing;
 pub mod sampling;
 pub mod search;
 pub mod searchanalysis;
+pub mod slm;
 pub mod snapshot;
 pub mod snapshots;
 pub mod sort;

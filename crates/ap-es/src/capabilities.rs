@@ -22,7 +22,7 @@ pub const CAPABILITIES_TTL: Duration = Duration::from_secs(60);
 
 /// Action id -> the cluster privilege that grants it. The ids are shared with the UI
 /// (`web/src/lib/access.svelte.ts`).
-pub const CLUSTER_ACTIONS: [(&str, &str); 14] = [
+pub const CLUSTER_ACTIONS: [(&str, &str); 18] = [
     ("cluster.read", "monitor"),
     ("settings.write", "manage"),
     ("relocating.limits", "manage"),
@@ -37,6 +37,10 @@ pub const CLUSTER_ACTIONS: [(&str, &str); 14] = [
     ("snapshots.delete", "manage"),
     ("snapshots.restore", "manage"),
     ("repositories.write", "manage"),
+    ("slm.read", "read_slm"),
+    ("slm.policy.write", "manage_slm"),
+    ("slm.execute", "manage_slm"),
+    ("slm.operate", "manage_slm"),
 ];
 
 /// The index privileges that are checked for index names.
@@ -247,7 +251,9 @@ mod tests {
                 "manage_ilm",
                 "manage_index_templates",
                 "monitor_snapshot",
-                "create_snapshot"
+                "create_snapshot",
+                "read_slm",
+                "manage_slm"
             ]
         );
     }
