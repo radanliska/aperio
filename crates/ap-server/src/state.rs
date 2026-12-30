@@ -81,6 +81,7 @@ pub struct AppState {
     pub alias_cache: ap_es::ttlcache::TtlCache<ap_es::aliases::AliasTable>,
     /// The mapping and resolved indices of a Data explorer target per (cluster, user, target), 30 seconds (ARCHITECTURE 5.38).
     pub docs_cache: ap_es::docs::DocsCache,
+    pub mapping_fields_cache: ap_es::mappingfields::MappingFieldsCache,
     /// The snapshot list of one repository per (cluster, user, repository), a few seconds (ARCHITECTURE 5.20).
     pub snapshot_cache: ap_es::ttlcache::TtlCache<ap_es::snapshots::SnapshotTable>,
     /// The repository list of the Snapshots screen, one per (cluster, user), static class.
@@ -227,6 +228,7 @@ impl AppState {
             ),
             alias_cache: classes.static_cache(),
             docs_cache: ap_es::docs::new_cache(),
+            mapping_fields_cache: ap_es::mappingfields::new_cache(),
             snapshot_cache: classes.dynamic_cache(),
             repository_cache: classes.static_cache(),
             ilm_cache: ap_es::ilm::IlmCaches::with_classes(&classes),
@@ -613,6 +615,7 @@ pub fn spawn_background_tasks(state: &Arc<AppState>) {
             state.cat_cache.sweep();
             state.alias_cache.sweep();
             state.docs_cache.sweep();
+            state.mapping_fields_cache.sweep();
             state.snapshot_cache.sweep();
             state.ilm_cache.sweep();
             state.template_cache.sweep();

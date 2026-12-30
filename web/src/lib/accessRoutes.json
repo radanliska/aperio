@@ -378,6 +378,13 @@
   },
   {
    "method": "GET",
+   "path": "/c/{c}/mapping-fields",
+   "access": [
+    "console.fields"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/c/{c}/indices/{name}/docs/columns",
    "access": [
     "docs.read"

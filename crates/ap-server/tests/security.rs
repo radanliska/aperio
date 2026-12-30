@@ -271,6 +271,7 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/c/{c}/analysis/{index}", &["GET"]),
     ("/c/{c}/aliases", &["GET", "POST"]),
     ("/c/{c}/indices/{name}/aliases", &["GET"]),
+    ("/c/{c}/mapping-fields", &["GET"]),
     ("/c/{c}/indices/{name}/docs/columns", &["GET"]),
     ("/c/{c}/indices/{name}/docs", &["GET", "POST"]),
     ("/c/{c}/indices/{name}/docs/{id}", &["DELETE", "GET", "PUT"]),

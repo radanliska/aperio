@@ -40,6 +40,7 @@ pub mod forcemerge;
 pub mod grid;
 pub mod healthcheck;
 pub mod ilm;
+pub mod mappingfields;
 pub mod node_detail;
 pub mod ops;
 pub mod opsinsight;
@@ -205,6 +206,7 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(aliases::ACTIONS_BODY_LIMIT)),
         )
         .route("/c/{c}/indices/{name}/aliases", get(aliases::of_index))
+        .route("/c/{c}/mapping-fields", get(mappingfields::fields))
         .route("/c/{c}/indices/{name}/docs/columns", get(docs::columns))
         .route(
             "/c/{c}/indices/{name}/docs",
