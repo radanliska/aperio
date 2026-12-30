@@ -19,6 +19,10 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Hint from './Hint.svelte';
   import JsonEditor from './JsonEditor.svelte';
+  import { fixedBodyComplete } from '../lib/consolecomplete';
+
+  // Body completion from the Elasticsearch specification (PUT _ilm/policy).
+  const ilmComplete = fixedBodyComplete('PUT', '/_ilm/policy/policy');
 
   const TEXT = {
     titles: { view: (n: string) => `Policy ${n}`, edit: (n: string) => `Edit policy ${n}`, create: 'New policy' },
@@ -176,6 +180,7 @@
           ariaLabel={TEXT.editor}
           height="18rem"
           testid="ilm-policy-json"
+          complete={ilmComplete}
         />
         {#if shapeProblem}<p class="problem" role="alert" data-testid="ilm-policy-shape">{shapeProblem}</p>{/if}
       </div>
