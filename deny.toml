@@ -1,0 +1,48 @@
+# cargo-deny policy: `cargo deny check` (run by .github/workflows/supply-chain.yml).
+# The license list matches the licenses the dependency tree uses (read from `cargo metadata`);
+# CONTRIBUTING.md asks for permissive licenses only, and no copyleft license is listed.
+
+[graph]
+# Every platform the project builds for, so platform-specific crates are checked too.
+targets = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
+
+[advisories]
+version = 2
+yanked = "warn"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "Unlicense",
+]
+
+# The workspace crates themselves (`publish = false`) carry the project license.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

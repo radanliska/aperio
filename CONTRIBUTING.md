@@ -36,7 +36,7 @@ Tests against real Elasticsearch need the Docker stacks; see `docs/DEPLOYMENT.md
 - **Tables:** every table is sortable by each of its columns. Write a column header with `SortTh.svelte` (or give a `VirtualTable` column a `sort`), never as a raw `<th>`. A table the server windows or limits sends `sort` and `dir` and the server orders it (a missing value last in both directions, ties by name, a number column starting with the largest value); a small table that always arrives whole uses `TableSort` (`lib/tablesort.svelte.ts`) in the browser. Only a column of actions or checkboxes may stay unsortable, with `exempt="<reason>"`. `web/src/lib/sortableHeaders.test.ts` and `web/e2e/sortable-headers.spec.ts` fail when a header is neither sortable nor exempt, so a new table is checked without a new test; add the screen or section to the tour of the spec when it has its own address.
 - **Tests:** add tests for new behavior; keep clippy and svelte-check at zero warnings.
 - **Commits:** small, one logical change each, imperative subject line (for example "Add a zone filter to the nodes list").
-- **Dependencies:** permissive licenses only (MIT, Apache-2.0, BSD, ISC, and similar). No OpenSSL, no macOS-only APIs.
+- **Dependencies:** permissive licenses only (MIT, Apache-2.0, BSD, ISC, and similar). No OpenSSL, no macOS-only APIs. `deny.toml` holds the allowed licenses and `cargo deny check` enforces them; the `Supply chain` workflow also runs `cargo audit` and `npm audit` on every lock file change and every Monday, and a known vulnerability fails the run.
 
 ## Reporting a bug
 

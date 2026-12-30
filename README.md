@@ -10,6 +10,8 @@
 <p align="center">
   <a href="https://github.com/radanliska/aperio/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/radanliska/aperio/ci.yml?branch=main&amp;label=CI"></a>
   <a href="https://github.com/radanliska/aperio/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/radanliska/aperio"></a>
+  <a href="https://github.com/radanliska/aperio/actions/workflows/codeql.yml"><img alt="CodeQL status" src="https://img.shields.io/github/actions/workflow/status/radanliska/aperio/codeql.yml?branch=main&amp;label=CodeQL"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/radanliska/aperio"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/radanliska/aperio/badge"></a>
   <a href="LICENSE"><img alt="License: PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue"></a>
   <a href="https://hub.docker.com/r/radan16/aperio"><img alt="Docker Hub pulls" src="https://img.shields.io/docker/pulls/radan16/aperio"></a>
 </p>

@@ -14,11 +14,16 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - **Delete a data stream:** `DELETE /api/c/{c}/data-streams/{name}` for one literal name, behind a type-the-name confirmation that says all backing indices are deleted.
 - **Bulk ILM policy change:** assign, switch, or remove the policy of a filtered set of indices, of a data stream, of all indices of a policy, or of the Indices selection (`POST ilm/bulk/preview`, `.../apply`, `.../template-plan`). An impact preview (tiers before and after, indices that stay, skipped indices, warnings) comes first, wide changes need an explicit confirmation, the run streams per-index results, and for a data stream the index template can be updated in one click with a diff or opened in the Templates editor.
 - **Mock Elasticsearch:** data stream rollover and delete, and `_ilm/remove` over a list of indices.
+- **Release dry run:** the Release workflow has a `dry_run` input (default on) that builds and starts the four binaries and the image for both architectures and uploads artifacts without pushing an image, tagging, or creating a release.
+- **Release checks:** every binary is held to the 20 MB limit and started (`scripts/smoke-binary.sh`), the pushed manifests are checked for `linux/amd64`, `linux/arm64`, and the two allowed tags, and the release is created only after `scripts/verify-release-assets.sh` finds all four binaries with matching checksums.
+- **Supply-chain checks:** CodeQL (Rust and TypeScript), OpenSSF Scorecard, `cargo deny check` (`deny.toml`), `cargo audit`, and `npm audit` run in GitHub Actions on changes and every Monday; findings appear in the Security tab where the tool supports it, and a known vulnerability fails the run. README badges for CodeQL and Scorecard.
 
 ### Changed
 - `GET /api/ui` has a `login` object (`kind`: `password` or `oidc`, and `display_name`).
 - `POST /api/auth/logout` answers `200` with `{"redirect_url": ...}` instead of `204` when `logout_redirect` is on and the provider advertises an `end_session_endpoint`.
 - The session cookie stays `SameSite=Strict`; the short-lived flow cookie of the sign-in (`ap_oidc`, 10 minutes) is `SameSite=Lax` because the identity provider returns the browser with a cross-site navigation.
+- **Workflow permissions:** every workflow and job asks only for the permissions it uses.
+- **Dependencies:** `serde`, `serde_json` (patched advisories RUSTSEC-2026-0649, 0650, 0659), and `pin-project-lite` moved to current releases.
 
 ### Fixed
 - **Column widths no longer grow while scrolling:** a fitted column (numbers such as Data > ILM > Indices "Total size") asked for its own drawn width plus a pixel every time a row scrolled into view, so repeated scrolling kept widening it. A column now asks for room only for a real cut (more than rounding), for the content width, and never beyond 420 px.
