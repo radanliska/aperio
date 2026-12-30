@@ -62,17 +62,17 @@ export function saveManualForm(form: ManualForm): void {
 }
 
 // --- stage 5: Events tab ---
-const KEY_EVENT_GROUPS = 'ap.eventGroups';
+const KEY_EVENT_KINDS = 'ap.eventKinds';
 
-/** Enabled event groups of the Events tab (`index`, `node`, `cluster`, `shard`); unknown values are dropped. */
-export function loadEventGroups(all: readonly string[]): string[] {
-  const v = storage.getJson<unknown>(KEY_EVENT_GROUPS, null);
+/** Enabled event kinds of the Events tab (the stored list; unknown values are dropped, none stored means all). */
+export function loadEventKinds(all: readonly string[]): string[] {
+  const v = storage.getJson<unknown>(KEY_EVENT_KINDS, null);
   if (!Array.isArray(v)) return [...all];
   return v.filter((g): g is string => typeof g === 'string' && all.includes(g));
 }
 
-export function saveEventGroups(groups: readonly string[]): void {
-  storage.setJson(KEY_EVENT_GROUPS, groups);
+export function saveEventKinds(kinds: readonly string[]): void {
+  storage.setJson(KEY_EVENT_KINDS, kinds);
 }
 
 // --- Overview tab: which of its two views is shown ---

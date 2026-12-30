@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { ClusterEvent } from '../api-types/ClusterEvent';
 import type { SseChange } from '../api-types/SseChange';
 import {
-  ALL_GROUPS,
+  ALL_KINDS,
+  countByKind,
+  sanitizeKinds,
   EventLog,
   connectionText,
   describeEvent,
@@ -146,7 +148,7 @@ describe('entriesOfChange', () => {
       ),
       () => ++n,
     );
-    const view = filterEntries(entries, new Set(ALL_GROUPS), '').map((e) => e.text);
+    const view = filterEntries(entries, new Set(ALL_KINDS), '').map((e) => e.text);
     expect(view).toEqual([
       'Cluster health changed from green to yellow',
       'Node n1 left the cluster',
@@ -167,20 +169,38 @@ describe('entriesOfChange', () => {
   });
 });
 
-function entry(seq: number, text: string, group: EventEntry['group'] = 'index'): EventEntry {
-  return { seq, version: seq, takenAt: seq, kind: 'x', group, severity: 'info', label: 'X', segments: [{ t: text }], text };
+function entry(seq: number, text: string, kind = 'index_added', group: EventEntry['group'] = 'index'): EventEntry {
+  return { seq, version: seq, takenAt: seq, kind, group, severity: 'info', label: 'X', segments: [{ t: text }], text };
 }
 
 describe('filterEntries', () => {
-  const list = [entry(1, 'Index alpha added'), entry(2, 'Node beta left', 'node'), entry(3, 'Index Gamma deleted'), markerEntry(4, 4, 'History reset')];
-  it('is newest first and filters by group (markers always pass)', () => {
-    expect(filterEntries(list, new Set(ALL_GROUPS), '').map((e) => e.seq)).toEqual([4, 3, 2, 1]);
-    expect(filterEntries(list, new Set(['node'] as const), '').map((e) => e.seq)).toEqual([4, 2]);
+  const list = [
+    entry(1, 'Index alpha added'),
+    entry(2, 'Node beta left', 'node_left', 'node'),
+    entry(3, 'Index Gamma deleted', 'index_deleted'),
+    markerEntry(4, 4, 'History reset'),
+  ];
+  it('is newest first and filters by kind (markers always pass)', () => {
+    expect(filterEntries(list, new Set(ALL_KINDS), '').map((e) => e.seq)).toEqual([4, 3, 2, 1]);
+    expect(filterEntries(list, new Set(['node_left']), '').map((e) => e.seq)).toEqual([4, 2]);
+    expect(filterEntries(list, new Set(['index_added', 'index_deleted']), '').map((e) => e.seq)).toEqual([4, 3, 1]);
     expect(filterEntries(list, new Set(), '').map((e) => e.seq)).toEqual([4]);
   });
+  it('combines the kinds with the text filter', () => {
+    expect(filterEntries(list, new Set(['index_added', 'index_deleted']), 'gamma').map((e) => e.seq)).toEqual([3]);
+  });
+  it('counts per kind among the entries the text lets through', () => {
+    expect(countByKind(list, '')).toEqual({ index_added: 1, node_left: 1, index_deleted: 1 });
+    expect(countByKind(list, 'index')).toEqual({ index_added: 1, index_deleted: 1 });
+  });
+  it('keeps only known kinds of a stored list and all when nothing is stored', () => {
+    expect(sanitizeKinds(['shard_moved', 'bogus', 3])).toEqual(['shard_moved']);
+    expect(sanitizeKinds(null)).toEqual([...ALL_KINDS]);
+    expect(sanitizeKinds([])).toEqual([]);
+  });
   it('matches text case-insensitively', () => {
-    expect(filterEntries(list, new Set(ALL_GROUPS), '  gamma ').map((e) => e.seq)).toEqual([3]);
-    expect(filterEntries(list, new Set(ALL_GROUPS), 'nothing')).toEqual([]);
+    expect(filterEntries(list, new Set(ALL_KINDS), '  gamma ').map((e) => e.seq)).toEqual([3]);
+    expect(filterEntries(list, new Set(ALL_KINDS), 'nothing')).toEqual([]);
   });
 });
 
