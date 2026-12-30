@@ -2,6 +2,11 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.9.0 (unreleased)
+
+### Added
+- **REST console autocomplete:** the method and path box suggests endpoints (from the Elasticsearch REST API specification) and the names of indices, aliases, data streams, templates, ILM policies, repositories, and snapshots (from the lists the app already holds, debounced and cached); the body editor suggests keys with a one-line description, value hints (enum values, `true` and `false`), and the context (`bool` clauses, aggregation types under `aggs.<name>`, ILM phases and actions, alias actions, index settings and mappings, reindex, bulk and multi-search lines); field names come from the mapping of the index in the path (`GET /api/c/{c}/mapping-fields`, at most 50 indices and 3,000 names, cached 30 s, refused with a reason for a wide pattern). The catalog is generated from the specification for 8.19 and 9.0 by `scripts/gen-console-catalog.mjs` (keys of one major only are marked "8 only" or "9 only"); `scripts/verify-console-catalog.sh` checks it against a live cluster. The ILM policy, alias actions, and template editors use the same completion.
+
 ## 0.8.0 (2026-12-09)
 
 ### Added
