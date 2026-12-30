@@ -550,6 +550,10 @@ MOCK_EXTRA="--indices 300 --nodes 12" group datastreams-assign 10s
 # The Data explorer: the mock serves 1,000 deterministic documents for every explorer-* index (in memory, fresh per group).
 MOCK_EXTRA="--indices 300 --nodes 12" group data-explorer 10s
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group ilm-settings-edit 10s
+# ILM > Indices "only unmanaged", roll over and delete of a data stream, and the bulk ILM policy change with its impact preview.
+MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group ilm-only-unmanaged 10s
+MOCK_EXTRA="--indices 300 --nodes 12" group datastreams-rollover-delete 10s
+MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --ilm-by-age" group ilm-bulk 10s
 # Capacity planner: the mock's nodes are tiered by default; the ILM-managed indices get a phase that follows their age.
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --ilm-by-age" group capacity 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group nodes-watermarks 10s

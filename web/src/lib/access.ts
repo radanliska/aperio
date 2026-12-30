@@ -21,6 +21,7 @@ export type ActionId =
   | 'ilm.policy.write'
   | 'ilm.operate'
   | 'ilm.index'
+  | 'ilm.bulk'
   | 'templates.read'
   | 'templates.write'
   | 'snapshots.read'
@@ -36,6 +37,8 @@ export type ActionId =
   | 'index.create'
   | 'aliases.write'
   | 'datastreams.assign'
+  | 'datastreams.rollover'
+  | 'datastreams.delete'
   | 'tasks.cancel'
   | 'search.profile'
   | 'overview.read'
@@ -131,6 +134,8 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'ilm.policy.write': { what: 'change ILM policies', need: 'the cluster privilege "manage_ilm"', ror: 'cluster:admin/ilm/put and cluster:admin/ilm/delete', indexScoped: false },
   'ilm.operate': { what: 'start or stop ILM', need: 'the cluster privilege "manage_ilm"', ror: 'cluster:admin/ilm/start and cluster:admin/ilm/stop', indexScoped: false },
   'ilm.index': { what: 'change the ILM state of an index', need: 'the index privilege "manage_ilm" (retry, remove), the cluster privilege "manage_ilm" (move a step) and the index privilege "manage" (assign a policy)', ror: 'indices:admin/ilm/retry, indices:admin/ilm/remove_policy, cluster:admin/ilm/_move/post and indices:admin/settings/update', indexScoped: true, indexPrivilege: 'manage_ilm' },
+  // UNVERIFIED: documented names, to be confirmed from a real 403 (a bulk change is one request per batch of indices).
+  'ilm.bulk': { what: 'change the ILM policy of many indices', need: 'the index privilege "manage" on the indices (assigning a policy) and "manage_ilm" (removing it)', ror: 'indices:admin/settings/update (assign) and indices:admin/ilm/remove_policy (remove)', indexScoped: false },
   'templates.read': { what: 'read templates', need: 'the cluster privilege "monitor"', ror: 'indices:admin/index_template/get, cluster:admin/component_template/get and indices:admin/template/get', indexScoped: false },
   'templates.write': { what: 'change templates', need: 'the cluster privilege "manage_index_templates"', ror: 'indices:admin/index_template/put, indices:admin/index_template/delete, cluster:admin/component_template/put, cluster:admin/component_template/delete, indices:admin/template/put and indices:admin/template/delete', indexScoped: false },
   'snapshots.read': { what: 'read repositories and snapshots', need: 'the cluster privilege "monitor_snapshot"', ror: 'cluster:admin/repository/get, cluster:admin/snapshot/get and cluster:admin/snapshot/status', indexScoped: false },
@@ -147,6 +152,9 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'tasks.cancel': { what: 'cancel running tasks', need: 'the cluster privilege "cancel_task" (or "manage")', ror: 'cluster:admin/tasks/cancel', indexScoped: false },
   'search.profile': { what: 'run a profiled search', need: 'the index privilege "read" on the searched indices', ror: 'indices:data/read/search', indexScoped: false },
   'datastreams.assign': { what: 'add indices to a data stream', need: 'the index privilege "manage" on the data stream and the indices', ror: 'indices:admin/data_stream/modify', indexScoped: false },
+  // The two names below are the documented ones, not yet read from a real refusal: verify them live.
+  'datastreams.rollover': { what: 'roll over a data stream', need: 'the index privilege "manage" on the data stream', ror: 'indices:admin/rollover', indexScoped: false },
+  'datastreams.delete': { what: 'delete a data stream with all its backing indices', need: 'the index privilege "delete_index" on the data stream (and its backing indices)', ror: 'indices:admin/data_stream/delete (the backing indices: indices:admin/delete)', indexScoped: false },
   // Data explorer (5.38). The privilege and ReadonlyREST names are the standard actions, not yet read from a real refusal: correct them here.
   'docs.read': { what: 'read documents', need: 'the index privileges "read" and "view_index_metadata" on the index', ror: 'indices:data/read/search, indices:data/read/get, indices:admin/mappings/get and indices:admin/resolve/index', indexScoped: true, indexPrivilege: 'read' },
   'docs.insert': { what: 'insert a document', need: 'the index privilege "create_doc" (or "index", "write")', ror: 'indices:data/write/index', indexScoped: true, indexPrivilege: 'write' },
@@ -593,6 +601,7 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
     return null;
   }
   if (a === 'ilm') {
+    if (b === 'bulk') return c === 'apply' ? write('ilm.bulk') : read(c === 'template-plan' ? 'templates.read' : 'ilm.explain.read');
     if (b === 'start' || b === 'stop') return write('ilm.operate');
     if (b === 'policies' && c && (verb === 'PUT' || verb === 'DELETE')) return write('ilm.policy.write');
     if (b === 'indices' && c && d) return write('ilm.index', [c]);
@@ -601,6 +610,8 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
   if (a === 'tasks' && b && c === 'cancel' && verb === 'POST') return write('tasks.cancel');
   if (a === 'searchanalysis' && b === 'profile' && verb === 'POST') return write('search.profile');
   if (a === 'data-streams' && b && c === 'assign' && verb === 'POST') return write('datastreams.assign');
+  if (a === 'data-streams' && b && c === 'rollover' && verb === 'POST') return write('datastreams.rollover');
+  if (a === 'data-streams' && b && !c && verb === 'DELETE') return write('datastreams.delete');
   if (a === 'templates' && b && c && (verb === 'PUT' || verb === 'DELETE')) return write('templates.write');
   if (a === 'repositories' && b) {
     if (!c) return write('repositories.write');

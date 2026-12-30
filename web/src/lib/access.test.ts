@@ -53,6 +53,8 @@ describe('classifyRequest', () => {
     expect(w('GET', 'indices/logs-a/docs')?.action).toBe('docs.read');
     expect(w('GET', 'indices/logs-a/docs/d1')?.action).toBe('docs.read');
     expect(w('POST', 'data-streams/logs-a/assign')?.action).toBe('datastreams.assign');
+    expect(w('POST', 'data-streams/logs-a/rollover')?.action).toBe('datastreams.rollover');
+    expect(w('DELETE', 'data-streams/logs-a')?.action).toBe('datastreams.delete');
     expect(w('GET', 'data-streams/logs-a/candidates')?.action).toBe('datastreams.read');
     expect(w('PUT', 'templates/composable/t1')?.action).toBe('templates.write');
     expect(w('DELETE', 'templates/legacy/t1')?.action).toBe('templates.write');

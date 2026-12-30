@@ -170,6 +170,9 @@ pub struct IlmIndexQuery {
     pub q: Option<String>,
     /// Only indices that have a policy; defaults to true.
     pub only_managed: Option<bool>,
+    /// Only indices that have no policy. Conflicts with `only_managed=true` and `only_errors`
+    /// (both are 400).
+    pub only_unmanaged: Option<bool>,
     /// Only indices whose lifecycle step failed.
     pub only_errors: Option<bool>,
     /// Only this phase: `new`, `hot`, `warm`, `cold`, `frozen`, `delete`, or `completed`.

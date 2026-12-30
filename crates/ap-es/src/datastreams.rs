@@ -455,6 +455,25 @@ impl DataStreamTable {
 
     /// The ILM policy of stream `name`: `None` when there is no such stream, `Some(None)` when
     /// the stream has no policy.
+    /// The index template of a stream; `None` when there is no such stream, `Some(None)` when
+    /// Elasticsearch names no template for it.
+    pub fn template_of(&self, name: &str) -> Option<Option<&str>> {
+        let s = &self.streams[self.find(name)?];
+        Some(s.template.as_deref())
+    }
+
+    /// Names of the streams (sorted) whose index template is one of `templates`.
+    pub fn streams_of_templates(&self, templates: &std::collections::HashSet<&str>) -> Vec<&str> {
+        let mut out: Vec<&str> = self
+            .streams
+            .iter()
+            .filter(|s| s.template.as_deref().is_some_and(|t| templates.contains(t)))
+            .map(|s| s.name.as_str())
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     pub fn stream_policy(&self, name: &str) -> Option<Option<&str>> {
         let s = &self.streams[self.find(name)?];
         Some(s.ilm_policy.as_deref())

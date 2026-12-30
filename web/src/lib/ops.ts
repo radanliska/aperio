@@ -273,13 +273,15 @@ export type OpOutcome =
  */
 export async function runOp(
   apiBase: string,
-  req: IndexOpRequest,
+  req: unknown,
   onProgress: (p: OpProgress) => void,
   signal: AbortSignal,
+  /** The streaming route (default: the bulk index operations; the bulk ILM change has its own). */
+  path = 'indices/ops',
 ): Promise<OpOutcome> {
   let res: Response;
   try {
-    res = await requestStream(`${apiBase}/indices/ops`, { method: 'POST', body: req, signal });
+    res = await requestStream(`${apiBase}/${path}`, { method: 'POST', body: req, signal });
   } catch (e) {
     // cancelled before the server answered: nothing is known to have run
     if (e instanceof DOMException && e.name === 'AbortError') return { status: 'cancelled', progress: { done: 0, total: 0, failed: 0 } };
@@ -369,7 +371,7 @@ export function failuresToText(failures: readonly OpFailure[]): string {
 }
 
 /** One sentence for the end of a run, e.g. "Closed 48 of 50 indices; 2 failed." */
-export function summarizeOutcome(def: OpDef, o: OpOutcome): string {
+export function summarizeOutcome(def: Pick<OpDef, 'past'>, o: OpOutcome): string {
   const noun = (n: number) => (n === 1 ? 'index' : 'indices');
   if (o.status === 'finished') {
     const failed = o.failed.length;

@@ -136,6 +136,11 @@ pub async fn indices_ops(
         ops::run_until(client, auth, action, names, tx, stop).await;
         task_state.caches.invalidate_cluster(&creds.cluster);
     });
+    Ok(ndjson_response(rx))
+}
+
+/// The streamed answer of a bulk run: one JSON line per event.
+pub(super) fn ndjson_response(rx: mpsc::Receiver<OpEvent>) -> Response {
     let stream = ReceiverStream::new(rx).map(|event| Ok::<Bytes, Infallible>(ndjson(&event)));
     let mut response = Response::new(Body::from_stream(stream));
     let headers = response.headers_mut();
@@ -145,7 +150,7 @@ pub async fn indices_ops(
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
-    Ok(response)
+    response
 }
 
 /// `POST /c/{c}/shards/relocate`.

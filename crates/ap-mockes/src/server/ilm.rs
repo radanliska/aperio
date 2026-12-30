@@ -841,17 +841,24 @@ async fn retry(
     Ok(ok_json(json!({"acknowledged": true}), &q))
 }
 
+/// `POST {names}/_ilm/remove`: the policy of every listed index (a comma list of names) is taken
+/// away; an unknown name fails the whole request, as in Elasticsearch.
 async fn remove(
     State(st): Shared,
-    Path(name): Path<String>,
+    Path(names): Path<String>,
     q: Params,
 ) -> Result<Response, ApiError> {
     blocking(move || -> Result<(), ApiError> {
         let c = st.snapshot_full();
-        single_index(&c, &name)?;
-        lock(&st.ilm.explicit).remove(&name);
-        lock(&st.ilm.removed).insert(name.clone());
-        st.extra.remove_override(&name, POLICY_KEY);
+        let list: Vec<&str> = names.split(',').filter(|n| !n.is_empty()).collect();
+        for name in &list {
+            single_index(&c, name)?;
+        }
+        for name in list {
+            lock(&st.ilm.explicit).remove(name);
+            lock(&st.ilm.removed).insert(name.to_owned());
+            st.extra.remove_override(name, POLICY_KEY);
+        }
         Ok(())
     })
     .await??;

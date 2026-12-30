@@ -40,6 +40,7 @@ pub mod forcemerge;
 pub mod grid;
 pub mod healthcheck;
 pub mod ilm;
+pub mod ilmbulk;
 pub mod node_detail;
 pub mod oidc;
 pub mod ops;
@@ -263,6 +264,18 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(ilm::WRITE_BODY_LIMIT)),
         )
         .route("/c/{c}/ilm/indices", get(ilm::indices))
+        .route(
+            "/c/{c}/ilm/bulk/preview",
+            post(ilmbulk::preview).layer(DefaultBodyLimit::max(ilmbulk::BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/ilm/bulk/apply",
+            post(ilmbulk::apply).layer(DefaultBodyLimit::max(ilmbulk::BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/ilm/bulk/template-plan",
+            post(ilmbulk::template_plan).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
         .route("/c/{c}/indices/{name}/ilm", get(ilm::of_index))
         .route(
             "/c/{c}/ilm/indices/{name}/retry",
@@ -293,7 +306,15 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(capacity::policy_switch).layer(DefaultBodyLimit::max(capacity::BODY_LIMIT)),
         )
         .route("/c/{c}/data-streams", get(datastreams::list))
-        .route("/c/{c}/data-streams/{name}", get(datastreams::detail))
+        .route(
+            "/c/{c}/data-streams/{name}",
+            get(datastreams::detail).delete(datastreams::delete),
+        )
+        .route(
+            "/c/{c}/data-streams/{name}/rollover",
+            post(datastreams::rollover)
+                .layer(DefaultBodyLimit::max(datastreams::ROLLOVER_BODY_LIMIT)),
+        )
         .route(
             "/c/{c}/data-streams/{name}/candidates",
             get(datastreams::candidates_of),

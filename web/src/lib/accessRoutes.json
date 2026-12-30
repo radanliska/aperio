@@ -677,6 +677,41 @@
   },
   {
    "method": "POST",
+   "path": "/c/{c}/ilm/bulk/preview",
+   "access": [
+    "ilm.explain.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/ilm/bulk/apply",
+   "access": [
+    "ilm.bulk"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/ilm/bulk/template-plan",
+   "access": [
+    "templates.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/data-streams/{name}/rollover",
+   "access": [
+    "datastreams.rollover"
+   ]
+  },
+  {
+   "method": "DELETE",
+   "path": "/c/{c}/data-streams/{name}",
+   "access": [
+    "datastreams.delete"
+   ]
+  },
+  {
+   "method": "POST",
    "path": "/c/{c}/capacity/move",
    "access": [
     "capacity.read"

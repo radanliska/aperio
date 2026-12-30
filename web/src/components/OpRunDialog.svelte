@@ -11,7 +11,7 @@
   } from '../lib/ops';
 
   interface Props {
-    def: OpDef;
+    def: Pick<OpDef, 'label' | 'verb' | 'past'>;
     countText: string;
     phase: 'running' | 'done' | 'error';
     progress: OpProgress;
