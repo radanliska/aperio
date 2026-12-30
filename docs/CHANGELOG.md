@@ -2,6 +2,17 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.9.0 (unreleased)
+
+### Added
+- **Stale-while-revalidate for cluster data:** the Overview, Indices, Nodes, shard matrix, density map, summary strip, and Cat browser no longer wait for a refresh. A read past the refresh interval is answered at once from the cached snapshot (or `_cat` table) while ONE background task refreshes it; the screen keeps its rows, shows "Refreshing, data from N s ago" in the top bar, asks again after 0.8 s and then with growing waits, and swaps in the new rows when they arrive. Answers carry `X-Aperio-Data-State` (`fresh`, `refreshing`, `unreachable`) next to `X-Aperio-Data-Age`. The hard limit is the new key `cache.max_stale_secs` (default 120, `0` turns it off; CONFIGURATION 4.4). While Elasticsearch cannot be reached the old data keeps being served, marked "Cluster unreachable, data is N min old", until that age. A change made through Aperio always makes the next read wait for fresh data, and an account that Elasticsearch refuses is never served old data (ARCHITECTURE 3.7). The measurements are in PERFORMANCE 2.8.
+- **Diagnostics counters:** the bundle shows per cluster how many answers were served stale, how many background refreshes ran, how many failed (and the class and age of the last failure), and how many reads had to wait (`clusters[].snapshot_refresh`, `cache_classes.cat_tables`).
+
+### Changed
+- **The disk watermarks of the Nodes screen** are served stale for up to four minutes while one background read refreshes them, so the Nodes table never waits for `_cluster/settings`.
+- **Idle time of a snapshot:** a cluster snapshot nobody asks for is released after `max(six refresh intervals, cache.max_stale_secs)` instead of six intervals, so the first visit after a short pause is answered from memory.
+- **Mock Elasticsearch:** a read delay that tests can switch on at run time (`Faults::set_read_delay`).
+
 ## 0.8.0 (2026-12-09)
 
 ### Added
