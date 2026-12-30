@@ -14,3 +14,10 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Argon2 hashing is deliberately slow; unoptimized it makes the login tests take minutes.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

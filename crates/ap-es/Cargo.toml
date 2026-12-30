@@ -24,6 +24,9 @@ tokio = { version = "1.54.1", features = ["rt", "sync", "time", "macros", "net"]
 tracing = "0.1.44"
 
 [dev-dependencies]
+tempfile = "3.27.0"
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring", "pem"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 axum = "0.8.9"
 ap-mockes = { version = "0.8.0", path = "../ap-mockes" }
 tokio = { version = "1.54.1", features = ["full", "test-util"] }

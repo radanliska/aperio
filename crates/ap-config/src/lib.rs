@@ -152,7 +152,11 @@ impl Config {
                 )));
             }
             if !cluster.client_cert_file.is_empty()
-                && !cluster.url.trim_start().to_ascii_lowercase().starts_with("https://")
+                && !cluster
+                    .url
+                    .trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("https://")
             {
                 return Err(ConfigError::Invalid(format!(
                     "cluster {:?} sets a client certificate but its url is not https",
@@ -1177,7 +1181,11 @@ impl AuthConfig {
     /// Checks the sections of the providers. Whether the provider the command line selects
     /// instead of `provider` is complete is checked by the provider's own constructor.
     fn validate(&self, server: &ServerConfig) -> Result<(), ConfigError> {
-        let kind = self.kind()?;
+        // An unknown provider is reported where the provider is chosen (`--dev-auth` never
+        // looks at it), so it is not an error of the file as such.
+        let Ok(kind) = self.kind() else {
+            return Ok(());
+        };
         for (present, section, wanted) in [
             (self.proxy.is_some(), "[auth.proxy]", ProviderKind::Proxy),
             (self.local.is_some(), "[auth.local]", ProviderKind::Local),
@@ -1308,11 +1316,43 @@ fn is_header_name(name: &str) -> bool {
             b.is_ascii_alphanumeric()
                 || matches!(
                     b,
-                    b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_'
-                        | b'`' | b'|' | b'~'
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
                 )
         })
 }
+
+/// Headers that already mean something to the server or the network and must not be taken for a
+/// user name.
+const RESERVED_HEADERS: &[&str] = &[
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "set-cookie",
+    "host",
+    "content-length",
+    "content-type",
+    "transfer-encoding",
+    "connection",
+    "upgrade",
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-proto",
+    "x-forwarded-host",
+    "x-requested-with",
+];
 
 impl ProxyConfig {
     /// The header names, lower-cased (HTTP header names are case-insensitive).
@@ -1354,6 +1394,15 @@ impl ProxyConfig {
                 names.push(name);
             }
         }
+        if let Some(reserved) = names
+            .iter()
+            .find(|n| RESERVED_HEADERS.contains(&n.as_str()))
+        {
+            return invalid(format!(
+                "auth.proxy: the header {reserved:?} carries something else (a credential, the \
+                 request framing, or a forwarding fact) and cannot name the user"
+            ));
+        }
         let distinct: std::collections::HashSet<&String> = names.iter().collect();
         if distinct.len() != names.len() {
             return invalid("auth.proxy header names must differ from each other".into());
@@ -1363,9 +1412,10 @@ impl ProxyConfig {
         }
         if !self.logout_url.is_empty() {
             let url = &self.logout_url;
-            let ok = (url.starts_with("https://") || url.starts_with("http://") || url.starts_with('/'))
-                && !url.starts_with("//")
-                && !url.chars().any(|c| c.is_control() || c.is_whitespace());
+            let ok =
+                (url.starts_with("https://") || url.starts_with("http://") || url.starts_with('/'))
+                    && !url.starts_with("//")
+                    && !url.chars().any(|c| c.is_control() || c.is_whitespace());
             if !ok {
                 return invalid(
                     "auth.proxy.logout_url must be an http(s) URL or a path starting with a single /"
@@ -1701,19 +1751,50 @@ ca_file = ""
                 "test",
             )
         };
-        let t = list(&["10.0.0.0/8", "192.168.1.5", "fd00::/8", "::1", "[2001:db8::7]"]).unwrap();
-        for yes in ["10.1.2.3", "192.168.1.5", "fd00::9", "::1", "2001:db8::7", "::ffff:10.0.0.9"] {
+        let t = list(&[
+            "10.0.0.0/8",
+            "192.168.1.5",
+            "fd00::/8",
+            "::1",
+            "[2001:db8::7]",
+        ])
+        .unwrap();
+        for yes in [
+            "10.1.2.3",
+            "192.168.1.5",
+            "fd00::9",
+            "::1",
+            "2001:db8::7",
+            "::ffff:10.0.0.9",
+        ] {
             assert!(t.contains(yes.parse().unwrap()), "{yes}");
         }
-        for no in ["11.0.0.1", "192.168.1.6", "fe80::1", "2001:db8::8", "::ffff:11.0.0.9"] {
+        for no in [
+            "11.0.0.1",
+            "192.168.1.6",
+            "fe80::1",
+            "2001:db8::8",
+            "::ffff:11.0.0.9",
+        ] {
             assert!(!t.contains(no.parse().unwrap()), "{no}");
         }
         assert!(list(&[]).unwrap().is_empty());
-        for bad in ["nope", "10.0.0.0/33", "0.0.0.0/0", "::/0", "", "example.com"] {
+        for bad in [
+            "nope",
+            "10.0.0.0/33",
+            "0.0.0.0/0",
+            "::/0",
+            "",
+            "example.com",
+        ] {
             assert!(list(&[bad]).is_err(), "{bad}");
         }
         // A host part in a range is cut off.
-        assert!(list(&["10.1.2.3/8"]).unwrap().contains("10.9.9.9".parse().unwrap()));
+        assert!(
+            list(&["10.1.2.3/8"])
+                .unwrap()
+                .contains("10.9.9.9".parse().unwrap())
+        );
         assert!(Config::from_toml("[server]\ntrusted_proxies = [\"x\"]").is_err());
     }
 
@@ -1725,11 +1806,19 @@ ca_file = ""
         let pair = "client_cert_file = \"c.pem\"\nclient_key_file = \"k.pem\"\n";
         let ok = Config::from_toml(&cluster(pair, "https://es:9200")).unwrap();
         assert_eq!(ok.clusters[0].client_cert_file, "c.pem");
-        assert!(Config::from_toml(&cluster("", "https://es:9200")).unwrap().clusters[0]
-            .client_key_file
-            .is_empty());
-        assert!(Config::from_toml(&cluster("client_cert_file = \"c.pem\"\n", "https://es")).is_err());
-        assert!(Config::from_toml(&cluster("client_key_file = \"k.pem\"\n", "https://es")).is_err());
+        assert!(
+            Config::from_toml(&cluster("", "https://es:9200"))
+                .unwrap()
+                .clusters[0]
+                .client_key_file
+                .is_empty()
+        );
+        assert!(
+            Config::from_toml(&cluster("client_cert_file = \"c.pem\"\n", "https://es")).is_err()
+        );
+        assert!(
+            Config::from_toml(&cluster("client_key_file = \"k.pem\"\n", "https://es")).is_err()
+        );
         assert!(Config::from_toml(&cluster(pair, "http://es:9200")).is_err());
     }
 
@@ -1752,8 +1841,12 @@ ca_file = ""
             "[auth]\nprovider = \"proxy\"".to_owned(),
             proxy("trusted_proxies = [\"10.0.0.0/8\"]\nuser_header = \"X User\""),
             proxy("trusted_proxies = [\"10.0.0.0/8\"]\nuser_header = \"\""),
+            proxy("trusted_proxies = [\"10.0.0.0/8\"]\nuser_header = \"Authorization\""),
+            proxy("trusted_proxies = [\"10.0.0.0/8\"]\nemail_header = \"Cookie\""),
             proxy("trusted_proxies = [\"10.0.0.0/8\"]\ngroups_header = \"X-Forwarded-User\""),
-            proxy("trusted_proxies = [\"10.0.0.0/8\"]\ngroups_header = \"g\"\ngroups_separator = \"\""),
+            proxy(
+                "trusted_proxies = [\"10.0.0.0/8\"]\ngroups_header = \"g\"\ngroups_separator = \"\"",
+            ),
             proxy("trusted_proxies = [\"10.0.0.0/8\"]\nlogout_url = \"javascript:alert(1)\""),
             proxy("trusted_proxies = [\"10.0.0.0/8\"]\nlogout_url = \"//evil.example\""),
             // A section without the provider would leave the server open.
@@ -1771,19 +1864,28 @@ ca_file = ""
     fn local_provider_section_is_validated() {
         let hash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
         let users = |body: &str| format!("[auth]\nprovider = \"local\"\n{body}");
-        let one = format!("[[auth.local.users]]\nname = \"alice\"\npassword_hash = \"{hash}\"\ngroups = [\"ops\"]\n");
+        let one = format!(
+            "[[auth.local.users]]\nname = \"alice\"\npassword_hash = \"{hash}\"\ngroups = [\"ops\"]\n"
+        );
         let ok = Config::from_toml(&users(&one)).unwrap();
         assert_eq!(ok.auth.kind().unwrap(), ProviderKind::Local);
         assert_eq!(ok.auth.local.as_ref().unwrap().users[0].groups, ["ops"]);
-        let dup = format!("{one}[[auth.local.users]]\nname = \"Alice\"\npassword_hash = \"{hash}\"\n");
+        let dup =
+            format!("{one}[[auth.local.users]]\nname = \"Alice\"\npassword_hash = \"{hash}\"\n");
         for bad in [
             users(""),
             users(&dup),
             users("[[auth.local.users]]\nname = \"bob\"\npassword_hash = \"plain\"\n"),
-            users("[[auth.local.users]]\nname = \"bob\"\npassword_hash = \"$argon2i$v=19$m=1,t=1,p=1$a$b\"\n"),
-            users(&format!("[[auth.local.users]]\nname = \"a:b\"\npassword_hash = \"{hash}\"\n")),
-            users(&format!("[[auth.local.users]]\nname = \"\"\npassword_hash = \"{hash}\"\n")),
-            one.replace("[[auth", "[[auth").clone(),
+            users(
+                "[[auth.local.users]]\nname = \"bob\"\npassword_hash = \"$argon2i$v=19$m=1,t=1,p=1$a$b\"\n",
+            ),
+            users(&format!(
+                "[[auth.local.users]]\nname = \"a:b\"\npassword_hash = \"{hash}\"\n"
+            )),
+            users(&format!(
+                "[[auth.local.users]]\nname = \"\"\npassword_hash = \"{hash}\"\n"
+            )),
+            one.clone(),
         ] {
             assert!(Config::from_toml(&bad).is_err(), "{bad}");
         }

@@ -63,6 +63,7 @@ async fn main() {
             base_url: url.clone(),
             insecure: true,
             ca_pem: None,
+            client_identity: None,
         },
         ClientOptions::default(),
     )

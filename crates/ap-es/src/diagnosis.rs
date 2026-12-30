@@ -45,6 +45,9 @@ pub const CODES: &[&str] = &[
     "tls_untrusted",
     "tls_hostname",
     "tls_expired",
+    "client_cert_required",
+    "client_cert_rejected",
+    "client_cert_expired",
     "https_to_http",
     "empty_reply",
     "connection_reset",
@@ -82,6 +85,11 @@ const TABLE: &[(&str, Uncertainty)] = &[
     ("tls_untrusted", U1),
     ("tls_hostname", U1),
     ("tls_expired", U1),
+    // The alert names the client certificate; a Java server may use the same alert for a missing
+    // and for a refused certificate, so "required" and "rejected" are not proven.
+    ("client_cert_required", U2),
+    ("client_cert_rejected", U3),
+    ("client_cert_expired", U1),
     ("https_to_http", U2),
     ("empty_reply", U3),
     ("connection_reset", U3),
@@ -179,6 +187,13 @@ pub enum Transport {
     TlsHostname,
     /// The certificate has expired (or is not valid yet).
     TlsExpired,
+    /// The server asked for a client certificate and got none (TLS alert `certificate_required`).
+    ClientCertRequired,
+    /// The server refused the client certificate (alerts `bad_certificate`, `unknown_ca`,
+    /// `certificate_unknown`, `unsupported_certificate`, `certificate_revoked`, `access_denied`).
+    ClientCertRejected,
+    /// The server found the client certificate expired (alert `certificate_expired`).
+    ClientCertExpired,
     /// An https request met a server that does not speak TLS.
     HttpsToHttp,
     /// The connection was closed before an answer came (typically http sent to a TLS port).
@@ -211,6 +226,23 @@ pub fn classify_transport(message: &str) -> Transport {
         || m.contains("no such host")
     {
         return Transport::Dns;
+    }
+    // Alerts the SERVER sent about the CLIENT certificate (mutual TLS). rustls names them in Debug
+    // form; with TLS 1.3 they arrive after the handshake, on the first request. They are checked
+    // before the generic "certificate" rule, which is about the server's own certificate.
+    if let Some(alert) = m.split("received fatal alert: ").nth(1) {
+        let alert = alert.trim().trim_end_matches('"');
+        match alert {
+            "certificaterequired" => return Transport::ClientCertRequired,
+            "certificateexpired" => return Transport::ClientCertExpired,
+            "badcertificate"
+            | "unknownca"
+            | "certificateunknown"
+            | "unsupportedcertificate"
+            | "certificaterevoked"
+            | "accessdenied" => return Transport::ClientCertRejected,
+            _ => {}
+        }
     }
     if m.contains("invalid peer certificate") || m.contains("certificate") {
         if m.contains("notvalidforname")
@@ -299,7 +331,21 @@ pub fn diagnose_dns(message: &str) -> Diagnosis {
 /// scheme of the cluster address when the caller knows it: an `http` address that is closed on
 /// without an answer is probably a TLS port, so the certainty rises.
 pub fn diagnose_transport(message: &str, https: Option<bool>) -> Diagnosis {
+    diagnose_transport_with(message, https, false)
+}
+
+/// [`diagnose_transport`] when the caller knows whether the client presents a certificate
+/// (`clusters[].client_cert_file`): an alert about the client certificate means "none was
+/// presented" for a client without one, and "refused" for one with it.
+pub fn diagnose_transport_with(message: &str, https: Option<bool>, client_cert: bool) -> Diagnosis {
     match classify_transport(message) {
+        Transport::ClientCertRequired if client_cert => one(cause("client_cert_rejected")),
+        Transport::ClientCertRequired => one(cause("client_cert_required")),
+        Transport::ClientCertRejected if client_cert => one(cause("client_cert_rejected")),
+        // The same alert as a missing certificate in some servers: still "required" first.
+        Transport::ClientCertRejected => one(build("client_cert_required", Some(U3), Vec::new())),
+        Transport::ClientCertExpired if client_cert => one(cause("client_cert_expired")),
+        Transport::ClientCertExpired => unknown(),
         Transport::Refused => with_also(cause("refused"), vec![cause("refused_bind")]),
         Transport::Dns => with_also(cause("dns_not_found"), vec![cause("dns_vpn")]),
         Transport::Timeout => with_also(cause("timeout"), vec![cause("timeout_overloaded")]),

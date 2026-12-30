@@ -79,6 +79,18 @@ const ENTRIES: Record<string, Entry> = {
     cause: 'The certificate has expired, or is not valid yet.',
     fix: 'Renew the certificate on the cluster. If it is brand new, check the clock of the Aperio server.',
   },
+  client_cert_required: {
+    cause: 'The cluster requires a client certificate (mutual TLS) and none was presented.',
+    fix: 'Ask the administrator of Aperio to set client_cert_file and client_key_file for this cluster in the configuration. A typed address cannot present a client certificate: use a predefined cluster.',
+  },
+  client_cert_rejected: {
+    cause: 'The cluster refused the client certificate that Aperio presented (not signed by an authority the cluster trusts, revoked, or not allowed).',
+    fix: 'Check that the cluster trusts the CA that signed the client certificate (xpack.security.http.ssl.certificate_authorities), that the certificate has the client-authentication usage, and that the cluster maps it to a role (a PKI realm).',
+  },
+  client_cert_expired: {
+    cause: 'The client certificate that Aperio presents has expired, or is not valid yet.',
+    fix: 'Issue a new client certificate, replace client_cert_file and client_key_file, and restart Aperio. If it is brand new, check the clock of the Aperio server and of the cluster.',
+  },
   https_to_http: {
     cause: 'The address starts with https://, but the port answers plain http (or something else that does not speak TLS).',
     fix: 'Use http:// for this port, or switch TLS on for the cluster\'s HTTP layer (xpack.security.http.ssl.enabled).',

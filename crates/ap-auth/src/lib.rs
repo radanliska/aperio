@@ -1,15 +1,19 @@
 //! Authentication interface (see `docs/ARCHITECTURE.md` chapter 4).
 //!
 //! The [`AuthProvider`] trait and identity types, the [`ldap::LdapProvider`] and the stateless
-//! encrypted session cookie ([`session`]). Other providers (OIDC, local accounts, proxy header)
+//! encrypted session cookie ([`session`]). Further providers (local accounts, proxy header, OIDC)
 //! are added as further implementations without touching the rest of the app.
 
 use async_trait::async_trait;
 
 pub mod ldap;
+pub mod local;
+pub mod proxy;
 pub mod session;
 
 pub use ldap::LdapProvider;
+pub use local::LocalProvider;
+pub use proxy::ProxyProvider;
 pub use session::{
     CLUSTER_COOKIE_PREFIX, COOKIE_NAME, MAX_COOKIE_MAX_AGE, MAX_TAB_COOKIES, NEVER_THRESHOLD,
     Session, SessionCodec, SessionError, SessionKey, TAB_COOKIE_PREFIX, TabCookie, TabId,
@@ -62,6 +66,19 @@ pub trait AuthProvider: Send + Sync {
     }
 
     async fn authenticate(&self, credentials: &Credentials) -> Result<Identity, AuthError>;
+
+    /// Whether the password typed at this login is also an Elasticsearch password, so that a
+    /// cluster can use mode `login`. True for a directory login; false for a local account (its
+    /// password is checked against the config file) and for a proxy login (there is no password).
+    fn forwards_credentials(&self) -> bool {
+        true
+    }
+
+    /// The proxy login, when this provider is one: there is no login form and the identity comes
+    /// from request headers.
+    fn proxy(&self) -> Option<&ProxyProvider> {
+        None
+    }
 }
 
 #[cfg(test)]
