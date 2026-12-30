@@ -41,9 +41,26 @@
 </script>
 
 <main class="login">
+  {#if auth.provider === 'proxy'}
+    <section class="proxy" data-testid="login-proxy" aria-labelledby="login-title">
+      <h1 id="login-title"><BrandWordmark width={220} /></h1>
+      <p class="sub">
+        Sign-in is handled by the authentication proxy in front of Aperio. This request did not carry an identity from it, so you
+        are not signed in.
+      </p>
+      <p class="sub">Open Aperio through the address of that proxy, or sign in there first, then try again.</p>
+      {#if auth.browse}
+        <p class="sub">
+          Clusters that ask for their own account need no sign-in:
+          <a href="#/connect" data-testid="login-back">back to the cluster list</a>.
+        </p>
+      {/if}
+      <button type="button" class="primary" onclick={() => window.location.reload()}>Try again</button>
+    </section>
+  {:else}
   <form onsubmit={submit} aria-labelledby="login-title">
     <h1 id="login-title"><BrandWordmark width={220} /></h1>
-    <p class="sub">Sign in with your directory account. Elasticsearch runs under your own permissions.</p>
+    <p class="sub">Sign in with your account. Elasticsearch runs under your own permissions.</p>
     {#if auth.browse}
       <p class="sub">
         Clusters that ask for their own account need no application sign-in:
@@ -69,6 +86,7 @@
       {busy ? 'Signing in…' : 'Sign in'}
     </button>
   </form>
+  {/if}
 </main>
 
 <style>
@@ -80,7 +98,8 @@
     place-items: center;
     padding: 24px 16px;
   }
-  form {
+  form,
+  .proxy {
     width: 360px;
     max-width: 100%;
     display: flex;
