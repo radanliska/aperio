@@ -122,6 +122,9 @@ pub fn cat_path_with(
 pub struct CatTable {
     columns: Vec<String>,
     numeric: Vec<bool>,
+    /// How each column compares when sorted (numbers, sizes and durations by value, IPs and
+    /// versions part by part, anything else as text).
+    kinds: Vec<ColKind>,
     rows: usize,
     /// Cell bytes, each followed by [`SEP`].
     data: Vec<u8>,
@@ -150,6 +153,7 @@ impl CatTable {
             + self.data.capacity()
             + self.ends.capacity() * std::mem::size_of::<u32>()
             + self.numeric.capacity()
+            + self.kinds.capacity()
             + self
                 .columns
                 .iter()
@@ -373,20 +377,18 @@ impl CatTable {
     /// original row order.
     fn sort_ids(&self, ids: &mut [u32], col: usize, desc: bool) {
         use std::cmp::Ordering as O;
-        if self.numeric[col] {
-            let keys: Vec<f64> = (0..self.rows)
-                .map(|r| parse_number(self.cell(r, col)).unwrap_or(f64::NAN))
+        let kind = self.kinds[col];
+        if kind != ColKind::Text {
+            let keys: Vec<Option<[f64; 4]>> = (0..self.rows)
+                .map(|r| sort_key(kind, self.cell(r, col)))
                 .collect();
-            ids.sort_by(|&a, &b| {
-                let (ka, kb) = (keys[a as usize], keys[b as usize]);
-                match (ka.is_nan(), kb.is_nan()) {
-                    (true, true) => O::Equal,
-                    (true, false) => O::Greater,
-                    (false, true) => O::Less,
-                    (false, false) => {
-                        let o = ka.partial_cmp(&kb).unwrap_or(O::Equal);
-                        if desc { o.reverse() } else { o }
-                    }
+            ids.sort_by(|&a, &b| match (keys[a as usize], keys[b as usize]) {
+                (None, None) => O::Equal,
+                (None, Some(_)) => O::Greater,
+                (Some(_), None) => O::Less,
+                (Some(ka), Some(kb)) => {
+                    let o = ka.partial_cmp(&kb).unwrap_or(O::Equal);
+                    if desc { o.reverse() } else { o }
                 }
             });
         } else {
@@ -585,23 +587,139 @@ impl Visitor<'_> for KeySeed<'_> {
     }
 }
 
-fn detect_numeric(table: &CatTable) -> Vec<bool> {
-    let n = table.columns.len();
-    (0..n)
+/// How the values of a column compare when it is sorted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColKind {
+    Text,
+    /// Plain numbers.
+    Number,
+    /// Numbers with a unit of one family: sizes (`1.2gb`), durations (`3.5m`), percents.
+    Quantity,
+    /// IPv4 addresses.
+    Ip,
+    /// Dotted versions (`8.13.4`), in a column named `version`.
+    Version,
+}
+
+/// The factor to bytes or milliseconds of a unit, with its family (0 = sizes, 1 = durations).
+fn unit_factor(unit: &str) -> Option<(f64, u8)> {
+    let u = unit.to_ascii_lowercase();
+    Some(match u.as_str() {
+        "b" => (1.0, 0),
+        "kb" => (1e3, 0),
+        "mb" => (1e6, 0),
+        "gb" => (1e9, 0),
+        "tb" => (1e12, 0),
+        "pb" => (1e15, 0),
+        "nanos" => (1e-6, 1),
+        "micros" => (1e-3, 1),
+        "ms" => (1.0, 1),
+        "s" => (1e3, 1),
+        "m" => (6e4, 1),
+        "h" => (3.6e6, 1),
+        "d" => (8.64e7, 1),
+        _ => return None,
+    })
+}
+
+/// A number with a size or duration unit (`999mb`, `3.5m`) or a percent sign, as (value in the
+/// base unit, family); a plain number has family 255 (fits any family).
+fn parse_quantity(s: &str) -> Option<(f64, u8)> {
+    if let Some(n) = parse_number(s) {
+        return Some((n, 255));
+    }
+    let pos = s.find(|c: char| c.is_ascii_alphabetic() || c == '%')?;
+    let (num, unit) = s.split_at(pos);
+    let n = parse_number(num)?;
+    if unit == "%" {
+        return Some((n, 254));
+    }
+    let (factor, family) = unit_factor(unit)?;
+    Some((n * factor, family))
+}
+
+fn parse_version(s: &str) -> Option<[f64; 4]> {
+    let head = s.split(['-', '+']).next()?;
+    let mut out = [0.0; 4];
+    let mut n = 0;
+    for (i, part) in head.split('.').enumerate() {
+        let v: u32 = part.parse().ok()?;
+        if let Some(slot) = out.get_mut(i) {
+            *slot = f64::from(v);
+        }
+        n = i + 1;
+    }
+    (n >= 2).then_some(out)
+}
+
+/// The sort key of a cell, or `None` for a missing or unparsable one (sorted last).
+fn sort_key(kind: ColKind, cell: &str) -> Option<[f64; 4]> {
+    match kind {
+        ColKind::Text => None,
+        ColKind::Number => parse_number(cell).map(|v| [v, 0.0, 0.0, 0.0]),
+        ColKind::Quantity => parse_quantity(cell).map(|(v, _)| [v, 0.0, 0.0, 0.0]),
+        ColKind::Ip => cell
+            .parse::<std::net::Ipv4Addr>()
+            .ok()
+            .map(|ip| ip.octets().map(f64::from)),
+        ColKind::Version => parse_version(cell),
+    }
+}
+
+fn detect_kinds(table: &CatTable) -> Vec<ColKind> {
+    (0..table.columns.len())
         .map(|c| {
-            let mut seen = false;
+            let name = table.columns[c].to_ascii_lowercase();
+            let (mut seen, mut number, mut quantity, mut ip, mut version) =
+                (false, true, true, true, true);
+            let mut family: Option<u8> = None;
             for r in 0..table.rows {
                 let cell = table.cell(r, c);
                 if cell.is_empty() || cell == "-" {
                     continue;
                 }
-                if parse_number(cell).is_none() {
-                    return false;
-                }
                 seen = true;
+                number &= parse_number(cell).is_some();
+                ip &= cell.parse::<std::net::Ipv4Addr>().is_ok();
+                version &= parse_version(cell).is_some();
+                match parse_quantity(cell) {
+                    Some((_, 255)) => {}
+                    Some((_, f)) => {
+                        if family.is_some_and(|x| x != f) {
+                            quantity = false;
+                        }
+                        family = Some(f);
+                    }
+                    None => quantity = false,
+                }
+                if !(number || quantity || ip || version) {
+                    break;
+                }
             }
-            seen
+            if !seen {
+                ColKind::Text
+            } else if version
+                && (name == "version" || name.ends_with(".version") || name.ends_with("_version"))
+            {
+                // `8.13` also reads as a number: a column called version is compared part by part.
+                ColKind::Version
+            } else if number {
+                ColKind::Number
+            } else if quantity {
+                ColKind::Quantity
+            } else if ip {
+                ColKind::Ip
+            } else {
+                ColKind::Text
+            }
         })
+        .collect()
+}
+
+fn detect_numeric(kinds: &[ColKind]) -> Vec<bool> {
+    kinds
+        .iter()
+        .map(|k| matches!(k, ColKind::Number | ColKind::Quantity))
         .collect()
 }
 
@@ -627,6 +745,7 @@ pub fn parse_table(body: &[u8], taken_at: i64) -> Result<CatTable, EsError> {
     builder.ends.shrink_to_fit();
     let mut table = CatTable {
         numeric: Vec::new(),
+        kinds: Vec::new(),
         columns: builder.columns,
         rows: builder.rows,
         data: builder.data,
@@ -635,7 +754,8 @@ pub fn parse_table(body: &[u8], taken_at: i64) -> Result<CatTable, EsError> {
         taken_at,
         order: Mutex::new(None),
     };
-    table.numeric = detect_numeric(&table);
+    table.kinds = detect_kinds(&table);
+    table.numeric = detect_numeric(&table.kinds);
     Ok(table)
 }
 
@@ -1265,6 +1385,39 @@ mod tests {
             )
             .unwrap();
         assert_eq!(names(&w), ["gamma", "beta", "Alpha", "alpha2"]);
+    }
+
+    #[test]
+    fn sizes_durations_ips_and_versions_sort_by_value() {
+        let t = table(
+            r#"[
+            {"name":"a","size":"999mb","age":"1.5m","ip":"10.0.0.10","version":"8.13.4","pct":"9%","n":"10"},
+            {"name":"b","size":"1gb","age":"500ms","ip":"10.0.0.2","version":"8.9.0","pct":"100%","n":"2"},
+            {"name":"c","size":"12kb","age":"2h","ip":"9.1.1.1","version":"9.0.0","pct":"25%","n":"1"},
+            {"name":"d","size":"-","age":"-","ip":"-","version":"-","pct":"-","n":"3"}
+        ]"#,
+        );
+        let sorted = |col: &str, dir: &str| {
+            let w = t
+                .window(
+                    "x",
+                    &q(|c| {
+                        c.sort = Some(col.into());
+                        c.dir = Some(dir.into());
+                    }),
+                )
+                .unwrap();
+            names(&w).join("")
+        };
+        // Missing values (d) are last in both directions.
+        assert_eq!(sorted("size", "asc"), "cabd");
+        assert_eq!(sorted("size", "desc"), "bacd");
+        assert_eq!(sorted("age", "asc"), "bacd");
+        assert_eq!(sorted("ip", "asc"), "cbad");
+        assert_eq!(sorted("version", "asc"), "bacd");
+        assert_eq!(sorted("version", "desc"), "cabd");
+        assert_eq!(sorted("pct", "asc"), "acbd");
+        assert_eq!(sorted("n", "asc"), "cbda");
     }
 
     #[test]

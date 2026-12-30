@@ -91,7 +91,7 @@
         <thead>
           <tr>
             <SortTh label={TEXT.cols.key} {...ts.col('key')} />
-            <SortTh label={TEXT.cols.value} {...ts.col('value')} />
+            <SortTh label={TEXT.cols.value} {...ts.col('value', 'duration')} />
             <SortTh label={TEXT.cols.source} {...ts.col('source')} />
             <SortTh label={TEXT.cols.example} {...ts.col('example')} />
           </tr>

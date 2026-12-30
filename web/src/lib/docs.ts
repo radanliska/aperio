@@ -167,10 +167,11 @@ export function unsortableText(col: DocColumn): string {
 export const PSEUDO_COLUMNS: readonly string[] = ['_id', '_index'];
 export const isPseudoColumn = (name: string) => PSEUDO_COLUMNS.includes(name);
 
-const NUMERIC_TYPES = new Set(['long', 'integer', 'short', 'byte', 'unsigned_long', 'double', 'float', 'half_float', 'scaled_float', 'date', 'date_nanos']);
+const NUMERIC_TYPES = new Set(['long', 'integer', 'short', 'byte', 'unsigned_long', 'double', 'float', 'half_float', 'scaled_float']);
 
 /** Numbers and dates start descending (largest, newest first), text ascending. */
 export function sortKindOf(col: DocColumn): SortKind {
+  if (col.type === 'date' || col.type === 'date_nanos') return 'date';
   return NUMERIC_TYPES.has(col.type) ? 'number' : 'text';
 }
 
