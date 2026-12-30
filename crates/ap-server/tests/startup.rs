@@ -71,3 +71,58 @@ fn the_example_config_parses() {
     assert!(config.auth.ldap.is_none());
     assert_eq!(config.auth.provider_name(), "none");
 }
+
+/// Every `# --- example: NAME ---` ... `# --- end ---` block of the example file, uncommented.
+fn example_blocks() -> Vec<(String, String)> {
+    let text = include_str!("../../../config/aperio.example.toml");
+    let mut blocks = Vec::new();
+    let mut current: Option<(String, String)> = None;
+    for line in text.lines() {
+        if let Some(name) = line
+            .strip_prefix("# --- example: ")
+            .and_then(|l| l.strip_suffix(" ---"))
+        {
+            current = Some((name.to_owned(), String::new()));
+        } else if line == "# --- end ---" {
+            blocks.extend(current.take());
+        } else if let Some((_, body)) = current.as_mut() {
+            body.push_str(
+                line.strip_prefix("# ")
+                    .unwrap_or(line.trim_start_matches('#')),
+            );
+            body.push('\n');
+        }
+    }
+    blocks
+}
+
+#[test]
+fn the_commented_example_blocks_are_valid_configuration() {
+    let blocks = example_blocks();
+    let names: Vec<&str> = blocks.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "own TLS",
+            "behind a reverse proxy that terminates TLS",
+            "proxy login",
+            "local accounts",
+            "client certificate"
+        ]
+    );
+    for (name, body) in &blocks {
+        let config = Config::from_toml(body).unwrap_or_else(|e| panic!("{name}: {e}\n{body}"));
+        match name.as_str() {
+            "own TLS" => assert!(config.server.tls_enabled(), "{name}"),
+            "proxy login" => assert_eq!(config.auth.provider_name(), "proxy", "{name}"),
+            "local accounts" => {
+                assert_eq!(config.auth.provider_name(), "local", "{name}");
+                // The hash in the example is a real Argon2id hash of the documented password.
+                let local = config.auth.local.as_ref().expect("local");
+                ap_auth::LocalProvider::new(local).unwrap_or_else(|e| panic!("{name}: {e}"));
+            }
+            "client certificate" => assert!(!config.clusters[0].client_cert_file.is_empty()),
+            _ => {}
+        }
+    }
+}

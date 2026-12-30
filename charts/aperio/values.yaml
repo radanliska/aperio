@@ -68,7 +68,11 @@ config:
     # "/"; the Ingress and the probes follow it). `listen` is set from containerPort and
     # `session_key_file` is not used (the key comes from the Secret).
     base_path: "/"
-    # hsts: false          # true: Strict-Transport-Security when the proxy sends X-Forwarded-Proto: https
+    # hsts: false               # Strict-Transport-Security is on by default, but only for requests that are https:
+    #                           # the ingress controller must be listed in trusted_proxies and send X-Forwarded-Proto
+    # hsts_max_age_secs: 31536000
+    # trusted_proxies: ["10.0.0.0/8"]   # the pod addresses of the ingress controller (the TCP peer of the app);
+    #                           # X-Forwarded-For/-Proto/-Host and Forwarded are believed only from these
   safeguards: {}
     # allow_custom_urls: true
     # allow_insecure: true
@@ -97,6 +101,10 @@ config:
     # with it a cluster's `auth` defaults to "login" (the LDAP credentials are forwarded to
     # Elasticsearch), or set `auth: basic` per cluster to type an Elasticsearch account instead.
     # An `ldap` block without a provider also means "ldap".
+    # "local": accounts below (config.auth.local.users, Argon2id hashes from `aperio hash-password`).
+    # "proxy": the ingress or a proxy in front signs users in and sends the name in a header; needs
+    # trusted_proxies (see config.server) and nothing else may reach the pod (use networkPolicy).
+    # Both: a cluster's `auth` must then be basic or none, not login.
     provider: ""
     # Only for the LDAP login. Aperio binds as the user (no service account), so there is no bind
     # password to configure.
@@ -104,9 +112,22 @@ config:
       # url: "ldaps://ldap.example.com:636"
       # user_dn_template: "cn={username},ou=users,dc=example,dc=com"
       # ca_file: "/etc/aperio/ca/ldap-ca.pem"      # a file from extraCA
+    # Only for provider "proxy".
+    proxy: {}
+      # trusted_proxies: ["10.0.0.0/8"]            # or config.server.trusted_proxies
+      # user_header: "X-Forwarded-User"
+      # logout_url: "/oauth2/sign_out"
+    # Only for provider "local". Hashes are not secrets you can keep out of a values file, but they
+    # are slow to guess; keep the file private all the same.
+    local: {}
+      # users:
+      #   - name: alice
+      #     password_hash: "$argon2id$v=19$m=19456,t=2,p=1$..."
+      #     groups: ["ops"]
 
-  # Predefined clusters. Keys: id, name, url, insecure, ca_file, auth ("login", "basic" or
-  # "none"), auth_check ("authenticate" or "root").
+  # Predefined clusters. Keys: id, name, url, insecure, ca_file, client_cert_file and client_key_file
+  # (mutual TLS: files from extraCA, the key from a Secret), auth ("login", "basic" or "none"),
+  # auth_check ("authenticate" or "root").
   clusters: []
     # - id: prod
     #   name: Production

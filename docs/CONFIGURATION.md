@@ -17,13 +17,14 @@ Everything that can be configured: the TOML file, the command line, and the envi
 |---|---|---|
 | `-c`, `--config <file>` | `APERIO_CONFIG` | path of the TOML file (the Docker image sets it to `/etc/aperio/aperio.toml`; when only the variable names a file and it is missing, the defaults are used with a warning) |
 | `--listen <addr>` | `APERIO_LISTEN` | `host:port` to listen on; overrides `server.listen` (the flag wins over the variable, the variable over the file) |
-| `--auth <ldap\|none>` | `APERIO_AUTH` | application login provider; overrides `auth.provider` of the file (the flag wins over the variable, the variable over the file). `none` means no login screen and no application session: clusters then take their credentials themselves (section 4.8). Works without any config file: `docker run -e APERIO_AUTH=none ...`. Starts with a loud warning when a cluster has `auth = "none"`, because anyone who can reach the server can then use that cluster. Contradicts `--dev-auth` (start error) |
+| `--auth <ldap\|local\|proxy\|none>` | `APERIO_AUTH` | application login provider (`local` and `proxy` need their sections, 4.5.1 and 4.5.2); overrides `auth.provider` of the file (the flag wins over the variable, the variable over the file). `none` means no login screen and no application session: clusters then take their credentials themselves (section 4.8). Works without any config file: `docker run -e APERIO_AUTH=none ...`. Starts with a loud warning when a cluster has `auth = "none"`, because anyone who can reach the server can then use that cluster. Contradicts `--dev-auth` (start error) |
 | `--dev-auth` | `APERIO_DEV_AUTH` | DEVELOPMENT ONLY: accept any non-empty username and password instead of LDAP; the typed credentials are still forwarded to Elasticsearch, which validates them. Prints a loud warning at start. Never on a reachable server |
 | `--insecure-cookies` | `APERIO_INSECURE_COOKIES` | omit `Secure` from the session cookie so `http://localhost` works; honored only when the listen address is loopback, otherwise ignored with a warning |
 | `--debug [level]` | `APERIO_DEBUG` | switch the extended debug mode on at start (section 4.10): `--debug` or `--debug debug`, `--debug trace`; the variable takes `1`, `true`, `yes`, `on`, `debug`, `trace`, and `0`, `false`, `no`, `off` to force it off. Overrides `debug.enabled` and `debug.level` of the file (the flag wins over the variable, the variable over the file). Never ends by itself (`debug.auto_off_minutes` is for run-time switch-ons) |
 | `--ui-theme <system\|light\|dark>` | `APERIO_UI_THEME` | default color theme of browsers whose user has not picked one; overrides `ui.theme` of the file (the flag wins over the variable, the variable over the file). Unknown values stop the start |
 | `--ui-public-cluster-list <true\|false>` | `APERIO_UI_PUBLIC_CLUSTER_LIST` | overrides `ui.public_cluster_list` of the file: `false` keeps the application login in front of the cluster list and every cluster |
 | `--healthcheck` | none | probe a running instance (`GET http://127.0.0.1:<port><base_path>healthz`, 2 s budget), exit code 0 only for `{"status":"ok"}`; port and base path come from `--listen`, `APERIO_LISTEN`, and the config. For the container `HEALTHCHECK` |
+| `hash-password` (a subcommand: `aperio hash-password`) | none | prints the Argon2id hash (PHC format) of a password for `[[auth.local.users]]` (section 4.5.2). On a terminal it asks twice without echo; when standard input is piped it reads one line. Only the hash goes to standard output; nothing else is printed, and nothing is logged. Needs no config file and no Elasticsearch account |
 | `-V`, `--version`, `-h`, `--help` | | |
 
 Boolean variables accept `1`, `0`, `true`, `false`, `yes`, `no`, `on`, `off` (clap's "boolish" parser), so `APERIO_DEV_AUTH=1` works. A flag given on the command line without a value means true.
@@ -399,6 +400,18 @@ Known limits:
 - **A private CA for LDAPS:** `auth.ldap.ca_file`.
 - **A private CA for manually typed URLs:** declare it in `[[ca_bundles]]`; the Connect form then offers it by name.
 - **`insecure`:** per cluster in the file, or the checkbox on the Connect form for a manual URL. It disables certificate and host name checks for that connection only. `safeguards.allow_insecure = false` forbids it everywhere.
+- **A client certificate (mutual TLS) for one cluster:** `clusters[].client_cert_file` and `clusters[].client_key_file` (PEM, no passphrase). Use it when the cluster's HTTP layer asks for one (`xpack.security.http.ssl.client_authentication: required`, typically with a PKI realm that maps the certificate to a role). The identity is built once at start from the two files, so a changed certificate needs a restart. It works together with `ca_file` and with `insecure = true`. A typed URL never gets one. The Test connection button and the connection doctor include the certificate and say "the server requires a client certificate", "the server rejected the client certificate", or "the client certificate has expired" (hints in `ARCHITECTURE.md` 5.42). The certificate is sent at the TLS level for every request to that cluster; the cluster's `auth` mode is a separate choice (with a PKI realm that maps the certificate to a role it is usually `none`; this combination is not yet tested against a live Elasticsearch).
+
+  ```toml
+  [[clusters]]
+  id = "prod"
+  name = "Production (mutual TLS)"
+  url = "https://es.example.com:9200"
+  ca_file = "/etc/aperio/es-ca.pem"
+  client_cert_file = "/etc/aperio/client.crt"
+  client_key_file = "/etc/aperio/client.key"     # unencrypted PKCS#8 / PKCS#1 / SEC1 PEM, chmod 600
+  auth = "none"
+  ```
 - Redirects from a cluster are never followed (a 3xx becomes a 502 for the client).
 
 ## 8. Startup errors you may meet
@@ -414,5 +427,11 @@ Known limits:
 | `no login method configured` | provider `ldap` (set explicitly or by `--auth ldap`) without an `[auth.ldap]` section and without `--dev-auth` |
 | `cluster ... sets auth = "login" but there is no application login`, `--dev-auth and --auth none contradict each other`, `unsupported auth.provider ...` | cluster credentials without an application login to forward, contradicting flags, an unknown provider name |
 | `auth.ldap.url must start with ldap:// or ldaps://`, `auth.ldap.user_dn_template must contain {username}` | LDAP section mistakes |
+| `cannot read client_cert_file ...`, `cannot read client_key_file ...`, `... (client_cert_file ..., client_key_file ...)` | a client certificate or key file is missing, holds no certificate or no usable key (a passphrase-protected key is not supported), or the key does not belong to the certificate |
+| `cannot read server.tls_cert_file ...`, `... (server.tls_cert_file ..., server.tls_key_file ...)`, `cannot start the TLS listener` | the built-in TLS files are missing, unusable, or do not match |
+| `auth.proxy ... trusted_proxies`, `server.trusted_proxies ...` | the proxy provider without any trusted proxy, an entry that is not an IP address or CIDR range, or a range that matches everything |
+| `auth.provider "proxy" needs an [auth.proxy] section`, `[auth.proxy] is present but auth.provider is not set` | the sections of the proxy and local providers need the provider named explicitly |
+| `... password_hash ...` | a local account whose hash is not an Argon2id PHC string (make one with `aperio hash-password`) |
+| `cluster ... sets auth = "login"` with provider `local` or `proxy` | those providers hold no Elasticsearch password to forward: use `basic` or `none` |
 | `invalid listen address`, `cannot listen on ...` | bad `server.listen` / `--listen`, or the port is taken |
 | `... key ...` | `APERIO_SESSION_KEY` or the key file is not 32 bytes of base64 or raw data |

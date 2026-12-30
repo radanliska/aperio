@@ -2,6 +2,32 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.9.0 (unreleased)
+
+### Added
+- **Client certificates to Elasticsearch (mutual TLS):** `clusters[].client_cert_file` and `client_key_file` (PEM, passphrase-protected keys are not supported) make Aperio present a client certificate to a cluster whose HTTP layer requires one. The identity is built once at start; the pair is checked (readable, a certificate present, key matches) with errors that name the file, a key readable by group or others warns, and no key material is logged. It works with `insecure` and with `ca_file`. A typed URL never gets a client certificate. The Test connection stage and the connection doctor include it and have three new diagnoses: `client_cert_required`, `client_cert_rejected`, `client_cert_expired`.
+- **Login by a trusted reverse proxy:** `auth.provider = "proxy"` with `[auth.proxy]` (`user_header`, `groups_header`, `groups_separator`, `email_header`, `trusted_proxies`, `logout_url`). The identity is read from the headers of every request, only from a TCP peer in the trusted list (otherwise the headers are removed before logging and the request is not signed in); there is no session cookie and no login screen. The start refuses an empty trusted list and clusters in mode `login`.
+- **Local accounts:** `auth.provider = "local"` with `[[auth.local.users]]` (`name`, `password_hash`, `groups`). Argon2id hashes (pure Rust), made with the new `aperio hash-password` subcommand (no echo on a terminal, one line from a pipe); constant-time verification, a dummy verification for unknown names, in-memory throttling per user name and per client address.
+- **Built-in TLS:** `server.tls_cert_file` and `server.tls_key_file` (rustls, PEM chain and key, no OpenSSL); the certificate is re-read on `SIGHUP`; `--healthcheck` probes over TLS.
+- **Trusted proxies:** `server.trusted_proxies` (IP addresses and CIDR ranges) decides when `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, and `Forwarded` are believed: only from those TCP peers. They give the effective client address (login throttle, debug events) and scheme (HSTS, `Secure` cookies).
+- **HSTS settings:** `server.hsts_max_age_secs` (default one year); never `includeSubDomains` or `preload`.
+- **Example configuration:** commented, complete example blocks for own TLS, trusted proxies, proxy login, local accounts, and client certificates in `config/aperio.example.toml`, checked by a test.
+- **Helm chart:** `config.server.trusted_proxies`, `hsts_max_age_secs`, `config.auth.proxy`, `config.auth.local.users`, and the client certificate keys of a cluster.
+- **Test stacks written for live checks (not yet run):** `docker/gen-pki-certs.sh`, `docker/compose.pki.yaml`, `docker/setup-pki.sh`, `docker/aperio.docker-pki.toml` (Elasticsearch 8 requiring a client certificate with a PKI realm) and `docker/compose.proxy-login.yaml` with `docker/nginx/` and `docker/aperio.docker-proxy.toml` (nginx in front of the app on port 9180).
+
+### Changed
+- **HSTS is on by default, but only for requests that are https:** until now it was off unless `server.hsts = true`, and `X-Forwarded-Proto` was believed from any client. Now `Strict-Transport-Security` is sent when the request arrived through the server's own TLS or through a proxy listed in `server.trusted_proxies` that reports `https`; `server.hsts = false` switches it off. A deployment behind a proxy that is not listed sends no HSTS (as before, with the default) and `server.hsts = true` without TLS or trusted proxies now logs a warning.
+- **Providers without a password to forward:** a cluster in mode `login` is refused at start with `local` and `proxy`, the typed-URL form does not offer "Same as the application login" (`login_forwards_credentials` in `GET /api/clusters`), and the default cluster mode is `basic`.
+- **`GET /api/auth/me`:** additive optional fields `provider`, `logout_url`, `email`, and `groups`.
+
+### Tests
+- New: `crates/ap-es/tests/mtls.rs` (a TLS server that requires client certificates), `crates/ap-server/tests/{local_login,proxy_login,tls_server,edge}.rs`, the example-block test in `startup.rs`, and the Playwright specs `local-login` and `proxy-login` (groups of the same names in `scripts/e2e.sh`).
+- Run by hand on the compiled macOS arm64 release binary with `openssl` certificates: the https listener with HSTS, `--healthcheck` over TLS, a `SIGHUP` that swapped the certificate, and a `SIGHUP` with a mismatched pair that kept the old one; the certificates of `docker/gen-pki-certs.sh` verified with `openssl` and loaded by the start-up check; the example proxy and PKI configurations parsed; the compose files accepted by `docker compose config`.
+- Not yet run against live systems: a real Elasticsearch with client authentication and a PKI realm (the alert texts for the three client certificate diagnoses come from a local rustls server), a real nginx or oauth2-proxy in front of the proxy login.
+
+### Documentation
+- `docs/CONFIGURATION.md` (server TLS and trusted proxies 4.1.1, proxy and local accounts 4.5.1 and 4.5.2, client certificates in 4.6 and 7, startup errors), `docs/ARCHITECTURE.md` (4.1.1, 4.1.2, 4.3, 4.4, the new diagnosis codes), `docs/DEPLOYMENT.md` (7.1 to 7.4), `docs/SCOPE.md`, `docs/ACCEPTANCE.md` (1.5), and the README.
+
 ## 0.8.0 (2026-12-09)
 
 ### Added

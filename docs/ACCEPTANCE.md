@@ -152,6 +152,21 @@ What was checked for 0.8.0, by the test files that exist in the repository. The 
 | Site release facts | the tokens of the site pages are filled from the GitHub API and the build stops when one is left | `scripts/site-facts-test.sh` (fake API answers) |
 | One cluster at a time | `scripts/stack.sh` starts one native cluster; `scripts/test-all-stacks.sh` runs `es8`, `es9`, `ror8`, and `ror9` in turn | the scripts themselves |
 
+### 1.5 Login, TLS, and mutual TLS (0.9.0)
+
+Checked by the test files in the repository, against local test servers and the mock only: nothing here has run against a real Elasticsearch with client authentication or a real reverse proxy yet (the compiled binary was run by hand with `openssl` certificates for the https listener, `--healthcheck` over TLS, and `SIGHUP` reload) (see the notes in `docs/CHANGELOG.md`).
+
+| Feature | Criterion | Verified by |
+|---|---|---|
+| Client certificate to Elasticsearch (ARCHITECTURE 4.3) | the pair is checked at start with a clear error naming the file (unreadable, no certificate, key does not match, passphrase key refused with the `openssl` hint); the certificate is presented to a TLS server that requires one, also with certificate verification off; a key readable by others warns; no key material in any message | `crates/ap-es/tests/mtls.rs` (a rustls server that requires client certificates), `crates/ap-es/src/identity.rs` tests, `crates/ap-config` tests, the compiled binary refusing a mismatched pair |
+| Connection doctor for client certificates | `client_cert_required`, `client_cert_rejected`, `client_cert_expired` are told from each other and from server-certificate failures, with the client certificate included in the TLS stage | `crates/ap-es/src/diagnosis.rs`, `connprobe.rs` tests, `fixtures/connection/transport_texts.txt`, `web/src/lib/diagnosis.test.ts` |
+| Trusted proxies and forwarded headers (ARCHITECTURE 4.4) | forwarded headers count only from a listed TCP peer; the client address is the first untrusted one from the right; a spoofed `X-Forwarded-Proto` or `X-Forwarded-For` from anyone else changes nothing | `crates/ap-server/src/edge.rs` tests, `crates/ap-server/tests/edge.rs`, `security.rs` (HSTS only when a trusted proxy reports https) |
+| Built-in TLS | https with HSTS and `Secure` cookies; a stalled handshake blocks nobody; certificate reload keeps the old certificate on a bad pair; the TCP peer reaches the trust rules over TLS | `crates/ap-server/tests/tls_server.rs` (certificates made by `rcgen`) |
+| Login by a trusted proxy (ARCHITECTURE 4.1.2) | the identity follows the header of each request; a header from an untrusted peer, a duplicate, an oversized or control-character value is not an identity; no cookie, login and logout answer 404; clusters with `auth = "login"` are refused | `crates/ap-auth/src/proxy.rs` tests, `crates/ap-server/tests/proxy_login.rs`, `web/e2e/proxy-login.spec.ts`, `web/src/lib/auth.test.ts` |
+| Local accounts (ARCHITECTURE 4.1.1) | a wrong password and an unknown name give the same 401; the throttle works per user name and per client address; hashes other than Argon2id are refused at start | `crates/ap-auth/src/local.rs` tests, `crates/ap-server/tests/local_login.rs`, `web/e2e/local-login.spec.ts` |
+| Example configuration | every commented example block of `config/aperio.example.toml` is valid configuration | `crates/ap-server/tests/startup.rs` |
+| Permission guidance | the new routes and `aperio hash-password` need no Elasticsearch privilege; the coverage tests stay green | `crates/ap-server/tests/access_coverage.rs`, `web/src/lib/accessRoutes.test.ts` |
+
 ## 3. Limits of the evidence
 
 None of these is a failed criterion; they are the limits of what was run.

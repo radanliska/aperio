@@ -66,11 +66,12 @@ ingress:
 | `secret.existingSecret` | `""` | Secret with the session key; empty: the chart creates one |
 | `secret.sessionKeyKey` | `session-key` | key inside that Secret |
 | `secret.sessionKey` | `""` | the key in clear text (discouraged) |
-| `config.server.base_path` | `"/"` | sub-path hosting; `hsts` is also accepted |
+| `config.server.base_path` | `"/"` | sub-path hosting; `hsts`, `hsts_max_age_secs`, and `trusted_proxies` (the ingress controller's pod addresses; without it forwarded headers are ignored and no HSTS is sent) are also accepted. Built-in TLS (`tls_cert_file`) is not offered by the chart: terminate TLS at the ingress |
 | `config.safeguards`, `.session`, `.cache`, `.console`, `.debug`, `.ui` | `{}` | the sections of `docs/CONFIGURATION.md`; empty means app defaults |
-| `config.auth.provider` | `""` | unset or `none`: no application login; `ldap`: the optional LDAP login (needs `config.auth.ldap`) |
+| `config.auth.provider` | `""` | unset or `none`: no application login; `ldap`: the optional LDAP login (needs `config.auth.ldap`); `local`: accounts in the values (`config.auth.local.users`); `proxy`: login by a trusted proxy (`config.auth.proxy`, needs trusted proxies). The last two need clusters with `auth: basic` or `none` |
 | `config.auth.ldap` | `{}` | `url`, `user_dn_template`, `ca_file` |
-| `config.clusters` | `[]` | `id`, `name`, `url`, `insecure`, `ca_file`, `auth`, `auth_check` |
+| `config.auth.proxy`, `config.auth.local` | `{}` | `user_header`, `groups_header`, `groups_separator`, `email_header`, `trusted_proxies`, `logout_url`; `users` (`name`, `password_hash`, `groups`) |
+| `config.clusters` | `[]` | `id`, `name`, `url`, `insecure`, `ca_file`, `client_cert_file`, `client_key_file`, `auth`, `auth_check` |
 | `config.ca_bundles` | `[]` | `name`, `file` |
 | `extraCA.secretName`, `.configMapName`, `.mountPath` | `""`, `""`, `/etc/aperio/ca` | extra CA files |
 | `resources` | 100m / 128Mi requests, 512Mi memory limit | container resources |
