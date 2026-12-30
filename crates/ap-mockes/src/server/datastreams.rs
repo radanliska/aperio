@@ -1,5 +1,7 @@
 //! Data streams of the mock: `GET _data_stream[/{name}]`, `GET _data_stream/_stats`, and
-//! `POST _data_stream/_modify` (`add_backing_index` only).
+//! `POST _data_stream/_modify` (`add_backing_index` only), `POST {stream}/_rollover` (with
+//! `dry_run` and the `max_age`, `max_docs`, and `max_primary_shard_size` conditions), and
+//! `DELETE _data_stream/{name}` (drops the backing indices).
 //!
 //! The streams themselves are not stored; only the indices added to a stream with `_modify` are
 //! (by name, in [`Members`]: an added index keeps its own name, as in Elasticsearch, and is listed
@@ -21,7 +23,7 @@ use axum::routing::{get, post};
 
 use super::*;
 use crate::filter::glob_match;
-use crate::generator::{DAY_MS, Health, NOW_MS, split_backing_name, uuid_string};
+use crate::generator::{DAY_MS, Health, NOW_MS, date_dots, split_backing_name, uuid_string};
 
 const POLICIES: [&str; 4] = [
     "ap-hot-warm-delete",
@@ -37,7 +39,11 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/_data_stream", get(list))
         .route("/_data_stream/_stats", get(stats))
         .route("/_data_stream/_modify", post(modify))
-        .route("/_data_stream/{name}", get(get_streams))
+        .route(
+            "/_data_stream/{name}",
+            get(get_streams).delete(delete_stream),
+        )
+        .route("/{stream}/_rollover", post(rollover))
 }
 
 /// The indices added to streams with `_data_stream/_modify`: stream name to index names, oldest
@@ -449,4 +455,194 @@ mod tests {
                 .any(|s| matches!(s.retention(), Retention::None))
         );
     }
+}
+
+fn not_found_stream(name: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "resource_not_found_exception",
+        format!("data_streams matching [{name}] not found"),
+    )
+}
+
+/// `DELETE _data_stream/{name}`: one stream (the mock refuses a wildcard) and all its backing
+/// indices.
+async fn delete_stream(
+    State(st): Shared,
+    Path(name): Path<String>,
+    q: Params,
+) -> Result<Response, ApiError> {
+    blocking(move || -> Result<(), ApiError> {
+        if name.contains('*') {
+            return Err(ApiError::bad_request(
+                "the mock deletes one data stream by its exact name",
+            ));
+        }
+        st.update(|c| {
+            let found = matching(&st, c, Some(&name));
+            let stream = found
+                .iter()
+                .find(|s| s.name == name)
+                .ok_or_else(|| not_found_stream(&name))?;
+            let mut mask = vec![false; c.indices.len()];
+            for &i in &stream.backing {
+                mask[i as usize] = true;
+            }
+            c.delete_indices(&mask);
+            st.datastreams.lock().remove(&name);
+            Ok(())
+        })
+    })
+    .await??;
+    Ok(ok_json(json!({"acknowledged": true}), &q))
+}
+
+/// An Elasticsearch time value in milliseconds (`7d`, `12h`, `30m`, `10s`, `500ms`).
+fn parse_millis(v: &str) -> Option<i64> {
+    let digits = v.chars().take_while(char::is_ascii_digit).count();
+    let n: i64 = v[..digits].parse().ok()?;
+    let unit = match &v[digits..] {
+        "d" => DAY_MS,
+        "h" => 3_600_000,
+        "m" => 60_000,
+        "s" => 1000,
+        "ms" => 1,
+        _ => return None,
+    };
+    Some(n * unit)
+}
+
+/// An Elasticsearch byte value (`50gb`, `500mb`, `1.5tb`).
+fn parse_bytes(v: &str) -> Option<f64> {
+    let end = v.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
+    let n: f64 = v[..end].parse().ok()?;
+    let unit: f64 = match &v[end..] {
+        "b" => 1.0,
+        "kb" => 1024.0,
+        "mb" => 1024.0 * 1024.0,
+        "gb" => 1024.0 * 1024.0 * 1024.0,
+        "tb" => 1024.0f64.powi(4),
+        "pb" => 1024.0f64.powi(5),
+        _ => return None,
+    };
+    Some(n * unit)
+}
+
+/// `POST {stream}/_rollover[?dry_run=true]` with optional `conditions`. Without conditions the
+/// stream rolls over; with them only when at least one is met. A real rollover adds the next
+/// generation as a new write index (`.ds-<stream>-<date>-<generation>`); a dry run changes nothing.
+async fn rollover(
+    State(st): Shared,
+    Path(name): Path<String>,
+    q: Params,
+    body: axum::body::Bytes,
+) -> Result<Response, ApiError> {
+    let dry_run = flag(&q.0, "dry_run");
+    let value = blocking(move || -> Result<Value, ApiError> {
+        let parsed: Value = if body.is_empty() {
+            json!({})
+        } else {
+            serde_json::from_slice(&body).map_err(|e| {
+                ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "x_content_parse_exception",
+                    format!("invalid body: {e}"),
+                )
+            })?
+        };
+        let conditions = parsed
+            .get("conditions")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let plan = |c: &Cluster| -> Result<
+                (String, String, bool, Vec<(String, bool)>, u16, u8),
+                ApiError,
+            > {
+                let found = matching(&st, c, Some(&name));
+                let stream = found
+                    .iter()
+                    .find(|s| s.name == name)
+                    .ok_or_else(|| not_found_stream(&name))?;
+                let write = &c.indices[*stream.backing.last().unwrap_or(&0) as usize];
+                let mut met = Vec::new();
+                for (key, value) in &conditions {
+                    let text = value
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| value.to_string());
+                    let ok = match key.as_str() {
+                        "max_age" => {
+                            let limit = parse_millis(&text).ok_or_else(|| {
+                                ApiError::bad_request(format!(
+                                    "failed to parse [max_age] value [{text}]"
+                                ))
+                            })?;
+                            NOW_MS - write.created_ms >= limit
+                        }
+                        "max_docs" => {
+                            let limit = value.as_u64().ok_or_else(|| {
+                                ApiError::bad_request("[max_docs] must be a number")
+                            })?;
+                            write.docs >= limit
+                        }
+                        "max_primary_shard_size" => {
+                            let limit = parse_bytes(&text).ok_or_else(|| {
+                                ApiError::bad_request(format!(
+                                    "failed to parse [max_primary_shard_size] value [{text}]"
+                                ))
+                            })?;
+                            write.pri_store as f64 / f64::from(write.pri.max(1)) >= limit
+                        }
+                        other => {
+                            return Err(ApiError::bad_request(format!(
+                                "unknown condition [{other}]"
+                            )));
+                        }
+                    };
+                    met.push((format!("[{key}: {text}]"), ok));
+                }
+                let roll = met.is_empty() || met.iter().any(|(_, ok)| *ok);
+                let new_name = format!(
+                    ".ds-{}-{}-{:06}",
+                    stream.name,
+                    date_dots(NOW_MS.div_euclid(DAY_MS)),
+                    stream.generation + 1
+                );
+                Ok((
+                    write.name.clone(),
+                    new_name,
+                    roll,
+                    met,
+                    write.pri,
+                    write.rep,
+                ))
+            };
+        let (old, new, roll, met, pri, rep) = if dry_run {
+            plan(&st.snapshot_full())?
+        } else {
+            st.update(|c| {
+                let planned = plan(c)?;
+                if planned.2 {
+                    c.add_index(&planned.1, planned.4, planned.5);
+                }
+                Ok::<_, ApiError>(planned)
+            })?
+        };
+        let _ = (pri, rep);
+        let conditions: serde_json::Map<String, Value> =
+            met.into_iter().map(|(k, v)| (k, json!(v))).collect();
+        Ok(json!({
+            "acknowledged": roll && !dry_run,
+            "shards_acknowledged": roll && !dry_run,
+            "old_index": old,
+            "new_index": new,
+            "rolled_over": roll && !dry_run,
+            "dry_run": dry_run,
+            "lazy": false,
+            "conditions": conditions,
+        }))
+    })
+    .await??;
+    Ok(ok_json(value, &q.0))
 }

@@ -292,7 +292,15 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(capacity::policy_switch).layer(DefaultBodyLimit::max(capacity::BODY_LIMIT)),
         )
         .route("/c/{c}/data-streams", get(datastreams::list))
-        .route("/c/{c}/data-streams/{name}", get(datastreams::detail))
+        .route(
+            "/c/{c}/data-streams/{name}",
+            get(datastreams::detail).delete(datastreams::delete),
+        )
+        .route(
+            "/c/{c}/data-streams/{name}/rollover",
+            post(datastreams::rollover)
+                .layer(DefaultBodyLimit::max(datastreams::ROLLOVER_BODY_LIMIT)),
+        )
         .route(
             "/c/{c}/data-streams/{name}/candidates",
             get(datastreams::candidates_of),

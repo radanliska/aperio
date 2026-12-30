@@ -665,6 +665,20 @@
   },
   {
    "method": "POST",
+   "path": "/c/{c}/data-streams/{name}/rollover",
+   "access": [
+    "datastreams.rollover"
+   ]
+  },
+  {
+   "method": "DELETE",
+   "path": "/c/{c}/data-streams/{name}",
+   "access": [
+    "datastreams.delete"
+   ]
+  },
+  {
+   "method": "POST",
    "path": "/c/{c}/capacity/move",
    "access": [
     "capacity.read"

@@ -9,7 +9,10 @@
   import { backingGeneration, retentionInfo, sortBacking, type BackingSortKey } from '../lib/datastreams';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
   import { clusterHash } from '../lib/route';
+  import { navigate } from '../lib/router.svelte';
   import DataStreamAssignDialog from './DataStreamAssignDialog.svelte';
+  import DataStreamDeleteDialog from './DataStreamDeleteDialog.svelte';
+  import DataStreamRolloverDialog from './DataStreamRolloverDialog.svelte';
   import ErrorView from './ErrorView.svelte';
   import HealthDot from './HealthDot.svelte';
   import RateChips from './RateChips.svelte';
@@ -42,6 +45,10 @@
     reload: 'Reload',
     assign: 'Assign indices',
     assignTitle: 'Add existing indices to this data stream',
+    rollover: 'Roll over',
+    rolloverTitle: 'Roll over: create a new write index',
+    remove: 'Delete',
+    removeTitle: 'Delete this data stream and all its backing indices',
   } as const;
 
   let { ctx, name }: { ctx: ClusterContext; name: string } = $props();
@@ -100,6 +107,8 @@
     { key: 'docs', label: TEXT.columns.docs, num: true },
   ];
   let assigning = $state(false);
+  let rolling = $state(false);
+  let deleting = $state(false);
   const notFound = $derived(error instanceof ApiError && error.status === 404);
 </script>
 
@@ -113,6 +122,8 @@
       <span class="spacer"></span>
       {#if detail}
         <button type="button" onclick={() => (assigning = true)} title={TEXT.assignTitle} data-testid="ds-assign">{TEXT.assign}</button>
+        <button type="button" onclick={() => (rolling = true)} title={TEXT.rolloverTitle} data-testid="ds-rollover">{TEXT.rollover}</button>
+        <button type="button" class="danger" onclick={() => (deleting = true)} title={TEXT.removeTitle} data-testid="ds-delete">{TEXT.remove}</button>
       {/if}
       <button type="button" onclick={() => void load()} disabled={loading}>{TEXT.reload}</button>
     </div>
@@ -181,6 +192,24 @@
   {/if}
 </div>
 
+{#if rolling && detail}
+  <DataStreamRolloverDialog apiBase={ctx.apiBase} stream={detail.name} onclose={() => (rolling = false)} ondone={() => void load(true)} />
+{/if}
+
+{#if deleting && detail}
+  <DataStreamDeleteDialog
+    apiBase={ctx.apiBase}
+    stream={detail.name}
+    indices={detail.backing.length}
+    docs={detail.docs}
+    sizeBytes={detail.size_bytes}
+    onclose={() => (deleting = false)}
+    ondone={() => {
+      navigate(clusterHash(ctx.id, 'datastreams'));
+    }}
+  />
+{/if}
+
 {#if assigning && detail}
   <DataStreamAssignDialog
     apiBase={ctx.apiBase}
@@ -221,6 +250,9 @@
   }
   .spacer {
     flex: 1;
+  }
+  button.danger {
+    color: var(--error);
   }
   .facts {
     display: flex;

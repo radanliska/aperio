@@ -36,6 +36,8 @@ export type ActionId =
   | 'index.create'
   | 'aliases.write'
   | 'datastreams.assign'
+  | 'datastreams.rollover'
+  | 'datastreams.delete'
   | 'tasks.cancel'
   | 'search.profile'
   | 'overview.read'
@@ -147,6 +149,9 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'tasks.cancel': { what: 'cancel running tasks', need: 'the cluster privilege "cancel_task" (or "manage")', ror: 'cluster:admin/tasks/cancel', indexScoped: false },
   'search.profile': { what: 'run a profiled search', need: 'the index privilege "read" on the searched indices', ror: 'indices:data/read/search', indexScoped: false },
   'datastreams.assign': { what: 'add indices to a data stream', need: 'the index privilege "manage" on the data stream and the indices', ror: 'indices:admin/data_stream/modify', indexScoped: false },
+  // The two names below are the documented ones, not yet read from a real refusal: verify them live.
+  'datastreams.rollover': { what: 'roll over a data stream', need: 'the index privilege "manage" on the data stream', ror: 'indices:admin/rollover', indexScoped: false },
+  'datastreams.delete': { what: 'delete a data stream with all its backing indices', need: 'the index privilege "delete_index" on the data stream (and its backing indices)', ror: 'indices:admin/data_stream/delete (the backing indices: indices:admin/delete)', indexScoped: false },
   // Data explorer (5.38). The privilege and ReadonlyREST names are the standard actions, not yet read from a real refusal: correct them here.
   'docs.read': { what: 'read documents', need: 'the index privileges "read" and "view_index_metadata" on the index', ror: 'indices:data/read/search, indices:data/read/get, indices:admin/mappings/get and indices:admin/resolve/index', indexScoped: true, indexPrivilege: 'read' },
   'docs.insert': { what: 'insert a document', need: 'the index privilege "create_doc" (or "index", "write")', ror: 'indices:data/write/index', indexScoped: true, indexPrivilege: 'write' },
@@ -601,6 +606,8 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
   if (a === 'tasks' && b && c === 'cancel' && verb === 'POST') return write('tasks.cancel');
   if (a === 'searchanalysis' && b === 'profile' && verb === 'POST') return write('search.profile');
   if (a === 'data-streams' && b && c === 'assign' && verb === 'POST') return write('datastreams.assign');
+  if (a === 'data-streams' && b && c === 'rollover' && verb === 'POST') return write('datastreams.rollover');
+  if (a === 'data-streams' && b && !c && verb === 'DELETE') return write('datastreams.delete');
   if (a === 'templates' && b && c && (verb === 'PUT' || verb === 'DELETE')) return write('templates.write');
   if (a === 'repositories' && b) {
     if (!c) return write('repositories.write');

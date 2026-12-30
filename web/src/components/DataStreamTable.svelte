@@ -22,6 +22,8 @@
   import { router } from '../lib/router.svelte';
   import { WindowedList } from '../lib/windowed.svelte';
   import DataStreamAssignDialog from './DataStreamAssignDialog.svelte';
+  import DataStreamDeleteDialog from './DataStreamDeleteDialog.svelte';
+  import DataStreamRolloverDialog from './DataStreamRolloverDialog.svelte';
   import HealthDot from './HealthDot.svelte';
   import Hint from './Hint.svelte';
   import VirtualTable, { type Column } from './VirtualTable.svelte';
@@ -62,6 +64,10 @@
       'Documents indexed and search queries per second, summed over the backing indices of the stream, from the same sampled counters as Rates (approximate; they appear after the second refresh, and indexing counts every copy of a document). A backing index that was renamed or restored under another name is not attributed to its stream, so such a stream may show less than it does, or a dash.',
     ratesHintLabel: 'About the rate columns',
     assign: 'Assign indices',
+    rollover: 'Roll over',
+    rolloverTitle: (name: string) => `Roll over ${name}: create a new write index`,
+    remove: 'Delete',
+    removeTitle: (name: string) => `Delete ${name} and all its backing indices`,
     assignTitle: (name: string) => `Add existing indices to ${name}`,
     none: EM_DASH,
     hiddenBadge: 'hidden',
@@ -156,11 +162,13 @@
       { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(210px, 1.2fr)', fit: true },
     ];
     if (query.lastWrite) cols.push({ key: 'last_write', label: TEXT.columns.last_write, sort: 'last_write', width: '120px' });
-    cols.push({ key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '140px' });
+    cols.push({ key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '280px' });
     return cols;
   });
-  const minWidth = $derived((query.lastWrite ? 1380 : 1240) + (ratesLoaded ? 200 : 0));
+  const minWidth = $derived((query.lastWrite ? 1520 : 1380) + (ratesLoaded ? 200 : 0));
   let assigning = $state.raw<DataStreamRow | null>(null);
+  let rolling = $state.raw<DataStreamRow | null>(null);
+  let deleting = $state.raw<DataStreamRow | null>(null);
 
   const onsort = (next: SortState) => Object.assign(query, next);
 
@@ -228,6 +236,8 @@
       </span>
     {:else if col.key === 'actions'}
       <button type="button" class="act" title={TEXT.assignTitle(row.name)} onclick={() => (assigning = row)} data-testid="ds-assign">{TEXT.assign}</button>
+      <button type="button" class="act" title={TEXT.rolloverTitle(row.name)} onclick={() => (rolling = row)} data-testid="ds-rollover">{TEXT.rollover}</button>
+      <button type="button" class="act danger" title={TEXT.removeTitle(row.name)} onclick={() => (deleting = row)} data-testid="ds-delete">{TEXT.remove}</button>
     {:else if col.key === 'last_write'}
       <span class:muted={!lastWriteLoaded || row.last_write === null} title={lastWriteLoaded && row.last_write !== null ? formatDateTime(row.last_write) : undefined}>
         {lastWriteCell(lastWriteLoaded, row.last_write, now)}
@@ -235,6 +245,33 @@
     {/if}
   {/snippet}
 </VirtualTable>
+
+{#if rolling}
+  <DataStreamRolloverDialog
+    apiBase={ctx.apiBase}
+    stream={rolling.name}
+    onclose={() => (rolling = null)}
+    ondone={() => {
+      list.refresh();
+      void ctx.refreshNow();
+    }}
+  />
+{/if}
+
+{#if deleting}
+  <DataStreamDeleteDialog
+    apiBase={ctx.apiBase}
+    stream={deleting.name}
+    indices={deleting.indices}
+    docs={deleting.docs}
+    sizeBytes={deleting.size_bytes}
+    onclose={() => (deleting = null)}
+    ondone={() => {
+      list.refresh();
+      void ctx.refreshNow();
+    }}
+  />
+{/if}
 
 {#if assigning}
   <DataStreamAssignDialog
@@ -319,6 +356,9 @@
   .act {
     padding: 1px 8px;
     font-size: 12.5px;
+  }
+  .act.danger {
+    color: var(--error);
   }
   .sr {
     position: absolute;

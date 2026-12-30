@@ -26,6 +26,7 @@ pub mod detail;
 pub mod diagnosis;
 pub mod diff;
 pub mod docs;
+pub mod dsactions;
 pub mod dsassign;
 pub mod error;
 pub mod events;
