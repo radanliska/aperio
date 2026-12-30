@@ -48,6 +48,23 @@ describe('route', () => {
     expect(parseHash('#/c/prod/datastreams/logs-1?q=x')).toMatchObject({ arg: 'logs-1', q: 'x' });
   });
 
+  it('reads the error code a single sign-on attempt came back with', () => {
+    expect(parseHash('#/login?error=not_in_allowed_groups')).toEqual({
+      name: 'login',
+      next: undefined,
+      error: 'not_in_allowed_groups',
+    });
+    expect(parseHash('#/login?error=state_mismatch&next=%23%2Fconnect')).toEqual({
+      name: 'login',
+      next: '#/connect',
+      error: 'state_mismatch',
+    });
+    // Anything that is not shaped like a code is dropped, never shown.
+    for (const bad of ['<script>', 'a b', 'UPPER', '', 'x'.repeat(41), '../etc']) {
+      expect(parseHash(`#/login?error=${encodeURIComponent(bad)}`)).toEqual({ name: 'login', next: undefined });
+    }
+  });
+
   it('carries and sanitizes the return target of login', () => {
     const h = loginHash('#/c/prod/indices');
     expect(parseHash(h)).toEqual({ name: 'login', next: '#/c/prod/indices' });

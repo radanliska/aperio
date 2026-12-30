@@ -43,13 +43,20 @@ export const errorBody = (kind: string, message: string, status: number, headers
   json({ error: { kind, message } }, status, headers);
 
 /** `location.hash` and `history.replaceState` for the hash router. */
-export function stubLocation(hash = ''): { hash: () => string } {
-  const loc = { hash };
+export function stubLocation(hash = ''): { hash: () => string; assigned: string[] } {
+  const assigned: string[] = [];
+  const loc = {
+    hash,
+    /** `location.assign(url)`: a full navigation, recorded instead of performed. */
+    assign: (url: string) => {
+      assigned.push(url);
+    },
+  };
   vi.stubGlobal('location', loc);
   vi.stubGlobal('history', {
     replaceState: (_s: unknown, _t: string, h: string) => {
       loc.hash = h;
     },
   });
-  return { hash: () => loc.hash };
+  return { hash: () => loc.hash, assigned };
 }

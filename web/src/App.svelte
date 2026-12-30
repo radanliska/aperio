@@ -8,7 +8,7 @@
   import Login from './components/Login.svelte';
   import QuickSwitcher from './components/QuickSwitcher.svelte';
   import TopBar from './components/TopBar.svelte';
-  import { auth } from './lib/auth.svelte';
+  import { auth, landingHash } from './lib/auth.svelte';
   import { debug } from './lib/debug.svelte';
   import { clusters } from './lib/clusters.svelte';
   import { loginHash } from './lib/route';
@@ -62,7 +62,7 @@
   });
   // A signed-in user (or anybody, without an application login) on the login route is sent on.
   $effect(() => {
-    if (auth.state === 'authed' && route.name === 'login') navigate(route.next ?? '#/connect', true);
+    if (auth.state === 'authed' && route.name === 'login') navigate(landingHash(route.next), true);
   });
 </script>
 
@@ -71,7 +71,7 @@
 {:else if auth.state === 'error'}
   <ErrorView error={auth.error} onretry={() => void auth.init()} />
 {:else if route.name === 'login' && auth.state !== 'authed'}
-  <Login next={route.next} />
+  <Login next={route.next} error={route.error} />
 {:else if auth.state === 'authed' || browsing}
   {#if route.name === 'login'}
     <div class="splash"><Loading text="Loading…" variant="mark-lg" /></div>

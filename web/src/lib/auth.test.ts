@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { auth } from './auth.svelte';
+import { auth, landingHash } from './auth.svelte';
 import { clusters } from './clusters.svelte';
 import { router } from './router.svelte';
 import { errorBody, json, stubApi, stubLocation } from './testkit';
@@ -151,5 +151,67 @@ describe('after a logout with a public cluster list', () => {
     expect(auth.state).toBe('anon');
     expect(auth.browse).toBe(true);
     expect(loc.hash()).toBe('#/connect');
+  });
+});
+
+describe('single sign-on', () => {
+  beforeEach(() => {
+    auth.loginInfo = null;
+  });
+
+  it('learns from the public ui settings that the login is a button', async () => {
+    stubApi((c) =>
+      c.path === 'api/ui'
+        ? json({ theme: 'system', login: { kind: 'oidc', display_name: 'Acme SSO' } })
+        : undefined,
+    );
+    await auth.loadLoginInfo();
+    expect(auth.loginInfo).toEqual({ kind: 'oidc', display_name: 'Acme SSO' });
+  });
+
+  it('falls back to the password form when the ui settings cannot be read or are old', async () => {
+    stubApi();
+    await auth.loadLoginInfo();
+    expect(auth.loginInfo?.kind).toBe('password');
+    auth.loginInfo = null as typeof auth.loginInfo;
+    stubApi((c) => (c.path === 'api/ui' ? json({ theme: 'system' }) : undefined));
+    await auth.loadLoginInfo();
+    expect(auth.loginInfo?.kind).toBe('password');
+  });
+
+  it('the button leaves through the server and carries only a safe return target', () => {
+    auth.signInWithSso('#/c/prod/indices');
+    expect(loc.assigned).toHaveLength(1);
+    const url = new URL(loc.assigned[0] ?? '');
+    expect(url.pathname).toBe('/api/auth/oidc/login');
+    expect(url.searchParams.get('next')).toBe('#/c/prod/indices');
+    auth.signInWithSso('https://evil.example/');
+    expect(new URL(loc.assigned[1] ?? '').searchParams.has('next')).toBe(false);
+    auth.signInWithSso('#/login?error=x');
+    expect(new URL(loc.assigned[2] ?? '').searchParams.has('next')).toBe(false);
+  });
+
+  it('sign-out leaves for the provider when the server says so, and only for http(s) addresses', async () => {
+    auth.state = 'authed';
+    auth.user = 'alice';
+    stubApi((c) =>
+      c.path === 'api/auth/logout' ? json({ redirect_url: 'https://idp.example.com/logout?client_id=aperio' }) : undefined,
+    );
+    await auth.logout();
+    expect(auth.state).toBe('anon');
+    expect(loc.assigned).toEqual(['https://idp.example.com/logout?client_id=aperio']);
+
+    loc.assigned.length = 0;
+    auth.state = 'authed';
+    stubApi((c) => (c.path === 'api/auth/logout' ? json({ redirect_url: 'javascript:alert(1)' }) : undefined));
+    await auth.logout();
+    expect(loc.assigned).toEqual([]);
+    expect(loc.hash()).toContain('#/');
+  });
+
+  it('after the sign-in the landing page is the one asked for, else the last cluster, else the picker', () => {
+    expect(landingHash('#/c/prod/nodes')).toBe('#/c/prod/nodes');
+    expect(landingHash('https://evil.example')).toBe('#/connect');
+    expect(landingHash(undefined)).toBe('#/connect');
   });
 });
