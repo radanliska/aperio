@@ -511,6 +511,76 @@
   },
   {
    "method": "GET",
+   "path": "/c/{c}/slm/status",
+   "access": [
+    "slm.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/slm/stats",
+   "access": [
+    "slm.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/slm/start",
+   "access": [
+    "slm.operate"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/slm/stop",
+   "access": [
+    "slm.operate"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/slm/retention",
+   "access": [
+    "slm.execute"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/slm/policies",
+   "access": [
+    "slm.read"
+   ]
+  },
+  {
+   "method": "DELETE",
+   "path": "/c/{c}/slm/policies/{name}",
+   "access": [
+    "slm.policy.write"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/slm/policies/{name}",
+   "access": [
+    "slm.read"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/c/{c}/slm/policies/{name}",
+   "access": [
+    "slm.policy.write"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/slm/policies/{name}/execute",
+   "access": [
+    "slm.execute"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/c/{c}/ilm/status",
    "access": [
     "ilm.read"

@@ -61,6 +61,12 @@ describe('classifyRequest', () => {
     expect(w('PUT', 'ilm/policies/p')?.action).toBe('ilm.policy.write');
     expect(w('DELETE', 'ilm/policies/p')?.action).toBe('ilm.policy.write');
     expect(w('POST', 'ilm/indices/i1/retry')).toMatchObject({ action: 'ilm.index', scopes: ['i1'] });
+    expect(w('POST', 'slm/start')?.action).toBe('slm.operate');
+    expect(w('POST', 'slm/stop')?.action).toBe('slm.operate');
+    expect(w('POST', 'slm/retention')?.action).toBe('slm.execute');
+    expect(w('POST', 'slm/policies/p/execute')?.action).toBe('slm.execute');
+    expect(w('PUT', 'slm/policies/p')?.action).toBe('slm.policy.write');
+    expect(w('DELETE', 'slm/policies/p')?.action).toBe('slm.policy.write');
     expect(w('PUT', 'repositories/r')?.action).toBe('repositories.write');
     expect(w('POST', 'repositories/r/verify')?.action).toBe('repositories.write');
     expect(w('POST', 'repositories/r/cleanup')?.action).toBe('repositories.write');
@@ -81,6 +87,9 @@ describe('classifyRequest', () => {
 
   it('maps refused reads to the read actions and ignores everything else', () => {
     expect(w('GET', 'ilm/policies')).toMatchObject({ action: 'ilm.read', kind: 'read' });
+    expect(w('GET', 'slm/policies')).toMatchObject({ action: 'slm.read', kind: 'read' });
+    expect(w('GET', 'slm/status')).toMatchObject({ action: 'slm.read', kind: 'read' });
+    expect(w('GET', 'slm/stats')).toMatchObject({ action: 'slm.read', kind: 'read' });
     expect(w('GET', 'templates/composable')?.action).toBe('templates.read');
     expect(w('GET', 'repositories')?.action).toBe('snapshots.read');
     expect(w('GET', 'relocations/settings')?.action).toBe('cluster.read');

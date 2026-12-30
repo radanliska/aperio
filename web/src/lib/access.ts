@@ -21,6 +21,10 @@ export type ActionId =
   | 'ilm.policy.write'
   | 'ilm.operate'
   | 'ilm.index'
+  | 'slm.read'
+  | 'slm.policy.write'
+  | 'slm.execute'
+  | 'slm.operate'
   | 'templates.read'
   | 'templates.write'
   | 'snapshots.read'
@@ -131,6 +135,12 @@ export const ACTIONS: Readonly<Record<ActionId, ActionInfo>> = {
   'ilm.policy.write': { what: 'change ILM policies', need: 'the cluster privilege "manage_ilm"', ror: 'cluster:admin/ilm/put and cluster:admin/ilm/delete', indexScoped: false },
   'ilm.operate': { what: 'start or stop ILM', need: 'the cluster privilege "manage_ilm"', ror: 'cluster:admin/ilm/start and cluster:admin/ilm/stop', indexScoped: false },
   'ilm.index': { what: 'change the ILM state of an index', need: 'the index privilege "manage_ilm" (retry, remove), the cluster privilege "manage_ilm" (move a step) and the index privilege "manage" (assign a policy)', ror: 'indices:admin/ilm/retry, indices:admin/ilm/remove_policy, cluster:admin/ilm/_move/post and indices:admin/settings/update', indexScoped: true, indexPrivilege: 'manage_ilm' },
+  // Names of the privileges are Elasticsearch's documented ones; the ReadonlyREST action names follow the transport action names
+  // (`cluster:admin/slm/get` and `/status` are confirmed by the health check, the others are to be confirmed on a real 403).
+  'slm.read': { what: 'read snapshot lifecycle policies', need: 'the cluster privilege "read_slm"', ror: 'cluster:admin/slm/get, cluster:admin/slm/status and cluster:admin/slm/stats', indexScoped: false },
+  'slm.policy.write': { what: 'change snapshot lifecycle policies', need: 'the cluster privilege "manage_slm"', ror: 'cluster:admin/slm/put and cluster:admin/slm/delete', indexScoped: false },
+  'slm.execute': { what: 'run a snapshot policy or its retention now', need: 'the cluster privilege "manage_slm"', ror: 'cluster:admin/slm/execute and cluster:admin/slm/execute-retention', indexScoped: false },
+  'slm.operate': { what: 'start or stop SLM', need: 'the cluster privilege "manage_slm"', ror: 'cluster:admin/slm/start and cluster:admin/slm/stop', indexScoped: false },
   'templates.read': { what: 'read templates', need: 'the cluster privilege "monitor"', ror: 'indices:admin/index_template/get, cluster:admin/component_template/get and indices:admin/template/get', indexScoped: false },
   'templates.write': { what: 'change templates', need: 'the cluster privilege "manage_index_templates"', ror: 'indices:admin/index_template/put, indices:admin/index_template/delete, cluster:admin/component_template/put, cluster:admin/component_template/delete, indices:admin/template/put and indices:admin/template/delete', indexScoped: false },
   'snapshots.read': { what: 'read repositories and snapshots', need: 'the cluster privilege "monitor_snapshot"', ror: 'cluster:admin/repository/get, cluster:admin/snapshot/get and cluster:admin/snapshot/status', indexScoped: false },
@@ -522,6 +532,8 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
         return read('datastreams.read');
       case 'ilm':
         return read(b === 'indices' ? 'ilm.explain.read' : 'ilm.read');
+      case 'slm':
+        return read('slm.read');
       case 'templates':
       case 'template-simulate':
         return read('templates.read');
@@ -596,6 +608,13 @@ export function classifyRequest(method: string, path: string, body?: unknown): C
     if (b === 'start' || b === 'stop') return write('ilm.operate');
     if (b === 'policies' && c && (verb === 'PUT' || verb === 'DELETE')) return write('ilm.policy.write');
     if (b === 'indices' && c && d) return write('ilm.index', [c]);
+    return null;
+  }
+  if (a === 'slm') {
+    if (b === 'start' || b === 'stop') return write('slm.operate');
+    if (b === 'retention') return write('slm.execute');
+    if (b === 'policies' && c && d === 'execute') return write('slm.execute');
+    if (b === 'policies' && c && !d && (verb === 'PUT' || verb === 'DELETE')) return write('slm.policy.write');
     return null;
   }
   if (a === 'tasks' && b && c === 'cancel' && verb === 'POST') return write('tasks.cancel');

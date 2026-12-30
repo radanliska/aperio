@@ -13,6 +13,7 @@ export type FilterPage =
   | 'templatesLegacy'
   | 'snapshots'
   | 'ilmPolicies'
+  | 'slmPolicies'
   | 'ilmIndices'
   | 'nodeShards'
   | 'planned'
@@ -35,6 +36,7 @@ export const FILTER_COLUMNS: Record<FilterPage, string> = {
   templatesLegacy: 'name, index patterns, order, version',
   snapshots: 'name, state, start, duration, indices, shards',
   ilmPolicies: 'name, phases, retention, indices, data size, data streams, templates, version, modified',
+  slmPolicies: 'name, schedule, snapshot name pattern, repository, indices, retention, last success, last failure and its reason, next run, snapshot being taken, snapshot counts, version, modified',
   ilmIndices: 'index, policy, phase, action, step, age, docs, sizes, failed, reason',
   nodeShards: 'index, shard, type, state, docs, size, relocating to',
   planned: 'index, shard, from, to, size, primary or replica (the reason a move has not started is worked out per row in the browser and is not searched)',
