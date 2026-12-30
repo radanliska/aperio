@@ -25,7 +25,7 @@ export interface BodyOption {
   detail: string;
   /** One-line documentation. */
   info: string;
-  /** Replaces [from, to]. */
+  /** Replaces the text from the start of the word to `end`. */
   insert: string;
   /** Cursor offset inside `insert` (default: its end). */
   caret?: number;
@@ -34,7 +34,10 @@ export interface BodyOption {
 
 export interface BodyCompletion {
   from: number;
+  /** The cursor: the text between `from` and `to` is what the options are filtered by. */
   to: number;
+  /** The end of the text an accepted option replaces (the rest of the token after the cursor). */
+  end: number;
   options: BodyOption[];
   /** The options keep matching while the text typed after `from` fits this pattern. */
   validFor: RegExp;
@@ -210,7 +213,7 @@ function keyOptions(catalog: Catalog, alts: Alt[], have: Set<string>, inString: 
           label: name,
           detail: [typeLabel(pa), ver].filter(Boolean).join(' \u00b7 '),
           info: row[2] || t.d || '',
-          insert: inString ? name + (followedByColon ? '' : '"' + stub.text) : text,
+          insert: inString ? name + '"' + (followedByColon ? '' : stub.text) : text,
           caret: followedByColon ? undefined : (inString ? name.length + 1 : name.length + 2) + stub.caret,
           kind: 'key',
         });
@@ -353,7 +356,7 @@ export async function completeBody(
           label: fe.name,
           detail: fe.kind,
           info: `Field of ${found.roots.target}`,
-          insert: inString ? fe.name + (followedByColon ? '' : '": ') : `"${fe.name}": `,
+          insert: inString ? fe.name + '"' + (followedByColon ? '' : ': ') : `"${fe.name}": `,
           kind: 'field',
         });
       }
@@ -361,7 +364,8 @@ export async function completeBody(
   } else {
     const keyPathValue = top.kind === 'obj' ? [...path, top.key!] : path;
     const alts = resolve(catalog, root, keyPathValue);
-    const quote = (v: string) => (inString ? v : `"${v}"`);
+    // The replaced range already covers a closing quote that was there, so a string value always gets its own.
+    const quote = (v: string) => (inString ? `${v}"` : `"${v}"`);
     for (const alt of alts) {
       if (alt.k === 'enum') {
         for (const v of alt.v) options.push({ label: v, detail: 'value', info: '', insert: quote(v), kind: 'value' });
@@ -377,5 +381,5 @@ export async function completeBody(
     }
   }
   if (options.length === 0) return null;
-  return { from, to, options, validFor: VALID_FOR };
+  return { from, to: pos, end: to, options, validFor: VALID_FOR };
 }

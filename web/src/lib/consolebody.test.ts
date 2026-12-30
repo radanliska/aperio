@@ -95,7 +95,7 @@ describe('body keys of _search', () => {
 
   it('inside a string value the insert has no extra quotes', async () => {
     const c = await at('GET', '/i/_search', '{"sort": [{"@timestamp": {"order": "a|"}}]}');
-    expect(c!.options[0]!.insert).toBe('asc');
+    expect(c!.options[0]!.insert).toBe('asc"');
   });
 
   it('offers true and false for a boolean', async () => {
@@ -108,7 +108,8 @@ describe('body keys of _search', () => {
     const c = await at('GET', '/i/_search', marked);
     expect(c).not.toBeNull();
     expect(c!.from).toBe(2);
-    expect(c!.to).toBe(5); // through the closing quote
+    expect(c!.to).toBe(4); // the cursor
+    expect(c!.end).toBe(5); // through the closing quote
     expect(c!.options.find((o) => o.label === 'size')!.insert).toBe('size": ');
   });
 

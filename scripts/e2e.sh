@@ -525,6 +525,8 @@ group_theme_dark
 MOCK_EXTRA="--indices 300 --nodes 12" group diagnostics 10s
 # The REST console (backlog item 17): the mock answers the console helpers (echo, sizes, statuses, warnings).
 MOCK_EXTRA="--indices 300 --nodes 12" group console 10s
+# Autocomplete in the REST console: path names, body keys from the catalog, field names from the mock mapping of explorer-demo.
+MOCK_EXTRA="--indices 300 --nodes 12" group console-complete 10s
 # Aliases (backlog item 19): 250 synthetic aliases, two indices each (the first is the write index).
 MOCK_EXTRA="--indices 300 --nodes 12 --aliases 250" group aliases 10s
 # The Analysis screen (backlog item 22): the mock implements _analyze and the analysis settings of logs-* indices.

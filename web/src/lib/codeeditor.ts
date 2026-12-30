@@ -212,10 +212,14 @@ function completionExtension(complete: CompleteFn): Extension {
     let result: BodyCompletion | null;
     try {
       result = await complete(context.state.doc.toString(), context.pos, context.explicit);
-    } catch {
+    } catch (e) {
+      console.error('completion failed', e);
       return null;
     }
     if (!result || context.aborted) return null;
+    // The popup filters by the text between `from` and `to` (the cursor); an accepted option also
+    // replaces the rest of the token after the cursor (a closing quote, the rest of a word).
+    const tail = Math.max(0, result.end - result.to);
     return {
       from: result.from,
       to: result.to,
@@ -225,11 +229,11 @@ function completionExtension(complete: CompleteFn): Extension {
         label: o.label,
         detail: o.detail,
         type: o.kind === 'key' ? 'property' : o.kind === 'field' ? 'variable' : 'enum',
-        boost: -i,
+        boost: Math.max(-99, -i),
         info: undefined,
         apply: (view, _c, from, to) => {
           view.dispatch({
-            changes: { from, to, insert: o.insert },
+            changes: { from, to: Math.min(view.state.doc.length, to + tail), insert: o.insert },
             selection: { anchor: from + (o.caret ?? o.insert.length) },
             userEvent: 'input.complete',
           });

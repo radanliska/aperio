@@ -82,10 +82,10 @@ fn walk(props: &Value, prefix: &str, depth: usize, out: &mut BTreeMap<String, St
         if let Some(fields) = def.get("fields") {
             walk(fields, &full, depth + 1, out);
         }
-        if depth < MAX_DEPTH {
-            if let Some(sub) = def.get("properties") {
-                walk(sub, &full, depth + 1, out);
-            }
+        if depth < MAX_DEPTH
+            && let Some(sub) = def.get("properties")
+        {
+            walk(sub, &full, depth + 1, out);
         }
     }
 }
