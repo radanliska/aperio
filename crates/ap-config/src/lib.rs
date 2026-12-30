@@ -9,6 +9,11 @@ use std::time::Duration;
 use ap_api::ClusterAuthMode;
 use serde::Deserialize;
 
+mod oidc;
+pub use oidc::{
+    CALLBACK_SUFFIX, CLIENT_SECRET_ENV_VAR, MAX_CLOCK_SKEW_SECS, OidcClientAuth, OidcConfig,
+};
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("cannot read config file {path}: {source}")]
@@ -119,6 +124,11 @@ impl Config {
         self.health_check.validate()?;
         self.force_merge.validate()?;
         self.search_analysis.validate()?;
+        if self.auth.kind()? == ProviderKind::Oidc
+            && let Some(oidc) = &self.auth.oidc
+        {
+            oidc.validate()?;
+        }
         if self.session.idle_timeout.is_zero() || self.session.max_age.is_zero() {
             return Err(ConfigError::Invalid(
                 "session.idle_timeout and session.max_age must be greater than zero".into(),
@@ -171,19 +181,33 @@ impl Config {
             .unwrap_or(false)
     }
 
-    /// The credentials mode of each predefined cluster, in config order, given whether an
-    /// application login exists (`login_available`: LDAP or `--dev-auth`). A cluster without an
-    /// `auth` key gets [`default_cluster_auth`]. A cluster that asks for `login` while there is
-    /// no application login is an error: its credentials would have nowhere to come from.
+    /// [`Config::cluster_auth_modes_for`] for the two logins of before OpenID Connect:
+    /// `login_available` means a login by username and password (LDAP or `--dev-auth`).
     pub fn cluster_auth_modes(
         &self,
         login_available: bool,
+    ) -> Result<Vec<ClusterAuthMode>, ConfigError> {
+        self.cluster_auth_modes_for(if login_available {
+            LoginSupport::Credentials
+        } else {
+            LoginSupport::None
+        })
+    }
+
+    /// The credentials mode of each predefined cluster, in config order, given what the
+    /// application login provides. A cluster without an `auth` key gets [`default_cluster_auth`].
+    /// A cluster that asks for `login` while there is no application login, or a login without a
+    /// password to forward (OpenID Connect), is an error: its credentials would have nowhere to
+    /// come from.
+    pub fn cluster_auth_modes_for(
+        &self,
+        login: LoginSupport,
     ) -> Result<Vec<ClusterAuthMode>, ConfigError> {
         self.clusters
             .iter()
             .map(|cluster| {
                 let mode = match cluster.auth {
-                    Some(ClusterAuthMode::Login) if !login_available => {
+                    Some(ClusterAuthMode::Login) if login == LoginSupport::None => {
                         return Err(ConfigError::Invalid(format!(
                             "cluster {:?} sets auth = \"login\" but there is no application \
                              login (auth.provider is \"none\"): use auth = \"basic\" or \
@@ -191,8 +215,17 @@ impl Config {
                             cluster.id
                         )));
                     }
+                    Some(ClusterAuthMode::Login) if login == LoginSupport::Identity => {
+                        return Err(ConfigError::Invalid(format!(
+                            "cluster {:?} sets auth = \"login\" but the application login is \
+                             OpenID Connect, which gives Aperio no Elasticsearch password to \
+                             forward: use auth = \"basic\" (the user types an Elasticsearch \
+                             account for the cluster) or auth = \"none\" for it",
+                            cluster.id
+                        )));
+                    }
                     Some(mode) => mode,
-                    None => default_cluster_auth(login_available),
+                    None => default_cluster_auth(login == LoginSupport::Credentials),
                 };
                 if cluster.auth_check != CredentialCheck::Authenticate
                     && mode != ClusterAuthMode::Basic
@@ -992,18 +1025,42 @@ impl Default for DebugConfig {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AuthConfig {
-    /// `"ldap"` or `"none"`. Unset: `ldap` when an `[auth.ldap]` section exists (so an upgraded
-    /// file keeps its login screen), otherwise `none`.
+    /// `"ldap"`, `"oidc"`, or `"none"`. Unset: `ldap` when an `[auth.ldap]` section exists (so an
+    /// upgraded file keeps its login screen), otherwise `none`. A bare `[auth.oidc]` section does
+    /// not switch the login on: OpenID Connect has to be named.
     pub provider: Option<String>,
     pub ldap: Option<LdapConfig>,
+    pub oidc: Option<OidcConfig>,
 }
 
 /// The application login providers `auth.provider` can name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderKind {
     Ldap,
+    /// Single sign-on with an OpenID Connect identity provider (authorization code with PKCE).
+    Oidc,
     /// No application login at all.
     None,
+}
+
+/// What the application login gives the clusters: whether there is one at all, and whether it has
+/// a password that a cluster in mode `login` can forward to Elasticsearch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginSupport {
+    /// No application login.
+    None,
+    /// A login by username and password (LDAP, `--dev-auth`): `login` clusters get that account.
+    Credentials,
+    /// A login that proves who the user is but hands over no Elasticsearch password (OpenID
+    /// Connect): a cluster in mode `login` cannot work.
+    Identity,
+}
+
+impl LoginSupport {
+    /// True when there is an application login of any kind.
+    pub fn is_login(self) -> bool {
+        self != Self::None
+    }
 }
 
 impl ProviderKind {
@@ -1011,10 +1068,20 @@ impl ProviderKind {
     pub fn parse(name: &str) -> Result<Self, ConfigError> {
         match name {
             "ldap" => Ok(Self::Ldap),
+            "oidc" => Ok(Self::Oidc),
             "none" => Ok(Self::None),
             other => Err(ConfigError::Invalid(format!(
-                "unsupported auth.provider {other:?} (use \"ldap\" or \"none\")"
+                "unsupported auth.provider {other:?} (use \"ldap\", \"oidc\" or \"none\")"
             ))),
+        }
+    }
+
+    /// What this provider gives the clusters.
+    pub fn login_support(self) -> LoginSupport {
+        match self {
+            Self::Ldap => LoginSupport::Credentials,
+            Self::Oidc => LoginSupport::Identity,
+            Self::None => LoginSupport::None,
         }
     }
 }
@@ -1035,6 +1102,7 @@ impl AuthConfig {
     pub fn provider_name(&self) -> String {
         match self.kind() {
             Ok(ProviderKind::Ldap) => "ldap".to_owned(),
+            Ok(ProviderKind::Oidc) => "oidc".to_owned(),
             Ok(ProviderKind::None) => "none".to_owned(),
             Err(_) => self.provider.clone().unwrap_or_default(),
         }
@@ -1398,7 +1466,13 @@ insecure = true
     fn provider_names() {
         assert_eq!(ProviderKind::parse("ldap").unwrap(), ProviderKind::Ldap);
         assert_eq!(ProviderKind::parse("none").unwrap(), ProviderKind::None);
-        for bad in ["", "LDAP", "oidc", "None"] {
+        assert_eq!(ProviderKind::parse("oidc").unwrap(), ProviderKind::Oidc);
+        assert_eq!(ProviderKind::Oidc.login_support(), LoginSupport::Identity);
+        assert_eq!(
+            ProviderKind::Ldap.login_support(),
+            LoginSupport::Credentials
+        );
+        for bad in ["", "LDAP", "OIDC", "None", "saml"] {
             assert!(ProviderKind::parse(bad).is_err(), "{bad:?}");
         }
         // The default, without any file, is no application login.
@@ -1406,6 +1480,31 @@ insecure = true
         let none = Config::from_toml("[auth]\nprovider = \"none\"").unwrap();
         assert_eq!(none.auth.kind().unwrap(), ProviderKind::None);
         assert!(none.auth.ldap.is_none());
+    }
+
+    #[test]
+    fn login_clusters_are_refused_with_an_oidc_login() {
+        let config = Config::from_toml(TWO_CLUSTERS).unwrap();
+        let err = config
+            .cluster_auth_modes_for(LoginSupport::Identity)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("\"d\"") && err.contains("OpenID Connect") && err.contains("basic"),
+            "{err}"
+        );
+        // Without the `login` cluster, a cluster that names no mode is `basic`.
+        let ok = Config::from_toml(&TWO_CLUSTERS.replace("auth = \"login\"", "auth = \"basic\""))
+            .unwrap();
+        assert_eq!(
+            ok.cluster_auth_modes_for(LoginSupport::Identity).unwrap(),
+            [
+                ClusterAuthMode::Basic,
+                ClusterAuthMode::None,
+                ClusterAuthMode::Basic,
+                ClusterAuthMode::Basic
+            ]
+        );
     }
 
     #[test]

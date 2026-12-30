@@ -107,11 +107,14 @@ version = "0.8.0"
 dependencies = [
  "ap-config",
  "ap-debug",
+ "ap-mockidp",
  "async-trait",
  "base64",
  "chacha20poly1305",
  "hmac",
  "ldap3",
+ "reqwest",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "serde",
@@ -121,6 +124,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "url",
  "zeroize",
 ]
 
@@ -132,6 +136,7 @@ dependencies = [
  "serde",
  "thiserror",
  "toml",
+ "url",
 ]
 
 [[package]]
@@ -197,6 +202,22 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "ap-mockidp"
+version = "0.8.0"
+dependencies = [
+ "axum",
+ "base64",
+ "clap",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
