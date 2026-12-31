@@ -62,9 +62,14 @@ export function bodyFor(p) {
   return cur;
 }
 
-/** True when an Elasticsearch error text says the parser does not know `key`. */
+/**
+ * True when an Elasticsearch error text says the parser does not know `key`. A text that says the parser "failed to
+ * parse field [key]" means it DID dispatch to the key (the probe value was merely empty, for example a named object
+ * such as a retriever or a query vector builder), so the key is known whatever nested message follows.
+ */
 export function unknownKey(text, key) {
   const k = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`failed to parse field \\[${k}\\]`).test(text)) return false;
   return new RegExp(`(unknown field \\[${k}\\]|does not support \\[${k}\\]|unknown query \\[${k}\\]|Unknown aggregation type \\[${k}\\]|unknown key \\[${k}\\]|Unrecognized field \\[${k}\\])`, 'i').test(text);
 }
 

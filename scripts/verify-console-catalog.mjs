@@ -120,7 +120,10 @@ function pathProbes() {
 }
 
 // ---- body probes -----------------------------------------------------------------------------------
-const READ_BODIES = new Set(['search', 'count', 'indices.validate_query', 'field_caps', 'explain', 'terms_enum', 'msearch', 'mget', 'render_search_template']);
+// _validate/query checks the request parameters BEFORE it parses the body (and answers {"valid":false} otherwise), so a
+// probe cannot tell a known key from an unknown one there: its query keys are probed through _search instead.
+const NO_BODY_PROBE = new Set(['indices.validate_query']);
+const READ_BODIES = new Set(['search', 'count', 'field_caps', 'explain', 'terms_enum', 'msearch', 'mget', 'render_search_template']);
 
 /** Properties reachable below `desc`, as {chain: [keys], key, mask}. */
 function bodyProbes() {
@@ -132,6 +135,7 @@ function bodyProbes() {
     const name = String(row[2]);
     if (seen.has(name)) continue;
     seen.add(name);
+    if (NO_BODY_PROBE.has(name)) continue;
     if (!WRITES && !READ_BODIES.has(name)) continue;
     const methods = String(row[0]).split(',');
     const method = ['POST', 'PUT', 'GET'].find((m) => methods.includes(m)) || methods[0];

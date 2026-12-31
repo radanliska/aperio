@@ -27,6 +27,12 @@ test('bodyFor nests the key under its chain', () => {
   assert.deepEqual(bodyFor({ chain: ['query', 'match'], key: 'x', leaf: 1 }), { query: { match: { x: 1 } } });
 });
 
+test('unknownKey: a key the parser dispatched to is known whatever nested message follows', () => {
+  const nested = '[1:33] [knn] failed to parse field [query_vector_builder] | [1:33] unknown field [query_vector_builder]';
+  assert.equal(unknownKey(nested, 'query_vector_builder'), false);
+  assert.ok(unknownKey('[1:36] [collapse] failed to parse field [inner_hits] | [1:28] unknown field [field]', 'field'));
+});
+
 test('unknownKey and concrete and knownCrash', () => {
   assert.ok(unknownKey('x [1:2] unknown field [slop] here', 'slop'));
   assert.ok(!unknownKey('unknown field [other]', 'slop'));
@@ -43,7 +49,7 @@ test('inStack hides private, feature flag, serverless-only, and later releases',
   assert.ok(!inStack({ stack: { since: '9.0.0' } }, 8));
   assert.ok(!inStack({ stack: { since: '8.20.0' } }, 8));
   assert.ok(inStack({ stack: { since: '8.19.0' } }, 8));
-  assert.ok(startsAfter('9.4.0', 9));
+  assert.ok(startsAfter('9.5.0', 9));
   assert.ok(!startsAfter(undefined, 8));
 });
 
@@ -59,5 +65,5 @@ test('fixMask: backported items and live overrides', () => {
   assert.equal(fixMask(2, [9, 1], 'Nope.x'), 2);
   assert.equal(fixMask(2, null, 'Nope.x'), 2);
   assert.equal(fixMask(1, [8, 0], 'Nope.x'), 1);
-  assert.equal(fixMask(2, null, 'MoreLikeThisQuery.routing'), 3);
+  assert.equal(fixMask(2, null, 'QueryContainer.kql'), 3);
 });

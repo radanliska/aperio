@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Generates the REST console catalog (web/src/lib/consolecatalog.json) from the official
 // machine-readable Elasticsearch specification (elastic/elasticsearch-specification,
-// output/schema/schema.json), one schema per major: branch 8.19 and branch 9.3.
+// output/schema/schema.json), one schema per major: branch 8.19 and branch 9.4.
 //
 //   node scripts/gen-console-catalog.mjs [--spec-dir DIR] [--out FILE] [--refresh]
 //
@@ -24,9 +24,9 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // Newest minor of each supported major: a catalog entry is "9" when the 9.x specification has it.
-const SPEC_BRANCHES = { 8: '8.19', 9: '9.3' };
+const SPEC_BRANCHES = { 8: '8.19', 9: '9.4' };
 /** Highest minor a major's specification describes; an item that starts later is not in that major. */
-const MAX_VERSION = { 8: [8, 19], 9: [9, 3] };
+const MAX_VERSION = { 8: [8, 19], 9: [9, 4] };
 
 /** Deprecated endpoints that clusters still serve and users still type (kept although the spec deprecates them). */
 export const KEEP_DEPRECATED = new Set(['indices.put_template', 'indices.get_template', 'indices.delete_template']);
@@ -37,10 +37,67 @@ export const KEEP_DEPRECATED = new Set(['indices.put_template', 'indices.get_tem
  * interface name); value: the mask to use (1 = 8.19 only, 2 = 9.x only, 3 = both).
  */
 export const MASK_OVERRIDES = {
-  'MoreLikeThisQuery.routing': 3,
-  'MoreLikeThisQuery.version': 3,
-  'MoreLikeThisQuery.version_type': 3,
+  // Query DSL `kql`, the `diversify` retriever and the chunk rescorer were backported to 8.19 (the live 8.19.26 accepts them).
+  'QueryContainer.kql': 3,
+  'RetrieverContainer.diversify': 3,
+  'TextSimilarityReranker.chunk_rescorer': 3,
 };
+
+/** Whole types the live 8.19 accepts although only the 9.x specification has them (mask 3 for the type and its keys). */
+export const TYPE_MASK_OVERRIDES = new Set(['KqlQuery', 'DiversifyRetriever', 'ChunkRescorer', 'ChunkRescorerChunkingSettings']);
+
+/**
+ * Keys the specification lists that live 8.19.26 and 9.4.10 both reject (found by scripts/verify-console-catalog.sh).
+ * Key: `<TypeName>.<property>` of the type the key sits on (the concrete specification interface, inherited keys
+ * included), or `body.<endpoint>.<property>` for a request body. The generator fails when an entry matches nothing,
+ * so a stale entry cannot linger after the specification is fixed.
+ */
+export const DENY = new Set([
+  'MoreLikeThisQuery.routing',
+  'MoreLikeThisQuery.version',
+  'MoreLikeThisQuery.version_type',
+  'FieldCollapse.collapse',
+  'InnerHits.field',
+  'Highlight.max_fragment_length',
+  'HighlightField.max_fragment_length',
+  'body.render_search_template.file',
+  'AggregationContainer.moving_avg',
+  'AggregationContainer.line',
+  'AutoDateHistogramAggregation.offset',
+  'AutoDateHistogramAggregation.params',
+  'DateHistogramAggregation.params',
+  'CartesianBoundsAggregation.script',
+  'GeoBoundsAggregation.script',
+  'ChangePointAggregation.format',
+  'CumulativeCardinalityAggregation.gap_policy',
+  'CumulativeSumAggregation.gap_policy',
+  'GeoCentroidAggregation.count',
+  'GeoCentroidAggregation.location',
+  'InferenceAggregation.format',
+  'InferenceAggregation.gap_policy',
+  'MovingPercentilesAggregation.format',
+  'MovingPercentilesAggregation.gap_policy',
+  'MovingPercentilesAggregation.keyed',
+  'NormalizeAggregation.gap_policy',
+  'ScriptedMetricAggregation.field',
+  'ScriptedMetricAggregation.missing',
+  'ScriptedMetricAggregation.script',
+  'SignificantTextAggregation.execution_hint',
+  'TermsAggregation.missing_bucket',
+  'TermsAggregation.missing_order',
+  'TopMetricsAggregation.field',
+  'TopMetricsAggregation.missing',
+  'TopMetricsAggregation.script',
+]);
+
+/** Keys the specification names wrongly: `<TypeName>.<property>` -> the name the clusters parse. */
+export const RENAMES = {
+  'SpecifiedDocument.id': '_id',
+  'SpecifiedDocument.index': '_index',
+};
+
+/** DENY and RENAMES entries that matched something (the generator fails on a stale entry). */
+const usedRules = new Set();
 
 /** Endpoints whose request body gets a key catalog; every other endpoint only gets its path. */
 export const BODY_ENDPOINTS = [
@@ -338,9 +395,19 @@ class Builder {
       if (t.props.length >= MAX_PROPS) break;
       if (!inStack(p.availability, this.major)) continue;
       if (p.containerProperty && p.name === 'meta') continue;
-      if (seen.has(p.name)) continue;
-      seen.add(p.name);
-      t.props.push({ name: p.name, aliases: p.aliases || [], desc: oneLine(p.description), d: this.desc(p.type), since: ver(p.availability?.stack?.since), owner: def.name.name, dep: !!p.deprecation });
+      const ruleKey = `${def.name.name}.${p.name}`;
+      if (DENY.has(ruleKey)) {
+        usedRules.add(ruleKey);
+        continue;
+      }
+      let name = p.name;
+      if (ruleKey in RENAMES) {
+        usedRules.add(ruleKey);
+        name = RENAMES[ruleKey];
+      }
+      if (seen.has(name)) continue;
+      seen.add(name);
+      t.props.push({ name, aliases: p.aliases || [], desc: oneLine(p.description), d: this.desc(p.type), since: ver(p.availability?.stack?.since), owner: def.name.name, dep: !!p.deprecation });
     }
     const ap = (def.behaviors || []).find((b) => b.type.name === 'AdditionalProperty' && b.generics);
     if (ap) {
@@ -372,6 +439,11 @@ class Builder {
           const synth = `body.${e.name}`;
           const props = (req.body.properties || [])
             .filter((p) => inStack(p.availability, this.major))
+            .filter((p) => {
+              const rk = `${synth}.${p.name}`;
+              if (DENY.has(rk)) usedRules.add(rk);
+              return !DENY.has(rk);
+            })
             .slice(0, MAX_PROPS)
             .map((p) => ({ name: p.name, aliases: p.aliases || [], desc: oneLine(p.description), d: this.desc(p.type), since: ver(p.availability?.stack?.since), owner: synth, dep: !!p.deprecation }));
           this.types.set(synth, { c: false, desc: '', props, extra: null });
@@ -483,7 +555,10 @@ function build(schemas) {
     const entry = {};
     if (base.desc) entry.d = base.desc;
     if (base.c) entry.c = 1;
-    const mask = mergeMask(a, b);
+    const shortName = k.startsWith('body.') ? k : k.slice(k.lastIndexOf('.') + 1);
+    const wholeType = TYPE_MASK_OVERRIDES.has(shortName);
+    if (wholeType) usedRules.add(`type:${shortName}`);
+    const mask = wholeType ? 3 : mergeMask(a, b);
     if (mask !== 3) entry.v = mask;
     const props = new Map();
     for (const [major, t] of [[8, a], [9, b]]) {
@@ -496,7 +571,11 @@ function build(schemas) {
         props.set(p.name, cur);
       }
     }
-    for (const cur of props.values()) cur.mask = fixMask(cur.mask, cur.p.since, `${cur.p.owner}.${cur.p.name}`);
+    for (const cur of props.values()) {
+      const ok = `${cur.p.owner}.${cur.p.name}`;
+      if (ok in MASK_OVERRIDES) usedRules.add(ok);
+      cur.mask = wholeType ? 3 : fixMask(cur.mask, cur.p.since, ok);
+    }
     entry.p = [...props.values()].filter((c) => !c.dep).map(({ p, mask: m, major }) => {
       const row = [p.name, str(p.d, major), p.desc];
       if (m !== 3) row.push(m);
@@ -550,6 +629,10 @@ function build(schemas) {
       endpoints.push(row);
     }
   }
+  const stale = [...DENY, ...Object.keys(RENAMES), ...Object.keys(MASK_OVERRIDES), ...[...TYPE_MASK_OVERRIDES].map((t) => `type:${t}`)].filter(
+    (r) => !usedRules.has(r),
+  );
+  if (stale.length > 0) throw new Error(`rules that match nothing in the specification (remove or fix them): ${stale.join(', ')}`);
   return { types, endpoints };
 }
 

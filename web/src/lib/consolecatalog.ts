@@ -1,6 +1,6 @@
 /**
  * The REST console catalog: endpoints, paths, and body keys generated from the official
- * Elasticsearch specification by `scripts/gen-console-catalog.mjs` (8.19 and 9.3). The JSON is
+ * Elasticsearch specification by `scripts/gen-console-catalog.mjs` (8.19 and 9.4). The JSON is
  * loaded with a dynamic import the first time a completion is asked for, so it is a chunk of its
  * own, fetched only by a user who opens the console (or an editor that completes).
  *
