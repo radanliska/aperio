@@ -235,11 +235,16 @@ async fn scenario(port: u16) {
         3
     );
 
-    // A stream that does not exist is Elasticsearch's 404.
+    // A stream that does not exist: Elasticsearch 8.19 and 9 answer 404, 8.15 answers 400
+    // (illegal_argument_exception "rollover target [...] does not exist"). Aperio relays the status.
     let r = h
         .post("/api/c/es/data-streams/apds-missing/rollover", &json!({}))
         .await;
-    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", text(&r));
+    assert!(
+        r.status == StatusCode::NOT_FOUND || r.status == StatusCode::BAD_REQUEST,
+        "{}",
+        text(&r)
+    );
 
     // Delete: the stream and all three backing indices are gone.
     let r = h.delete(&one).await;
