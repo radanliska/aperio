@@ -42,7 +42,9 @@
   const data = $derived(clusters.data);
   const allowCustom = $derived(data?.safeguards.allow_custom_urls ?? true);
   const allowInsecure = $derived(data?.safeguards.allow_insecure ?? true);
-  const loginRequired = $derived(data?.login_required ?? false);
+  // `login` (the application login's own credentials) is offered only when that login has a password
+  // that is also an Elasticsearch password (LDAP), not for local accounts or a proxy login.
+  const loginRequired = $derived((data?.login_required ?? false) && data?.login_forwards_credentials !== false);
   const authMode = $derived(effectiveAuthChoice(authPick, loginRequired));
   const bundles = $derived(data?.safeguards.ca_bundles ?? []);
 

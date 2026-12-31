@@ -29,6 +29,7 @@
   import ErrorView from './ErrorView.svelte';
   import Hint from './Hint.svelte';
   import JsonEditor from './JsonEditor.svelte';
+  import { createBodyComplete } from '../lib/consolecomplete';
   import TemplateReview from './TemplateReview.svelte';
   import TemplateSimulate from './TemplateSimulate.svelte';
 
@@ -118,6 +119,12 @@
   }
 
   let { ctx, kind, name, mode, starter, dirty = $bindable(false), onclose, onsaved, onopen }: Props = $props();
+  const templateComplete = createBodyComplete({
+    request: () => ({
+      method: 'PUT',
+      path: kind === 'component' ? '/_component_template/name' : kind === 'legacy' ? '/_template/name' : '/_index_template/name',
+    }),
+  });
 
   const apiBase = untrack(() => ctx.apiBase);
   const isNew = untrack(() => mode === 'create' || mode === 'clone');
@@ -262,6 +269,7 @@
           height="min(60vh, 34rem)"
           onsubmit={review}
           testid="tpl-json"
+          complete={templateComplete}
         />
       </div>
       <aside class="right">

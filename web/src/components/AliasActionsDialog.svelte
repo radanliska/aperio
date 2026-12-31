@@ -11,6 +11,9 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Hint from './Hint.svelte';
   import JsonEditor from './JsonEditor.svelte';
+  import { fixedBodyComplete } from '../lib/consolecomplete';
+
+  const aliasComplete = fixedBodyComplete('POST', '/_aliases');
 
   const TEXT = {
     title: 'Edit the actions',
@@ -89,7 +92,7 @@
 >
   {#snippet reason()}{#if gate.disabled}<AccessReason action="aliases.write" scope={gate.scope} suffix="dialog" align="end" />{/if}{/snippet}
   <p class="intro">{TEXT.intro(MAX_ACTIONS)}</p>
-  <JsonEditor bind:value={text} bind:valid={jsonValid} ariaLabel={TEXT.label} height="14rem" testid="alias-actions" />
+  <JsonEditor bind:value={text} bind:valid={jsonValid} ariaLabel={TEXT.label} height="14rem" testid="alias-actions" complete={aliasComplete} />
   <p class="err" role="alert" data-testid="alias-actions-problem">{message}</p>
   <p class="help">{TEXT.helpLine}<Hint text={TEXT.hint} label={TEXT.hintLabel} /></p>
 </ConfirmDialog>

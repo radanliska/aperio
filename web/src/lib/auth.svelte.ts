@@ -1,12 +1,21 @@
 import type { ClustersResponse } from '../api-types/ClustersResponse';
+import type { LoginInfo } from '../api-types/LoginInfo';
 import type { LoginRequest } from '../api-types/LoginRequest';
+import type { LogoutRedirect } from '../api-types/LogoutRedirect';
 import type { Me } from '../api-types/Me';
-import { ApiError, api, request, setUnauthorizedHandler } from './api';
+import type { UiSettings } from '../api-types/UiSettings';
+import { ApiError, api, apiUrl, request, setUnauthorizedHandler } from './api';
 import { access } from './access.svelte';
 import { clusters } from './clusters.svelte';
 import { loadLastCluster } from './prefs';
 import { clusterHash, loginHash, safeNext } from './route';
 import { navigate, router } from './router.svelte';
+
+/** Where a user lands after signing in: the page asked for, else the last cluster, else the picker. */
+export function landingHash(next?: string): string {
+  const last = loadLastCluster();
+  return safeNext(next) ?? (last ? clusterHash(last) : '#/connect');
+}
 
 export type AuthState = 'unknown' | 'anon' | 'authed' | 'error';
 
@@ -25,6 +34,20 @@ class Auth {
    * only a `login` cluster asks for the application login. Meaningful in the state `anon`.
    */
   browse = $state(false);
+  /**
+   * How the login screen signs in (`GET api/ui`, public): a username and password form, a button
+   * that leaves for the identity provider (single sign-on), or no form at all (a proxy signs in).
+   * Null until the server has answered; a failure to ask counts as the password form.
+   */
+  loginInfo = $state.raw<LoginInfo | null>(null);
+  /**
+   * The login provider when it has no login form: `'proxy'` (a trusted reverse proxy signs users
+   * in and the server reads the identity from its headers). Null for the form logins and without a
+   * login. Learned from `GET api/auth/me`.
+   */
+  provider = $state<string | null>(null);
+  /** Where "Sign out" leads for a proxy login (`[auth.proxy] logout_url`); null when none is set. */
+  logoutUrl = $state<string | null>(null);
   /** Set when `init` could not reach the server. */
   error = $state.raw<unknown>(null);
 
@@ -47,6 +70,14 @@ class Auth {
       // Not `api.get`: the global 401 handler would go to the login screen before the cluster list
       // has been asked for (a public list keeps the visitor on the picker).
       const me = await request<Me>('api/auth/me', { noAuthRedirect: true });
+      if (isProxyWithoutIdentity(me)) {
+        // The proxy login answers 200 with no user when the request carried no trusted identity.
+        this.applyProxyMe(me);
+        this.browse = await this.probeBrowse();
+        this.state = 'anon';
+        if (!this.browse) this.handleUnauthorized();
+        return;
+      }
       this.applyMe(me);
     } catch (e) {
       if (e instanceof ApiError && e.isUnauthorized) {
@@ -98,6 +129,13 @@ class Auth {
   private async runSessionCheck(): Promise<boolean> {
     try {
       const me = await request<Me>('api/auth/me', { noAuthRedirect: true });
+      if (isProxyWithoutIdentity(me)) {
+        // The proxy no longer sends an identity: the same as an expired session.
+        this.applyProxyMe(me);
+        this.notice = 'session_ended_inactive';
+        this.handleUnauthorized();
+        return false;
+      }
       this.applyMe(me);
       return true;
     } catch (e) {
@@ -113,7 +151,36 @@ class Auth {
   private applyMe(me: Me): void {
     this.loginRequired = me.login_required !== false;
     this.user = this.loginRequired ? me.username : null;
+    this.provider = me.provider ?? null;
+    this.logoutUrl = me.logout_url ?? null;
     this.state = 'authed';
+  }
+
+  /** Learns how to sign in. Never throws. */
+  async loadLoginInfo(): Promise<void> {
+    if (this.loginInfo) return;
+    try {
+      const ui = await request<UiSettings>('api/ui', { noAuthRedirect: true });
+      this.loginInfo = ui.login ?? { kind: 'password', display_name: null };
+    } catch {
+      this.loginInfo = { kind: 'password', display_name: null };
+    }
+  }
+
+  /**
+   * Single sign-on: leaves for the identity provider through the server (`GET api/auth/oidc/login`),
+   * which comes back to `#/login` (or `next`) once the user has signed in there.
+   */
+  signInWithSso(next?: string): void {
+    const target = safeNext(next);
+    location.assign(apiUrl('api/auth/oidc/login', target ? { next: target } : undefined));
+  }
+
+  private applyProxyMe(me: Me): void {
+    this.loginRequired = true;
+    this.user = null;
+    this.provider = me.provider ?? 'proxy';
+    this.logoutUrl = me.logout_url ?? null;
   }
 
   /** Throws the ApiError (401 wrong credentials, 429 throttled, 503 directory down). */
@@ -125,14 +192,21 @@ class Auth {
     this.notice = null;
     access.resetAll();
     clusters.data = null; // what an anonymous caller saw (no CA bundle names) is not the signed-in list
-    const last = loadLastCluster();
-    navigate(safeNext(next) ?? (last ? clusterHash(last) : '#/connect'), true);
+    navigate(landingHash(next), true);
   }
 
   async logout(): Promise<void> {
     if (!this.loginRequired) return; // there is no application session to end
+    if (this.provider === 'proxy') {
+      // Aperio keeps no session of its own: signing out is the proxy's business.
+      if (this.logoutUrl) location.assign(this.logoutUrl);
+      return;
+    }
+    let leaveFor: string | undefined;
     try {
-      await api.post<void>('api/auth/logout', undefined, undefined, true);
+      // 204, or 200 with the provider's end-session address when single sign-on ends there too.
+      const answer = await api.post<LogoutRedirect | undefined>('api/auth/logout', undefined, undefined, true);
+      if (answer?.redirect_url && /^https?:\/\//i.test(answer.redirect_url)) leaveFor = answer.redirect_url;
     } catch {
       // The cookie may be gone already; the UI signs out regardless.
     }
@@ -142,6 +216,10 @@ class Auth {
     clusters.data = null;
     this.browse = await this.probeBrowse();
     this.state = 'anon';
+    if (leaveFor) {
+      location.assign(leaveFor);
+      return;
+    }
     navigate(this.browse ? '#/connect' : loginHash(), true);
   }
 
@@ -153,6 +231,11 @@ class Auth {
     this.state = 'anon';
     if (router.route.name !== 'login') navigate(loginHash(router.hash), true);
   }
+}
+
+/** A proxy login that answered 200 without a user: the request carried no trusted identity. */
+function isProxyWithoutIdentity(me: Me): boolean {
+  return me.provider === 'proxy' && me.username === null && me.login_required !== false;
 }
 
 export const auth = new Auth();

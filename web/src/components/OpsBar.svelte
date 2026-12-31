@@ -8,12 +8,16 @@
   import { access } from '../lib/access.svelte';
   import { checkableNames, firstWhenAllDenied, opActionId } from '../lib/accessSelection';
   import AccessReason from './AccessReason.svelte';
+  import type { IlmBulkTarget } from '../api-types/IlmBulkTarget';
+  import IlmBulkDialog from './IlmBulkDialog.svelte';
   import OpFlow from './OpFlow.svelte';
 
   const TEXT = {
     selectFirst: 'Select indices first',
     /** `{label}` is the verb of the button ("Close"). */
     onSelected: '{label} the selected indices',
+    ilm: 'ILM policy…',
+    ilmTitle: 'Assign, change, or remove the ILM policy of the selected indices, after a preview of the impact',
   };
 
   let { ctx, sel }: { ctx: ClusterContext; sel: SelectionStore } = $props();
@@ -42,6 +46,14 @@
     return { ...g, show: true, scope: first };
   }
 
+  let ilmTarget = $state.raw<IlmBulkTarget | null>(null);
+
+  function startIlm() {
+    const v = sel.value;
+    if (sel.size === 0) return;
+    ilmTarget = v.mode === 'names' ? { names: [...v.names] } : { filter: { ...v.filter } };
+  }
+
   function start(a: IndexAction) {
     if (sel.size === 0) return;
     flow?.start(a, sel.value);
@@ -67,7 +79,12 @@
       {#if g.show}<AccessReason action={opActionId(o.action)} scope={g.scope} suffix={o.action} />{/if}
     </span>
   {/each}
+  <button type="button" class="op" disabled={disabled} title={count === 0 ? TEXT.selectFirst : TEXT.ilmTitle} onclick={startIlm} data-action="ilm_policy" data-testid="ops-ilm">{TEXT.ilm}</button>
 </div>
+
+{#if ilmTarget}
+  <IlmBulkDialog {ctx} target={ilmTarget} count={sel.size} onclose={() => (ilmTarget = null)} ondone={() => { sel.clear(); void ctx.refreshNow(); }} />
+{/if}
 
 <OpFlow bind:this={flow} {ctx} {sel} bind:phase />
 

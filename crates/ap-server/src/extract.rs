@@ -128,3 +128,22 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
         }
     }
 }
+
+/// What the edge learned about the connection of this request ([`crate::edge::ClientInfo`]):
+/// the effective client address, the effective scheme, and the forwarded host. Always available;
+/// a request without a known peer (an in-process test) has nothing trusted.
+pub struct Client(pub crate::edge::ClientInfo);
+
+impl<S: Send + Sync> FromRequestParts<S> for Client {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self(
+            parts
+                .extensions
+                .get::<crate::edge::ClientInfo>()
+                .cloned()
+                .unwrap_or_default(),
+        ))
+    }
+}

@@ -40,13 +40,17 @@ pub mod forcemerge;
 pub mod grid;
 pub mod healthcheck;
 pub mod ilm;
+pub mod ilmbulk;
+pub mod mappingfields;
 pub mod node_detail;
+pub mod oidc;
 pub mod ops;
 pub mod opsinsight;
 pub mod progress;
 pub mod relocating;
 pub mod searchanalysis;
 pub mod settings;
+pub mod slm;
 pub mod snapshots;
 pub mod summary;
 pub mod templates;
@@ -205,6 +209,7 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(aliases::ACTIONS_BODY_LIMIT)),
         )
         .route("/c/{c}/indices/{name}/aliases", get(aliases::of_index))
+        .route("/c/{c}/mapping-fields", get(mappingfields::fields))
         .route("/c/{c}/indices/{name}/docs/columns", get(docs::columns))
         .route(
             "/c/{c}/indices/{name}/docs",
@@ -250,6 +255,23 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/c/{c}/snapshot-status", get(snapshots::status))
         .route("/c/{c}/restores", get(snapshots::restores))
+        .route("/c/{c}/slm/status", get(slm::get_status))
+        .route("/c/{c}/slm/stats", get(slm::get_stats))
+        .route("/c/{c}/slm/start", post(slm::start))
+        .route("/c/{c}/slm/stop", post(slm::stop))
+        .route("/c/{c}/slm/retention", post(slm::retention))
+        .route("/c/{c}/slm/policies", get(slm::policies))
+        .route(
+            "/c/{c}/slm/policies/{name}",
+            get(slm::policy)
+                .put(slm::put_policy)
+                .delete(slm::delete_policy)
+                .layer(DefaultBodyLimit::max(slm::WRITE_BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/slm/policies/{name}/execute",
+            post(slm::execute).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
         .route("/c/{c}/ilm/status", get(ilm::get_status))
         .route("/c/{c}/ilm/start", post(ilm::start))
         .route("/c/{c}/ilm/stop", post(ilm::stop))
@@ -262,6 +284,18 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(ilm::WRITE_BODY_LIMIT)),
         )
         .route("/c/{c}/ilm/indices", get(ilm::indices))
+        .route(
+            "/c/{c}/ilm/bulk/preview",
+            post(ilmbulk::preview).layer(DefaultBodyLimit::max(ilmbulk::BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/ilm/bulk/apply",
+            post(ilmbulk::apply).layer(DefaultBodyLimit::max(ilmbulk::BODY_LIMIT)),
+        )
+        .route(
+            "/c/{c}/ilm/bulk/template-plan",
+            post(ilmbulk::template_plan).layer(DefaultBodyLimit::max(SMALL_BODY_LIMIT)),
+        )
         .route("/c/{c}/indices/{name}/ilm", get(ilm::of_index))
         .route(
             "/c/{c}/ilm/indices/{name}/retry",
@@ -292,7 +326,15 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(capacity::policy_switch).layer(DefaultBodyLimit::max(capacity::BODY_LIMIT)),
         )
         .route("/c/{c}/data-streams", get(datastreams::list))
-        .route("/c/{c}/data-streams/{name}", get(datastreams::detail))
+        .route(
+            "/c/{c}/data-streams/{name}",
+            get(datastreams::detail).delete(datastreams::delete),
+        )
+        .route(
+            "/c/{c}/data-streams/{name}/rollover",
+            post(datastreams::rollover)
+                .layer(DefaultBodyLimit::max(datastreams::ROLLOVER_BODY_LIMIT)),
+        )
         .route(
             "/c/{c}/data-streams/{name}/candidates",
             get(datastreams::candidates_of),
@@ -340,6 +382,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
+        .route("/auth/oidc/login", get(oidc::login))
+        .route("/auth/oidc/callback", get(oidc::callback))
         .route("/clusters", get(clusters::list))
         .route(
             "/debug",
@@ -400,6 +444,25 @@ pub(crate) fn set_data_age(response: &mut Response, age: std::time::Duration) {
     );
 }
 
+/// Response header with how current the data of an answer is: `fresh`, `refreshing` (an older
+/// cached answer while the server refreshes in the background), or `unreachable` (an older cached
+/// answer because the last refresh failed). The browser keeps its screen, shows the age, and asks
+/// again after `refreshing` (ARCHITECTURE 3.7).
+pub const DATA_STATE_HEADER: &str = "x-aperio-data-state";
+
+/// Sets [`DATA_STATE_HEADER`] and [`DATA_AGE_HEADER`] (from `taken_at_ms`) on `response`.
+pub(crate) fn set_data_state(
+    response: &mut Response,
+    state: ap_es::cache::DataState,
+    taken_at_ms: i64,
+) {
+    response.headers_mut().insert(
+        axum::http::HeaderName::from_static(DATA_STATE_HEADER),
+        HeaderValue::from_static(state.as_str()),
+    );
+    set_data_age(response, snapshot_age(taken_at_ms));
+}
+
 /// Age of a cluster snapshot taken at `taken_at_ms` (unix milliseconds).
 fn snapshot_age(taken_at_ms: i64) -> std::time::Duration {
     let now = std::time::SystemTime::now()
@@ -419,6 +482,22 @@ async fn load_snapshot(
     let snapshot = cache.get(&creds.auth).await?;
     ap_debug::note("snapshot_version", snapshot.version);
     Ok(snapshot)
+}
+
+/// Like [`load_snapshot`], for the list screens: a snapshot past its interval is answered at once
+/// while one background task refreshes it (`cache.max_stale_secs`), with the state to report in
+/// [`set_data_state`]. A read waits only when nothing servable is held (the first load, a change
+/// made through Aperio, the hard limit).
+async fn load_snapshot_swr(
+    state: &AppState,
+    creds: &ClusterCreds,
+) -> Result<(Arc<ClusterSnapshot>, ap_es::cache::DataState), ApiErr> {
+    let cache = state
+        .caches
+        .get_or_create(&creds.cluster, &creds.cache_key, &creds.client);
+    let served = cache.get_swr(&creds.auth).await?;
+    ap_debug::note("snapshot_version", served.snapshot.version);
+    Ok((served.snapshot, served.state))
 }
 
 /// True when `If-None-Match` matches the tag of (`version`, this URL).

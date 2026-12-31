@@ -32,6 +32,7 @@ fn es(port: u16) -> (EsClient, BasicAuth) {
                 base_url: format!("https://localhost:{port}"),
                 insecure: true,
                 ca_pem: None,
+                client_identity: None,
             },
             ClientOptions::default(),
         )

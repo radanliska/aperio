@@ -9,13 +9,16 @@
 use std::sync::Arc;
 
 use ap_api::{
-    DataStreamAssignRequest, DataStreamAssignResponse, DataStreamCandidatesQuery, DataStreamDetail,
-    DataStreamDetailQuery, DataStreamQuery,
+    DataStreamAssignRequest, DataStreamAssignResponse, DataStreamCandidatesQuery,
+    DataStreamDeleteResponse, DataStreamDetail, DataStreamDetailQuery, DataStreamQuery,
+    DataStreamRolloverRequest, DataStreamRolloverResponse,
 };
 use ap_es::datastreams::{
     LastWrites, data_stream_detail, data_stream_window, fetch_last_writes, fetch_table,
 };
+use ap_es::dsactions::{delete_call, parse_delete, parse_rollover, rollover_call};
 use ap_es::dsassign::{candidates, plan_assign, run_assign};
+use ap_es::ilm::send;
 use ap_es::rates::StreamRates;
 use ap_es::{etag, etag_matches};
 use axum::Json;
@@ -280,6 +283,77 @@ pub async fn assign(
     // The stream list, the policy usage, and the snapshots (settings changed) are stale now.
     state.data_stream_cache.invalidate_cluster(&creds.cluster);
     state.ilm_cache.invalidate_cluster(&creds.cluster);
+    state.invalidate_cluster_data(&creds.cluster);
+    Ok(Json(answer))
+}
+
+/// Body limit of the rollover request: a few conditions.
+pub const ROLLOVER_BODY_LIMIT: usize = 8 * 1024;
+
+fn cluster_label(creds: &ClusterCreds) -> &str {
+    if creds.cluster.starts_with("m.") {
+        "manual"
+    } else {
+        creds.cluster.as_str()
+    }
+}
+
+/// The caches a data stream write makes stale: the stream list, the policy usage, the snapshots,
+/// and the per-stream statistics.
+fn invalidate(state: &AppState, creds: &ClusterCreds) {
+    state.data_stream_cache.invalidate_cluster(&creds.cluster);
+    state
+        .data_stream_stats_cache
+        .invalidate_cluster(&creds.cluster);
+    state.ilm_cache.invalidate_cluster(&creds.cluster);
     state.caches.invalidate_cluster(&creds.cluster);
+}
+
+/// `POST data-streams/{name}/rollover`: `POST {stream}/_rollover`, optionally as a dry run and
+/// with conditions. Nothing is cached; a real rollover drops the cached tables. Names are never
+/// logged.
+pub async fn rollover(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiPath((_cluster, name)): ApiPath<(String, String)>,
+    ApiJson(request): ApiJson<DataStreamRolloverRequest>,
+) -> Result<Json<DataStreamRolloverResponse>, ApiErr> {
+    let (client, auth) = es_context(&creds)?;
+    let call = rollover_call(&name, &request)?;
+    let started = std::time::Instant::now();
+    let result = send(&client, &auth, &call).await;
+    tracing::info!(
+        cluster = cluster_label(&creds),
+        dry_run = request.dry_run,
+        result = if result.is_ok() { "ok" } else { "failed" },
+        ms = started.elapsed().as_millis() as u64,
+        "data stream rollover"
+    );
+    let answer = parse_rollover(&name, request.dry_run, &result?)?;
+    if !request.dry_run {
+        invalidate(&state, &creds);
+    }
+    Ok(Json(answer))
+}
+
+/// `DELETE data-streams/{name}`: `DELETE _data_stream/{name}` for one literal name; Elasticsearch
+/// deletes the stream and all its backing indices.
+pub async fn delete(
+    State(state): State<Arc<AppState>>,
+    creds: ClusterCreds,
+    ApiPath((_cluster, name)): ApiPath<(String, String)>,
+) -> Result<Json<DataStreamDeleteResponse>, ApiErr> {
+    let (client, auth) = es_context(&creds)?;
+    let call = delete_call(&name)?;
+    let started = std::time::Instant::now();
+    let result = send(&client, &auth, &call).await;
+    tracing::info!(
+        cluster = cluster_label(&creds),
+        result = if result.is_ok() { "ok" } else { "failed" },
+        ms = started.elapsed().as_millis() as u64,
+        "data stream delete"
+    );
+    let answer = parse_delete(&name, &result?);
+    invalidate(&state, &creds);
     Ok(Json(answer))
 }

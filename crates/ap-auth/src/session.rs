@@ -661,8 +661,29 @@ fn cookie_path(base_path: &str) -> &str {
     }
 }
 
-fn attributes(path: &str, max_age_secs: u64, secure: bool) -> String {
-    let mut attrs = format!("; HttpOnly; SameSite=Strict; Path={path}; Max-Age={max_age_secs}");
+/// The `SameSite` attribute of a cookie. Every cookie of the application is `Strict`; the one
+/// exception is the short-lived cookie of a sign-in with an identity provider, which has to come
+/// back with the provider's redirect (a cross-site top-level navigation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SameSite {
+    Strict,
+    Lax,
+}
+
+impl SameSite {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Strict => "Strict",
+            Self::Lax => "Lax",
+        }
+    }
+}
+
+fn attributes(path: &str, max_age_secs: u64, secure: bool, same_site: SameSite) -> String {
+    let mut attrs = format!(
+        "; HttpOnly; SameSite={}; Path={path}; Max-Age={max_age_secs}",
+        same_site.as_str()
+    );
     if secure {
         attrs.push_str("; Secure");
     }
@@ -686,19 +707,45 @@ pub fn set_cookie_header(
     base_path: &str,
     secure: bool,
 ) -> String {
+    set_cookie_header_with(name, value, max_age, base_path, secure, SameSite::Strict)
+}
+
+/// [`set_cookie_header`] with a chosen `SameSite` attribute.
+pub fn set_cookie_header_with(
+    name: &str,
+    value: &str,
+    max_age: Duration,
+    base_path: &str,
+    secure: bool,
+    same_site: SameSite,
+) -> String {
     format!(
         "{name}={value}{}",
         attributes(
             cookie_path(base_path),
             max_age.min(MAX_COOKIE_MAX_AGE).as_secs(),
-            secure
+            secure,
+            same_site
         )
     )
 }
 
 /// Builds a `Set-Cookie` header value that deletes the cookie (empty value, `Max-Age=0`).
 pub fn clear_cookie_header(name: &str, base_path: &str, secure: bool) -> String {
-    format!("{name}={}", attributes(cookie_path(base_path), 0, secure))
+    clear_cookie_header_with(name, base_path, secure, SameSite::Strict)
+}
+
+/// [`clear_cookie_header`] for a cookie that was set with `same_site`.
+pub fn clear_cookie_header_with(
+    name: &str,
+    base_path: &str,
+    secure: bool,
+    same_site: SameSite,
+) -> String {
+    format!(
+        "{name}={}",
+        attributes(cookie_path(base_path), 0, secure, same_site)
+    )
 }
 
 /// Finds the value of cookie `name` in a request `Cookie` header.

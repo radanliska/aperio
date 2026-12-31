@@ -35,4 +35,4 @@ Status: **all stages 0 to 6 are done**, and the later extensions (per-cluster cr
 ## Next (not planned in detail)
 - Verify against a real cluster of realistic size (the mock's data is built from documentation), and run the Linux x86_64 binary on a real x86_64 host.
 - LDAP StartTLS and a list of `user_dn_template` candidates; test against a real Active Directory.
-- Not implemented, deliberately: see `docs/SCOPE.md` section 4 (SLM, console autocomplete, legacy template writes, translations).
+- Not implemented, deliberately: see `docs/SCOPE.md` section 4 (SLM, legacy template writes, translations).

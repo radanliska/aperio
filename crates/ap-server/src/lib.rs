@@ -19,6 +19,7 @@ pub mod api;
 pub mod cluster_auth;
 pub mod debug;
 pub mod devauth;
+pub mod edge;
 pub mod error;
 pub mod extract;
 pub mod headers;
@@ -30,6 +31,7 @@ pub mod serve;
 pub mod state;
 pub mod static_files;
 pub mod throttle;
+pub mod tls;
 pub mod token;
 
 pub use state::{AppState, StartupError, StateOptions};
@@ -43,7 +45,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .base_path
         .trim_end_matches('/')
         .to_owned();
-    let hsts = Arc::new(state.config.server.hsts);
+    let edge = Arc::new(state.edge.clone());
     let api = api::router(state);
     let mut app = Router::new()
         .route(&format!("{prefix}/healthz"), get(api::healthz))
@@ -85,5 +87,5 @@ pub fn router(state: Arc<AppState>) -> Router {
     // Oversized request targets and header blocks never reach routing.
     .layer(axum::middleware::from_fn(middleware::request_limits))
     // Outermost: security headers on every response, including errors and 404s.
-    .layer(from_fn_with_state(hsts, headers::security_headers))
+    .layer(from_fn_with_state(edge, headers::security_headers))
 }

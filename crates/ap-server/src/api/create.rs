@@ -65,7 +65,7 @@ async fn create_named(
     );
     let ack = result?;
     // The index list and the alias list show the new index at the next read.
-    state.caches.invalidate_cluster(&creds.cluster);
+    state.invalidate_cluster_data(&creds.cluster);
     if body.aliases.as_ref().is_some_and(|a| !a.is_empty()) {
         state.alias_cache.invalidate_cluster(&creds.cluster);
     }

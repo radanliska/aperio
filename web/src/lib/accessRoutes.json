@@ -27,6 +27,18 @@
   },
   {
    "method": "GET",
+   "path": "/auth/oidc/login",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "GET",
+   "path": "/auth/oidc/callback",
+   "access": [],
+   "none": "the application's own route: it makes no Elasticsearch call"
+  },
+  {
+   "method": "GET",
    "path": "/auth/me",
    "access": [],
    "none": "the application's own route: it makes no Elasticsearch call"
@@ -378,6 +390,13 @@
   },
   {
    "method": "GET",
+   "path": "/c/{c}/mapping-fields",
+   "access": [
+    "console.fields"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/c/{c}/indices/{name}/docs/columns",
    "access": [
     "docs.read"
@@ -507,6 +526,76 @@
    "path": "/c/{c}/restores",
    "access": [
     "relocations.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/slm/status",
+   "access": [
+    "slm.read"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/slm/stats",
+   "access": [
+    "slm.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/slm/start",
+   "access": [
+    "slm.operate"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/slm/stop",
+   "access": [
+    "slm.operate"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/slm/retention",
+   "access": [
+    "slm.execute"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/slm/policies",
+   "access": [
+    "slm.read"
+   ]
+  },
+  {
+   "method": "DELETE",
+   "path": "/c/{c}/slm/policies/{name}",
+   "access": [
+    "slm.policy.write"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/c/{c}/slm/policies/{name}",
+   "access": [
+    "slm.read"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/c/{c}/slm/policies/{name}",
+   "access": [
+    "slm.policy.write"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/slm/policies/{name}/execute",
+   "access": [
+    "slm.execute"
    ]
   },
   {
@@ -661,6 +750,41 @@
    "path": "/c/{c}/data-streams/{name}/assign",
    "access": [
     "datastreams.assign"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/ilm/bulk/preview",
+   "access": [
+    "ilm.explain.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/ilm/bulk/apply",
+   "access": [
+    "ilm.bulk"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/ilm/bulk/template-plan",
+   "access": [
+    "templates.read"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/c/{c}/data-streams/{name}/rollover",
+   "access": [
+    "datastreams.rollover"
+   ]
+  },
+  {
+   "method": "DELETE",
+   "path": "/c/{c}/data-streams/{name}",
+   "access": [
+    "datastreams.delete"
    ]
   },
   {

@@ -1,0 +1,48 @@
+# aperio configuration for the mutual-TLS test stack (compose.pki.yaml, Elasticsearch on host port
+# 9204, service es8-pki). Run Aperio on the host, from the repository root, with the certificates of
+# docker/gen-pki-certs.sh:
+#   cargo run -p ap-server -- --config docker/aperio.docker-pki.toml --insecure-cookies
+# or mount docker/certs into the container (compose.app.yaml does: ./certs at /etc/aperio/certs) and
+# change the paths below to /etc/aperio/certs/pki/...
+# Run against a live Elasticsearch 8.19.12 (client certificate accepted, untrusted and expired ones refused, none required).
+
+[server]
+listen = "127.0.0.1:9190"
+
+# No application login: the certificate is the identity, so no account is typed for the cluster.
+[[clusters]]
+id = "es8-pki"
+name = "Elasticsearch 8 (client certificate)"
+url = "https://localhost:9204"
+insecure = true                                   # the dev certificate lists no usable host name
+client_cert_file = "docker/certs/pki/client.crt"
+client_key_file = "docker/certs/pki/client.key"
+auth = "none"
+
+# The same cluster with a certificate it must refuse (Test connection should say the server rejected the
+# client certificate), and one that expired (Elasticsearch 8.19 answers it with the same alert as an untrusted one, so Test connection says the certificate was refused; check its dates).
+[[clusters]]
+id = "es8-pki-untrusted"
+name = "Elasticsearch 8 (untrusted client certificate)"
+url = "https://localhost:9204"
+insecure = true
+client_cert_file = "docker/certs/pki/untrusted.crt"
+client_key_file = "docker/certs/pki/untrusted.key"
+auth = "none"
+
+[[clusters]]
+id = "es8-pki-expired"
+name = "Elasticsearch 8 (expired client certificate)"
+url = "https://localhost:9204"
+insecure = true
+client_cert_file = "docker/certs/pki/expired.crt"
+client_key_file = "docker/certs/pki/expired.key"
+auth = "none"
+
+# And one without a certificate: Test connection should say the server requires one.
+[[clusters]]
+id = "es8-pki-nocert"
+name = "Elasticsearch 8 (no client certificate)"
+url = "https://localhost:9204"
+insecure = true
+auth = "none"

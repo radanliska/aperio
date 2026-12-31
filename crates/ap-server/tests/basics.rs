@@ -76,7 +76,10 @@ async fn ui_defaults_are_public_and_follow_the_config() {
     let h = harness("/");
     let r = h.get("/api/ui").await;
     assert_eq!(r.status, StatusCode::OK);
-    assert_eq!(r.value(), serde_json::json!({ "theme": "system" }));
+    assert_eq!(
+        r.value(),
+        serde_json::json!({ "theme": "system", "login": { "kind": "password", "display_name": null } })
+    );
 
     let cfg = ap_config::Config::from_toml("[ui]\ntheme = \"dark\"").unwrap();
     let h = Harness::new(state_with(cfg, Arc::new(DevAuthProvider)));

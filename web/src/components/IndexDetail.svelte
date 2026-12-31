@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { entityHref } from '../lib/entityLinks';
   import Loading from './Loading.svelte';
   import { tick, untrack } from 'svelte';
   import type { IlmIndexDetail } from '../api-types/IlmIndexDetail';
@@ -207,7 +208,7 @@
     </div>
     {#if dataStream}
       <!-- The deep link of the data stream detail: `#/c/<cluster>/datastreams/<name>`. -->
-      <a class="dslink" href={clusterHash(ctx.id, 'datastreams', dataStream)} data-testid="index-data-stream">Data stream: {dataStream}</a>
+      <a class="dslink" href={entityHref(ctx.id, 'datastream', dataStream)} data-testid="index-data-stream">Data stream: {dataStream}</a>
     {/if}
     {#if row}
       <dl class="facts" aria-label="Index summary">

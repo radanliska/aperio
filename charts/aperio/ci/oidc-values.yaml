@@ -1,0 +1,28 @@
+# Values for the chart CI: the OpenID Connect login with a private identity provider CA.
+secret:
+  existingSecret: aperio-session
+  oidc:
+    clientSecret: ci-only-not-a-secret
+extraCA:
+  secretName: aperio-ca
+config:
+  auth:
+    provider: oidc
+    oidc:
+      issuer: https://idp.example.com/realms/corp
+      client_id: aperio
+      client_auth: post
+      scopes: [openid, profile, email, groups]
+      username_claim: preferred_username
+      groups_claim: groups
+      allowed_groups: [aperio-admins]
+      external_url: https://aperio.example.com
+      display_name: Corp SSO
+      ca_file: /etc/aperio/ca/idp-ca.pem
+      clock_skew_secs: 120
+      logout_redirect: true
+  clusters:
+    - id: prod
+      name: Production
+      url: https://es.example.com:9200
+      auth: basic

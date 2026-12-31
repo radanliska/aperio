@@ -84,11 +84,11 @@
   </nav>
 
   {#if route.tab === 'indices'}
-    {#key `${route.index ?? ''}|${route.policy ?? ''}`}
-      <IlmIndices {ctx} focus={route.index} policy={route.policy} />
+    {#key `${route.index ?? ''}|${route.policy ?? ''}|${route.unmanaged ? 1 : 0}`}
+      <IlmIndices {ctx} focus={route.index} policy={route.policy} unmanaged={route.unmanaged ?? false} />
     {/key}
   {:else}
-    <IlmPolicies {ctx} />
+    <IlmPolicies {ctx} openPolicy={route.view} />
   {/if}
 </div>
 

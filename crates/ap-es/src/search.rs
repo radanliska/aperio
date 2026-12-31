@@ -44,7 +44,7 @@ fn shown_of(key: &str) -> Shown {
         | "last_write_ms" | "last_write" | "modified" | "modified_ms" | "updated" | "date"
         | "lifecycle_ms" | "phase_time_ms" => Shown::Date,
         "uptime_ms" | "age_ms" | "duration_ms" | "took_ms" | "running_ms" | "time_ms"
-        | "delete_after_ms" => Shown::DurationMs,
+        | "delete_after_ms" | "expire_after_ms" => Shown::DurationMs,
         "eta_s" | "age_s" | "duration_s" | "running_s" | "uptime_s" => Shown::DurationS,
         k if k.ends_with("_bytes") || k == "bytes" => Shown::Bytes,
         k if k.ends_with("_ms") && k.contains("time") => Shown::Date,

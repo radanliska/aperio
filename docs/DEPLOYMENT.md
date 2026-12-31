@@ -7,9 +7,18 @@ Self-contained guide for running aperio: the Docker image, the standalone binary
 | Artifact | How | Notes |
 |---|---|---|
 | Docker image `aperio:dev` (linux/amd64 only) | `scripts/build-linux.sh` | distroless `static-debian12:nonroot` base plus one static binary: 5.7 MB compressed content, 21.5 MB on disk |
-| Standalone binary `dist/aperio-linux-x86_64` (+ `.sha256`) | same script | static x86_64 ELF, musl, no dynamic dependencies, 15.5 MB in the 0.8.0 release |
+| Standalone binary `dist/aperio-linux-x86_64` (+ `.sha256`) | same script | static x86_64 ELF, musl, no dynamic dependencies, 15.5 MB in the 0.9.0 release |
 
 **Release assets.** A release tag builds four binaries in GitHub Actions, each on a runner of its own architecture and started once there before it counts (`.github/workflows/release.yml`): `aperio-linux-x86_64` and `aperio-linux-arm64` (static musl, built by the Dockerfile), `aperio-macos-arm64` and `aperio-macos-x86_64` (built natively), each with a `.sha256` file. The multi-arch image (`linux/amd64`, `linux/arm64`) is pushed only when all four passed and is started on both architectures after the push. The Linux arm64 and macOS builds are made and tested by that workflow only; the local script builds `linux/amd64`.
+
+**Release procedure and what was tested.** The workflow `.github/workflows/release.yml` runs in two modes.
+
+- *Dry run* (Actions, Release, Run workflow, `dry_run` ticked, the default): builds the four binaries on runners of their own architecture (`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15`, `macos-15-intel`), checks each against the 20 MB size limit, starts each one and requires `/healthz` and the embedded page to answer (`scripts/smoke-binary.sh`), builds the runtime image for `linux/amd64` and `linux/arm64`, and starts each image with `--healthcheck`. The binaries and checksums are uploaded as workflow artifacts. It never logs in to a registry, pushes an image, tags, or creates a release.
+- *Release* (a pushed tag `vX.Y.Z` whose version equals the workspace version): the same builds, then the multi-arch image is pushed with only the tags `X.Y.Z` and `latest` (a pre-release tag gets no `latest`), every pushed tag is checked to carry both `linux/amd64` and `linux/arm64` and no other tag name, the pushed image is started on both architectures, `scripts/verify-release-assets.sh` requires all four binaries with matching `.sha256` files (and no other file), and only then the GitHub release is created. A missing binary, checksum, or platform fails the run before anything is published.
+
+Run `scripts/verify-release-assets.sh <dir>` on downloaded assets to repeat the check. The macOS binaries are not signed or notarized, so Gatekeeper warns when a downloaded binary is first opened.
+
+What was tested where: `scripts/smoke-binary.sh` and `scripts/verify-release-assets.sh` were run locally (the first against a macOS arm64 build of the server, the second against fake assets with a missing file); the workflow files were checked for valid YAML only. The workflows themselves were not executed outside GitHub, so the runner labels, the arm64 and Intel macOS builds, the image push, and the manifest check are proven only by the first dry run on GitHub.
 
 Nothing is pushed anywhere by the scripts; section 3.5 shows how to publish the image and hand it to a colleague. The image exists for `linux/amd64` only: on an Apple Silicon Mac Docker runs it emulated (QEMU), which works (health check, login, event streams, shutdown were exercised that way) but is slower. On a native x86_64 host the image and the static binary run without emulation.
 
@@ -17,7 +26,7 @@ Nothing is pushed anywhere by the scripts; section 3.5 shows how to publish the 
 
 ```bash
 colima start                 # macOS only, once per boot
-scripts/build-linux.sh        # or: scripts/build-linux.sh registry.example.com/aperio:0.8.0
+scripts/build-linux.sh        # or: scripts/build-linux.sh registry.example.com/aperio:0.9.0
 ```
 
 The whole build runs inside Docker (BuildKit); nothing is installed on the host. `docker/Dockerfile` has four stages:
@@ -213,6 +222,19 @@ scripts/real-matrix.sh ror8m ror9m   # one stack after the other, ends with no E
 
 The tests that need this shape (`crates/ap-server/tests/real_multinode.rs`, plus the capability-based tier checks in `real_ilm`, `real_filters` and `real_relocations`) decide by what the cluster reports (dedicated data tiers, a voting-only master, the `zone` attribute on every data node with two values), never by the stack name, and print `SKIPPED` elsewhere. They check: the two copies of every shard are in different zones (cluster and application), a provoked move into the zone of the other copy is refused by the awareness rule and a move within its own zone is accepted, active and planned moves stay inside their zone while 30 indices are pushed from hot to warm, the ILM move from hot to warm keeps the zone rule, the voting-only master shows as `mv` and matches the `master` role filter, the role filters of the tiers, the restricted accounts `reader` and `limited` on ten nodes, and, behind `APERIO_REAL_WRITE=1`, stopping the data nodes of `dc2` (the application shows yellow and the unassigned shards, the cluster recovers to green after they start again; the zone is always brought back).
 
+### 3.2.3 Single sign-on test stack (Keycloak)
+
+`docker/compose.oidc.yaml` starts a Keycloak 26 with a realm for the single sign-on login (CONFIGURATION 6.2) on `http://localhost:8180` (host port 8180 only; its own Docker network; it does not touch the dev stacks or the ports 9100, 9200, 9400):
+
+```bash
+docker compose -f docker/compose.oidc.yaml up -d
+cargo build --release -p ap-server        # after `npm --prefix web run build`
+target/release/ap-server --config docker/oidc/aperio.oidc.toml --insecure-cookies    # http://localhost:9110
+docker compose -f docker/compose.oidc.yaml down
+```
+
+The realm `aperio` has the client `aperio` (secret `aperio-dev-secret`, PKCE `S256`, redirect URIs for `http://localhost:9110` and `http://localhost:9100`), the users `alice` and `bob` (password `secret`), and the group `aperio-admins` (alice only), which a mapper on the client puts into the `groups` claim of the ID token. `docker/oidc/aperio.oidc.toml` lets only that group in, so `bob` is refused with `not_in_allowed_groups`. Run Aperio on the host, as shown: the issuer is `http://localhost:8180/realms/aperio` for the browser, and Aperio must reach it under the same name (`KC_HOSTNAME` fixes the issuer; a container would need another name for Keycloak and would then see `issuer_mismatch`). The realm and the secret are test data only. Which identity providers the login was tried with is in CONFIGURATION 6.2.
+
 ### 3.3 Standalone binary
 
 ```bash
@@ -243,7 +265,7 @@ PrivateTmp=true
 |---|---|---|
 | `-c`, `--config <file>` | `APERIO_CONFIG` | TOML config (chapter 7 of `ARCHITECTURE.md`, annotated example in `config/aperio.example.toml`) |
 | `--listen <addr>` | `APERIO_LISTEN` | overrides `server.listen` (default `0.0.0.0:9000`) |
-| `--auth <ldap\|none>` | `APERIO_AUTH` | application login provider; `none` has no login screen (every cluster takes its own credentials), for a trial or a private machine |
+| `--auth <ldap\|local\|proxy\|oidc\|none>` | `APERIO_AUTH` | application login provider (`local`, `proxy`, and `oidc` need their config sections, section 7.1 and 7.2 for the first two and CONFIGURATION 6 for `oidc`); `none` has no login screen (every cluster takes its own credentials), for a trial or a private machine |
 | `--dev-auth` | `APERIO_DEV_AUTH` | accept any non-empty credentials; never on a reachable server |
 | `--insecure-cookies` | `APERIO_INSECURE_COOKIES` | drop `Secure` from the cookie, honored only for a loopback listen address |
 | `--debug [level]` | `APERIO_DEBUG` | the extended debug mode at start: `debug` (default) or `trace`; the variable also takes `0`/`off`. Events go to stderr, so `docker logs` shows them; `CONFIGURATION.md` 4.10 |
@@ -253,8 +275,8 @@ PrivateTmp=true
 ### 3.5 Publishing the image and handing it to a colleague
 
 ```bash
-scripts/build-linux.sh registry.example.com/team/aperio:0.8.0     # builds and tags the image
-docker push registry.example.com/team/aperio:0.8.0                # after `docker login registry.example.com`
+scripts/build-linux.sh registry.example.com/team/aperio:0.9.0     # builds and tags the image
+docker push registry.example.com/team/aperio:0.9.0                # after `docker login registry.example.com`
 ```
 
 A colleague then needs Docker, a config file, and a session key. A minimal `aperio.toml` for one cluster whose users type their own Elasticsearch account (no LDAP):
@@ -281,12 +303,12 @@ auth = "basic"
 ```
 
 ```bash
-docker pull registry.example.com/team/aperio:0.8.0
+docker pull registry.example.com/team/aperio:0.9.0
 openssl rand -base64 32 > session_key
 docker run -d --name aperio --restart unless-stopped --read-only --cap-drop ALL --user 10001:10001 \
   -p 127.0.0.1:9000:9000 --stop-timeout 15 \
   -v "$PWD/aperio.toml:/etc/aperio/aperio.toml:ro" -v "$PWD/session_key:/run/secrets/session_key:ro" \
-  registry.example.com/team/aperio:0.8.0
+  registry.example.com/team/aperio:0.9.0
 # open http://localhost:9000 and sign in to the cluster with your Elasticsearch account
 ```
 
@@ -299,7 +321,8 @@ Notes for the colleague: on a Linux host the mounted key file must be readable b
 | `APERIO_SESSION_KEY` | session key, base64 (also accepts URL-safe and unpadded base64), 32 bytes; takes precedence over `server.session_key_file` |
 | `APERIO_CONFIG` | config file path; set to `/etc/aperio/aperio.toml` in the image |
 | `APERIO_LISTEN` | listen address; not set in the image, so `server.listen` applies (an env value wins over the config file) |
-| `APERIO_AUTH` | `ldap` or `none`; optional, the default is `none` unless the config has an `[auth.ldap]` section (see 3.1) |
+| `APERIO_AUTH` | `ldap`, `local`, `proxy`, `oidc`, or `none`; optional, the default is `none` unless the config has an `[auth.ldap]` section (see 3.1) |
+| `APERIO_OIDC_CLIENT_SECRET` | the client secret of the single sign-on login (CONFIGURATION 6.2); wins over `auth.oidc.client_secret_file` and `auth.oidc.client_secret` |
 | `APERIO_DEV_AUTH` | `1`, `true`, `yes`, `on` (or `0`, `false`, `no`, `off`) |
 | `APERIO_INSECURE_COOKIES` | same values |
 | `APERIO_DEBUG` | `1`, `true`, `yes`, `on`, `debug`, `trace` switch the extended debug mode on at that level; `0`, `false`, `no`, `off` force it off. For troubleshooting a deployment (`docker run -e APERIO_DEBUG=1 ...`, then `docker logs`, or download the bundle from the Diagnostics screen); it records no credentials |
@@ -338,13 +361,14 @@ Elasticsearch requests run under the user's own credentials, taken from the logi
 Put the app behind a TLS-terminating proxy; it speaks plain http itself.
 
 - **TLS and the cookie.** The session cookie is always `HttpOnly; SameSite=Strict; Secure` (behind a proxy the app cannot know the original scheme, so `Secure` is never dropped except with `--insecure-cookies` on a loopback listener). Browsers refuse to store a `Secure` cookie from a plain http origin except on `localhost`/`127.0.0.1` in Chrome and Firefox (Safari is stricter), so users must reach the app over `https://` (otherwise sign-in works but every following request is 401 `cluster_unauthenticated`; see [GETTING-STARTED.md](GETTING-STARTED.md) section 6). `scripts/aperio-setup.sh` sets up such a proxy.
-- **`X-Forwarded-Proto`.** Only used for HSTS: with `server.hsts = true` the app sends `Strict-Transport-Security: max-age=31536000` on responses to requests that carry `X-Forwarded-Proto: https`. Set the header at the proxy and make sure clients cannot supply their own (the proxy must overwrite it). `Host`, `X-Forwarded-For` are not interpreted (the login throttle is keyed by username, not by client address).
+- **Forwarded headers and `server.trusted_proxies`.** The app believes `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, and `Forwarded` only from a TCP peer listed in `server.trusted_proxies` (IP addresses and CIDR ranges; the peer address decides, never a header). Without the list (the default) they are ignored: the client address is the proxy's, and no HSTS is sent. With the proxy listed, the effective client address (the first one from the right that is not itself a trusted proxy) feeds the login throttle and the debug events, and `X-Forwarded-Proto: https` makes the request count as https: `Strict-Transport-Security: max-age=31536000` (set `server.hsts_max_age_secs`, or `server.hsts = false` to switch it off; before 0.9.0 it was off unless `server.hsts = true`). Make the proxy overwrite these headers on every request, and list every hop that connects to the app. Behind such a proxy plain http to the app keeps working as before; keep the app's port reachable only from the proxy.
+- **Single sign-on behind the proxy.** Set `auth.oidc.external_url` to the address of the browser's address bar (with the sub-path, if any) and register `<external_url>/api/auth/oidc/callback` at the identity provider. Without it Aperio derives the address from the request: the scheme and host that a proxy listed in `server.trusted_proxies` reports (`X-Forwarded-Proto`, `X-Forwarded-Host`), else the `Host` header, so list the proxy and let it send them (the nginx example below sends `Host` and `X-Forwarded-Proto`; add `X-Forwarded-Host` when the `Host` it passes on differs); a warning at start says when it is not set. The cookie of a sign-in in progress is `SameSite=Lax` and limited to `<prefix>/api/auth/oidc/`, the session cookie stays `Strict` (CONFIGURATION 6.2).
 - **SSE and streaming responses.** The event stream (`/api/c/<id>/events`) and the NDJSON progress of bulk operations must not be buffered. The app already sends `X-Accel-Buffering: no` and `Cache-Control: no-store` on them, which nginx honors per response, but set it explicitly anyway. The server sends a keepalive comment every 15 s, so any idle timeout longer than that (for example 60 s) keeps the stream open; a proxy that closes idle upstream connections earlier makes the browser reconnect with `Last-Event-ID` and costs a refresh. Use a read timeout of at least several minutes (an hour is fine).
 - **Compression.** The app gzips/zstd-compresses API answers except SSE and NDJSON, and serves its web files precompressed with Brotli (`Content-Encoding: br`, `Vary: Accept-Encoding`; plain bytes for clients without Brotli); do not compress again at the proxy for `text/event-stream`.
 - **Limits.** `axum` sets no header read timeout, so the proxy should apply client timeouts and connection limits (ARCHITECTURE chapter 8, review finding 15). Request bodies are small (8 KiB for login and connect, up to 8 MiB for the JSON of templates and create index, 10 MiB for the console, whose limit is configurable); the console envelope is twice `console.max_request_bytes` plus 8 KiB (about 20 MiB by default), so the example sets `client_max_body_size 32m`; raise it with that setting.
 - **Several replicas.** Same session key everywhere; no sticky sessions needed, but each replica keeps its own snapshot cache (so with sticky routing the load on ES is lower).
 
-nginx (verified through to a sub-path app, SSE events arrived unbuffered, HSTS header present):
+nginx (verified through to a sub-path app, SSE events arrived unbuffered, HSTS header present when the proxy address is in `server.trusted_proxies`):
 
 ```nginx
 server {
@@ -372,6 +396,40 @@ server {
 
 Generic checklist for any proxy (Caddy, Traefik, HAProxy, cloud load balancers, Kubernetes ingress): terminate TLS; forward to `http://<app>:9000` without rewriting the path (with a sub-path, do NOT strip the prefix, the app serves under it); set `X-Forwarded-Proto`; disable response buffering; idle/read timeout above 15 s, ideally an hour; HTTP/1.1 to the upstream; websocket upgrade is not needed. For ingress-nginx the equivalents are the annotations `nginx.ingress.kubernetes.io/proxy-buffering: "off"` and `nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"` (the Helm chart in section 12 sets the same ones in its examples, and the generated nginx configuration of the kind run showed `proxy_buffering off` and the 3600 s timeouts). Probes: `GET <base_path>healthz` (plain http, 200 with `{"status":"ok"}`).
 
+### 7.1 Own TLS, without a proxy
+
+For a small setup that has no proxy, the server can serve https itself: `server.tls_cert_file` (PEM chain, leaf first) and `server.tls_key_file` (PEM key, no passphrase, `chmod 600`). Both are checked at start; `kill -HUP <pid>` (or `docker kill -s HUP <container>`) re-reads them for new connections, so a renewed certificate needs no restart, and a bad pair on reload is logged while the old certificate stays. The cookie is `Secure` and HSTS is sent. `aperio --healthcheck` (the image `HEALTHCHECK`) probes over TLS and does not verify the certificate. Only rustls, TLS 1.2 and 1.3, HTTP/1.1; there is no ACME client (use a proxy such as Caddy for automatic certificates). See `config/aperio.example.toml`.
+
+### 7.2 Login by the proxy (`auth.provider = "proxy"`)
+
+An authenticating proxy (oauth2-proxy, Authelia, nginx `auth_request`, an ingress with external auth) passes the signed-in user in a header and Aperio takes that as the application login: no login screen, no password, no session cookie (the identity is read from the headers of every request).
+
+```toml
+[auth]
+provider = "proxy"
+
+[auth.proxy]
+trusted_proxies = ["10.0.0.5"]       # required: the address that connects to Aperio
+user_header = "X-Forwarded-User"
+logout_url = "/oauth2/sign_out"      # optional
+
+[[clusters]]
+id = "prod"
+name = "Production"
+url = "https://es-prod.example.com:9200"
+auth = "basic"                       # an account typed per cluster; "login" is refused (no password to forward)
+```
+
+Security rules that make this safe, and that you must keep: Aperio believes the header only from a TCP peer in `trusted_proxies` and removes it from every other request; nothing else may reach the port (firewall, network policy, `listen = "127.0.0.1:9000"`, a compose network without a published port); and the proxy must **overwrite** the user header (not append, and never copy one from the client), for example `proxy_set_header X-Forwarded-User $user;` in nginx, which replaces any value the client sent. With nginx `auth_request`, the `auth_request_set $user $upstream_http_x_auth_request_user;` pattern of oauth2-proxy gives the variable. `docker/compose.proxy-login.yaml` is a ready sample (nginx in front of the app on host port 9180, a static account check standing in for the identity provider); it has been written but **not yet run against a real nginx**, so treat it as a starting point.
+
+### 7.3 Local accounts (`auth.provider = "local"`)
+
+For a few people, with no directory or proxy: accounts in the config file, hashes made by `aperio hash-password` (Argon2id; it asks for the password twice without echo, or reads a single line from a pipe: `printf '%s\n' "$PASSWORD" | aperio hash-password`). Failed logins are throttled in memory (5 per user name and 20 per client address in 5 minutes, per replica, so with several replicas the effective limit is that many times higher). There is no UI to change a password and no lockout beyond the throttle, no MFA; edit the file and restart. Clusters must be `basic` or `none`. See CONFIGURATION 4.5.2.
+
+### 7.4 A cluster that requires a client certificate
+
+`clusters[].client_cert_file` and `client_key_file` (PEM, no passphrase) make Aperio present a client certificate to that cluster (`xpack.security.http.ssl.client_authentication: required`, usually with a PKI realm). Mount both files read-only in the container, readable by user 10001; the key warns at start when group or others can read it. Typed URLs never get one. To try it, `docker/gen-pki-certs.sh` makes test certificates (a trusted client certificate, one from an unknown CA, an expired one), `docker/compose.pki.yaml` describes a single Elasticsearch 8 on port 9204 with `client_authentication: required` and a PKI realm, `docker/setup-pki.sh` maps the certificate to a role, and `docker/aperio.docker-pki.toml` has clusters for each certificate. Only the certificate script and the Aperio file have been run (the certificates verify with `openssl`, and Aperio starts with the good pair and refuses a mismatched one); the compose file and the realm settings have **not yet been run against a live Elasticsearch**.
+
 ## 8. Sub-path hosting (`base_path`)
 
 `[server] base_path = "/aperio/"` (must start and end with `/`). Verified end to end with the image in Chrome (login, connect screen, cluster overview, live event stream) and with curl:
@@ -385,7 +443,7 @@ The proxy must forward the full path (`/aperio/...`) unchanged.
 
 ## 9. Healthcheck and graceful shutdown
 
-`aperio --healthcheck` issues `GET http://127.0.0.1:<port><base_path>healthz` with a 2 s budget and exits 0 only for HTTP 200 with `{"status":"ok"}`. Port and base path come from `--listen` / `APERIO_LISTEN` / the config (`APERIO_CONFIG`), so the image `HEALTHCHECK` (every 15 s, 3 s timeout, 10 s start period, 3 retries) needs no shell. The probe does not touch Elasticsearch or LDAP: it says the process serves requests, not that the clusters are reachable.
+`aperio --healthcheck` issues `GET http://127.0.0.1:<port><base_path>healthz` (https with the certificate not verified when `server.tls_cert_file` is set) with a 2 s budget and exits 0 only for HTTP 200 with `{"status":"ok"}`. Port and base path come from `--listen` / `APERIO_LISTEN` / the config (`APERIO_CONFIG`), so the image `HEALTHCHECK` (every 15 s, 3 s timeout, 10 s start period, 3 retries) needs no shell. The probe does not touch Elasticsearch or LDAP: it says the process serves requests, not that the clusters are reachable.
 
 On SIGTERM or Ctrl-C (`docker stop`) the server stops accepting connections, closes every event stream, lets running requests finish, lets a bulk operation stop after its running batches, and exits after at most 10 s even if a request is stuck. Verified: `docker stop` with an open event stream took 0.14 s and exit code 0. Set the stop grace period above 10 s (`--stop-timeout 15`, `stop_grace_period: 15s`, systemd `TimeoutStopSec=15`) so the supervisor never needs SIGKILL. Clients reconnect to the replacement process, notice the new epoch, and reload.
 
@@ -442,9 +500,11 @@ Accounts do not have to be administrators. The application runs every request as
 
 - `auth.ldap.user_dn_template` is one template, while an LDAP tree with users in different OUs (glauth groups, many AD layouts) needs several candidates; ES's own realm accepts a list. On Active Directory a UPN template (`{username}@example.com`) avoids the problem (CONFIGURATION section 6; the form is covered by a unit test, a bind against a real AD has not been tried).
 - LDAP StartTLS is not available; use `ldaps://`.
+- A client certificate key with a passphrase is not supported (decrypt it first), a changed client certificate needs a restart, and a typed URL never gets a client certificate.
+- Local accounts have no password change in the UI and no MFA; the login throttle is in memory per replica. The proxy login trusts the proxy completely: whoever can send a request from a trusted address can be anyone.
 - Builds are not bit-reproducible until `rust-embed` gets `deterministic-timestamps` (section 2).
 - The Linux x86_64 binary and image have been run under QEMU emulation on an Apple Silicon Mac.
-- Windows is not a target; Linux arm64 and Intel Mac release builds are not published yet.
+- Windows is not a target. The Linux arm64, macOS arm64, and macOS x86_64 builds are made and started only by the release workflow on GitHub; they have not been run by hand from this repository's tooling.
 
 ## 12. Kubernetes and Argo CD
 
@@ -455,6 +515,7 @@ What the chart does:
 - One Deployment (1 replica by default, raised with `replicaCount`; each replica keeps its own in-memory snapshot cache of every cluster, and all replicas must share the session key, which the Secret guarantees). The pod runs as uid/gid 10001 like the image, with a read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, and no service account token. Liveness and readiness probes call `GET <base_path>healthz` (section 9), which does not depend on Elasticsearch or LDAP. The termination grace period is 15 s (section 9).
 - The ConfigMap holds `aperio.toml`, rendered from the `config` values with exactly the keys of `CONFIGURATION.md`, mounted read-only at `/etc/aperio/config/`. A changed ConfigMap rolls the pods.
 - The session key is `APERIO_SESSION_KEY` from a Secret (section 5). There is no default key: use `secret.existingSecret` (required with Argo CD, whose offline rendering cannot use Helm `lookup`), or let a plain `helm install` generate one and keep it across upgrades (under Argo CD the generated key changed on every refresh). LDAP login is a bind as the typed user, so there is no LDAP password to store.
+- Single sign-on: `config.auth.provider: oidc` with the keys of `[auth.oidc]` under `config.auth.oidc` (`CONFIGURATION.md` 4.5 and 6.2). The client secret is not written to the ConfigMap: it comes from `secret.oidc.existingSecret` (key `secret.oidc.existingSecretKey`) or `secret.oidc.clientSecret` (stored in the Secret `<release>-oidc`) and reaches the pod as `APERIO_OIDC_CLIENT_SECRET`. A private CA of the provider is mounted with `extraCA` and named in `config.auth.oidc.ca_file`. The render stops without issuer, client id, or secret, and when a cluster has `auth: login`. Checked by rendering `charts/aperio/ci/oidc-values.yaml` (`helm lint --strict`, `kubeconform -strict`) and loading the rendered `aperio.toml` with the app's own configuration parser; not yet run in a cluster against a real provider.
 - Private CAs: mount a Secret (`extraCA.secretName`, tested) or a ConfigMap (`extraCA.configMapName`, rendered only) and point `ca_file` / `[[ca_bundles]]` at `/etc/aperio/ca/<file>`.
 - Optional Ingress (https is required because of the Secure cookie; add the unbuffered-SSE annotations of section 7; the Ingress with the annotations was applied by Argo CD), PodDisruptionBudget, and NetworkPolicy (the last two were rendered and passed kubeconform). There is no ServiceMonitor because Aperio exposes no Prometheus metrics.
 

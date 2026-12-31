@@ -345,7 +345,7 @@ async fn license_and_slm_by_default() {
     let (_, st) = get(&app, "/_slm/status").await;
     assert_eq!(st["operation_mode"], "RUNNING");
     let (_, p) = get(&app, "/_slm/policy").await;
-    let policy = p.as_object().unwrap().values().next().unwrap();
+    let policy = &p["nightly"];
     let t = |k: &str| policy[k]["time"].as_i64().unwrap();
     assert!(t("last_success") > t("last_failure"));
     let (s, _) = get(&app, "/_snapshot").await;
@@ -452,7 +452,7 @@ async fn broken_cluster_is_unhealthy_everywhere_the_health_check_looks() {
     assert!((4..=5).contains(&days), "{days}");
 
     let (_, p) = get(&app, "/_slm/policy").await;
-    let policy = p.as_object().unwrap().values().next().unwrap();
+    let policy = &p["nightly"];
     let t = |k: &str| policy[k]["time"].as_i64().unwrap();
     assert!(t("last_failure") > t("last_success"));
 

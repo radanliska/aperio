@@ -2358,7 +2358,7 @@ async fn check_ilm_unmanaged(inp: &Inputs<'_>) -> HealthCheckItem {
             .collect(),
         total,
     );
-    it.link = link("ilm", None);
+    it.link = link("ilm", Some("unmanaged"));
     it
 }
 

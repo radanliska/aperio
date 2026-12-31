@@ -1,20 +1,29 @@
 //! Authentication interface (see `docs/ARCHITECTURE.md` chapter 4).
 //!
-//! The [`AuthProvider`] trait and identity types, the [`ldap::LdapProvider`] and the stateless
-//! encrypted session cookie ([`session`]). Other providers (OIDC, local accounts, proxy header)
-//! are added as further implementations without touching the rest of the app.
+//! The [`AuthProvider`] trait and identity types, the [`ldap::LdapProvider`], the
+//! [`local::LocalProvider`] (accounts in the config file), the [`proxy::ProxyProvider`] (identity
+//! from request headers), the [`oidc::OidcProvider`] (single sign-on), and the stateless
+//! encrypted session cookie ([`session`]). Further providers are added as further
+//! implementations without touching the rest of the app.
 
 use async_trait::async_trait;
 
 pub mod ldap;
+pub mod local;
+pub mod oidc;
+pub mod proxy;
 pub mod session;
 
 pub use ldap::LdapProvider;
+pub use local::LocalProvider;
+pub use oidc::{OidcError, OidcErrorCode, OidcProvider};
+pub use proxy::ProxyProvider;
 pub use session::{
     CLUSTER_COOKIE_PREFIX, COOKIE_NAME, MAX_COOKIE_MAX_AGE, MAX_TAB_COOKIES, NEVER_THRESHOLD,
-    Session, SessionCodec, SessionError, SessionKey, TAB_COOKIE_PREFIX, TabCookie, TabId,
-    clear_cookie_header, cluster_cookie_name, is_cookie_path_safe, parse_cookie, set_cookie_header,
-    tab_cookie_name, tab_cookies_in, tab_cookies_to_expire, tab_id_of_cookie_name,
+    SameSite, Session, SessionCodec, SessionError, SessionKey, TAB_COOKIE_PREFIX, TabCookie, TabId,
+    clear_cookie_header, clear_cookie_header_with, cluster_cookie_name, is_cookie_path_safe,
+    parse_cookie, set_cookie_header, set_cookie_header_with, tab_cookie_name, tab_cookies_in,
+    tab_cookies_to_expire, tab_id_of_cookie_name,
 };
 
 /// Credentials as submitted to `POST /api/auth/login`. Never log this type.
@@ -62,6 +71,26 @@ pub trait AuthProvider: Send + Sync {
     }
 
     async fn authenticate(&self, credentials: &Credentials) -> Result<Identity, AuthError>;
+
+    /// Whether the password typed at this login is also an Elasticsearch password, so that a
+    /// cluster can use mode `login`. True for a directory login (LDAP); false for a local account
+    /// (its password is checked against the config file), for a proxy login (there is no
+    /// password) and for OpenID Connect (the session carries an empty password).
+    fn forwards_credentials(&self) -> bool {
+        true
+    }
+
+    /// The OpenID Connect provider behind this login, for the redirect routes
+    /// (`/api/auth/oidc/*`); `None` for a login by username and password.
+    fn as_oidc(&self) -> Option<&oidc::OidcProvider> {
+        None
+    }
+
+    /// The proxy login, when this provider is one: there is no login form and the identity comes
+    /// from request headers.
+    fn proxy(&self) -> Option<&ProxyProvider> {
+        None
+    }
 }
 
 #[cfg(test)]

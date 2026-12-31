@@ -2,11 +2,14 @@
 
 mod common;
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use ap_api::CatQuery;
+use ap_es::cache::DataState;
 use ap_es::cat::{CatCache, cat_window};
 use ap_es::{BasicAuth, EsError};
+use ap_mockes::server::Front;
 use common::{any_auth, start_mock};
 
 #[tokio::test]
@@ -254,4 +257,190 @@ async fn entries_per_user_are_capped_without_touching_other_users() {
         .await
         .unwrap();
     assert_eq!(mock.hits("/_cat/nodes"), before);
+}
+
+// ---- stale-while-revalidate ----
+
+fn swr_cache(ttl_ms: u64, max_stale_secs: u64) -> Arc<CatCache> {
+    Arc::new(
+        CatCache::new(Duration::from_millis(ttl_ms))
+            .with_max_stale(Duration::from_secs(max_stale_secs)),
+    )
+}
+
+/// Waits (real time) until `check` holds, at most five seconds.
+async fn eventually(mut check: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while !check() {
+        assert!(Instant::now() < until, "condition not reached in time");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_table_past_its_ttl_is_served_at_once_and_refreshed_once() {
+    let mock = start_mock(300, 6, None).await;
+    let (client, auth) = (mock.client(), any_auth());
+    let cache = swr_cache(150, 30);
+    let first = cache
+        .get_swr(&client, &auth, "c", "u", "nodes", None, None)
+        .await
+        .unwrap();
+    assert_eq!(first.state, DataState::Fresh);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The cluster answers slowly; the readers must not wait for it.
+    mock.faults().set_read_delay(Duration::from_millis(400));
+    let started = Instant::now();
+    let mut tasks = Vec::new();
+    for _ in 0..10 {
+        let (cache, client, auth) = (cache.clone(), client.clone(), auth.clone());
+        tasks.push(tokio::spawn(async move {
+            cache
+                .get_swr(&client, &auth, "c", "u", "nodes", None, None)
+                .await
+        }));
+    }
+    for t in tasks {
+        let served = t.await.unwrap().unwrap();
+        assert_eq!(served.state, DataState::Refreshing);
+        assert_eq!(served.table.taken_at, first.table.taken_at, "the old table");
+    }
+    assert!(
+        started.elapsed() < Duration::from_millis(300),
+        "no reader waited"
+    );
+    // One background fetch, and then the new table.
+    eventually(|| mock.hits("/_cat/nodes") == 2).await;
+    mock.faults().set_read_delay(Duration::ZERO);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let next = cache
+        .get_swr(&client, &auth, "c", "u", "nodes", None, None)
+        .await
+        .unwrap();
+    assert!(next.table.taken_at > first.table.taken_at);
+    assert_eq!(mock.hits("/_cat/nodes"), 2, "never two refreshes at once");
+    let c = cache.counters();
+    assert_eq!((c.stale_served, c.background_refreshes), (10, 1));
+}
+
+#[tokio::test]
+async fn a_change_makes_the_old_table_unservable() {
+    let mock = start_mock(300, 6, None).await;
+    let (client, auth) = (mock.client(), any_auth());
+    let cache = swr_cache(150, 30);
+    let first = cache
+        .get_swr(&client, &auth, "c", "u", "nodes", None, None)
+        .await
+        .unwrap();
+    // The table would still be fresh, and after the TTL it would be served stale; after a
+    // change made through Aperio (here: the cluster id invalidated) it is neither.
+    cache.invalidate_cluster("c");
+    let after = cache
+        .get_swr(&client, &auth, "c", "u", "nodes", None, None)
+        .await
+        .unwrap();
+    assert!(after.table.taken_at >= first.table.taken_at);
+    assert_eq!(mock.hits("/_cat/nodes"), 2, "fetched again, not served");
+    assert_eq!(after.state, DataState::Fresh);
+    // Another cluster's tables are not touched.
+    cache
+        .get_swr(&client, &auth, "d", "u", "nodes", None, None)
+        .await
+        .unwrap();
+    cache.invalidate_cluster("c");
+    cache
+        .get_swr(&client, &auth, "d", "u", "nodes", None, None)
+        .await
+        .unwrap();
+    assert_eq!(mock.hits("/_cat/nodes"), 3);
+
+    // And the same when the table is already past its TTL: no stale answer after a change.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    cache.invalidate_cluster("c");
+    mock.faults().set_read_delay(Duration::from_millis(200));
+    let started = Instant::now();
+    let waited = cache
+        .get_swr(&client, &auth, "c", "u", "nodes", None, None)
+        .await
+        .unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(150), "it waited");
+    assert_eq!(waited.state, DataState::Fresh);
+}
+
+#[tokio::test]
+async fn an_unreachable_cluster_keeps_the_old_table_and_says_so() {
+    let mock = start_mock(300, 6, None).await;
+    let (client, auth) = (mock.client(), any_auth());
+    let cache = swr_cache(100, 30);
+    let first = cache
+        .get_swr(&client, &auth, "c", "u", "nodes", None, None)
+        .await
+        .unwrap();
+    mock.faults().set_front(Some(Front::Gateway503Html));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let stale = cache
+        .get_swr(&client, &auth, "c", "u", "nodes", None, None)
+        .await
+        .unwrap();
+    assert_eq!(stale.table.taken_at, first.table.taken_at);
+    eventually(|| cache.counters().refresh_failures >= 1).await;
+    // The failed refresh did not poison the entry: the old table is still served, marked.
+    let again = cache
+        .get_swr(&client, &auth, "c", "u", "nodes", None, None)
+        .await
+        .unwrap();
+    assert_eq!(again.table.taken_at, first.table.taken_at);
+    assert_eq!(again.state, DataState::Unreachable);
+    assert!(cache.counters().last_failure.is_some());
+    // The cluster is back: the next refresh replaces the table and clears the mark.
+    mock.faults().set_front(None);
+    // A failed refresh is retried at most once a second.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    cache
+        .get_swr(&client, &auth, "c", "u", "nodes", None, None)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let healed = cache
+        .get_swr(&client, &auth, "c", "u", "nodes", None, None)
+        .await
+        .unwrap();
+    assert!(healed.table.taken_at > first.table.taken_at);
+    assert_ne!(healed.state, DataState::Unreachable, "the mark is cleared");
+}
+
+#[tokio::test]
+async fn a_table_is_never_served_to_another_account_and_a_refusal_drops_it() {
+    let mock = start_mock(300, 6, Some(("u", "p"))).await;
+    let client = mock.client();
+    let cache = swr_cache(100, 30);
+    let good = BasicAuth::new("u", "p");
+    let bad = BasicAuth::new("u", "wrong");
+    cache
+        .get_swr(&client, &good, "c", "u-good", "nodes", None, None)
+        .await
+        .unwrap();
+    // Another account (its own key) never sees the table of the first one.
+    assert!(matches!(
+        cache
+            .get_swr(&client, &bad, "c", "u-bad", "nodes", None, None)
+            .await,
+        Err(EsError::Unauthorized(_))
+    ));
+    // The first account loses its access: the refresh is refused and the old table goes.
+    mock.faults().set_reject_auth(true);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let failures = cache.counters().refresh_failures;
+    cache
+        .get_swr(&client, &good, "c", "u-good", "nodes", None, None)
+        .await
+        .unwrap();
+    eventually(|| cache.counters().refresh_failures > failures).await;
+    assert!(
+        cache
+            .get_swr(&client, &good, "c", "u-good", "nodes", None, None)
+            .await
+            .is_err(),
+        "a refused account is never served its old table"
+    );
 }

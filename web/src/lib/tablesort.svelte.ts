@@ -16,6 +16,8 @@ import { nextSortState, sortRows, type SortDir, type SortKind, type SortState } 
 export class TableSort {
   sort = $state('');
   dir = $state<SortDir>('asc');
+  /** The kind of each column declared through `col`, so `apply` compares sizes, durations and versions by value. */
+  private readonly kinds: Record<string, SortKind> = {};
 
   constructor(initial: SortState) {
     this.sort = initial.sort;
@@ -24,6 +26,7 @@ export class TableSort {
 
   /** The props of a sortable `SortTh`; `kind` decides which direction the column starts with. */
   col(key: string, kind: SortKind = 'text'): { key: string; kind: SortKind; sort: string; dir: SortDir; onsort: (next: SortState) => void } {
+    this.kinds[key] = kind;
     return { key, kind, sort: this.sort, dir: this.dir, onsort: (n) => this.set(n) };
   }
 
@@ -37,8 +40,8 @@ export class TableSort {
     return nextSortState({ sort: this.sort, dir: this.dir }, key, kind);
   }
 
-  /** The rows in the chosen order: text without regard to case, a missing value last, ties by `tie`. */
+  /** The rows in the chosen order: text without regard to case, a missing value (null, a dash) last, ties by `tie`; columns of kind bytes, duration, percent, version or date are compared by value. */
   apply<T>(rows: readonly T[], value: (row: T, key: string) => string | number | null | undefined, tie?: (row: T) => string): T[] {
-    return sortRows(rows, { sort: this.sort, dir: this.dir }, value, tie);
+    return sortRows(rows, { sort: this.sort, dir: this.dir }, value, tie, this.kinds);
   }
 }

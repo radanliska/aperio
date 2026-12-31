@@ -37,6 +37,9 @@
 # (APERIO_E2E_AUTH_NOLOGIN_PORT) and with --dev-auth 9631 (APERIO_E2E_AUTH_LOGIN_PORT, cluster list hidden) and 9634 (APERIO_E2E_AUTH_PUBLIC_PORT, public list); cluster-auth-real:
 # ap-server 9632 (APERIO_E2E_REAL_AUTH_SERVER_PORT) and, when it answers, an Elasticsearch without
 # security on http://localhost:9203 (APERIO_E2E_OPEN_ES_URL); real-screens: ap-server 9633 (APERIO_E2E_REAL_SCREENS_SERVER_PORT).
+# oidc: the mock identity provider ap-mockidp on 127.0.0.1:9660 (APERIO_E2E_OIDC_IDP_PORT) and ap-server on 9661 (APERIO_E2E_OIDC_APP_PORT),
+# which the browser opens as http://localhost:9661 so the two are different sites (SameSite is real).
+# local-login: mock C 9622 and ap-server with a local account 9670; proxy-login: mock C 9622 and two ap-servers 9671 (trusts 127.0.0.1) and 9672 (does not).
 # restricted: four mocks of accounts with partial rights (A 9640: no cluster privilege, B 9641: cluster monitor, C 9642: ReadonlyREST-like
 # refusals with 401, D 9643: an account whose _cat/nodes and _cluster/health are refused) and ap-server --dev-auth 9650.
 #
@@ -60,6 +63,8 @@ OFF="${APERIO_E2E_PORT_OFFSET:-0}"
 MOCK_PORT="${APERIO_E2E_MOCK_PORT:-$((OFF + 9600))}"
 SERVER_PORT="${APERIO_E2E_SERVER_PORT:-$((OFF + 9610))}"
 REAL_PORT="${APERIO_E2E_REAL_SERVER_PORT:-$((OFF + 9611))}"
+OIDC_IDP_PORT="${APERIO_E2E_OIDC_IDP_PORT:-$((OFF + 9660))}"
+OIDC_APP_PORT="${APERIO_E2E_OIDC_APP_PORT:-$((OFF + 9661))}"
 AUTH_MOCK_A_PORT="${APERIO_E2E_AUTH_MOCK_A_PORT:-$((OFF + 9620))}"
 AUTH_MOCK_B_PORT="${APERIO_E2E_AUTH_MOCK_B_PORT:-$((OFF + 9621))}"
 AUTH_MOCK_C_PORT="${APERIO_E2E_AUTH_MOCK_C_PORT:-$((OFF + 9622))}"
@@ -76,6 +81,7 @@ REAL_AUTH_PORT="${APERIO_E2E_REAL_AUTH_SERVER_PORT:-$((OFF + 9632))}"
 REAL_SCREENS_PORT="${APERIO_E2E_REAL_SCREENS_SERVER_PORT:-$((OFF + 9633))}"
 OPEN_ES_URL="${APERIO_E2E_OPEN_ES_URL:-http://localhost:9203}"
 MOCK_BIN="${ROOT}/target/release/ap-mockes"
+MOCKIDP_BIN="${ROOT}/target/release/ap-mockidp"
 SERVER_BIN="${ROOT}/target/release/ap-server"
 # Exactly 32 bytes, base64: fixed so a restarted ap-server accepts the old session cookie.
 SESSION_KEY="$(printf 'e2e-fixed-session-key-32-bytes!!' | base64)"
@@ -108,7 +114,8 @@ done
 #   NOT_IN_FULL_RUN: spec files that a plain run does not execute, with the reason.
 #     readme-screenshots, site-screenshots  image generators, run only with --only (they rewrite docs/img)
 #     detail-real, overview-real, cluster-auth-real, real-screens  need the docker dev stack, run only with --real
-NOT_IN_FULL_RUN=(readme-screenshots site-screenshots detail-real overview-real cluster-auth-real real-screens)
+#     oidc-keycloak  needs the Keycloak of docker/compose.oidc.yaml on 8180, runs with --real (skipped when Keycloak is down) or --only
+NOT_IN_FULL_RUN=(readme-screenshots site-screenshots detail-real overview-real cluster-auth-real real-screens oidc-keycloak)
 check_spec_coverage() {
   local code f name missing=() x
   code="$(grep -vE '^[[:space:]]*#' "${BASH_SOURCE[0]}")"
@@ -331,8 +338,8 @@ if [[ "${BUILD}" == 1 ]]; then
   echo ">> building the frontend (web/dist)"
   [[ -d web/node_modules ]] || npm --prefix web ci
   npm --prefix web run build > "${WORK}/build-web.log" 2>&1 || { tail -20 "${WORK}/build-web.log"; exit 1; }
-  echo ">> building ap-mockes and ap-server (release, embeds web/dist)"
-  cargo build --release -p ap-mockes -p ap-server 2> "${WORK}/build-cargo.log" || { tail -30 "${WORK}/build-cargo.log"; exit 1; }
+  echo ">> building ap-mockes, ap-server and ap-mockidp (release, embeds web/dist)"
+  cargo build --release -p ap-mockes -p ap-server -p ap-mockidp 2> "${WORK}/build-cargo.log" || { tail -30 "${WORK}/build-cargo.log"; exit 1; }
 fi
 [[ -x "${MOCK_BIN}" && -x "${SERVER_BIN}" ]] || { echo "release binaries are missing: run without --skip-build" >&2; exit 1; }
 
@@ -475,6 +482,7 @@ MOCK_EXTRA="${SMALL}" group credential-save 10s
 group memory 10s
 group grid-memory 10s
 group overview-perf 10s
+group console-perf 10s
 group grid 10s
 group overview 10s
 group overview-filters 10s
@@ -491,11 +499,15 @@ MOCK_EXTRA="${SMALL} --mixed-nodes" group filter-all-columns 10s
 MOCK_EXTRA="${SMALL}" group zone-filter 10s
 group node-type-perf 10s
 MOCK_EXTRA="${SMALL}" group cat-recovery 10s
+# Numbers, IPs and versions of the generic Cat tables sort by value, not as text.
+MOCK_EXTRA="${SMALL}" group typed-sort 10s
 # Cluster settings editor (backlog item 5): a small mock is enough (it lists about 900 settings regardless).
 MOCK_EXTRA="--indices 300 --nodes 12" group cluster-settings 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group cluster-settings-perf 10s
 # First load of the Overview on a slow cluster: the mock holds back `_cat/shards` for 4 s.
 APERIO_MOCK_READ_DELAY_MS="_cat/shards=4000" MOCK_EXTRA="--indices 300 --nodes 12" group load-progress 10s
+# Stale-while-revalidate: a snapshot refresh takes 2.5 s; a later visit shows the old data at once and swaps in the new.
+APERIO_MOCK_READ_DELAY_MS="_cat/shards=2500" MOCK_EXTRA="--indices 300 --nodes 12" group stale-while-revalidate 2s
 # Honest progress of the slow reads: the health check runs its checks in groups (each held back a little), the force merge advisor waits on the ILM explain, the search statistics on the node statistics.
 APERIO_MOCK_READ_DELAY_MS="_cluster/pending_tasks=700,_license=700,_migration/deprecations=700,_ilm/explain=2500,_nodes/stats/indices/search=1800" MOCK_EXTRA="--indices 300 --nodes 12" group work-progress 10s
 APERIO_MOCK_READ_DELAY_MS="_cluster/pending_tasks=700,_license=700,_migration/deprecations=700,_ilm/explain=2500,_nodes/stats/indices/search=1800" MOCK_EXTRA="--indices 300 --nodes 12" group axe 10s
@@ -525,6 +537,8 @@ group_theme_dark
 MOCK_EXTRA="--indices 300 --nodes 12" group diagnostics 10s
 # The REST console (backlog item 17): the mock answers the console helpers (echo, sizes, statuses, warnings).
 MOCK_EXTRA="--indices 300 --nodes 12" group console 10s
+# Autocomplete in the REST console: path names, body keys from the catalog, field names from the mock mapping of explorer-demo.
+MOCK_EXTRA="--indices 300 --nodes 12" group console-complete 10s
 # Aliases (backlog item 19): 250 synthetic aliases, two indices each (the first is the write index).
 MOCK_EXTRA="--indices 300 --nodes 12 --aliases 250" group aliases 10s
 # The Analysis screen (backlog item 22): the mock implements _analyze and the analysis settings of logs-* indices.
@@ -542,9 +556,15 @@ MOCK_EXTRA="--indices 300 --nodes 12" group templates 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group datastreams 10s
 # Assign indices to a data stream (the mock serves _data_stream/_modify) and the ILM policy field of the index settings editor.
 MOCK_EXTRA="--indices 300 --nodes 12" group datastreams-assign 10s
+# Cross-links: a name in a table opens the detail of that item (data stream backing indices, template, ILM policy).
+MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group cross-links 10s
 # The Data explorer: the mock serves 1,000 deterministic documents for every explorer-* index (in memory, fresh per group).
 MOCK_EXTRA="--indices 300 --nodes 12" group data-explorer 10s
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group ilm-settings-edit 10s
+# ILM > Indices "only unmanaged", roll over and delete of a data stream, and the bulk ILM policy change with its impact preview.
+MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group ilm-only-unmanaged 10s
+MOCK_EXTRA="--indices 300 --nodes 12" group datastreams-rollover-delete 10s
+MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --ilm-by-age" group ilm-bulk 10s
 # Capacity planner: the mock's nodes are tiered by default; the ILM-managed indices get a phase that follows their age.
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --ilm-by-age" group capacity 10s
 MOCK_EXTRA="--indices 300 --nodes 12" group nodes-watermarks 10s
@@ -552,6 +572,8 @@ MOCK_EXTRA="--indices 300 --nodes 12" group nodes-watermarks 10s
 group node-shards 10s
 # Repositories and snapshots (backlog item 21): the mock seeds the repositories ap-fs (14 snapshots) and ap-s3; a snapshot or restore started in the test runs 30 s.
 MOCK_EXTRA="--indices 300 --nodes 12" group snapshots 10s
+# Snapshot lifecycle policies (the Policies tab of Snapshots): the mock seeds nightly, hourly-logs, and weekly-archive; writes change its state.
+MOCK_EXTRA="--indices 300 --nodes 12" group slm 10s
 MOCK_EXTRA="${SMALL} --relocating 300 --planned 400" group relocating-hints 10s
 MOCK_EXTRA="--indices 300 --nodes 12 --relocating 0 --desired-balance not-found" group relocating-states 10s
 # Browser notifications when a long action ends: the Notification API is a recording stub, the end of a relocation is the mock's answer with no active recovery.
@@ -634,6 +656,8 @@ fi
 group events 1s \
   APERIO_E2E_MOCK="${MOCK_URL}" APERIO_E2E_BACKEND="http://127.0.0.1:${SERVER_PORT}" \
   APERIO_E2E_RESTART_CMD="${WORK}/app-server.sh"
+
+group events-kinds 5s
 
 # ---------------------------------------------------------------- authentication modes per cluster
 # Three small mocks (A: elastic/changeme, B: other/otherpass, C: open) and two fresh servers:
@@ -744,6 +768,154 @@ group_cluster_auth() {
   stop_auth_mock d
 }
 group_cluster_auth
+
+# OpenID Connect sign-in: the mock identity provider on 127.0.0.1 and ap-server (opened as localhost, so another site) with one mock ES.
+group_oidc() {
+  wanted oidc || return 0
+  echo ">> oidc.spec.ts (ap-mockidp on 127.0.0.1:${OIDC_IDP_PORT}, ap-server opened as localhost:${OIDC_APP_PORT})"
+  [[ -x "${MOCKIDP_BIN}" ]] || { echo "ap-mockidp is missing: run without --skip-build" >&2; return 1; }
+  MOCK_EXTRA="--indices 200 --nodes 6" start_mock oidc
+  require_free "${OIDC_IDP_PORT}" APERIO_E2E_OIDC_IDP_PORT
+  "${MOCKIDP_BIN}" --listen "127.0.0.1:${OIDC_IDP_PORT}" --public-host 127.0.0.1 --client-id aperio --client-secret e2e-secret \
+    --redirect-uri "http://localhost:${OIDC_APP_PORT}/api/auth/oidc/callback" > "${WORK}/oidc-idp.log" 2>&1 &
+  echo $! > "${WORK}/oidc-idp.pid"
+  wait_http "http://127.0.0.1:${OIDC_IDP_PORT}/.well-known/openid-configuration" "the mock identity provider"
+  cat > "${WORK}/oidc.toml" <<EOF
+[server]
+listen = "127.0.0.1:${OIDC_APP_PORT}"
+
+# The login screen comes first (the cluster list is public by default).
+[ui]
+public_cluster_list = false
+
+[auth]
+provider = "oidc"
+
+[auth.oidc]
+issuer = "http://127.0.0.1:${OIDC_IDP_PORT}"
+client_id = "aperio"
+client_secret = "e2e-secret"
+external_url = "http://localhost:${OIDC_APP_PORT}"
+display_name = "Mock IdP"
+logout_redirect = true
+
+[[clusters]]
+id = "mock"
+name = "Mock"
+url = "http://127.0.0.1:${MOCK_PORT}"
+auth = "basic"
+EOF
+  start_server "${WORK}/oidc.toml" "${OIDC_APP_PORT}" oidc "--insecure-cookies"
+  run_spec oidc oidc.spec.ts APERIO_E2E_URL="http://localhost:${OIDC_APP_PORT}/" APERIO_E2E_IDP="http://127.0.0.1:${OIDC_IDP_PORT}"
+  stop_server oidc
+  if [[ -f "${WORK}/oidc-idp.pid" ]]; then kill_pid "$(cat "${WORK}/oidc-idp.pid")"; fi
+  rm -f "${WORK}/oidc-idp.pid"
+  stop_mock
+}
+group_oidc
+
+
+# oidc-keycloak: the OpenID Connect sign-in against a REAL Keycloak (docker/compose.oidc.yaml) in a real browser. Runs with --real
+# when Keycloak answers on 8180, or on request with --only oidc-keycloak. The application is on the fixed port 9110 of
+# docker/oidc/aperio.oidc.toml (the realm registers that redirect address).
+group_oidc_keycloak() {
+  if [[ ${#ONLY[@]} -gt 0 ]]; then wanted_real oidc-keycloak || return 0; else [[ "${REAL}" == 1 ]] || return 0; fi
+  local kc="${APERIO_E2E_KEYCLOAK_URL:-http://localhost:8180}"
+  if ! curl -fsS -m 5 -o /dev/null "${kc}/realms/aperio/.well-known/openid-configuration" 2>/dev/null; then
+    echo ">> oidc-keycloak: ${kc} is not reachable (docker compose -f docker/compose.oidc.yaml up -d), skipped"
+    printf '%s\t%s\t0\t0\t0\t0\t0\n' "oidc-keycloak" "SKIP" >> "${SUMMARY}"
+    return 0
+  fi
+  echo ">> oidc-keycloak.spec.ts (Keycloak ${kc}, ap-server on localhost:9110)"
+  start_server "${ROOT}/docker/oidc/aperio.oidc.toml" 9110 oidc-keycloak "--insecure-cookies"
+  run_spec oidc-keycloak oidc-keycloak.spec.ts APERIO_E2E_URL="http://localhost:9110/" APERIO_E2E_KEYCLOAK="${kc}"
+  stop_server oidc-keycloak
+}
+group_oidc_keycloak
+
+
+# ---------------------------------------------------------------- Application login: local accounts, trusted proxy
+# Local accounts: `[auth] provider = "local"` with one account whose Argon2id hash `ap-server hash-password` made just now.
+group_local_login() {
+  wanted local-login || return 0
+  local port=$((OFF + 9670)) pass="e2e-local-secret" hash
+  echo ">> local-login.spec.ts (fresh mock, ap-server with a local account)"
+  start_auth_mock c "${AUTH_MOCK_C_PORT}" APERIO_E2E_AUTH_MOCK_C_PORT
+  hash="$(printf '%s\n' "${pass}" | "${SERVER_BIN}" hash-password)"
+  cat > "${WORK}/local-login.toml" <<EOF
+[server]
+listen = "127.0.0.1:${port}"
+
+[cache]
+refresh_interval = "2s"
+
+[ui]
+public_cluster_list = false
+
+[auth]
+provider = "local"
+
+[[auth.local.users]]
+name = "erin"
+password_hash = "${hash}"
+
+[[clusters]]
+id = "open"
+name = "Open mock"
+url = "http://127.0.0.1:${AUTH_MOCK_C_PORT}"
+auth = "none"
+EOF
+  start_server "${WORK}/local-login.toml" "${port}" local-login "--insecure-cookies"
+  run_spec local-login local-login.spec.ts APERIO_E2E_URL="http://127.0.0.1:${port}/" \
+    APERIO_E2E_LOCAL_USER=erin APERIO_E2E_LOCAL_PASS="${pass}"
+  stop_server local-login
+  stop_auth_mock c
+}
+group_local_login
+
+# Trusted proxy: the browser plays the proxy (the peer is 127.0.0.1, listed in trusted_proxies); a second server lists only
+# 192.0.2.1, so the same header reaches it from a peer it does not trust.
+write_proxy_login_config() { # port trusted-peer
+  cat > "${WORK}/proxy-login-$1.toml" <<EOF
+[server]
+listen = "127.0.0.1:$1"
+
+[cache]
+refresh_interval = "2s"
+
+[ui]
+public_cluster_list = false
+
+[auth]
+provider = "proxy"
+
+[auth.proxy]
+trusted_proxies = ["$2"]
+logout_url = "/oauth2/sign_out"
+
+[[clusters]]
+id = "open"
+name = "Open mock"
+url = "http://127.0.0.1:${AUTH_MOCK_C_PORT}"
+auth = "none"
+EOF
+}
+group_proxy_login() {
+  wanted proxy-login || return 0
+  local port=$((OFF + 9671)) port2=$((OFF + 9672))
+  echo ">> proxy-login.spec.ts (fresh mock, two ap-servers with the proxy provider)"
+  start_auth_mock c "${AUTH_MOCK_C_PORT}" APERIO_E2E_AUTH_MOCK_C_PORT
+  write_proxy_login_config "${port}" 127.0.0.1
+  write_proxy_login_config "${port2}" 192.0.2.1
+  start_server "${WORK}/proxy-login-${port}.toml" "${port}" proxy-login "--insecure-cookies"
+  start_server "${WORK}/proxy-login-${port2}.toml" "${port2}" proxy-login-distrusted "--insecure-cookies"
+  run_spec proxy-login proxy-login.spec.ts APERIO_E2E_URL="http://127.0.0.1:${port}/" \
+    APERIO_E2E_DISTRUSTED_URL="http://127.0.0.1:${port2}/"
+  stop_server proxy-login
+  stop_server proxy-login-distrusted
+  stop_auth_mock c
+}
+group_proxy_login
 
 # ---------------------------------------------------------------- Search analysis, cluster switcher, tab sessions, branding, menu groups
 # Search analysis: one fresh mock and two servers, one without and one with `[search_analysis] slowlog_index = "slowlog-demo"`.
@@ -1135,6 +1307,7 @@ echo
 echo "Key numbers (JS heap, long tasks, frame times, latencies):"
 key memory 'JS heap:|frame time while scrolling|long tasks|time to first rows|DOM nodes'
 key overview-perf 'overview '
+key console-perf 'console-perf'
 key grid-memory 'JS heap:|frame time during pan|canvas draw cost|long tasks \(>50 ms\) during zoom|time to first complete paint|held data peak'
 key node-type-perf 'grid request latency|slice, |aggregate K|JS heap after|long tasks'
 key node-shards 'node shards '

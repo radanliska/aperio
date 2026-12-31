@@ -12,6 +12,12 @@
 //! - When ES fails (down, overloaded) the previous snapshot keeps being served for up to
 //!   `stale_factor` intervals. A 401/403 never serves stale data and drops the snapshot.
 //! - A snapshot nobody asked for during `idle_intervals` intervals is released.
+//! - Stale-while-revalidate ([`ClusterCache::get_swr`]): a snapshot past its interval but younger
+//!   than `max_stale` is served at once while ONE background task refreshes it (single-flight, run
+//!   by a reader, so an idle cache never refreshes on its own). A mutation ([`ClusterCache::invalidate`])
+//!   makes the snapshot unservable, stale or not: the next read waits for a snapshot fetched after
+//!   the change. A failed refresh keeps the stale snapshot until `max_stale`, is counted, and
+//!   marks the data as coming from an unreachable cluster.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -77,6 +83,10 @@ pub struct CacheSettings {
     pub stale_factor: u32,
     /// A snapshot is released after this many intervals without a request.
     pub idle_intervals: u32,
+    /// Hard limit on the age of a snapshot that is served while a refresh runs or fails
+    /// (`cache.max_stale_secs`). Zero turns stale-while-revalidate off: a read past the interval
+    /// waits for the refresh, and a failed refresh is covered for `stale_factor` intervals only.
+    pub max_stale: Duration,
 }
 
 impl Default for CacheSettings {
@@ -85,6 +95,7 @@ impl Default for CacheSettings {
             refresh_interval: Duration::from_secs(10),
             stale_factor: 3,
             idle_intervals: 6,
+            max_stale: Duration::ZERO,
         }
     }
 }
@@ -93,18 +104,109 @@ impl CacheSettings {
     pub fn from_config(cache: &ap_config::CacheConfig) -> Self {
         Self {
             refresh_interval: cache.refresh_interval,
+            max_stale: Duration::from_secs(u64::from(cache.max_stale_secs)),
             ..Self::default()
         }
     }
 
+    /// A snapshot is kept at least as long as it may be served stale, so the first visit after a
+    /// pause is answered from memory.
     fn idle_after(&self) -> Duration {
-        self.refresh_interval * self.idle_intervals.max(1)
+        (self.refresh_interval * self.idle_intervals.max(1)).max(self.max_stale)
     }
 
+    /// How old a snapshot may be and still be served after a failed refresh.
     fn stale_limit(&self) -> Duration {
-        self.refresh_interval * self.stale_factor.max(1)
+        (self.refresh_interval * self.stale_factor.max(1)).max(self.max_stale)
+    }
+
+    fn swr(&self) -> bool {
+        !self.max_stale.is_zero()
     }
 }
+
+/// How current the data of an answer is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataState {
+    /// Within its interval, or fetched for this request.
+    Fresh,
+    /// An older snapshot, served while a background refresh runs.
+    Refreshing,
+    /// An older snapshot, and the last refresh failed: the cluster cannot be reached (or answers
+    /// with errors). Kept until `max_stale`.
+    Unreachable,
+}
+
+impl DataState {
+    /// The value of the `X-Aperio-Data-State` header.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DataState::Fresh => "fresh",
+            DataState::Refreshing => "refreshing",
+            DataState::Unreachable => "unreachable",
+        }
+    }
+}
+
+/// A snapshot and how current it is.
+pub struct Served {
+    pub snapshot: Arc<ClusterSnapshot>,
+    pub state: DataState,
+}
+
+/// The last failed refresh (what Diagnostics shows; no message text, which may name hosts).
+#[derive(Debug, Clone)]
+pub struct RefreshFailure {
+    /// Short class of the error (`timeout`, `connection`, `http_5xx`, ...), see
+    /// [`crate::debug::error_category`].
+    pub category: String,
+    /// Seconds since it happened.
+    pub age_secs: u64,
+}
+
+/// Counters of the stale-while-revalidate path of one cache (Diagnostics).
+#[derive(Debug, Clone, Default)]
+pub struct SwrCounters {
+    /// Answers given from a snapshot past its interval.
+    pub stale_served: u64,
+    /// Refreshes started in the background.
+    pub background_refreshes: u64,
+    /// Refresh attempts that failed (background or not), since the cache was created.
+    pub refresh_failures: u64,
+    /// Reads that had to wait for a refresh (nothing servable: first load, a mutation, hard limit).
+    pub waited: u64,
+    /// The last failure while it is still the latest outcome.
+    pub last_failure: Option<RefreshFailure>,
+}
+
+struct FailureNote {
+    category: String,
+    at: Instant,
+}
+
+/// Clears `bg_running` when the background task ends, also when it is aborted or panics.
+struct BackgroundGuard(Arc<ClusterCache>);
+
+impl Drop for BackgroundGuard {
+    fn drop(&mut self) {
+        self.0.bg_running.store(false, Ordering::Release);
+    }
+}
+
+/// Short class of a failed refresh for Diagnostics: the transport category, else `http_<status>`.
+pub(crate) fn failure_category(error: &EsError) -> String {
+    if let Some(category) = crate::debug::error_category(error) {
+        return category.to_owned();
+    }
+    match error.failure() {
+        Some(failure) => format!("http_{}", failure.status),
+        None => "error".to_owned(),
+    }
+}
+
+/// A background refresh that takes longer than this is abandoned (the old snapshot then ages out
+/// at `max_stale`).
+const BACKGROUND_CAP: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 struct Gate {
@@ -136,6 +238,21 @@ pub struct ClusterCache {
     hub: Arc<EventHub>,
     /// What the build in flight is doing (read by the loading text, see [`BuildProgress`]).
     progress: BuildProgress,
+    /// Bumped by [`ClusterCache::invalidate`]. A snapshot is current (fresh or servable stale)
+    /// only while `snapshot_gen` equals it: the snapshot was fetched after the last change.
+    inv_gen: AtomicU64,
+    /// `inv_gen` at the start of the fetch that produced `current` (stored after the swap).
+    snapshot_gen: AtomicU64,
+    /// Milliseconds since `epoch` at which the fetch that produced `current` started.
+    snapshot_at_ms: AtomicU64,
+    /// A background refresh is queued or running (single-flight of the background path).
+    bg_running: AtomicBool,
+    stale_served: AtomicU64,
+    background_refreshes: AtomicU64,
+    refresh_failures: AtomicU64,
+    waited: AtomicU64,
+    /// The last refresh failed and none has succeeded since.
+    failure: Mutex<Option<FailureNote>>,
 }
 
 impl ClusterCache {
@@ -158,6 +275,15 @@ impl ClusterCache {
             force: AtomicBool::new(false),
             hub,
             progress: BuildProgress::default(),
+            inv_gen: AtomicU64::new(0),
+            snapshot_gen: AtomicU64::new(0),
+            snapshot_at_ms: AtomicU64::new(0),
+            bg_running: AtomicBool::new(false),
+            stale_served: AtomicU64::new(0),
+            background_refreshes: AtomicU64::new(0),
+            refresh_failures: AtomicU64::new(0),
+            waited: AtomicU64::new(0),
+            failure: Mutex::new(None),
         }
     }
 
@@ -202,11 +328,141 @@ impl ClusterCache {
             ap_debug::note_cache("hit");
             return Ok(s);
         }
+        self.refresh(auth).await
+    }
+
+    /// Like [`ClusterCache::get`], but a snapshot past its interval and younger than `max_stale`
+    /// is answered at once while one background task refreshes it under `auth` (the identity of
+    /// this caller; the task owns a copy and stores nothing else). Waits for a refresh only when
+    /// nothing servable is held: the first load, after a mutation, past `max_stale`, or with
+    /// `max_stale` off. The state says whether the answer is current, being refreshed, or old
+    /// because the cluster cannot be reached.
+    pub async fn get_swr(self: &Arc<Self>, auth: &BasicAuth) -> Result<Served, EsError> {
+        self.last_access_ms.store(self.now_ms(), Ordering::Relaxed);
+        if let Some(snapshot) = self.fresh() {
+            ap_debug::note_cache("hit");
+            return Ok(Served {
+                snapshot,
+                state: self.state_of_current(),
+            });
+        }
+        if let Some(snapshot) = self.servable_stale() {
+            self.stale_served.fetch_add(1, Ordering::Relaxed);
+            ap_debug::note_cache("stale");
+            self.start_background(auth);
+            return Ok(Served {
+                snapshot,
+                state: self.state_of_current(),
+            });
+        }
+        self.waited.fetch_add(1, Ordering::Relaxed);
+        let snapshot = self.refresh(auth).await?;
+        Ok(Served {
+            snapshot,
+            state: self.state_of_current(),
+        })
+    }
+
+    /// `Unreachable` while the last refresh failed, else `Fresh`.
+    fn state_of_current(&self) -> DataState {
+        if self.failing() {
+            DataState::Unreachable
+        } else if self.fresh_until_ms.load(Ordering::Acquire) > self.now_ms() {
+            DataState::Fresh
+        } else {
+            DataState::Refreshing
+        }
+    }
+
+    fn failing(&self) -> bool {
+        self.failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    /// The snapshot, when it was fetched after the last change and is younger than `max_stale`.
+    fn servable_stale(&self) -> Option<Arc<ClusterSnapshot>> {
+        if !self.settings.swr() || !self.current_generation() {
+            return None;
+        }
+        let age_ms = self
+            .now_ms()
+            .saturating_sub(self.snapshot_at_ms.load(Ordering::Acquire));
+        if Duration::from_millis(age_ms) >= self.settings.max_stale {
+            return None;
+        }
+        self.current.load_full()
+    }
+
+    /// True while `current` was fetched after the last [`ClusterCache::invalidate`].
+    fn current_generation(&self) -> bool {
+        self.snapshot_gen.load(Ordering::Acquire) == self.inv_gen.load(Ordering::Acquire)
+    }
+
+    /// Starts the one background refresh, unless one runs already.
+    fn start_background(self: &Arc<Self>, auth: &BasicAuth) {
+        if self.bg_running.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.background_refreshes.fetch_add(1, Ordering::Relaxed);
+        let guard = BackgroundGuard(Arc::clone(self));
+        let cache = Arc::clone(self);
+        let auth = auth.clone();
+        tokio::spawn(ap_debug::with_current(async move {
+            let _guard = guard;
+            if cache.fresh().is_some() {
+                return;
+            }
+            if tokio::time::timeout(BACKGROUND_CAP, cache.refresh(&auth))
+                .await
+                .is_err()
+            {
+                cache.note_failure("timeout");
+                tracing::warn!("background snapshot refresh abandoned after the cap");
+            }
+        }));
+    }
+
+    fn note_failure(&self, category: &str) {
+        self.refresh_failures.fetch_add(1, Ordering::Relaxed);
+        *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(FailureNote {
+            category: category.to_owned(),
+            at: Instant::now(),
+        });
+    }
+
+    /// What the stale-while-revalidate path did so far (Diagnostics).
+    pub fn counters(&self) -> SwrCounters {
+        let last_failure = self
+            .failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|f| RefreshFailure {
+                category: f.category.clone(),
+                age_secs: f.at.elapsed().as_secs(),
+            });
+        SwrCounters {
+            stale_served: self.stale_served.load(Ordering::Relaxed),
+            background_refreshes: self.background_refreshes.load(Ordering::Relaxed),
+            refresh_failures: self.refresh_failures.load(Ordering::Relaxed),
+            waited: self.waited.load(Ordering::Relaxed),
+            last_failure,
+        }
+    }
+
+    /// Refreshes under the single-flight gate (or shares the outcome of the attempt that was
+    /// running), whether or not the snapshot is stale.
+    async fn refresh(&self, auth: &BasicAuth) -> Result<Arc<ClusterSnapshot>, EsError> {
         let seen = self.attempts.load(Ordering::Acquire);
         let waited = ap_debug::on().then(std::time::Instant::now);
         let mut gate = self.gate.lock().await;
-        if self.attempts.load(Ordering::Acquire) != seen {
-            // Somebody refreshed while we waited for the lock: share the outcome.
+        // Somebody refreshed while we waited for the lock: share the outcome, unless a change
+        // happened after that fetch started (then its data predates the change: fetch again).
+        if self.attempts.load(Ordering::Acquire) != seen
+            && (gate.last_error.is_some() || self.current_generation())
+        {
             ap_debug::note_cache("coalesced");
             if let Some(waited) = waited {
                 ap_debug::emit(ap_debug::Level::Debug, "snapshot", "coalesced", |f| {
@@ -237,6 +493,8 @@ impl ClusterCache {
         }
 
         let start = Instant::now();
+        // A change after this point makes the result unservable (see `inv_gen`).
+        let generation = self.inv_gen.load(Ordering::Acquire);
         // Ends the progress also when this future is dropped (the caller went away).
         let build = self.progress.begin();
         let result = self.source.fetch_tracked(auth, &self.progress).await;
@@ -251,8 +509,12 @@ impl ClusterCache {
                 gate.last_error = None;
                 gate.snapshot_start = Some(start);
                 let previous = self.current.swap(Some(Arc::clone(&snapshot)));
+                self.snapshot_at_ms.store(self.ms(start), Ordering::Release);
                 self.fresh_until_ms
                     .store(self.ms(start + self.ttl(duration)), Ordering::Release);
+                // After the swap: a reader that sees this generation sees (at least) this snapshot.
+                self.snapshot_gen.store(generation, Ordering::Release);
+                *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 tracing::debug!(
                     version = snapshot.version,
                     duration_ms = duration.as_millis() as u64,
@@ -287,6 +549,7 @@ impl ClusterCache {
                         f.u("status", u64::from(failure.status));
                     }
                 });
+                self.note_failure(&failure_category(&error));
                 gate.last_error = Some(error);
                 self.attempts.fetch_add(1, Ordering::Release);
                 self.outcome(&gate)
@@ -346,6 +609,8 @@ impl ClusterCache {
     /// Marks the snapshot stale after a mutation: the next [`ClusterCache::get`] refreshes
     /// regardless of the adaptive interval, and a running event driver refreshes right away.
     pub fn invalidate(&self) {
+        // First, so no reader sees `force` or a zeroed `fresh_until_ms` and an old generation.
+        self.inv_gen.fetch_add(1, Ordering::AcqRel);
         self.force.store(true, Ordering::Release);
         self.fresh_until_ms.store(0, Ordering::Release);
         self.hub.wake();
@@ -376,7 +641,8 @@ impl ClusterCache {
     }
 
     fn fresh(&self) -> Option<Arc<ClusterSnapshot>> {
-        if self.now_ms() < self.fresh_until_ms.load(Ordering::Acquire) {
+        if self.now_ms() < self.fresh_until_ms.load(Ordering::Acquire) && self.current_generation()
+        {
             self.current.load_full()
         } else {
             None
@@ -395,7 +661,11 @@ impl ClusterCache {
             let young = gate
                 .snapshot_start
                 .is_some_and(|t| t.elapsed() < self.settings.stale_limit());
-            if young && let Some(stale) = self.current.load_full() {
+            // Never after a change we made: that snapshot predates it (read-your-writes).
+            if young
+                && self.current_generation()
+                && let Some(stale) = self.current.load_full()
+            {
                 // Keep serving it without hammering ES, but never past the stale limit.
                 if let (Some(t), Some(last)) = (gate.snapshot_start, gate.last_start) {
                     let until = (last + self.settings.refresh_interval)
@@ -482,6 +752,9 @@ pub struct ClusterCacheInfo {
     pub with_snapshot: usize,
     pub subscribers: usize,
     pub snapshot: Option<SnapshotFacts>,
+    /// The stale-while-revalidate counters of all users of the cluster, added up; the failure is
+    /// the most recent one that is still the latest outcome of its cache.
+    pub swr: SwrCounters,
 }
 
 /// Facts of one snapshot, without any row of it.
@@ -621,8 +894,25 @@ impl CacheRegistry {
                     .values()
                     .filter_map(|c| c.current())
                     .max_by_key(|s| s.taken_at);
+                let mut swr = SwrCounters::default();
+                for c in users.values() {
+                    let one = c.counters();
+                    swr.stale_served += one.stale_served;
+                    swr.background_refreshes += one.background_refreshes;
+                    swr.refresh_failures += one.refresh_failures;
+                    swr.waited += one.waited;
+                    if let Some(f) = one.last_failure
+                        && swr
+                            .last_failure
+                            .as_ref()
+                            .is_none_or(|prev| f.age_secs < prev.age_secs)
+                    {
+                        swr.last_failure = Some(f);
+                    }
+                }
                 ClusterCacheInfo {
                     cluster: cluster.clone(),
+                    swr,
                     entries: users.len(),
                     with_snapshot: users.values().filter(|c| c.has_snapshot()).count(),
                     subscribers: users.values().map(|c| c.hub.subscriber_count()).sum(),
@@ -673,6 +963,8 @@ mod tests {
         calls: AtomicUsize,
         delay: Duration,
         fail: Mutex<Option<EsError>>,
+        /// The user names the fetches ran under, in order.
+        users: Mutex<Vec<String>>,
     }
 
     impl Fake {
@@ -681,7 +973,12 @@ mod tests {
                 calls: AtomicUsize::new(0),
                 delay,
                 fail: Mutex::new(None),
+                users: Mutex::new(Vec::new()),
             })
+        }
+
+        fn users(&self) -> Vec<String> {
+            self.users.lock().expect("lock").clone()
         }
 
         fn calls(&self) -> usize {
@@ -696,10 +993,11 @@ mod tests {
     impl SnapshotSource for Fake {
         fn fetch<'a>(
             &'a self,
-            _auth: &'a BasicAuth,
+            auth: &'a BasicAuth,
         ) -> Pin<Box<dyn Future<Output = Result<ClusterSnapshot, EsError>> + Send + 'a>> {
             Box::pin(async move {
                 self.calls.fetch_add(1, Ordering::SeqCst);
+                self.users.lock().expect("lock").push(auth.username.clone());
                 tokio::time::sleep(self.delay).await;
                 match self.fail.lock().expect("lock").clone() {
                     Some(e) => Err(e),
@@ -1054,5 +1352,308 @@ mod tests {
             Arc::ptr_eq(&kept, &again),
             "the subscribed entry was evicted"
         );
+    }
+
+    // ---- stale-while-revalidate ----
+
+    fn swr_settings(interval_secs: u64, max_stale_secs: u64) -> CacheSettings {
+        CacheSettings {
+            refresh_interval: Duration::from_secs(interval_secs),
+            max_stale: Duration::from_secs(max_stale_secs),
+            ..CacheSettings::default()
+        }
+    }
+
+    /// Lets spawned tasks run and the paused clock move by `by`.
+    async fn settle(by: Duration) {
+        tokio::task::yield_now().await;
+        tokio::time::advance(by).await;
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stale_snapshot_is_served_at_once_and_refreshed_once_in_the_background() {
+        let fake = Fake::new(Duration::from_millis(200));
+        let cache = Arc::new(ClusterCache::with_source(
+            fake.clone(),
+            swr_settings(10, 60),
+        ));
+        // The first load has nothing to serve: it waits.
+        let first = cache.get_swr(&auth()).await.expect("first");
+        assert_eq!((first.snapshot.version, first.state), (1, DataState::Fresh));
+        tokio::time::advance(Duration::from_secs(15)).await;
+
+        // A burst of readers past the interval: all answered at once from the old snapshot.
+        let started = Instant::now();
+        let mut tasks = Vec::new();
+        for _ in 0..30 {
+            let cache = Arc::clone(&cache);
+            tasks.push(tokio::spawn(async move { cache.get_swr(&auth()).await }));
+        }
+        for t in tasks {
+            let served = t.await.expect("join").expect("served");
+            assert_eq!(served.snapshot.version, 1, "the old snapshot");
+            assert_eq!(served.state, DataState::Refreshing);
+        }
+        assert!(
+            started.elapsed() < Duration::from_millis(50),
+            "readers did not wait for the refresh"
+        );
+        // ONE refresh runs; when it lands the next read has the new snapshot.
+        settle(Duration::from_millis(300)).await;
+        assert_eq!(fake.calls(), 2, "never two refreshes at once");
+        let next = cache.get_swr(&auth()).await.expect("next");
+        assert_eq!((next.snapshot.version, next.state), (2, DataState::Fresh));
+        let c = cache.counters();
+        assert_eq!(
+            (c.stale_served, c.background_refreshes, c.waited),
+            (30, 1, 1)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reader_holds_one_snapshot_while_the_refresh_swaps_in_another() {
+        let fake = Fake::new(Duration::from_millis(100));
+        let cache = Arc::new(ClusterCache::with_source(fake, swr_settings(10, 60)));
+        let held = cache.get_swr(&auth()).await.expect("first").snapshot;
+        tokio::time::advance(Duration::from_secs(15)).await;
+        let stale = cache.get_swr(&auth()).await.expect("stale").snapshot;
+        assert!(Arc::ptr_eq(&held, &stale));
+        settle(Duration::from_millis(200)).await;
+        // The window being built from `held` is unaffected, the new reads see the new version.
+        assert_eq!(held.version, 1);
+        let fresh = cache.get_swr(&auth()).await.expect("fresh").snapshot;
+        assert_eq!(fresh.version, 2);
+        // No second copy stays behind: once the readers let go, the old snapshot is freed.
+        let weak = Arc::downgrade(&held);
+        drop((held, stale));
+        assert!(weak.upgrade().is_none(), "the cache kept the old snapshot");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_snapshot_older_than_the_hard_limit_is_never_served() {
+        let fake = Fake::new(Duration::from_millis(200));
+        let cache = Arc::new(ClusterCache::with_source(
+            fake.clone(),
+            swr_settings(10, 60),
+        ));
+        cache.get_swr(&auth()).await.expect("first");
+        tokio::time::advance(Duration::from_secs(61)).await;
+        let started = Instant::now();
+        let served = cache.get_swr(&auth()).await.expect("waited");
+        assert_eq!(served.snapshot.version, 2);
+        assert_eq!(served.state, DataState::Fresh);
+        assert!(started.elapsed() >= Duration::from_millis(200), "it waited");
+        assert_eq!(cache.counters().waited, 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn swr_off_waits_as_before() {
+        let fake = Fake::new(Duration::from_millis(200));
+        let cache = Arc::new(ClusterCache::with_source(fake.clone(), swr_settings(10, 0)));
+        cache.get_swr(&auth()).await.expect("first");
+        tokio::time::advance(Duration::from_secs(15)).await;
+        let started = Instant::now();
+        let served = cache.get_swr(&auth()).await.expect("waited");
+        assert_eq!(served.snapshot.version, 2);
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        assert_eq!(cache.counters().stale_served, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failing_refresh_keeps_the_stale_snapshot_counts_and_marks_it_unreachable() {
+        let fake = Fake::new(Duration::from_millis(50));
+        let cache = Arc::new(ClusterCache::with_source(
+            fake.clone(),
+            swr_settings(10, 120),
+        ));
+        cache.get_swr(&auth()).await.expect("first");
+        fake.set_fail(Some(EsError::Unavailable("connection refused".to_owned())));
+        tokio::time::advance(Duration::from_secs(15)).await;
+
+        // The reader is not failed by the broken refresh: the old data, and the refresh runs.
+        let served = cache.get_swr(&auth()).await.expect("stale");
+        assert_eq!(served.snapshot.version, 1);
+        settle(Duration::from_millis(100)).await;
+        let c = cache.counters();
+        assert_eq!(c.refresh_failures, 1);
+        assert!(c.last_failure.is_some(), "the failure is on record");
+
+        // Still served, now marked: the cluster cannot be reached.
+        let again = cache.get_swr(&auth()).await.expect("still stale");
+        assert_eq!(again.snapshot.version, 1);
+        assert_eq!(again.state, DataState::Unreachable);
+
+        // The cluster is back: the next refresh clears the mark and the data is new.
+        fake.set_fail(None);
+        tokio::time::advance(Duration::from_secs(12)).await;
+        cache.get_swr(&auth()).await.expect("stale once more");
+        settle(Duration::from_millis(100)).await;
+        let healed = cache.get_swr(&auth()).await.expect("healed");
+        assert_eq!(
+            (healed.snapshot.version, healed.state),
+            (2, DataState::Fresh)
+        );
+        assert!(cache.counters().last_failure.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreachable_cluster_is_served_until_the_hard_limit_then_fails() {
+        let fake = Fake::new(Duration::from_millis(50));
+        let cache = Arc::new(ClusterCache::with_source(
+            fake.clone(),
+            swr_settings(10, 90),
+        ));
+        cache.get_swr(&auth()).await.expect("first");
+        fake.set_fail(Some(EsError::Unavailable("timed out".to_owned())));
+        // Readers every 12 s keep getting the old data (and each retry fails) ...
+        for _ in 0..6 {
+            tokio::time::advance(Duration::from_secs(12)).await;
+            let served = cache.get_swr(&auth()).await.expect("stale");
+            assert_eq!(served.snapshot.version, 1);
+            settle(Duration::from_millis(100)).await;
+        }
+        // ... 72 s in; at 90 s nothing is servable and the error reaches the reader.
+        tokio::time::advance(Duration::from_secs(20)).await;
+        let result = cache.get_swr(&auth()).await;
+        assert!(result.is_err(), "past the hard limit the failure is shown");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_in_the_background_drops_the_old_snapshot() {
+        let fake = Fake::new(Duration::from_millis(50));
+        let cache = Arc::new(ClusterCache::with_source(
+            fake.clone(),
+            swr_settings(10, 120),
+        ));
+        cache.get_swr(&auth()).await.expect("first");
+        fake.set_fail(Some(EsError::Forbidden(Default::default())));
+        tokio::time::advance(Duration::from_secs(15)).await;
+        cache.get_swr(&auth()).await.expect("stale one last time");
+        settle(Duration::from_millis(100)).await;
+        // The account lost its privileges: nothing is served from what it could read before.
+        assert!(!cache.has_snapshot());
+        assert!(cache.get_swr(&auth()).await.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_our_own_change_a_stale_snapshot_is_not_served() {
+        let fake = Fake::new(Duration::from_millis(200));
+        let cache = Arc::new(ClusterCache::with_source(
+            fake.clone(),
+            swr_settings(10, 120),
+        ));
+        cache.get_swr(&auth()).await.expect("first");
+        tokio::time::advance(Duration::from_secs(15)).await;
+        // Without a change the snapshot would be served stale; after one it must be refetched.
+        cache.invalidate();
+        let started = Instant::now();
+        let served = cache.get_swr(&auth()).await.expect("after the change");
+        assert_eq!(served.snapshot.version, 2, "fetched after the change");
+        assert!(started.elapsed() >= Duration::from_millis(200), "it waited");
+        assert_eq!(served.state, DataState::Fresh);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_our_own_change_a_failing_cluster_does_not_fall_back_to_the_old_snapshot() {
+        let fake = Fake::new(Duration::from_millis(50));
+        let cache = Arc::new(ClusterCache::with_source(
+            fake.clone(),
+            swr_settings(10, 120),
+        ));
+        cache.get_swr(&auth()).await.expect("first");
+        cache.invalidate();
+        fake.set_fail(Some(EsError::Unavailable("down".to_owned())));
+        // The old snapshot predates the change: an error, never a stale answer.
+        assert!(cache.get_swr(&auth()).await.is_err());
+        assert!(cache.get(&auth()).await.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refresh_that_started_before_a_change_does_not_count_as_current() {
+        let fake = Fake::new(Duration::from_secs(2));
+        let cache = Arc::new(ClusterCache::with_source(
+            fake.clone(),
+            swr_settings(10, 120),
+        ));
+        cache.get_swr(&auth()).await.expect("first");
+        tokio::time::advance(Duration::from_secs(15)).await;
+        // A background refresh starts ...
+        cache.get_swr(&auth()).await.expect("stale");
+        tokio::task::yield_now().await;
+        // ... the user changes something while it runs, and reads right after.
+        tokio::time::advance(Duration::from_millis(500)).await;
+        cache.invalidate();
+        let reader = {
+            let cache = Arc::clone(&cache);
+            tokio::spawn(async move { cache.get_swr(&auth()).await })
+        };
+        tokio::time::advance(Duration::from_secs(5)).await;
+        let served = reader.await.expect("join").expect("served");
+        // Not the snapshot of the refresh that began before the change (version 2): a newer one.
+        assert!(
+            served.snapshot.version >= 3,
+            "got {}",
+            served.snapshot.version
+        );
+        assert_eq!(fake.calls(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_refreshes_run_under_the_account_of_the_reader_and_never_loop() {
+        let registry = CacheRegistry::new(swr_settings(10, 120));
+        let alice_source = Fake::new(Duration::from_millis(50));
+        let bob_source = Fake::new(Duration::from_millis(50));
+        let alice = registry.get_or_create_with("c", "alice-key", || alice_source.clone());
+        let bob = registry.get_or_create_with("c", "bob-key", || bob_source.clone());
+        let a = BasicAuth::new("alice", "pa");
+        let b = BasicAuth::new("bob", "pb");
+        alice.get_swr(&a).await.expect("alice");
+        bob.get_swr(&b).await.expect("bob");
+        tokio::time::advance(Duration::from_secs(15)).await;
+        alice.get_swr(&a).await.expect("alice stale");
+        settle(Duration::from_millis(100)).await;
+        // Alice's refresh used Alice's account only; Bob's cache was not touched by it.
+        assert_eq!(alice_source.users(), vec!["alice", "alice"]);
+        assert_eq!(bob_source.users(), vec!["bob"]);
+        // Nobody reads for a long time: nothing refreshes by itself.
+        let (ca, cb) = (alice_source.calls(), bob_source.calls());
+        for _ in 0..20 {
+            settle(Duration::from_secs(30)).await;
+        }
+        assert_eq!((alice_source.calls(), bob_source.calls()), (ca, cb));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn data_of_one_account_is_never_served_to_another() {
+        let registry = CacheRegistry::new(swr_settings(10, 120));
+        let privileged = Fake::new(Duration::from_millis(10));
+        let restricted = Fake::new(Duration::from_millis(10));
+        let p = registry.get_or_create_with("c", "privileged", || privileged.clone());
+        let r = registry.get_or_create_with("c", "restricted", || restricted.clone());
+        p.get_swr(&BasicAuth::new("admin", "x"))
+            .await
+            .expect("admin");
+        // The restricted account has no data of its own and the cluster refuses it: no fallback
+        // to what the privileged account fetched, stale or not.
+        restricted.set_fail(Some(EsError::Forbidden(Default::default())));
+        assert!(r.get_swr(&BasicAuth::new("guest", "y")).await.is_err());
+        assert!(!r.has_snapshot());
+        tokio::time::advance(Duration::from_secs(15)).await;
+        assert!(r.get_swr(&BasicAuth::new("guest", "y")).await.is_err());
+        // Registry level: the key is (cluster, user key); a different key is a different cache.
+        assert!(!Arc::ptr_eq(&p, &r));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_idle_time_of_a_snapshot_is_at_least_the_stale_limit() {
+        let fake = Fake::new(Duration::from_millis(10));
+        let cache = Arc::new(ClusterCache::with_source(fake, swr_settings(10, 300)));
+        cache.get_swr(&auth()).await.expect("first");
+        tokio::time::advance(Duration::from_secs(120)).await;
+        assert!(!cache.release_if_idle(), "still within the stale limit");
+        tokio::time::advance(Duration::from_secs(200)).await;
+        assert!(cache.release_if_idle(), "released after the stale limit");
     }
 }

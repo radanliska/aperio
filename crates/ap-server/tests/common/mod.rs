@@ -2,6 +2,7 @@
 //! that drives the axum `Router` with `oneshot`.
 #![allow(dead_code)]
 
+pub mod real;
 pub mod sse;
 
 use std::sync::Arc;
@@ -145,6 +146,9 @@ pub struct Harness {
     /// The tab id sent as `X-Aperio-Tab` by `get`, `post`, `put`, and `delete`, like a browser tab
     /// does ([`DEFAULT_TAB`] unless a test changes it; `None` sends no header).
     pub tab: Option<String>,
+    /// The TCP peer address each request pretends to come from (what `ConnectInfo` carries in a
+    /// real server); `None` is a request without a known peer, which nothing trusts.
+    pub peer: Option<std::net::SocketAddr>,
 }
 
 /// The tab id a [`Harness`] starts with.
@@ -165,7 +169,14 @@ impl Harness {
             jar: Vec::new(),
             paths: std::collections::HashMap::new(),
             tab: Some(DEFAULT_TAB.to_owned()),
+            peer: None,
         }
+    }
+
+    /// The same harness with requests that come from `ip` (port 40000).
+    pub fn with_peer(mut self, ip: &str) -> Self {
+        self.peer = Some(std::net::SocketAddr::new(ip.parse().expect("ip"), 40000));
+        self
     }
 
     /// A harness for a server without an application login.
@@ -237,9 +248,13 @@ impl Harness {
         for (k, v) in headers {
             req = req.header(*k, *v);
         }
-        let req = req
+        let mut req = req
             .body(body.map_or_else(Body::empty, Body::from))
             .expect("request");
+        if let Some(peer) = self.peer {
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(ap_server::edge::PeerAddr(peer)));
+        }
         let resp = self.app.clone().oneshot(req).await.expect("response");
         let (parts, body) = resp.into_parts();
         let body = body.collect().await.expect("body").to_bytes().to_vec();
@@ -413,6 +428,7 @@ pub async fn has_xpack_security(port: u16) -> bool {
             base_url: format!("https://localhost:{port}"),
             insecure: true,
             ca_pem: None,
+            client_identity: None,
         },
         ap_es::ClientOptions::default(),
     )
@@ -447,6 +463,7 @@ pub async fn cat_nodes(port: u16) -> Vec<(String, String)> {
             base_url: format!("https://localhost:{port}"),
             insecure: true,
             ca_pem: None,
+            client_identity: None,
         },
         ap_es::ClientOptions::default(),
     )

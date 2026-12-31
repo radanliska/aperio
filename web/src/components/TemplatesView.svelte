@@ -40,7 +40,7 @@
     | { view: 'list' }
     | { view: 'editor'; kind: TemplateKind; name: string; mode: EditorMode; starter?: StarterKind; key: number };
 
-  let { ctx }: { ctx: ClusterContext } = $props();
+  let { ctx, arg }: { ctx: ClusterContext; arg?: string } = $props();
 
   const apiBase = untrack(() => ctx.apiBase);
   let tab = $state<TemplateKind>('composable');
@@ -59,6 +59,14 @@
   let dirty = $state(false);
   let pending = $state<(() => void) | null>(null);
   let opened = 0;
+
+  // `#/c/<id>/templates/<composable|component>:<name>` opens that template in the editor (links from other screens).
+  untrack(() => {
+    const at = arg?.indexOf(':') ?? -1;
+    const kind = arg?.slice(0, at);
+    const name = arg?.slice(at + 1);
+    if (arg && at > 0 && name && (kind === 'composable' || kind === 'component')) open(kind, name, 'edit');
+  });
 
   function open(kind: TemplateKind, name: string, mode: EditorMode, starter?: StarterKind) {
     notice = '';

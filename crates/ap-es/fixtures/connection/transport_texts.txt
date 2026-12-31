@@ -17,3 +17,6 @@ TlsUntrusted | certificate of a private CA that is not trusted (local TLS listen
 BodyBroke | answer cut short by the server | connection broke while reading the response: end of file before message length reached
 Unreachable | IPv6 link-local address with no route (TCP stage) | No route to host (os error 65)
 Refused | IPv6 address while the listener is bound to IPv4 only (TCP stage) | Connection refused (os error 61)
+ClientCertRequired | rustls server requiring a client certificate, none presented (TLS 1.3 alert on the first request) | request failed: received fatal alert: CertificateRequired
+ClientCertRejected | rustls server requiring a client certificate, one from another CA presented | request failed: received fatal alert: UnknownCA
+ClientCertExpired | rustls server requiring a client certificate, an expired one presented | request failed: received fatal alert: CertificateExpired

@@ -213,3 +213,63 @@ pub struct DataStreamAssignResponse {
     pub policy_failed: u32,
     pub results: Vec<DataStreamAssignResult>,
 }
+
+/// Optional conditions of a rollover: the stream rolls over only when at least one is met.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamRolloverConditions.ts")]
+#[serde(deny_unknown_fields)]
+pub struct DataStreamRolloverConditions {
+    /// Elasticsearch time value such as `7d` or `12h`.
+    #[serde(default)]
+    pub max_age: Option<String>,
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub max_docs: Option<u64>,
+    /// Elasticsearch byte value such as `50gb`.
+    #[serde(default)]
+    pub max_primary_shard_size: Option<String>,
+}
+
+/// Body of `POST /api/c/{c}/data-streams/{name}/rollover` (`POST {stream}/_rollover`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamRolloverRequest.ts")]
+#[serde(deny_unknown_fields)]
+pub struct DataStreamRolloverRequest {
+    /// Ask Elasticsearch what would happen (`?dry_run=true`); nothing is changed.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Without conditions the stream rolls over unconditionally.
+    #[serde(default)]
+    pub conditions: Option<DataStreamRolloverConditions>,
+}
+
+/// One condition of the answer and whether it is met.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamRolloverCondition.ts")]
+pub struct DataStreamRolloverCondition {
+    /// Elasticsearch's text, such as `max_age: 7d`.
+    pub condition: String,
+    pub met: bool,
+}
+
+/// What Elasticsearch answered to a rollover.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamRolloverResponse.ts")]
+pub struct DataStreamRolloverResponse {
+    pub stream: String,
+    pub dry_run: bool,
+    /// False for a dry run and when no condition was met.
+    pub rolled_over: bool,
+    pub acknowledged: bool,
+    pub old_index: Option<String>,
+    pub new_index: Option<String>,
+    pub conditions: Vec<DataStreamRolloverCondition>,
+}
+
+/// Answer of `DELETE /api/c/{c}/data-streams/{name}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "DataStreamDeleteResponse.ts")]
+pub struct DataStreamDeleteResponse {
+    pub stream: String,
+    pub acknowledged: bool,
+}

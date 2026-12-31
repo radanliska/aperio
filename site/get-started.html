@@ -66,7 +66,7 @@
       </ol>
       <h3>What to know</h3>
       <ul>
-        <li>There is no sign-in to Aperio itself by default; every cluster asks for its own Elasticsearch account. An LDAP or Active Directory login in front of Aperio is optional (<a href="https://github.com/radanliska/aperio/blob/main/docs/CONFIGURATION.md">docs/CONFIGURATION.md</a>).</li>
+        <li>There is no sign-in to Aperio itself by default; every cluster asks for its own Elasticsearch account. A sign-in in front of Aperio is optional: LDAP or Active Directory, single sign-on with OpenID Connect, local accounts, or a trusted reverse proxy (<a href="https://github.com/radanliska/aperio/blob/main/docs/CONFIGURATION.md">docs/CONFIGURATION.md</a>).</li>
         <li>With no configuration file there is no session key either: a random one is generated, so sign-ins end when the container restarts (the log says so with warnings).</li>
         <li>Sign-ins are kept in <code>Secure</code> cookies. Chrome accepts them over plain http on <code>localhost</code> and <code>127.0.0.1</code>; on any other host name, put a TLS-terminating reverse proxy in front, because browsers refuse <code>Secure</code> cookies on other plain-http origins (<a href="https://github.com/radanliska/aperio/blob/main/docs/GETTING-STARTED.md">docs/GETTING-STARTED.md</a> sets that up with one script).</li>
       </ul>

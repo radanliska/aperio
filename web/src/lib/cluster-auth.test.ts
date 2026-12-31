@@ -52,6 +52,7 @@ beforeEach(() => {
     clusters: [{ id: 'prod', name: 'Production', insecure: false, auth: 'basic', prefetch: true }],
     safeguards: {} as never,
     login_required: false,
+    login_forwards_credentials: true,
   };
   clusterAuth.clear('prod');
 });

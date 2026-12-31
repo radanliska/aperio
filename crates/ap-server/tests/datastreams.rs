@@ -633,3 +633,132 @@ async fn assign_refuses_a_bad_request_before_anything_is_written() {
         .value();
     assert!(d.get("data_stream").is_none());
 }
+
+#[tokio::test]
+async fn a_dry_run_rollover_changes_nothing_and_a_real_one_adds_the_next_generation() {
+    let (h, _) = setup().await;
+    let (stream, _, _) = streams_by_policy(&h).await;
+    let path = format!("/api/c/mock/data-streams/{stream}/rollover");
+    let before = h
+        .get(&format!("/api/c/mock/data-streams/{stream}"))
+        .await
+        .value();
+    let write = before["backing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["write_index"] == true)
+        .unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let r = h.post(&path, &serde_json::json!({"dry_run": true})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body_text());
+    let dry = r.value();
+    assert_eq!(
+        (&dry["dry_run"], &dry["rolled_over"]),
+        (&Value::Bool(true), &Value::Bool(false))
+    );
+    assert_eq!(dry["old_index"], write.as_str());
+    let new_index = dry["new_index"].as_str().unwrap().to_owned();
+    let same = h
+        .get(&format!("/api/c/mock/data-streams/{stream}"))
+        .await
+        .value();
+    assert_eq!(same["generation"], before["generation"]);
+
+    // A condition that is not met leaves the stream alone.
+    let r = h
+        .post(
+            &path,
+            &serde_json::json!({"conditions": {"max_docs": 1_000_000_000_000u64}}),
+        )
+        .await;
+    let held = r.value();
+    assert_eq!(held["rolled_over"], false);
+    assert_eq!(held["conditions"][0]["met"], false);
+    assert!(
+        held["conditions"][0]["condition"]
+            .as_str()
+            .unwrap()
+            .starts_with("max_docs")
+    );
+
+    let r = h.post(&path, &serde_json::json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body_text());
+    let done = r.value();
+    assert_eq!(done["rolled_over"], true);
+    assert_eq!(done["new_index"], new_index.as_str());
+    let after = h
+        .get(&format!("/api/c/mock/data-streams/{stream}"))
+        .await
+        .value();
+    assert_eq!(
+        after["generation"].as_u64().unwrap(),
+        before["generation"].as_u64().unwrap() + 1
+    );
+    let last = after["backing"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        (last["name"].as_str(), &last["write_index"]),
+        (Some(new_index.as_str()), &Value::Bool(true))
+    );
+}
+
+#[tokio::test]
+async fn rollover_and_delete_refuse_wildcards_and_bad_conditions() {
+    let (h, _) = setup().await;
+    let (stream, _, _) = streams_by_policy(&h).await;
+    for name in ["logs-*", "a%2Cb", "_all"] {
+        let r = h
+            .post(
+                &format!("/api/c/mock/data-streams/{name}/rollover"),
+                &serde_json::json!({}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{name}");
+        let r = h.delete(&format!("/api/c/mock/data-streams/{name}")).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{name}");
+    }
+    let r = h
+        .post(
+            &format!("/api/c/mock/data-streams/{stream}/rollover"),
+            &serde_json::json!({"conditions": {"max_age": "soon"}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = h
+        .post(
+            "/api/c/mock/data-streams/no-such-stream/rollover",
+            &serde_json::json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn delete_removes_the_stream_with_its_backing_indices_and_drops_the_caches() {
+    let (h, _) = setup().await;
+    let all = mock_streams(&h).await;
+    let (stream, backing) = all
+        .iter()
+        .find(|(n, _)| !n.starts_with('.'))
+        .unwrap()
+        .clone();
+    // Warm the cached list first, so the test sees the invalidation.
+    assert!(names(&list(&h, "hidden=true&limit=500").await).contains(&stream));
+    let r = h
+        .delete(&format!("/api/c/mock/data-streams/{stream}"))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body_text());
+    assert_eq!(r.value()["acknowledged"], true);
+    assert!(!names(&list(&h, "hidden=true&limit=500").await).contains(&stream));
+    let r = h.get(&format!("/api/c/mock/data-streams/{stream}")).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = h.get(&format!("/api/c/mock/indices/{}", backing[0])).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = h
+        .delete(&format!("/api/c/mock/data-streams/{stream}"))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}

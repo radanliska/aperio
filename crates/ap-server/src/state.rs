@@ -9,11 +9,14 @@ use ap_auth::{
     AuthProvider, COOKIE_NAME, SessionCodec, TabId, clear_cookie_header, cluster_cookie_name,
     is_cookie_path_safe, set_cookie_header, tab_cookie_name,
 };
-use ap_config::{Config, CredentialCheck, default_cluster_auth};
+use ap_config::{Config, CredentialCheck, LoginSupport, default_cluster_auth};
+use ap_es::identity::ClientIdentity;
 use ap_es::{BasicAuth, CacheRegistry, CacheSettings, ClientOptions, EsClient, EsTarget};
+use axum::http::HeaderName;
 use url::Url;
 
 use crate::allowlist::Allowlist;
+use crate::edge::Edge;
 use crate::error::ApiErr;
 use crate::secret::{DerivedKey, MasterKey};
 use crate::throttle::LoginThrottle;
@@ -76,17 +79,20 @@ pub struct AppState {
     /// The TTL classes (`[cache]`) of the list-screen caches below and their hit counters.
     pub cache_classes: ap_es::ttlcache::CacheClasses,
     /// Short-lived `_cat` tables of the Cat browser (ARCHITECTURE 5.10).
-    pub cat_cache: ap_es::cat::CatCache,
+    pub cat_cache: Arc<ap_es::cat::CatCache>,
     /// The alias list of the Aliases screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.18).
     pub alias_cache: ap_es::ttlcache::TtlCache<ap_es::aliases::AliasTable>,
     /// The mapping and resolved indices of a Data explorer target per (cluster, user, target), 30 seconds (ARCHITECTURE 5.38).
     pub docs_cache: ap_es::docs::DocsCache,
+    pub mapping_fields_cache: ap_es::mappingfields::MappingFieldsCache,
     /// The snapshot list of one repository per (cluster, user, repository), a few seconds (ARCHITECTURE 5.20).
     pub snapshot_cache: ap_es::ttlcache::TtlCache<ap_es::snapshots::SnapshotTable>,
     /// The repository list of the Snapshots screen, one per (cluster, user), static class.
     pub repository_cache: ap_es::ttlcache::TtlCache<ap_api::RepositoryList>,
     /// The policy list and the explain tables of the ILM screen, a few seconds (ARCHITECTURE 5.20).
     pub ilm_cache: ap_es::ilm::IlmCaches,
+    /// The snapshot lifecycle policy list of the SLM tab, one per (cluster, user), static class (ARCHITECTURE 5.45).
+    pub slm_cache: ap_es::ttlcache::TtlCache<ap_es::slm::SlmTable>,
     /// The composable, component, and legacy template lists of the Templates screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.20).
     pub template_cache: ap_es::ttlcache::TtlCache<ap_es::templates::TemplateTables>,
     /// The data stream list of the Data Streams screen, one per (cluster, user), a few seconds (ARCHITECTURE 5.28).
@@ -110,6 +116,10 @@ pub struct AppState {
     /// What the account may do at cluster level, one answer per (cluster, user), a minute (ARCHITECTURE 5.25).
     pub capability_cache: ap_es::capabilities::CapabilityCache,
     pub throttle: LoginThrottle,
+    /// Failed local logins per client address (the effective address, see [`crate::edge`]).
+    pub ip_throttle: LoginThrottle,
+    /// Trusted proxies, forwarded headers, TLS and HSTS (ARCHITECTURE 8, "Edge").
+    pub edge: Edge,
     /// Failed sign-ins to clusters with their own credentials, keyed by cluster address and user
     /// name (never by the `{c}` string, which a user can multiply with manual connections).
     pub cluster_throttle: LoginThrottle,
@@ -136,16 +146,38 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Drops what the lists show of `cluster` after a change made through Aperio: every user's
+    /// cluster snapshot and every `_cat` table is marked as predating the change, so the next
+    /// read (also while a stale answer would otherwise be served) fetches a new one.
+    pub fn invalidate_cluster_data(&self, cluster: &str) {
+        self.caches.invalidate_cluster(cluster);
+        self.cat_cache.invalidate_cluster(cluster);
+    }
+
     /// Builds the state: clients for the predefined clusters, CA bundles, allowlist, keys.
     pub fn new(
         config: Config,
         auth: Option<Arc<dyn AuthProvider>>,
         options: StateOptions,
     ) -> Result<Self, StartupError> {
-        // Fails when a cluster asks for `login` and there is no application login.
+        // Fails when a cluster asks for `login` and there is no application login, or the login
+        // has no password to forward to Elasticsearch (OpenID Connect, a local account, a proxy
+        // login).
         let modes = config
-            .cluster_auth_modes(auth.is_some())
+            .cluster_auth_modes_for(
+                login_support_of(auth.as_deref()),
+                auth.as_ref().map_or("none", |a| a.name()),
+            )
             .map_err(|e| StartupError(e.to_string()))?;
+        let login_proxy = auth.as_ref().and_then(|a| a.proxy()).map(|proxy| {
+            let names = proxy
+                .header_names()
+                .iter()
+                .filter_map(|n| HeaderName::from_bytes(n.as_bytes()).ok())
+                .collect();
+            (proxy.trusted().clone(), names)
+        });
+        let edge = Edge::new(&config, login_proxy);
         let client_options = ClientOptions::from_cache_config(&config.cache);
 
         let mut ca_bundles = HashMap::new();
@@ -162,6 +194,7 @@ impl AppState {
                     base_url: "https://localhost".to_owned(),
                     insecure: false,
                     ca_pem: Some(pem.clone()),
+                    client_identity: None,
                 },
                 client_options.clone(),
             )
@@ -186,11 +219,22 @@ impl AppState {
                     ))
                 })?)
             };
+            // The client certificate of a cluster that requires mutual TLS: read and checked once
+            // here (a typed URL never gets one).
+            let client_identity = if cluster.client_cert_file.is_empty() {
+                None
+            } else {
+                Some(
+                    ClientIdentity::load(&cluster.client_cert_file, &cluster.client_key_file)
+                        .map_err(|e| StartupError(format!("cluster {:?}: {e}", cluster.id)))?,
+                )
+            };
             let client = EsClient::new(
                 &EsTarget {
                     base_url: cluster.url.clone(),
                     insecure: cluster.insecure,
                     ca_pem,
+                    client_identity,
                 },
                 client_options.clone(),
             )
@@ -220,16 +264,21 @@ impl AppState {
         let classes = ap_es::ttlcache::CacheClasses::from_config(&config.cache);
         Ok(Self {
             caches: CacheRegistry::new(CacheSettings::from_config(&config.cache)),
-            cat_cache: ap_es::cat::CatCache::with_limits(
-                ap_es::cat::DEFAULT_TTL,
-                usize::try_from(config.cache.cat_max_bytes).unwrap_or(usize::MAX),
-                config.cache.cat_max_entries_per_user,
+            cat_cache: Arc::new(
+                ap_es::cat::CatCache::with_limits(
+                    ap_es::cat::DEFAULT_TTL,
+                    usize::try_from(config.cache.cat_max_bytes).unwrap_or(usize::MAX),
+                    config.cache.cat_max_entries_per_user,
+                )
+                .with_max_stale(Duration::from_secs(u64::from(config.cache.max_stale_secs))),
             ),
             alias_cache: classes.static_cache(),
             docs_cache: ap_es::docs::new_cache(),
+            mapping_fields_cache: ap_es::mappingfields::new_cache(),
             snapshot_cache: classes.dynamic_cache(),
             repository_cache: classes.static_cache(),
             ilm_cache: ap_es::ilm::IlmCaches::with_classes(&classes),
+            slm_cache: classes.static_cache(),
             template_cache: classes.static_cache(),
             data_stream_cache: classes.static_cache(),
             data_stream_stats_cache: ap_es::ttlcache::TtlCache::new(
@@ -249,6 +298,8 @@ impl AppState {
             sessions,
             auth,
             throttle: LoginThrottle::default(),
+            ip_throttle: LoginThrottle::with_limit(crate::throttle::MAX_FAILURES_PER_ADDRESS),
+            edge,
             cluster_throttle: LoginThrottle::default(),
             login_slots: tokio::sync::Semaphore::new(crate::api::auth::MAX_CONCURRENT_LOGINS),
             probe_limiter: crate::probelimit::ProbeLimiter::default(),
@@ -307,9 +358,26 @@ impl AppState {
         )
     }
 
-    /// True when the server has an application login (LDAP or `--dev-auth`).
+    /// True when the server has an application login (LDAP, local accounts, a proxy login,
+    /// OpenID Connect, or `--dev-auth`).
     pub fn login_required(&self) -> bool {
         self.auth.is_some()
+    }
+
+    /// What the application login gives the clusters ([`LoginSupport`]).
+    pub fn login_support(&self) -> LoginSupport {
+        login_support_of(self.auth.as_deref())
+    }
+
+    /// True when the application login has a password that a cluster in mode `login` can forward
+    /// to Elasticsearch (LDAP, `--dev-auth`; not OpenID Connect, local accounts or a proxy login).
+    pub fn login_forwards_credentials(&self) -> bool {
+        self.login_support() == LoginSupport::Credentials
+    }
+
+    /// The proxy login, when `auth.provider = "proxy"`.
+    pub fn proxy_login(&self) -> Option<&ap_auth::ProxyProvider> {
+        self.auth.as_ref().and_then(|a| a.proxy())
     }
 
     /// The gate of a request to cluster `cluster` for a caller with (`has_session`) or without an
@@ -335,7 +403,7 @@ impl AppState {
 
     /// The mode a cluster gets when its definition does not say.
     pub fn default_cluster_auth(&self) -> ClusterAuthMode {
-        default_cluster_auth(self.login_required())
+        default_cluster_auth(self.login_forwards_credentials())
     }
 
     /// `Path` of the tab cookies: the API root, so the browser sends a tab's cookie to every
@@ -454,11 +522,14 @@ impl AppState {
             return Err(ApiErr::bad_request("unknown ca_bundle"));
         }
         let auth = auth.unwrap_or_else(|| self.default_cluster_auth());
-        if auth == ClusterAuthMode::Login && !self.login_required() {
-            return Err(ApiErr::bad_request(
+        if auth == ClusterAuthMode::Login && !self.login_forwards_credentials() {
+            return Err(ApiErr::bad_request(if self.login_required() {
+                "auth mode \"login\" needs a login whose password is an Elasticsearch password, \
+                 and this server's login has none; use \"basic\" or \"none\""
+            } else {
                 "auth mode \"login\" needs an application login, and this server has none; \
-                 use \"basic\" or \"none\"",
-            ));
+                 use \"basic\" or \"none\""
+            }));
         }
         if check != AccountCheck::Authenticate && auth != ClusterAuthMode::Basic {
             return Err(ApiErr::bad_request(
@@ -543,6 +614,7 @@ impl AppState {
                 base_url: payload.url.clone(),
                 insecure: payload.insecure,
                 ca_pem,
+                client_identity: None,
             },
             self.client_options.clone(),
         )?)
@@ -595,7 +667,40 @@ impl AppState {
 }
 
 /// Starts the periodic cleanup: releases idle snapshots and expired login-throttle records.
+/// What a login provider gives the clusters.
+fn login_support_of(auth: Option<&dyn AuthProvider>) -> LoginSupport {
+    match auth {
+        None => LoginSupport::None,
+        Some(provider) if provider.forwards_credentials() => LoginSupport::Credentials,
+        Some(_) => LoginSupport::Identity,
+    }
+}
+
+/// Fetches the discovery document and the key set of the OpenID Connect provider once, so a
+/// mistake in `[auth.oidc]` shows in the log at start. A provider that cannot be reached is a
+/// warning, never a reason to stop: it may come up later, and the login retries by itself.
+async fn check_oidc(state: Arc<AppState>) {
+    let Some(oidc) = state.auth.as_deref().and_then(|a| a.as_oidc()) else {
+        return;
+    };
+    match oidc.check().await {
+        Ok(report) => tracing::info!(
+            issuer = %report.issuer,
+            signing_keys = report.signing_keys,
+            end_session = report.end_session,
+            "OpenID Connect provider reachable"
+        ),
+        Err(e) => tracing::warn!(
+            code = %e.code,
+            detail = %e.detail,
+            "OpenID Connect provider check failed: {} (the login keeps retrying)",
+            e.code.hint()
+        ),
+    }
+}
+
 pub fn spawn_background_tasks(state: &Arc<AppState>) {
+    tokio::spawn(check_oidc(Arc::clone(state)));
     let state = Arc::clone(state);
     let period = state
         .config
@@ -609,12 +714,15 @@ pub fn spawn_background_tasks(state: &Arc<AppState>) {
             tick.tick().await;
             let stats = state.caches.sweep();
             state.throttle.sweep();
+            state.ip_throttle.sweep();
             state.cluster_throttle.sweep();
             state.cat_cache.sweep();
             state.alias_cache.sweep();
             state.docs_cache.sweep();
+            state.mapping_fields_cache.sweep();
             state.snapshot_cache.sweep();
             state.ilm_cache.sweep();
+            state.slm_cache.sweep();
             state.template_cache.sweep();
             state.data_stream_cache.sweep();
             state.data_stream_stats_cache.sweep();

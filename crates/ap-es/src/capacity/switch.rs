@@ -102,6 +102,21 @@ impl SwitchQuery {
         })
     }
 
+    /// A switch of exactly these indices to the stored policy `policy` (the bulk ILM change
+    /// uses the same model for its impact preview). Hidden indices are not filtered out: the
+    /// caller already chose the names.
+    pub fn for_selection(policy: &str, names: HashSet<String>) -> Self {
+        Self {
+            names: None,
+            data_stream: None,
+            current_policy: None,
+            include_hidden: true,
+            target: Target::Stored(policy.to_owned()),
+            factor: 1.0,
+            stream_indices: Some(names),
+        }
+    }
+
     pub fn data_stream_matcher(&self) -> Option<&Matcher> {
         self.data_stream.as_ref()
     }

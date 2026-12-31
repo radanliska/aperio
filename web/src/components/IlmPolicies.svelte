@@ -23,9 +23,12 @@
   } from '../lib/ilm';
   import { AGE_NOTE, barSegments, cellTitle, deleteText, retentionText, retentionTitle, tierSpan, tierText } from '../lib/ilmRetention';
   import { loadPolicyView, loadRetentionView, savePolicyView, saveRetentionView, type PolicyView, type RetentionView } from '../lib/prefs';
+  import { clusterHash } from '../lib/route';
+  import { navigate } from '../lib/router.svelte';
   import { WindowedList } from '../lib/windowed.svelte';
   import AccessReason from './AccessReason.svelte';
   import Hint from './Hint.svelte';
+  import IlmBulkDialog from './IlmBulkDialog.svelte';
   import IlmPhaseChips from './IlmPhaseChips.svelte';
   import IlmPolicyDialog from './IlmPolicyDialog.svelte';
   import IlmReview from './IlmReview.svelte';
@@ -37,6 +40,8 @@
     introLabel: 'About policies',
     search: 'Filter policies',
     create: 'New policy',
+    move: 'Move…',
+    moveTitle: (n: string) => `Move every index of ${n} to another policy, or remove the policy from them, after a preview of the impact`,
     refresh: 'Refresh',
     checked: 'Checked',
     count: (matched: number, total: number) =>
@@ -85,7 +90,7 @@
     problem: (m: string) => `Could not read the policy: ${m}`,
   };
 
-  let { ctx }: { ctx: ClusterContext } = $props();
+  let { ctx, openPolicy }: { ctx: ClusterContext; openPolicy?: string } = $props();
 
   let policyView = $state<PolicyView>(loadPolicyView());
   function choosePolicyView(v: PolicyView) {
@@ -114,6 +119,7 @@
     | { kind: 'policy'; mode: 'view' | 'edit' | 'create'; name: string; text: string; version: number | null; inUse?: { indices: number; dataStreams: number; templates: number } }
     | { kind: 'review'; write: IlmWrite; inUse?: { indices: number; dataStreams: number; templates: number } };
   let dialog = $state<Dialog | null>(null);
+  let moving = $state.raw<IlmPolicyRow | null>(null);
 
   const list = new WindowedList<IlmPolicyRow, PolicyListQuery>({
     query: untrack(() => ({ ...query })),
@@ -167,7 +173,7 @@
   }
 
   const retentionColumns: Column[] = [
-    { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(300px, 2fr)', fit: true },
+    { key: 'retention', label: TEXT.columns.retention, sort: 'retention', width: 'minmax(330px, 2fr)', fit: true },
   ];
   const tierColumns: Column[] = [
     { key: 'hot', label: TEXT.columns.hot, sort: 'hot', width: '72px', align: 'right' },
@@ -178,7 +184,7 @@
   ];
   const nameColumn: Column = { key: 'name', label: TEXT.columns.name, sort: 'name', width: 'minmax(160px, 1.4fr)' };
   const phasesColumn: Column = { key: 'phases', label: TEXT.columns.phases, sort: 'phases', width: 'minmax(220px, 2fr)', fit: true };
-  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '236px' };
+  const actionsColumn: Column = { key: 'actions', label: TEXT.columns.actions, exempt: 'Buttons that act on one row, not data', width: '270px' };
   const usageColumns: Column[] = [
     { key: 'indices', label: TEXT.columns.indices, sort: 'indices', width: '100px', align: 'right' },
     { key: 'data', label: TEXT.columns.data, sort: 'data', width: '120px', align: 'right' },
@@ -199,7 +205,7 @@
           actionsColumn,
         ],
   );
-  const tableMinWidth = $derived(policyView === 'usage' ? 1056 : retentionView === 'bar' ? 1152 : 1244);
+  const tableMinWidth = $derived(policyView === 'usage' ? 1090 : retentionView === 'bar' ? 1216 : 1278);
   $effect(() => {
     // The sizes are asked for only in the Usage view (the retention view never waits for them).
     const usage = policyView === 'usage';
@@ -246,6 +252,44 @@
       }
     } catch (e) {
       problem = TEXT.problem(ilmErrorText(e));
+    }
+  }
+
+  // A link from another table (`ilm/view:<policy>`) opens that policy for viewing once. When the dialog
+  // closes, the route goes back to the plain Policies tab (replacing the entry, so Back still returns to the
+  // table that linked and a reload does not reopen the dialog).
+  let openedFor = '';
+  let openedByRoute = false;
+  $effect(() => {
+    const closed = dialog === null;
+    if (openedByRoute && closed) {
+      openedByRoute = false;
+      navigate(clusterHash(ctx.id, 'ilm'), true);
+    }
+  });
+  $effect(() => {
+    const name = openPolicy;
+    if (!name || name === openedFor) return;
+    openedFor = name;
+    untrack(() => void openByName(name));
+  });
+
+  async function openByName(name: string) {
+    problem = '';
+    try {
+      const d = await api.get<IlmPolicyDetail>(`${apiBase}/ilm/policies/${encodeURIComponent(name)}`);
+      dialog = {
+        kind: 'policy',
+        mode: 'view',
+        name,
+        text: policyBodyText(d.policy),
+        version: d.version,
+        inUse: { indices: d.in_use_by.indices_total, dataStreams: d.in_use_by.data_streams_total, templates: d.in_use_by.templates_total },
+      };
+      openedByRoute = true;
+    } catch (e) {
+      problem = TEXT.problem(ilmErrorText(e));
+      navigate(clusterHash(ctx.id, 'ilm'), true);
     }
   }
 
@@ -374,6 +418,7 @@
           <button type="button" class="mini" title={TEXT.viewTitle(row.name)} onclick={() => void open(row, 'view')} data-testid="ilm-policy-view">{TEXT.view}</button>
           <button type="button" class="mini" disabled={gate.disabled} aria-describedby={gate.describedby} title={gate.reason ?? TEXT.editTitle(row.name)} onclick={() => void open(row, 'edit')} data-testid="ilm-policy-edit-row">{TEXT.edit}</button>
           <button type="button" class="mini" disabled={gate.disabled} aria-describedby={gate.describedby} title={gate.reason ?? TEXT.cloneTitle(row.name)} onclick={() => void open(row, 'clone')} data-testid="ilm-policy-clone-row">{TEXT.clone}</button>
+          <button type="button" class="mini" disabled={row.in_use_indices === 0} title={TEXT.moveTitle(row.name)} onclick={() => (moving = row)} data-testid="ilm-policy-move">{TEXT.move}</button>
           <button
             type="button"
             class="mini danger"
@@ -412,6 +457,10 @@
   {/key}
 {:else if dialog?.kind === 'review'}
   <IlmReview {apiBase} write={dialog.write} inUse={dialog.inUse} onsent={sent} oncancel={() => (dialog = null)} />
+{/if}
+
+{#if moving}
+  <IlmBulkDialog {ctx} target={{ policy: moving.name }} count={moving.in_use_indices} onclose={() => (moving = null)} ondone={() => list.refresh()} />
 {/if}
 
 <style>
@@ -500,10 +549,10 @@
   }
   .acts {
     display: inline-flex;
-    gap: 6px;
+    gap: 4px;
   }
   .mini {
-    padding: 0 8px;
+    padding: 0 6px;
     font-size: 12px;
     line-height: 20px;
   }

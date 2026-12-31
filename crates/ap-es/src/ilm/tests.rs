@@ -1041,3 +1041,38 @@ async fn a_missing_or_unlisted_snapshot_leaves_the_sizes_out_with_a_note() {
     );
     assert!(w.rows.iter().all(|r| r.data_bytes.is_none()));
 }
+
+#[test]
+fn only_unmanaged_asks_for_every_index_and_keeps_the_unmanaged_rows() {
+    let f = ExplainFetch::from_query(&iq(|q| q.only_unmanaged = Some(true))).unwrap();
+    assert!(!f.only_managed, "the unmanaged rows have to be fetched");
+    // The same cached table serves the "include unmanaged" view.
+    let include = ExplainFetch::from_query(&iq(|q| q.only_managed = Some(false))).unwrap();
+    assert_eq!(f.key(), include.key());
+    let t = parse_explain(&explain_json(), 7).unwrap();
+    let w = t.window(&iq(|q| q.only_unmanaged = Some(true))).unwrap();
+    let names: Vec<&str> = w.rows.iter().map(|r| r.index.as_str()).collect();
+    assert_eq!(names, ["plain"]);
+    assert_eq!(w.matched, 1);
+    let both = t.window(&iq(|_| {})).unwrap();
+    assert_eq!(both.matched, 5);
+}
+
+#[test]
+fn only_unmanaged_conflicts_are_refused() {
+    assert!(
+        validate_index_query(&iq(|q| {
+            q.only_unmanaged = Some(true);
+            q.only_managed = Some(true);
+        }))
+        .is_err()
+    );
+    assert!(
+        validate_index_query(&iq(|q| {
+            q.only_unmanaged = Some(true);
+            q.only_errors = Some(true);
+        }))
+        .is_err()
+    );
+    assert!(validate_index_query(&iq(|q| q.only_unmanaged = Some(false))).is_ok());
+}

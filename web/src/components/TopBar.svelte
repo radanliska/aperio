@@ -14,6 +14,7 @@
   import LimitsIndicator from './LimitsIndicator.svelte';
   import NotifyToggle from './NotifyToggle.svelte';
   import StreamIndicator from './StreamIndicator.svelte';
+  import { staleNotice } from '../lib/staleness';
   import ThemeSwitch from './ThemeSwitch.svelte';
 
   let { ctx }: { ctx?: ClusterContext } = $props();
@@ -44,6 +45,7 @@
   const debugLevel = $derived(debug.status?.enabled ? debug.status.level : null);
   const diagnosticsHref = $derived(ctx ? clusterHash(ctx.id, 'diagnostics') : DIAGNOSTICS_HASH);
 
+  const notice = $derived(ctx ? staleNotice(ctx.freshness) : null);
   const updated = $derived(ctx?.lastRefresh ? new Date(ctx.lastRefresh).toLocaleTimeString() : 'not yet');
 </script>
 
@@ -99,13 +101,19 @@
 
   {#if auth.loginRequired && auth.user}
     <span class="user" title="Signed in as {auth.user}">{auth.user}</span>
-    <button type="button" onclick={() => auth.logout()}><SignOutIcon />Sign out</button>
+    {#if auth.provider !== 'proxy' || auth.logoutUrl}
+      <button type="button" onclick={() => auth.logout()}><SignOutIcon />Sign out</button>
+    {/if}
   {:else if auth.loginRequired && auth.state === 'anon' && auth.browse}
     <a class="signin" data-testid="app-signin" href={loginHash(router.hash)} title="Sign in to the application (needed for clusters that use the application login)">Sign in</a>
   {/if}
 
   {#if ctx}
     <LimitsIndicator {ctx} />
+  {/if}
+
+  {#if ctx && notice}
+    <span class="stale {notice.level}" role="status" data-testid="data-age" data-state={ctx.freshness.state} title={notice.detail}>{notice.label}</span>
   {/if}
 
   {#if ctx}
@@ -181,6 +189,15 @@
   }
   .spacer {
     flex: 1;
+  }
+  .stale {
+    font-size: 12px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .stale.warn {
+    color: var(--warn-text);
+    font-weight: 600;
   }
   @media (max-width: 600px) {
     .topbar {

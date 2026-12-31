@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { ForceMergeIlmResponse } from '../api-types/ForceMergeIlmResponse';
   import { api } from '../lib/api';
@@ -100,7 +101,7 @@
   {#if error && !data}
     <ErrorView {error} onretry={() => void load()} />
   {:else if !data}
-    <p class="state" role="status">{TEXT.loading}</p>
+    <p class="state"><Loading text={TEXT.loading} /></p>
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
     <p class="summary">{TEXT.ofTotal.replace('{p}', formatInt(data.policies.length)).replace('{t}', formatInt(data.policies_total))}</p>

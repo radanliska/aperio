@@ -1854,7 +1854,14 @@ impl Default for RelocationCache {
             active: TtlCache::new(ACTIVE_TTL),
             planned: TtlCache::new(PLANNED_TTL),
             settings: TtlCache::new(SETTINGS_TTL),
-            watermarks: TtlCache::new(WATERMARKS_TTL),
+            // Served stale for up to four TTLs while one background read refreshes it: the Nodes
+            // screen never waits for `_cluster/settings`.
+            watermarks: TtlCache::new(WATERMARKS_TTL).tuned(
+                WATERMARKS_TTL,
+                WATERMARKS_TTL * 4,
+                64,
+                Arc::new(crate::ttlcache::ClassStats::default()),
+            ),
         }
     }
 }
@@ -1911,9 +1918,13 @@ impl RelocationCache {
         cluster: &str,
         user_key: &str,
     ) -> Arc<ap_api::Watermarks> {
+        let (client, auth) = (client.clone(), auth.clone());
         self.watermarks
-            .get(cluster, user_key, || crate::watermarks::fetch(client, auth))
+            .get_swr(cluster, user_key, move |background| async move {
+                crate::watermarks::fetch(&client.scoped(background), &auth).await
+            })
             .await
+            .map(|fetched| fetched.value)
             .unwrap_or_else(|_| Arc::new(crate::watermarks::unreadable()))
     }
 

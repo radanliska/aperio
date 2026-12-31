@@ -490,7 +490,10 @@ pub fn config_view(state: &AppState) -> Value {
         "server": {
             "listen": c.server.listen,
             "base_path": c.server.base_path,
-            "hsts": c.server.hsts,
+            "hsts": c.server.hsts_enabled(),
+            "hsts_max_age_secs": c.server.hsts_max_age_secs,
+            "tls": c.server.tls_enabled(),
+            "trusted_proxies": c.server.trusted_proxies.len(),
             "session_key_file_set": c.server.session_key_file.is_some(),
             "secure_cookies": state.secure_cookies,
         },
@@ -511,6 +514,7 @@ pub fn config_view(state: &AppState) -> Value {
             "max_entries": c.cache.max_entries,
             "cat_max_bytes": c.cache.cat_max_bytes,
             "cat_max_entries_per_user": c.cache.cat_max_entries_per_user,
+            "max_stale_secs": c.cache.max_stale_secs,
         },
         "console": {
             "max_request_bytes": c.console.max_request_bytes,
@@ -535,6 +539,21 @@ pub fn config_view(state: &AppState) -> Value {
                 }
                 v
             }),
+            // Never the secret or its file path: only whether one is configured.
+            "oidc": c.auth.oidc.as_ref().map(|o| json!({
+                "issuer": o.issuer,
+                "client_id": o.client_id,
+                "client_secret_configured": o.client_secret.is_some() || o.client_secret_file.is_some(),
+                "client_auth": format!("{:?}", o.client_auth).to_lowercase(),
+                "scopes": o.effective_scopes(),
+                "username_claim": o.username_claim,
+                "groups_claim": o.groups_claim,
+                "allowed_groups": o.allowed_groups.len(),
+                "public_url_configured": o.external_url.is_some() || o.redirect_url.is_some(),
+                "ca_file_set": !o.ca_file.is_empty(),
+                "clock_skew_secs": o.clock_skew_secs,
+                "logout_redirect": o.logout_redirect,
+            })),
         },
         "clusters": clusters,
         "ca_bundles": c.ca_bundles.iter().map(|b| b.name.clone()).collect::<Vec<_>>(),
@@ -641,6 +660,20 @@ fn parse_lines(lines: Vec<String>) -> Vec<Value> {
         .collect()
 }
 
+/// The counters of the stale-while-revalidate path (counts and one error class, never a message).
+fn swr_view(c: &ap_es::cache::SwrCounters) -> Value {
+    json!({
+        "stale_served": c.stale_served,
+        "background_refreshes": c.background_refreshes,
+        "refresh_failures": c.refresh_failures,
+        "reads_that_waited": c.waited,
+        "last_failure": c.last_failure.as_ref().map(|f| json!({
+            "category": f.category,
+            "seconds_ago": f.age_secs,
+        })),
+    })
+}
+
 /// Hit ratio and stale-served counters of the two TTL classes since the start (counts only).
 fn cache_classes_view(state: &AppState) -> Value {
     let one = |stats: &ap_es::ttlcache::ClassStats| {
@@ -657,6 +690,7 @@ fn cache_classes_view(state: &AppState) -> Value {
     json!({
         "static": one(&state.cache_classes.static_stats),
         "dynamic": one(&state.cache_classes.dynamic_stats),
+        "cat_tables": swr_view(&state.cat_cache.counters()),
     })
 }
 
@@ -677,6 +711,7 @@ fn clusters_view(state: &AppState, server_events: &[Value]) -> Vec<Value> {
             "cache_entries": info.entries,
             "cache_snapshots": info.with_snapshot,
             "event_subscribers": info.subscribers,
+            "snapshot_refresh": swr_view(&info.swr),
             "snapshot": info.snapshot.map(|s| json!({
                 "version": s.version,
                 "taken_at": s.taken_at,

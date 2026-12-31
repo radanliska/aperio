@@ -1,0 +1,35 @@
+# A Keycloak 26 with a realm for trying the single sign-on login of Aperio (docs/DEPLOYMENT.md 3.2.3):
+#
+#   docker compose -f docker/compose.oidc.yaml up -d
+#   docker compose -f docker/compose.oidc.yaml down
+#
+# Keycloak is on http://localhost:8180 (admin console: admin / admin), its own network, nothing
+# else of the dev stacks is touched. Realm `aperio`, client `aperio` (secret `aperio-dev-secret`),
+# users alice and bob (password `secret`), group `aperio-admins` (alice only). TEST DATA ONLY.
+#
+# KC_HOSTNAME fixes the issuer at http://localhost:8180/realms/aperio, which is the address of
+# the browser; KC_HOSTNAME_BACKCHANNEL_DYNAMIC lets a server that reaches Keycloak by another
+# name (a container) still use the token and key endpoints. Run Aperio on the host with
+# docker/oidc/aperio.oidc.toml so that the issuer is the same for the browser and for Aperio.
+name: aperio-oidc
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "127.0.0.1:8180:8080"
+    volumes:
+      - ./oidc/aperio-realm.json:/opt/keycloak/data/import/aperio-realm.json:ro
+    networks:
+      - aperio-oidc
+
+networks:
+  aperio-oidc: {}

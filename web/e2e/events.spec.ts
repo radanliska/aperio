@@ -143,13 +143,13 @@ test.describe('live events against the mock', () => {
     const a = await pickIndex();
     await mock('DELETE', `/${a}`);
     await expect(eventRow(page, `Index ${a} was deleted`)).toBeVisible({ timeout: 8000 });
-    await page.getByRole('group', { name: 'Event kinds' }).getByRole('button', { name: 'Indices' }).click();
-    // On a cluster with replicas the delete also raises shard events that name the index (another
-    // kind); the index event itself is gone.
+    await page.getByRole('group', { name: 'Filter by event kind' }).getByRole('button', { name: /^Deleted/ }).click();
+    // The delete may also raise shard events that name the index (other kinds); the deleted event
+    // itself is gone.
     const deleted = eventRow(page, `Index ${a} was deleted`);
     await expect(deleted).toHaveCount(0);
     await page.reload();
-    await expect(page.getByRole('group', { name: 'Event kinds' }).getByRole('button', { name: 'Indices' })).toHaveAttribute(
+    await expect(page.getByRole('group', { name: 'Filter by event kind' }).getByRole('button', { name: /^Deleted/ })).toHaveAttribute(
       'aria-pressed',
       'false',
     );

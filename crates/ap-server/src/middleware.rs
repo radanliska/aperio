@@ -3,12 +3,14 @@
 
 use std::sync::Arc;
 
+use ap_auth::proxy::Occurrence;
 use ap_auth::{COOKIE_NAME, parse_cookie, session::unix_now};
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+use crate::edge::ClientInfo;
 use crate::error::ApiErr;
 use crate::extract::CurrentSession;
 use crate::state::AppState;
@@ -75,6 +77,39 @@ pub async fn csrf(req: Request, next: Next) -> Response {
         }
     }
     next.run(req).await
+}
+
+/// How many times a request carries a header, as the proxy provider wants it.
+pub fn occurrence<'a>(headers: &'a axum::http::HeaderMap, name: &str) -> Occurrence<'a> {
+    let mut values = headers.get_all(name).iter();
+    match (values.next(), values.next()) {
+        (None, _) => Occurrence::Absent,
+        (Some(v), None) => Occurrence::One(v.as_bytes()),
+        (Some(_), Some(_)) => Occurrence::Many,
+    }
+}
+
+/// The synthetic session of a request that a trusted proxy signed in (no password: the proxy
+/// login never has one, and its clusters are `basic` or `none`). None when the peer may not assert
+/// an identity (the headers were already removed by the edge), or the headers say nobody.
+fn proxy_session(
+    proxy: &ap_auth::ProxyProvider,
+    req: &Request,
+    now: u64,
+) -> Option<ap_auth::Session> {
+    let info = req.extensions().get::<ClientInfo>()?;
+    if !info.login_peer_trusted {
+        return None;
+    }
+    match proxy.identity(|name| occurrence(req.headers(), name)) {
+        Ok(Some(found)) => Some(ap_auth::Session::new(found.identity.username, "", now)),
+        Ok(None) => None,
+        Err(rejection) => {
+            // At most the reason, never the value: it came from outside.
+            tracing::debug!(?rejection, "proxy login header refused");
+            None
+        }
+    }
 }
 
 enum CookieAction {
@@ -154,7 +189,19 @@ pub async fn session_layer(
         .filter_map(|v| v.to_str().ok())
         .find_map(|v| parse_cookie(v, COOKIE_NAME))
         .map(str::to_owned);
-    if let Some(value) = cookie {
+    if let Some(proxy) = state.proxy_login() {
+        // Proxy login: the identity comes from the headers of THIS request (there is no session
+        // cookie to expire or revoke), so a changed or missing header ends the session at once. A
+        // cookie left over from another provider is ignored and deleted.
+        if cookie.is_some() {
+            action = CookieAction::Clear;
+        }
+        if let Some(session) = proxy_session(proxy, &req, now) {
+            ap_debug::set_user(session.username());
+            req.extensions_mut()
+                .insert(CurrentSession(Arc::new(session)));
+        }
+    } else if let Some(value) = cookie {
         if !state.login_required() {
             action = CookieAction::Clear;
         } else {

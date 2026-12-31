@@ -11,18 +11,25 @@ name: Release
 # Optional Docker Hub: set the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN
 # (a Docker Hub access token with Read & Write). Without them only GHCR is used.
 #
-# `workflow_dispatch` on a branch runs the four builds and the smoke tests and nothing else: the
-# image is not pushed and no release is made (those steps need a `v*` tag).
+# Dry run: start the workflow by hand (Actions > Release > Run workflow) with `dry_run` ticked (the
+# default). It builds the four binaries, checks their size, starts each one, builds the image for
+# both architectures and starts it, and uploads everything as workflow artifacts. It never logs in
+# to a registry, never pushes an image, never creates a tag or a GitHub release. Only a pushed
+# `v*` tag (or a manual run on a tag with `dry_run` unticked) publishes.
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run: build and test everything, upload artifacts, publish nothing'
+        type: boolean
+        default: true
 
+# Least privilege: every job asks for what it needs on top of this.
 permissions:
-  contents: write
-  packages: write
-  actions: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -36,10 +43,22 @@ env:
 jobs:
   version:
     runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.mode.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
+      - name: Publish or dry run
+        id: mode
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "${{ inputs.dry_run }}" != true ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "Real release of $GITHUB_REF_NAME"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Dry run on $GITHUB_REF_NAME: nothing is pushed or published"
+          fi
       - name: The tag matches the version in Cargo.toml
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.ref_type == 'tag'
         run: |
           crate="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' Cargo.toml | head -n1)"
           tag="${GITHUB_REF_NAME#v}"
@@ -82,8 +101,31 @@ jobs:
           mkdir -p dist
           install -m 755 binary-out/aperio dist/aperio-linux-${{ matrix.arch }}
           file dist/aperio-linux-${{ matrix.arch }}
-          ./dist/aperio-linux-${{ matrix.arch }} --help > /dev/null
           (cd dist && sha256sum aperio-linux-${{ matrix.arch }} > aperio-linux-${{ matrix.arch }}.sha256 && sha256sum -c aperio-linux-${{ matrix.arch }}.sha256)
+      - name: Size limit and start the binary
+        run: scripts/smoke-binary.sh dist/aperio-linux-${{ matrix.arch }} 9100
+      # The runtime image of this architecture is built and started before anything is pushed.
+      - name: Build the image for this architecture
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: runtime
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: aperio:ci-${{ matrix.arch }}
+          provenance: false
+          cache-from: type=gha,scope=aperio-${{ matrix.arch }}
+      - name: Start the image
+        run: |
+          cid="$(docker run -d --platform ${{ matrix.platform }} -e APERIO_SESSION_KEY="$(openssl rand -base64 32)" aperio:ci-${{ matrix.arch }})"
+          trap 'docker logs "$cid" || true; docker rm -f "$cid" > /dev/null' EXIT
+          for _ in $(seq 1 30); do
+            docker exec "$cid" /usr/local/bin/aperio --healthcheck && exit 0
+            sleep 1
+          done
+          echo "FAILED: the image did not become healthy" >&2
+          exit 1
       - uses: actions/upload-artifact@v7
         with:
           name: aperio-linux-${{ matrix.arch }}
@@ -120,18 +162,9 @@ jobs:
           mkdir -p dist
           install -m 755 target/release/ap-server dist/aperio-macos-${{ matrix.arch }}
           file dist/aperio-macos-${{ matrix.arch }}
-          ./dist/aperio-macos-${{ matrix.arch }} --help > /dev/null
           (cd dist && shasum -a 256 aperio-macos-${{ matrix.arch }} > aperio-macos-${{ matrix.arch }}.sha256 && shasum -a 256 -c aperio-macos-${{ matrix.arch }}.sha256)
-      - name: Serve the embedded frontend
-        run: |
-          ./dist/aperio-macos-${{ matrix.arch }} --listen 127.0.0.1:9100 > server.log 2>&1 &
-          pid=$!
-          for _ in $(seq 1 30); do
-            curl -fsS -o /dev/null http://127.0.0.1:9100/ && break
-            sleep 1
-          done
-          curl -fsS http://127.0.0.1:9100/ | grep -qi '<html'
-          kill "$pid"
+      - name: Size limit and start the binary
+        run: scripts/smoke-binary.sh dist/aperio-macos-${{ matrix.arch }} 9100
       - uses: actions/upload-artifact@v7
         with:
           name: aperio-macos-${{ matrix.arch }}
@@ -140,9 +173,12 @@ jobs:
 
   # Pushed only when every binary above passed, and only for a tag.
   image:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, macos]
+    if: needs.version.outputs.publish == 'true'
+    needs: [version, linux, macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     outputs:
       first_tag: ${{ steps.first.outputs.tag }}
     steps:
@@ -202,9 +238,33 @@ jobs:
         id: first
         run: echo "tag=$(echo '${{ steps.meta.outputs.tags }}' | head -n1)" >> "$GITHUB_OUTPUT"
 
+      # Every pushed tag must be a multi-arch manifest with both platforms, and nothing but the
+      # exact version and `latest` may exist.
+      - name: Verify the manifests and the tag set
+        run: |
+          fail=0
+          version="${GITHUB_REF_NAME#v}"
+          while read -r tag; do
+            [ -n "$tag" ] || continue
+            case "${tag##*:}" in
+              "$version"|latest) ;;
+              *) echo "FAILED: unexpected tag $tag" >&2; fail=1 ;;
+            esac
+            for p in linux/amd64 linux/arm64; do
+              docker buildx imagetools inspect "$tag" --raw | grep -q '"architecture": *"'"${p#linux/}"'"' \
+                || { echo "FAILED: $tag has no $p manifest" >&2; fail=1; }
+            done
+          done <<'TAGS'
+          ${{ steps.meta.outputs.tags }}
+          TAGS
+          exit "$fail"
+
   # The pushed image started on each architecture it was built for.
   image-smoke:
     needs: image
+    permissions:
+      contents: read
+      packages: read
     strategy:
       matrix:
         include:
@@ -227,18 +287,24 @@ jobs:
   release:
     needs: [image, image-smoke]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: aperio-*
           path: dist
           merge-multiple: true
+      - name: Four binaries with matching checksums (fails when anything is missing)
+        run: |
+          ls -l dist
+          scripts/verify-release-assets.sh dist
       - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ls -l dist
-          [ "$(ls dist | wc -l)" = 8 ]
           flags=""
           case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* \

@@ -244,7 +244,7 @@ fn without_a_provider_the_default_is_none_unless_an_ldap_section_exists() {
     // A provider this program does not know is still refused.
     let dir = tempfile::tempdir().expect("tempdir");
     let config = dir.path().join("ap.toml");
-    std::fs::write(&config, "[auth]\nprovider = \"oidc\"\n").unwrap();
+    std::fs::write(&config, "[auth]\nprovider = \"saml\"\n").unwrap();
     let mut cmd = command();
     cmd.arg("--config").arg(&config);
     let out = run_to_exit(cmd);
@@ -254,7 +254,19 @@ fn without_a_provider_the_default_is_none_unless_an_ldap_section_exists() {
         "{}",
         text(&out.stderr)
     );
+    // OpenID Connect without its section is a startup error that names the section.
+    std::fs::write(&config, "[auth]\nprovider = \"oidc\"\n").unwrap();
+    let mut cmd = command();
+    cmd.arg("--config").arg(&config);
+    let out = run_to_exit(cmd);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains("[auth.oidc]"),
+        "{}",
+        text(&out.stderr)
+    );
     // ... except with --dev-auth, which never looked at it.
+    std::fs::write(&config, "[auth]\nprovider = \"saml\"\n").unwrap();
     let mut cmd = command();
     cmd.args(["--dev-auth", "--config"]).arg(&config);
     serve_and_check(cmd, |addr| {

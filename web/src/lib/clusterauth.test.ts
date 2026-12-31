@@ -16,6 +16,7 @@ const LIST: ClustersResponse = {
   ],
   safeguards: {} as ClustersResponse['safeguards'],
   login_required: true,
+  login_forwards_credentials: true,
 };
 
 beforeEach(() => {

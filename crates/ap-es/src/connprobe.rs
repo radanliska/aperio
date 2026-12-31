@@ -25,7 +25,7 @@ use ap_api::{
 use crate::client::{BasicAuth, EsClient, ProbeReply};
 use crate::diagnosis::{
     self, TcpFailure, Transport, classify_transport, diagnose_dns, diagnose_failure,
-    diagnose_not_elasticsearch, diagnose_tcp, diagnose_transport,
+    diagnose_not_elasticsearch, diagnose_tcp, diagnose_transport, diagnose_transport_with,
 };
 use crate::error::EsError;
 
@@ -90,6 +90,9 @@ pub struct Facts {
     /// Whether the server lets a user skip certificate verification (`allow_insecure`): the fix
     /// for an untrusted certificate is worded differently when it does not.
     pub insecure_allowed: bool,
+    /// Whether the client presents a certificate to the cluster (mutual TLS,
+    /// `clusters[].client_cert_file`).
+    pub client_cert: bool,
 }
 
 /// What the test learned about the account it was given.
@@ -220,6 +223,9 @@ fn is_tls_family(t: Transport) -> bool {
         Transport::TlsUntrusted
             | Transport::TlsHostname
             | Transport::TlsExpired
+            | Transport::ClientCertRequired
+            | Transport::ClientCertRejected
+            | Transport::ClientCertExpired
             | Transport::HttpsToHttp
     )
 }
@@ -257,10 +263,17 @@ pub fn interpret_root(
     let tls_ok = || {
         if !https {
             skipped(ProbeStageId::Tls, "tls_not_used")
-        } else if insecure {
-            stage(ProbeStageId::Tls, ProbeStatus::Warn, "tls_unchecked")
         } else {
-            stage(ProbeStageId::Tls, ProbeStatus::Ok, "tls_ok")
+            let mut s = if insecure {
+                stage(ProbeStageId::Tls, ProbeStatus::Warn, "tls_unchecked")
+            } else {
+                stage(ProbeStageId::Tls, ProbeStatus::Ok, "tls_ok")
+            };
+            // The client certificate was part of the handshake the stage describes.
+            if facts.client_cert {
+                s.params.push(param("client_cert", "true"));
+            }
+            s
         }
     };
     let out = |stages: Vec<ProbeStage>, outcome, can_read| {
@@ -288,7 +301,10 @@ pub fn interpret_root(
             let in_tls = is_tls_family(class)
                 || (https
                     && (message.starts_with("connection failed") || class == Transport::Timeout));
-            let diagnosis = annotate_tls(diagnose_transport(&message, Some(https)), facts);
+            let diagnosis = annotate_tls(
+                diagnose_transport_with(&message, Some(https), facts.client_cert),
+                facts,
+            );
             let mut stage_failed = failed(
                 if in_tls {
                     ProbeStageId::Tls
@@ -705,6 +721,11 @@ async fn tcp_stage(addrs: &[SocketAddr], cap: Duration) -> ProbeStage {
 pub async fn run(client: &EsClient, auth: &BasicAuth, facts: &Facts, limits: &Limits) -> ProbeRun {
     let started = Instant::now();
     let account = !auth.is_anonymous();
+    // Whether the client has a certificate is a fact of the client, not of the caller.
+    let facts = &Facts {
+        client_cert: client.has_client_identity(),
+        ..*facts
+    };
     let remaining = || limits.total.saturating_sub(started.elapsed());
     let finish = |stages: Vec<ProbeStage>, outcome: AccountOutcome| {
         let ok = stages.iter().all(|s| s.status != ProbeStatus::Failed);
@@ -838,6 +859,7 @@ mod tests {
 
     const FACTS: Facts = Facts {
         insecure_allowed: true,
+        client_cert: false,
     };
 
     fn root(
@@ -1190,6 +1212,7 @@ mod tests {
         let text = "connection failed: invalid peer certificate: UnknownIssuer";
         let forbidden = Facts {
             insecure_allowed: false,
+            client_cert: false,
         };
         let r = interpret_root(
             Err(EsError::Unavailable(text.to_owned())),
@@ -1282,5 +1305,97 @@ mod tests {
         for bad in ["authorization", "wrongpw", "password"] {
             assert!(!json.contains(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_client_certificate_failure_is_a_tls_stage_with_its_own_diagnosis() {
+        // Texts captured from a real TLS listener that requires a client certificate
+        // (`crates/ap-es/tests/mtls.rs`).
+        for (text, with_cert, code) in [
+            (
+                "request failed: received fatal alert: CertificateRequired",
+                false,
+                "client_cert_required",
+            ),
+            (
+                "request failed: received fatal alert: CertificateRequired",
+                true,
+                "client_cert_rejected",
+            ),
+            (
+                "request failed: received fatal alert: UnknownCA",
+                true,
+                "client_cert_rejected",
+            ),
+            (
+                "request failed: received fatal alert: BadCertificate",
+                true,
+                "client_cert_rejected",
+            ),
+            (
+                "request failed: received fatal alert: BadCertificate",
+                false,
+                "client_cert_required",
+            ),
+            (
+                "request failed: received fatal alert: CertificateExpired",
+                true,
+                "client_cert_expired",
+            ),
+            (
+                "connection failed: received fatal alert: CertificateRequired",
+                false,
+                "client_cert_required",
+            ),
+        ] {
+            let facts = Facts {
+                insecure_allowed: true,
+                client_cert: with_cert,
+            };
+            let r = interpret_root(
+                Err(EsError::Unavailable(text.to_owned())),
+                true,
+                false,
+                false,
+                &facts,
+                Duration::from_millis(5),
+            );
+            assert_eq!(r.stages.len(), 4, "{text}");
+            assert_eq!(r.stages[0].stage, ProbeStageId::Tls, "{text}");
+            assert_eq!(r.stages[0].code, "tls_failed");
+            let d = r.stages[0].diagnosis.as_ref().expect("a diagnosis");
+            assert_eq!(d.primary.code, code, "{text} (client cert: {with_cert})");
+        }
+    }
+
+    #[test]
+    fn the_tls_stage_notes_that_a_client_certificate_was_presented() {
+        let facts = Facts {
+            insecure_allowed: true,
+            client_cert: true,
+        };
+        let reply = ProbeReply {
+            status: 200,
+            body: br#"{"cluster_name":"c","version":{"number":"8.15.0"}}"#.to_vec(),
+            truncated: false,
+            elastic_product: true,
+        };
+        let r = interpret_root(Ok(reply), true, false, false, &facts, Duration::ZERO);
+        let tls = &r.stages[0];
+        assert_eq!(tls.code, "tls_ok");
+        assert!(
+            tls.params
+                .iter()
+                .any(|p| p.name == "client_cert" && p.value == "true")
+        );
+        // No client certificate: no such note.
+        let reply = ProbeReply {
+            status: 200,
+            body: br#"{"cluster_name":"c","version":{"number":"8.15.0"}}"#.to_vec(),
+            truncated: false,
+            elastic_product: true,
+        };
+        let r = interpret_root(Ok(reply), true, false, false, &FACTS, Duration::ZERO);
+        assert!(r.stages[0].params.is_empty());
     }
 }

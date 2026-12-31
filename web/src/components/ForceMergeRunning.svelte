@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
+  import Loading from './Loading.svelte';
   // The force merges running now, one row per index, from GET forcemerge/running. It refreshes
   // itself (every 5 s while a merge runs, every 20 s otherwise, never in a hidden tab) and on the
   // "Refresh now" of the top bar. There is no overall percent and no time estimate on purpose (see
@@ -126,7 +128,7 @@
   {#if error && !data}
     <ErrorView {error} onretry={() => void load()} />
   {:else if !data}
-    <p class="muted pad">{TEXT.loading}</p>
+    <p class="muted pad"><Loading text={TEXT.loading} /></p>
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
     {#if data.stats_problem}
@@ -155,7 +157,7 @@
           <tbody>
             {#each rows as r (r.index)}
               <tr data-testid="fm-running-row" data-phase={r.phase} data-output={r.output}>
-                <th scope="row" class="name"><span class="mono">{r.index}</span></th>
+                <th scope="row" class="name"><span class="mono"><EntityLink cluster={ctx.id} kind="index" name={r.index} /></span></th>
                 <td>
                   <span class="phase {r.phase}">{phaseLabel(r)}</span>
                   {#if r.phase === 'ended'}<span class="meta">{endedText(r, formatDuration)}</span>{/if}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
+  import { entityHref } from '../lib/entityLinks';
   import Loading from './Loading.svelte';
   // One data stream: the facts of the stream and its backing indices (oldest first, the write index
   // marked). Each index name links to the index detail screen.
@@ -9,7 +11,11 @@
   import { backingGeneration, retentionInfo, sortBacking, type BackingSortKey } from '../lib/datastreams';
   import { EM_DASH, formatBytes, formatInt } from '../lib/format';
   import { clusterHash } from '../lib/route';
+  import { navigate } from '../lib/router.svelte';
   import DataStreamAssignDialog from './DataStreamAssignDialog.svelte';
+  import DataStreamDeleteDialog from './DataStreamDeleteDialog.svelte';
+  import IlmBulkDialog from './IlmBulkDialog.svelte';
+  import DataStreamRolloverDialog from './DataStreamRolloverDialog.svelte';
   import ErrorView from './ErrorView.svelte';
   import HealthDot from './HealthDot.svelte';
   import RateChips from './RateChips.svelte';
@@ -38,10 +44,17 @@
     columns: { name: 'Index', generation: 'Gen.', tier: 'Tier', policy: 'ILM policy', health: 'Health', size: 'Size', docs: 'Docs' },
     writeIndex: 'write index',
     openIndex: (n: string) => `Open index ${n}`,
+    openPolicy: (n: string) => `Open the ILM policy ${n}`,
     exactBytes: (n: number) => `${formatInt(n)} bytes`,
     reload: 'Reload',
     assign: 'Assign indices',
     assignTitle: 'Add existing indices to this data stream',
+    ilmPolicy: 'ILM policy…',
+    ilmPolicyTitle: 'Change the ILM policy of all backing indices, after a preview of the impact',
+    rollover: 'Roll over',
+    rolloverTitle: 'Roll over: create a new write index',
+    remove: 'Delete',
+    removeTitle: 'Delete this data stream and all its backing indices',
   } as const;
 
   let { ctx, name }: { ctx: ClusterContext; name: string } = $props();
@@ -100,6 +113,9 @@
     { key: 'docs', label: TEXT.columns.docs, num: true },
   ];
   let assigning = $state(false);
+  let rolling = $state(false);
+  let policing = $state(false);
+  let deleting = $state(false);
   const notFound = $derived(error instanceof ApiError && error.status === 404);
 </script>
 
@@ -113,6 +129,9 @@
       <span class="spacer"></span>
       {#if detail}
         <button type="button" onclick={() => (assigning = true)} title={TEXT.assignTitle} data-testid="ds-assign">{TEXT.assign}</button>
+        <button type="button" onclick={() => (policing = true)} title={TEXT.ilmPolicyTitle} data-testid="ds-ilm-policy">{TEXT.ilmPolicy}</button>
+        <button type="button" onclick={() => (rolling = true)} title={TEXT.rolloverTitle} data-testid="ds-rollover">{TEXT.rollover}</button>
+        <button type="button" class="danger" onclick={() => (deleting = true)} title={TEXT.removeTitle} data-testid="ds-delete">{TEXT.remove}</button>
       {/if}
       <button type="button" onclick={() => void load()} disabled={loading}>{TEXT.reload}</button>
     </div>
@@ -163,12 +182,12 @@
             {#each backing as b (b.name)}
               <tr class:write={b.write_index}>
                 <td>
-                  <a class="mono" href={clusterHash(ctx.id, 'index', b.name)} title={TEXT.openIndex(b.name)} data-testid="ds-index-link">{b.name}</a>
+                  <span class="mono"><EntityLink cluster={ctx.id} kind="index" name={b.name} title={TEXT.openIndex(b.name)} testid="ds-index-link" /></span>
                   {#if b.write_index}<span class="badge write-badge" data-testid="ds-write-index">{TEXT.writeIndex}</span>{/if}
                 </td>
                 <td class="num">{backingGeneration(b.name) ?? EM_DASH}</td>
                 <td>{b.tier ?? EM_DASH}</td>
-                <td class="mono">{b.ilm_policy ?? EM_DASH}</td>
+                <td class="mono">{#if b.ilm_policy}<EntityLink cluster={ctx.id} kind="ilm-policy" name={b.ilm_policy} title={TEXT.openPolicy(b.ilm_policy)} testid="ds-policy-link" />{:else}{EM_DASH}{/if}</td>
                 <td><HealthDot status={b.health} /></td>
                 <td class="num" title={b.size_bytes === null ? undefined : TEXT.exactBytes(b.size_bytes)}>{formatBytes(b.size_bytes)}</td>
                 <td class="num">{b.docs === null ? EM_DASH : formatInt(b.docs)}</td>
@@ -180,6 +199,28 @@
     </section>
   {/if}
 </div>
+
+{#if policing && detail}
+  <IlmBulkDialog {ctx} target={{ data_stream: detail.name }} count={detail.backing.length} onclose={() => (policing = false)} ondone={() => void load(true)} />
+{/if}
+
+{#if rolling && detail}
+  <DataStreamRolloverDialog apiBase={ctx.apiBase} stream={detail.name} onclose={() => (rolling = false)} ondone={() => void load(true)} />
+{/if}
+
+{#if deleting && detail}
+  <DataStreamDeleteDialog
+    apiBase={ctx.apiBase}
+    stream={detail.name}
+    indices={detail.backing.length}
+    docs={detail.docs}
+    sizeBytes={detail.size_bytes}
+    onclose={() => (deleting = false)}
+    ondone={() => {
+      navigate(clusterHash(ctx.id, 'datastreams'));
+    }}
+  />
+{/if}
 
 {#if assigning && detail}
   <DataStreamAssignDialog
@@ -221,6 +262,9 @@
   }
   .spacer {
     flex: 1;
+  }
+  button.danger {
+    color: var(--error);
   }
   .facts {
     display: flex;

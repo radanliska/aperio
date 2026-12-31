@@ -15,7 +15,9 @@
 #   2. scripts/e2e.sh --real --skip-build --only detail-real --only overview-real --only events
 #                                 --only cluster-auth-real --only real-screens
 #      (build once beforehand: scripts/e2e.sh --real, or npm run build and cargo build --release)
-#   3. cargo test -p ap-server --tests real_ -- --test-threads=1   (APERIO_REAL_STACK=<stack>)
+#   3. cargo test -p ap-server --tests real_ -- --test-threads=1   (APERIO_REAL_STACK=<stack>), then every
+#      test file named real_*.rs as a whole (the filter above only matches test function names)
+#   cluster-auth-real is left out on the ReadonlyREST stacks (native accounts, see docs/ACCEPTANCE.md)
 # The run stops at the first failing step and never switches stacks again after that. Only ONE
 # Elasticsearch cluster runs at a time; at the end every ES container is stopped (`stack.sh down`)
 # and nothing is restored. Logs: target/test-all-stacks/<stack>/.
@@ -48,6 +50,9 @@ fi
 E2E_CMD=(scripts/e2e.sh --real --skip-build --only detail-real --only overview-real --only events
   --only cluster-auth-real --only real-screens)
 RUST_CMD=(cargo test -p ap-server --tests real_ -- --test-threads=1)
+RUST_FILES=()
+for f in crates/ap-server/tests/real_*.rs; do RUST_FILES+=(--test "$(basename "$f" .rs)"); done
+RUST_CMD2=(cargo test -p ap-server "${RUST_FILES[@]}" -- --test-threads=1)
 WORK="$PWD/target/test-all-stacks"
 
 if [ "$DRY" = 1 ]; then
@@ -116,8 +121,15 @@ for stack in "${STACKS[@]}"; do
     continue
   fi
 
-  echo ">> ${E2E_CMD[*]}"
-  APERIO_E2E_WORK="$dir/e2e" "${E2E_CMD[@]}" > "$dir/e2e.log" 2>&1
+  # cluster-auth-real signs in with native Elasticsearch accounts: not applicable to ReadonlyREST.
+  E2E_RUN=("${E2E_CMD[@]}")
+  case "$stack" in
+    ror*)
+      E2E_RUN=(scripts/e2e.sh --real --skip-build --only detail-real --only overview-real --only events --only real-screens)
+      ;;
+  esac
+  echo ">> ${E2E_RUN[*]}"
+  APERIO_E2E_WORK="$dir/e2e" "${E2E_RUN[@]}" > "$dir/e2e.log" 2>&1
   e2e_rc=$?
   e2e=$(counts_e2e "$dir/e2e/summary.tsv")
   if [ "$e2e_rc" != 0 ] && [ "$(failed_of "$e2e")" = 0 ]; then e2e="$e2e (exit $e2e_rc)"; fi
@@ -127,6 +139,9 @@ for stack in "${STACKS[@]}"; do
   echo ">> ${RUST_CMD[*]}"
   APERIO_REAL_STACK="$stack" "${RUST_CMD[@]}" > "$dir/rust.log" 2>&1
   rust_rc=$?
+  echo ">> ${RUST_CMD2[*]}"
+  APERIO_REAL_STACK="$stack" "${RUST_CMD2[@]}" >> "$dir/rust.log" 2>&1
+  [ $? = 0 ] || rust_rc=1
   rust=$(counts_rust "$dir/rust.log")
   if [ "$rust_rc" != 0 ] && [ "$(failed_of "$rust")" = 0 ]; then rust="$rust (exit $rust_rc)"; fi
   R_RUST+=("$rust")

@@ -2,7 +2,8 @@ import type { Summary } from '../api-types/Summary';
 import type { AnalyzeResponse } from '../api-types/AnalyzeResponse';
 import { defaultAnalysisForm, type AnalysisForm } from './analysis';
 import { defaultCreateState, type CreateState } from './createindex';
-import { api } from './api';
+import { api, onDataState } from './api';
+import { CatchUp, FRESH, type DataFreshness, type DataStateEvent } from './staleness';
 import { SelectionStore } from './selection.svelte';
 import { loadIndexRates, loadRefreshMs, saveRefreshMs } from './prefs';
 import type { WindowedList } from './windowed.svelte';
@@ -36,6 +37,14 @@ export class ClusterContext {
   refreshMs = $state(loadRefreshMs());
   refreshing = $state(false);
   lastRefresh = $state<number | null>(null);
+  /**
+   * What the data on screen is: current, an older cached answer while the server refreshes, or an
+   * older answer because the cluster cannot be reached (stale-while-revalidate, ARCHITECTURE 3.7).
+   */
+  freshness = $state.raw<DataFreshness>(FRESH);
+  private readonly catchUp = new CatchUp(() => {
+    if (this.running && !document.hidden && !this.blocked) void this.tick(true).then(() => this.schedule());
+  });
 
   readonly indexSelection = new SelectionStore();
   indexView = $state<IndexQuery>({ sort: 'name', dir: 'asc', q: '', health: [], status: [], shardState: [], rates: loadIndexRates(), writing: false });
@@ -128,15 +137,25 @@ export class ClusterContext {
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
+    const stopDataState = onDataState((e) => this.noteDataState(e));
     void this.tick(true).then(() => this.schedule());
     this.live.setHidden(document.hidden); // stage 5
     this.syncStream(); // stage 5
     return () => {
       this.running = false;
       document.removeEventListener('visibilitychange', onVisibility);
+      stopDataState();
+      this.catchUp.cancel();
       this.live.stop(); // stage 5
       this.cancel();
     };
+  }
+
+  /** The newest answer of this cluster says how old its data is; after `refreshing` ask again soon. */
+  private noteDataState(e: DataStateEvent): void {
+    if (e.clusterId !== this.id) return;
+    this.freshness = e.state === 'fresh' ? FRESH : { state: e.state, ageSecs: e.ageSecs };
+    this.catchUp.note(e.state);
   }
 
   /** The cluster needs a sign-in: its shell shows the form, so nothing is fetched meanwhile. */
@@ -178,6 +197,7 @@ export class ClusterContext {
     this.controller?.abort();
     this.controller = undefined;
     this.refreshing = false;
+    this.catchUp.cancel();
   }
 
   private schedule(): void {

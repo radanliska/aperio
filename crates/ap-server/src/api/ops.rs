@@ -134,8 +134,13 @@ pub async fn indices_ops(
     let stop = state.shutdown_rx();
     tokio::spawn(async move {
         ops::run_until(client, auth, action, names, tx, stop).await;
-        task_state.caches.invalidate_cluster(&creds.cluster);
+        task_state.invalidate_cluster_data(&creds.cluster);
     });
+    Ok(ndjson_response(rx))
+}
+
+/// The streamed answer of a bulk run: one JSON line per event.
+pub(super) fn ndjson_response(rx: mpsc::Receiver<OpEvent>) -> Response {
     let stream = ReceiverStream::new(rx).map(|event| Ok::<Bytes, Infallible>(ndjson(&event)));
     let mut response = Response::new(Body::from_stream(stream));
     let headers = response.headers_mut();
@@ -145,7 +150,7 @@ pub async fn indices_ops(
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
-    Ok(response)
+    response
 }
 
 /// `POST /c/{c}/shards/relocate`.
@@ -157,7 +162,7 @@ pub async fn relocate(
     routing::validate_relocate(&request).map_err(ApiErr::bad_request)?;
     let (client, auth) = context(&creds);
     let acknowledged = routing::relocate(&client, &auth, &request).await?;
-    state.caches.invalidate_cluster(&creds.cluster);
+    state.invalidate_cluster_data(&creds.cluster);
     state.allocation_cache.changed(&creds.cluster);
     Ok(Json(RelocateResponse { acknowledged }))
 }
@@ -193,7 +198,7 @@ pub async fn put_allocation(
     }
     let (client, auth) = context(&creds);
     routing::set_allocation(&client, &auth, enable.as_deref()).await?;
-    state.caches.invalidate_cluster(&creds.cluster);
+    state.invalidate_cluster_data(&creds.cluster);
     state.allocation_cache.changed(&creds.cluster);
     Ok(Json(routing::get_allocation(&client, &auth).await?))
 }

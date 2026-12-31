@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EntityLink from './EntityLink.svelte';
+  import { entityHref } from '../lib/entityLinks';
   import type { AllocationRow } from '../api-types/AllocationRow';
   import type { ExplainResponse } from '../api-types/ExplainResponse';
   import AllocationDetail from './AllocationDetail.svelte';
@@ -86,15 +88,15 @@
 <aside class="panel" aria-label="Move details" data-testid="reloc-panel">
   <header>
     <h2 title="{index} [{shard}]">
-      <a href={clusterHash(ctx.id, 'index', index)}>{index}</a> <span class="shardno">[{shard}]</span>
+      <EntityLink cluster={ctx.id} kind="index" name={index} /> <span class="shardno">[{shard}]</span>
     </h2>
     <button type="button" class="close" aria-label="Close panel" onclick={onclose}>&times;</button>
   </header>
 
   <p class="move">
-    {#if from}<a class="mono" href={clusterHash(ctx.id, 'node', from)}>{from}</a>{:else}<span class="muted">{EM_DASH}</span>{/if}
+    {#if from}<span class="mono"><EntityLink cluster={ctx.id} kind="node" name={from} /></span>{:else}<span class="muted">{EM_DASH}</span>{/if}
     <span class="arrow" aria-label="to">&rarr;</span>
-    {#if to}<a class="mono" href={clusterHash(ctx.id, 'node', to)}>{to}</a>{:else}<span class="muted">{EM_DASH}</span>{/if}
+    {#if to}<span class="mono"><EntityLink cluster={ctx.id} kind="node" name={to} /></span>{:else}<span class="muted">{EM_DASH}</span>{/if}
   </p>
 
   {#if row}
@@ -234,7 +236,7 @@
     white-space: nowrap;
     margin: 0;
   }
-  h2 a {
+  h2 :global(a) {
     color: var(--text);
   }
   .shardno {

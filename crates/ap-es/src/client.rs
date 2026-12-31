@@ -75,6 +75,8 @@ pub struct EsTarget {
     pub insecure: bool,
     /// Extra trusted CA certificates (PEM bundle).
     pub ca_pem: Option<Vec<u8>>,
+    /// Client certificate and key for a cluster that requires mutual TLS.
+    pub client_identity: Option<crate::identity::ClientIdentity>,
 }
 
 /// Tunables of an [`EsClient`].
@@ -209,12 +211,21 @@ impl std::fmt::Debug for EsClient {
 /// Bodies below this size are decompressed inline instead of hopping to the blocking pool.
 const INLINE_DECODE_LIMIT: usize = 16 * 1024;
 
-fn install_crypto_provider() {
+pub(crate) fn install_crypto_provider() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         // Err means another provider is already installed, which is fine.
+        // The ring provider is deprecated only because it has no post-quantum key exchange; switching to aws-lc-rs would add a C build.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
+}
+
+/// Installs the ring crypto provider as the process default (idempotent). Integration tests that
+/// build their own rustls configs call it first.
+#[doc(hidden)]
+pub fn install_crypto_provider_for_tests() {
+    install_crypto_provider();
 }
 
 impl EsClient {
@@ -255,6 +266,9 @@ impl EsClient {
             for cert in certs {
                 builder = builder.add_root_certificate(cert);
             }
+        }
+        if let Some(identity) = &target.client_identity {
+            builder = builder.identity(identity.to_reqwest().map_err(EsError::Config)?);
         }
         let http = builder.build().map_err(|e| {
             EsError::Config(format!("cannot build HTTP client: {}", e.without_url()))
@@ -312,6 +326,11 @@ impl EsClient {
             background: self.background,
             cores: Arc::default(),
         }
+    }
+
+    /// True when this client presents a client certificate (mutual TLS).
+    pub fn has_client_identity(&self) -> bool {
+        self.inner.target.client_identity.is_some()
     }
 
     /// True when certificate verification is disabled for this cluster.
@@ -962,6 +981,7 @@ mod tests {
             base_url: u.to_owned(),
             insecure: false,
             ca_pem: None,
+            client_identity: None,
         };
         assert!(EsClient::new(&t("https://u:p@host:9200"), ClientOptions::default()).is_err());
         assert!(EsClient::new(&t("ftp://host"), ClientOptions::default()).is_err());
@@ -977,6 +997,7 @@ mod tests {
                     base_url: base.to_owned(),
                     insecure: false,
                     ca_pem: None,
+                    client_identity: None,
                 },
                 ClientOptions::default(),
             )
@@ -1022,6 +1043,7 @@ mod tests {
                 base_url: "http://127.0.0.1:9".to_owned(),
                 insecure: false,
                 ca_pem: None,
+                client_identity: None,
             },
             ClientOptions::default(),
         )

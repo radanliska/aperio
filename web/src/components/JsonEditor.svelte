@@ -19,6 +19,8 @@
   //
   //   <JsonEditor bind:value={body} bind:valid ariaLabel="Request body" height="14rem" onsubmit={send} />
   //
+  // - `complete` (optional) enables the completion popup: Arrow keys move, Enter or Tab accept,
+  //   Escape closes it (and only then leaves the editor), Ctrl+Space opens it.
   // - Live validation while typing (debounced 150 ms): the first error is marked in the text and
   //   named below with its line and column. `valid` and `error` are bindable, `onvalid` is called
   //   after every validation. `mode="ndjson"` checks every non-blank line as JSON.
@@ -27,6 +29,7 @@
   // - Keyboard: Tab and Shift+Tab leave the editor (it never traps focus), Escape leaves it too,
   //   Ctrl/Cmd+Enter calls `onsubmit`. Light and dark follow the app's CSS variables.
   import { onMount, untrack } from 'svelte';
+  import type { CompleteFn } from '../lib/codeeditor';
   import { lintText, type LintMode, type LintResult } from '../lib/jsonlint';
   import Hint from './Hint.svelte';
 
@@ -68,6 +71,8 @@
     placeholder?: string;
     /** Prefix of the `data-testid` attributes (default `json-editor`). */
     testid?: string;
+    /** Turns on the completion popup (keys, values, field names); see `lib/consolecomplete.ts`. */
+    complete?: CompleteFn;
   }
 
   let {
@@ -83,6 +88,7 @@
     onsubmit,
     placeholder = '',
     testid = 'json-editor',
+    complete,
   }: Props = $props();
 
   const statusId = `je-status-${Math.random().toString(36).slice(2, 9)}`;
@@ -123,6 +129,7 @@
           },
           onsubmit: untrack(() => onsubmit) ? () => onsubmit?.() : undefined,
           onescape: () => root?.focus(),
+          complete: untrack(() => complete) ? (t, p, x) => complete?.(t, p, x) ?? null : undefined,
         });
         if (focused) {
           // The user was already typing in the plain text area: carry on where they were.

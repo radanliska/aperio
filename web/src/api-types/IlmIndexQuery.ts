@@ -28,6 +28,11 @@ q: string | null,
  */
 only_managed: boolean | null, 
 /**
+ * Only indices that have no policy. Conflicts with `only_managed=true` and `only_errors`
+ * (both are 400).
+ */
+only_unmanaged: boolean | null, 
+/**
  * Only indices whose lifecycle step failed.
  */
 only_errors: boolean | null, 

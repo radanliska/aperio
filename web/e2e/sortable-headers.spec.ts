@@ -175,3 +175,22 @@ test('headers stay whole at a narrow window too (the table scrolls sideways inst
     expect(await clipped(page), `${where} at 1000 px`).toEqual([]);
   }
 });
+
+test('column widths stay put while a long table is scrolled up and down', async ({ page }) => {
+  test.setTimeout(120_000);
+  await login(page);
+  await open(page, 'ilm/indices', 'ILM indices');
+  await page.waitForTimeout(800);
+  const widths = () =>
+    page.evaluate(() => Array.from(document.querySelectorAll('[role="table"] [role="columnheader"]')).map((h) => Math.round((h as HTMLElement).getBoundingClientRect().width)));
+  const scroller = page.locator('.scroller').first();
+  const first = await widths();
+  for (let pass = 0; pass < 12; pass += 1) {
+    await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+    await page.waitForTimeout(150);
+    await scroller.evaluate((el) => el.scrollTo({ top: 0 }));
+    await page.waitForTimeout(150);
+  }
+  const last = await widths();
+  last.forEach((w, i) => expect(Math.abs(w - first[i]), `column ${i} went from ${first[i]} to ${w} px`).toBeLessThanOrEqual(24));
+});

@@ -14,9 +14,13 @@ use std::future::{Future, IntoFuture};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::net::TcpListener;
+use std::net::SocketAddr;
+
+use axum::extract::connect_info::Connected;
+use axum::serve::{IncomingStream, Listener};
 
 use crate::AppState;
+use crate::edge::PeerAddr;
 
 /// Default time connections get to finish after the shutdown signal.
 pub const DEFAULT_GRACE: Duration = Duration::from_secs(10);
@@ -33,22 +37,31 @@ pub enum Outcome {
     TimedOut,
 }
 
-/// Serves the app on `listener` until `shutdown` resolves, then drains for at most `grace`.
-pub async fn run(
-    listener: TcpListener,
+/// Serves the app on `listener` (plain TCP, or the TLS listener of [`crate::tls`]) until
+/// `shutdown` resolves, then drains for at most `grace`. Every request carries the TCP peer
+/// address ([`PeerAddr`]), which the trust rules of [`crate::edge`] are about.
+pub async fn run<L>(
+    listener: L,
     state: Arc<AppState>,
     shutdown: impl Future<Output = ()> + Send + 'static,
     grace: Duration,
-) -> std::io::Result<Outcome> {
+) -> std::io::Result<Outcome>
+where
+    L: Listener<Addr = SocketAddr>,
+    PeerAddr: for<'a> Connected<IncomingStream<'a, L>>,
+{
     let app = crate::router(Arc::clone(&state));
     let mut started = state.shutdown_rx();
     let trigger = Arc::clone(&state);
-    let server = axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            shutdown.await;
-            trigger.begin_shutdown();
-        })
-        .into_future();
+    let server = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<PeerAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        shutdown.await;
+        trigger.begin_shutdown();
+    })
+    .into_future();
     tokio::pin!(server);
     tokio::select! {
         result = &mut server => return result.map(|()| Outcome::Clean),

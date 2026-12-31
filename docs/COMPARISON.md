@@ -10,11 +10,11 @@ Versions read:
 
 - **Kibana:** the pages of Elastic Docs at `elastic.co/docs` are unversioned ("current"); none of the pages used here states a Kibana version. The latest Kibana release on GitHub (`api.github.com/repos/elastic/kibana/releases/latest`) is v9.6.0, published 2026-12-07. Kibana has many more areas than the ones compared here (dashboards, Discover, alerting, and so on); only the parts that overlap with an Elasticsearch admin UI are in the table.
 - **Cerebro:** v0.9.4, the latest release and tag. Its README (`master`), its route table (`conf/routes` on `master`), and a few source files were read.
-- **Aperio:** 0.8.0. Statements about Aperio come from this repository: [SCOPE.md](SCOPE.md), [ARCHITECTURE.md](ARCHITECTURE.md), [ACCEPTANCE.md](ACCEPTANCE.md), [CHANGELOG.md](CHANGELOG.md), and the README.
+- **Aperio:** 0.9.0. Statements about Aperio come from this repository: [SCOPE.md](SCOPE.md), [ARCHITECTURE.md](ARCHITECTURE.md), [ACCEPTANCE.md](ACCEPTANCE.md), [CHANGELOG.md](CHANGELOG.md), and the README.
 
-| Topic | Aperio 0.8.0 | Kibana (Stack Management, Stack Monitoring, and Dev Tools) | Cerebro 0.9.4 |
+| Topic | Aperio 0.9.0 | Kibana (Stack Management, Stack Monitoring, and Dev Tools) | Cerebro 0.9.4 |
 |---|---|---|---|
-| Latest release | 0.8.0 | v9.6.0 (2026-12-07) | v0.9.4 (2021-04-10); the latest commit on `master` is from 2021-07-03 |
+| Latest release | 0.9.0 | v9.6.0 (2026-12-07) | v0.9.4 (2021-04-10); the latest commit on `master` is from 2021-07-03 |
 | Index operations (open, close, force merge, refresh, clear cache, flush, delete) | ✓ | ✓ | ✓ |
 | Shard allocation view and shard relocation | ✓ | ✗ | ✓ |
 | Why a shard is unassigned or stays where it is (allocation explain) | ✓ | ✗ | ✗ |

@@ -46,14 +46,19 @@ function p(s: ProbeStage, name: string): string {
 
 type Text = string | ((s: ProbeStage) => string);
 
+/** Appended to the TLS line when the server presented its client certificate (mutual TLS). */
+function clientCertNote(s: ProbeStage): string {
+  return s.params.some((x) => x.name === 'client_cert' && x.value === 'true') ? ' A client certificate was presented.' : '';
+}
+
 const ENTRIES: Record<string, Text | { text: Text }> = {
   dns_ok: { text: (s) => `The host name resolves (${p(s, 'addresses')} ${p(s, 'addresses') === '1' ? 'address' : 'addresses'}).` },
   dns_ip_literal: { text: 'The address is an IP address: no name lookup is needed.' },
   dns_failed: { text: 'The host name does not resolve.' },
   tcp_ok: { text: 'A connection opens.' },
   tcp_failed: { text: 'No connection could be opened.' },
-  tls_ok: { text: 'The TLS handshake succeeded and the certificate is trusted.' },
-  tls_unchecked: { text: 'Connected over TLS, but the certificate was NOT checked (verification is switched off).' },
+  tls_ok: { text: (s) => `The TLS handshake succeeded and the certificate is trusted.${clientCertNote(s)}` },
+  tls_unchecked: { text: (s) => `Connected over TLS, but the certificate was NOT checked (verification is switched off).${clientCertNote(s)}` },
   tls_not_used: { text: 'The address is http://, so there is no TLS. Credentials would travel unencrypted.' },
   tls_failed: { text: 'The TLS handshake or the first answer did not succeed.' },
   http_ok: { text: (s) => `The server answers HTTP (status ${p(s, 'status')}).` },

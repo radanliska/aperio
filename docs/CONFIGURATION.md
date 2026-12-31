@@ -17,13 +17,14 @@ Everything that can be configured: the TOML file, the command line, and the envi
 |---|---|---|
 | `-c`, `--config <file>` | `APERIO_CONFIG` | path of the TOML file (the Docker image sets it to `/etc/aperio/aperio.toml`; when only the variable names a file and it is missing, the defaults are used with a warning) |
 | `--listen <addr>` | `APERIO_LISTEN` | `host:port` to listen on; overrides `server.listen` (the flag wins over the variable, the variable over the file) |
-| `--auth <ldap\|none>` | `APERIO_AUTH` | application login provider; overrides `auth.provider` of the file (the flag wins over the variable, the variable over the file). `none` means no login screen and no application session: clusters then take their credentials themselves (section 4.8). Works without any config file: `docker run -e APERIO_AUTH=none ...`. Starts with a loud warning when a cluster has `auth = "none"`, because anyone who can reach the server can then use that cluster. Contradicts `--dev-auth` (start error) |
+| `--auth <ldap\|local\|proxy\|oidc\|none>` | `APERIO_AUTH` | application login provider (`local`, `proxy`, and `oidc` need their sections: 4.5.1, 4.5.2, and 6.2); overrides `auth.provider` of the file (the flag wins over the variable, the variable over the file). `none` means no login screen and no application session: clusters then take their credentials themselves (section 4.8). Works without any config file: `docker run -e APERIO_AUTH=none ...`. Starts with a loud warning when a cluster has `auth = "none"`, because anyone who can reach the server can then use that cluster. Contradicts `--dev-auth` (start error) |
 | `--dev-auth` | `APERIO_DEV_AUTH` | DEVELOPMENT ONLY: accept any non-empty username and password instead of LDAP; the typed credentials are still forwarded to Elasticsearch, which validates them. Prints a loud warning at start. Never on a reachable server |
 | `--insecure-cookies` | `APERIO_INSECURE_COOKIES` | omit `Secure` from the session cookie so `http://localhost` works; honored only when the listen address is loopback, otherwise ignored with a warning |
 | `--debug [level]` | `APERIO_DEBUG` | switch the extended debug mode on at start (section 4.10): `--debug` or `--debug debug`, `--debug trace`; the variable takes `1`, `true`, `yes`, `on`, `debug`, `trace`, and `0`, `false`, `no`, `off` to force it off. Overrides `debug.enabled` and `debug.level` of the file (the flag wins over the variable, the variable over the file). Never ends by itself (`debug.auto_off_minutes` is for run-time switch-ons) |
 | `--ui-theme <system\|light\|dark>` | `APERIO_UI_THEME` | default color theme of browsers whose user has not picked one; overrides `ui.theme` of the file (the flag wins over the variable, the variable over the file). Unknown values stop the start |
 | `--ui-public-cluster-list <true\|false>` | `APERIO_UI_PUBLIC_CLUSTER_LIST` | overrides `ui.public_cluster_list` of the file: `false` keeps the application login in front of the cluster list and every cluster |
 | `--healthcheck` | none | probe a running instance (`GET http://127.0.0.1:<port><base_path>healthz`, 2 s budget), exit code 0 only for `{"status":"ok"}`; port and base path come from `--listen`, `APERIO_LISTEN`, and the config. For the container `HEALTHCHECK` |
+| `hash-password` (a subcommand: `aperio hash-password`) | none | prints the Argon2id hash (PHC format) of a password for `[[auth.local.users]]` (section 4.5.2). On a terminal it asks twice without echo; when standard input is piped it reads one line. Only the hash goes to standard output; nothing else is printed, and nothing is logged. Needs no config file and no Elasticsearch account |
 | `-V`, `--version`, `-h`, `--help` | | |
 
 Boolean variables accept `1`, `0`, `true`, `false`, `yes`, `no`, `on`, `off` (clap's "boolish" parser), so `APERIO_DEV_AUTH=1` works. A flag given on the command line without a value means true.
@@ -34,10 +35,11 @@ Boolean variables accept `1`, `0`, `true`, `false`, `yes`, `no`, `on`, `off` (cl
 |---|---|
 | `APERIO_CONFIG`, `APERIO_LISTEN`, `APERIO_AUTH`, `APERIO_DEV_AUTH`, `APERIO_INSECURE_COOKIES`, `APERIO_DEBUG`, `APERIO_UI_THEME`, `APERIO_UI_PUBLIC_CLUSTER_LIST` | the flag equivalents of section 2 |
 | `APERIO_SESSION_KEY` | the session key, base64, 32 bytes; takes precedence over `server.session_key_file`. Without any key a random one is used (section 5) |
+| `APERIO_OIDC_CLIENT_SECRET` | the client secret of the single sign-on client (section 6.2); takes precedence over `auth.oidc.client_secret_file` and `auth.oidc.client_secret`. Never logged |
 | `RUST_LOG` | log filter in `tracing` `EnvFilter` syntax; default `info,tower_http=warn`. Logs go to stdout, never contain passwords, cookies, authorization headers, request bodies, or index names. The extended debug mode writes its events to stderr (section 4.10) |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR` | alternative location of the platform trust store (read by `rustls-native-certs`) |
 
-There is no variable for LDAP, cluster, safeguard, or cache settings: those live in the file.
+There is no variable for LDAP, cluster, safeguard, or cache settings, and none for the other single sign-on keys: those live in the file.
 
 ## 4. Keys
 
@@ -50,7 +52,23 @@ Each table row is one key; the first column is `section.key`. Tables of arrays (
 | `server.listen` | string, `"0.0.0.0:9000"` | listen address, `ip:port` (a host name is not accepted). Overridden by `--listen` / `APERIO_LISTEN` |
 | `server.base_path` | string, `"/"` | URL prefix to serve under, for example `"/aperio/"`. Must start and end with `/`. Assets are relative and the API base comes from `document.baseURI`, so the proxy must pass the full path through unchanged (`DEPLOYMENT.md` section 8) |
 | `server.session_key_file` | string, unset | file with the session key: exactly 32 raw bytes, or base64 text (standard or URL-safe, padded or not). Used only when `APERIO_SESSION_KEY` is not set. Without any key a random one is generated at start with a warning: sessions then end at every restart and cannot be shared between replicas |
-| `server.hsts` | bool, `false` | send `Strict-Transport-Security: max-age=31536000` on responses to requests carrying `X-Forwarded-Proto: https`. The app speaks plain http behind the TLS-terminating proxy, so without that header from the proxy nothing is sent. No `includeSubDomains`, no `preload` |
+| `server.tls_cert_file` | string, `""` | PEM certificate chain (leaf first) of the built-in TLS listener. Set together with `server.tls_key_file`; both empty (the default) serves plain http, for use behind a TLS-terminating proxy. Read at start and again on `SIGHUP` (section 4.1.1) |
+| `server.tls_key_file` | string, `""` | PEM private key (PKCS#8, PKCS#1, or SEC1) of the certificate. A passphrase-protected key is refused with a message that shows how to decrypt it. A key file readable by group or others (anything beyond `0600`/`0400`) starts with a warning; the key is never logged |
+| `server.hsts` | bool, unset (on) | `Strict-Transport-Security` on responses to requests that arrived over https: through the server's own TLS, or through a trusted proxy (`server.trusted_proxies`) that reports `https`. Unset means on, `false` never sends it. Before 0.9.0 the default was off and `X-Forwarded-Proto` was believed from any client; now it is believed only from a trusted proxy |
+| `server.hsts_max_age_secs` | integer seconds, `31536000` | the `max-age` of the header (one year). Never `includeSubDomains`, never `preload` |
+| `server.trusted_proxies` | array of strings, `[]` | reverse proxies whose `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, and `Forwarded` headers are believed: IP addresses and CIDR ranges (`"10.0.0.0/8"`, `"192.168.1.5"`, `"fd00::/8"`). The match is against the **TCP peer address** of the connection, never against a header. Empty: the headers are ignored. `0.0.0.0/0` and `::/0` are refused (they would trust every client). Section 4.1.1 |
+
+#### 4.1.1 Built-in TLS, HSTS, and trusted proxies
+
+**Own TLS.** With `tls_cert_file` and `tls_key_file` the server speaks https itself (rustls, TLS 1.2 and 1.3, HTTP/1.1; no OpenSSL). Both files are checked at start (readable, a certificate chain, a key that matches the leaf), and a failure stops the start with a message naming the file. `SIGHUP` re-reads both files and replaces the certificate for new connections (running ones keep theirs); a bad pair on reload is logged and the old certificate stays. With TLS on, the `Secure` cookie flag is always set (`--insecure-cookies` is ignored) and `--healthcheck` probes over TLS (the certificate is not verified: it only asks the server on the loopback whether it is up). Plain http behind a proxy keeps working exactly as before when no certificate is configured.
+
+**Trusted proxies.** `server.trusted_proxies` decides when the forwarded headers count: only when the TCP peer address of the connection is in the list. The peer address, not `X-Forwarded-For`, decides trust, so a client cannot make itself trusted by writing a header, and with several proxies in a chain every hop that connects to Aperio must be listed (the last one is the peer). For a trusted peer:
+
+- the **client address** is the first address of `X-Forwarded-For` (or the `for=` values of `Forwarded`) read from the right that is not itself a trusted proxy, or the leftmost one when every address is trusted. It is used in the failed-login throttle (`[auth.local]`) and in the debug events. A value that is not an IP address is ignored;
+- the **scheme** is the first value of `X-Forwarded-Proto` (or `proto=` of `Forwarded`); `https` makes the request count as https for HSTS and for the `Secure` flag of cookies;
+- the **host** is `X-Forwarded-Host` (or `host=`), used to build external URLs.
+
+From any other peer these headers are ignored. HSTS is sent when the request is https this way and `server.hsts` is not `false`.
 
 ### 4.2 `[safeguards]` (defaults permit everything)
 
@@ -92,15 +110,65 @@ When a presented cookie is rejected the server logs one `info` line per reason p
 | `cache.max_entries` | integer, `64` | entries (one per cluster and account) each of those caches holds; the least recently used is dropped first. Allowed range 8 to 4096 |
 | `cache.cat_max_bytes` | integer bytes, `268435456` (256 MiB) | cap on the estimated memory of all cached `_cat` tables (the Indices, Shards, and Nodes tables behind the windowed screens; each column set a user picks is one table, about 25 MB for `_cat/shards` at 50,000 indices). When a fetch pushes the total over the cap, the least recently used tables are dropped first (a table that alone exceeds the cap is served but not kept). The size is estimated from the allocated cell and offset buffers. Allowed range 16777216 (16 MiB) to 68719476736 (64 GiB) |
 | `cache.cat_max_entries_per_user` | integer, `16` | cap on the `_cat` tables one account holds per cluster (every API and column set is one); the least recently used is dropped first. Allowed range 1 to 32 |
+| `cache.max_stale_secs` | integer seconds, `120` | the hard limit of stale-while-revalidate for the cluster snapshot (Overview, Indices, Nodes, shard matrix, density map, summary) and the `_cat` tables (Cat browser). A read past `cache.refresh_interval` (snapshot) or 5 s (`_cat` table) is answered at once from the held data while ONE background task refreshes it; the answer carries `X-Aperio-Data-State` and `X-Aperio-Data-Age`, and the screen shows the age. Data older than this is never served: the read waits for a fresh answer. While Elasticsearch cannot be reached the old data keeps being served, marked as unreachable, until this age. A change made through Aperio always makes the next read wait for fresh data, and an account that Elasticsearch refuses is never served old data. The snapshot is also kept in memory at least this long when nobody asks for it, so a larger value holds more memory for idle users. `0` turns it off (a read past the interval waits for the refresh, and a failed refresh is covered for three intervals, as before 0.9.0). Allowed: `0`, or 10 to 86400 |
 
-### 4.5 `[auth]` and `[auth.ldap]`
+### 4.5 `[auth]`, `[auth.ldap]`, `[auth.oidc]`, `[auth.proxy]`, and `[auth.local]`
 
 | Key | Type, default | Meaning |
 |---|---|---|
-| `auth.provider` | string, unset (see below) | application login provider: `"ldap"` or `"none"`; anything else stops the start. Unset means `"none"`, except that an `[auth.ldap]` section makes it `"ldap"` (compatibility, see below). `"none"` is no application login at all (no login screen, `GET /api/auth/me` always answers 200 with `login_required: false`, the login endpoints answer 404), for deployments where every cluster has its own credentials (section 4.8). Overridden by `--auth` / `APERIO_AUTH`; `--dev-auth` replaces the provider for local development |
+| `auth.provider` | string, unset (see below) | application login provider: `"ldap"`, `"local"`, `"proxy"`, `"oidc"` (single sign-on, section 6.2), or `"none"`; anything else stops the start. Unset means `"none"`, except that an `[auth.ldap]` section makes it `"ldap"` (compatibility, see below). `"local"` and `"proxy"` are never implied: an `[auth.local]` or `[auth.proxy]` section without the provider stops the start, so a login is never switched off by a forgotten line (section 4.5.1 and 4.5.2). A bare `[auth.oidc]` section does not switch single sign-on on either: name `"oidc"` explicitly. `"none"` is no application login at all (no login screen, `GET /api/auth/me` always answers 200 with `login_required: false`, the login endpoints answer 404), for deployments where every cluster has its own credentials (section 4.8). Overridden by `--auth` / `APERIO_AUTH`; `--dev-auth` replaces the provider for local development |
 | `auth.ldap.url` | string, required in `[auth.ldap]` | `ldaps://host:port` or `ldap://host:port`; any other scheme stops the start. Plain `ldap://` sends passwords unencrypted (a warning is logged at start). **StartTLS is not implemented** |
 | `auth.ldap.user_dn_template` | string, required in `[auth.ldap]` | the bind identity, with `{username}` replaced by the typed name (see 6). Must contain `{username}` |
 | `auth.ldap.ca_file` | string, `""` | PEM file with extra CA certificates for `ldaps://`, added to the platform trust store. Ignored (with a warning) for `ldap://` |
+| `auth.oidc.issuer` | string, required in `[auth.oidc]` | the issuer URL of the identity provider; `<issuer>/.well-known/openid-configuration` is read to find the endpoints. `https://` (plain `http://` only for `localhost`, `127.0.0.1`, `::1`). The `iss` claim of every ID token must equal the issuer the provider announces, and that must equal this value exactly (a trailing slash counts) |
+| `auth.oidc.client_id` | string, required in `[auth.oidc]` | the client registered for Aperio at the provider; also the `aud` every ID token must carry |
+| `auth.oidc.client_secret` | string, unset | the client secret written into the file. Prefer the next key or the environment variable (a warning is logged at start when this key is used). Never logged, never shown (the debug bundle only says whether one is set) |
+| `auth.oidc.client_secret_file` | string, unset | path of a file whose trimmed content is the client secret (a mounted secret). Precedence: `APERIO_OIDC_CLIENT_SECRET`, this file, `auth.oidc.client_secret`. With none of the three the client is a public client (PKCE only, no secret) |
+| `auth.oidc.client_auth` | `"basic"` or `"post"`, `"basic"` | how the secret goes to the token endpoint: HTTP basic (`client_secret_basic`) or in the form body (`client_secret_post`) |
+| `auth.oidc.scopes` | list of strings, unset | scopes to request. Unset: `openid profile email`, plus `groups` when `groups_claim` is set. `openid` is always requested. Set it when the provider rejects an unknown scope (Entra ID has no `groups` scope) |
+| `auth.oidc.username_claim` | string, unset | the ID token claim that is the user's name in Aperio. Unset: `preferred_username`, else `email`, else `sub`. Set: exactly this claim, no fallback; a token without it is refused (`missing_username_claim`). Names with control characters or `:` are refused |
+| `auth.oidc.groups_claim` | string, unset | the claim that lists the user's groups (an array of strings, or one string). A dotted name such as `realm_access.roles` walks into nested objects; an exact member name wins over the dotted reading |
+| `auth.oidc.allowed_groups` | list of strings, `[]` | when not empty, only users in at least one of these groups may sign in (exact, case-sensitive match); needs `groups_claim`. Checked at sign-in only: the session carries no groups, so a change of membership applies at the next sign-in (at the latest when `session.max_age` ends the session) |
+| `auth.oidc.external_url` | string, unset | the address of Aperio as the browser sees it, with scheme, host, and the path prefix of a reverse proxy (`https://aperio.example.com/aperio`). The callback is this plus `/api/auth/oidc/callback`; register exactly that as a redirect URI. Unset (and without `redirect_url`): the address is taken from each request: the scheme and host a proxy in `server.trusted_proxies` reports (`X-Forwarded-Proto`, `X-Forwarded-Host`, section 4.1), else the `Host` header (https unless `--insecure-cookies`). That is fine for a first try and logged as a warning at start; set it behind a proxy. Forwarded headers from any other peer are ignored |
+| `auth.oidc.redirect_url` | string, unset | the full callback URL, for the rare case it cannot be written as `external_url` plus the fixed path. Must end with `/api/auth/oidc/callback`. Setting both is allowed only when they agree |
+| `auth.oidc.display_name` | string, `"OpenID Connect"` | the name on the button of the login screen: "Sign in with <display_name>". 1 to 64 characters |
+| `auth.oidc.ca_file` | string, `""` | PEM file with the CA certificate(s) that sign the provider's TLS certificate, added to the platform trust store (for a company CA) |
+| `auth.oidc.clock_skew_secs` | integer, `60` | how many seconds `exp`, `nbf`, and `iat` of a token may be off because of a clock difference (at most 600) |
+| `auth.oidc.logout_redirect` | boolean, `false` | on sign-out also end the session at the provider: the browser is sent to its `end_session_endpoint` with `client_id` and `post_logout_redirect_uri` (the application address, which has to be registered at the provider). No `id_token_hint` is sent, see 6.2 |
+| `auth.proxy.user_header` | string, `"X-Forwarded-User"` | header that carries the user name (section 4.5.1). Names are case-insensitive |
+| `auth.proxy.groups_header` | string, `""` | header that carries the user's groups; empty ignores groups. Informational: Elasticsearch decides access |
+| `auth.proxy.groups_separator` | string, `","` | separator of the values in `groups_header` |
+| `auth.proxy.email_header` | string, `""` | header that carries the e-mail address; empty ignores it. Informational |
+| `auth.proxy.trusted_proxies` | array of strings, `[]` | the proxies whose connection is believed (IP addresses and CIDR ranges, matched against the TCP peer). Empty: `server.trusted_proxies` applies. Both empty stops the start: an empty list would let any client sign in as anyone |
+| `auth.proxy.logout_url` | string, `""` | where "Sign out" leads: the proxy's sign-out address (`https://...` or a path such as `/oauth2/sign_out`). Empty: no sign-out entry in the user menu |
+| `auth.local.users[].name` | string, required | the login name: 1 to 256 characters, no control characters, no `:`, unique without regard to case (section 4.5.2) |
+| `auth.local.users[].password_hash` | string, required | Argon2id hash in PHC format (`$argon2id$v=19$m=19456,t=2,p=1$...`), made with `aperio hash-password`. Other Argon2 variants and plain text are refused at start |
+| `auth.local.users[].groups` | array of strings, `[]` | informational groups of the user |
+
+#### 4.5.1 `auth.provider = "proxy"` (login by a trusted reverse proxy)
+
+An authenticating proxy (oauth2-proxy, Authelia, an Apache or nginx module, an ingress with external auth) signs the user in and passes the name on in a header. Aperio then has no login screen and no password.
+
+- **Trust.** The headers are believed only when the TCP peer address of the connection is in the trusted list (`auth.proxy.trusted_proxies`, else `server.trusted_proxies`). The peer address decides, not `X-Forwarded-For`: list the address of the proxy that connects to Aperio. From any other peer the configured headers are removed from the request before anything else sees them, and the request is treated as not signed in (`401`). An empty list stops the start.
+- **No session cookie.** The identity is taken from the headers of every request. There is nothing to expire or revoke in Aperio: when the proxy stops sending the header, or sends another user, the next request is that. (A browser tab open in an event stream is ended with the session after `session.max_age`.) A leftover `ap_session` cookie is ignored and deleted.
+- **Header values** must be one occurrence, at most 256 bytes for the name, without control characters and without `:`; a duplicate or invalid header counts as not signed in. A group list is split on the separator and each entry is trimmed; empty entries are dropped.
+- **Clusters** must be `basic` or `none`: there is no Elasticsearch password to forward, so a cluster with `auth = "login"` stops the start. Unset means `basic`.
+- `/api/auth/login` answers 404; `GET /api/auth/me` answers 200 with `username: null` when the request carries no trusted identity, and the UI then says that sign-in is done by the proxy. With `logout_url` set, the user menu leads there.
+- Do not expose Aperio's own port to clients: only the proxy may reach it (firewall, network policy, or `listen = "127.0.0.1:..."`), and the proxy must overwrite the user header on every request.
+
+#### 4.5.2 `auth.provider = "local"` (accounts in the config file)
+
+```toml
+[auth]
+provider = "local"
+
+[[auth.local.users]]
+name = "alice"
+password_hash = "$argon2id$v=19$m=19456,t=2,p=1$..."   # aperio hash-password
+groups = ["ops"]
+```
+
+Make the hash with `aperio hash-password`: it reads the password from the terminal without echo (twice), or one line from standard input when piped, and prints the PHC string. Defaults are Argon2id with 19 MiB, 2 passes, 1 lane. The check is constant time per account, an unknown name runs a dummy verification of the same cost (no user enumeration by timing), and the answer for a wrong password, an unknown name, and a missing user is the same `401`. Failed logins are throttled in memory, per replica: 5 per user name per 5 minutes (as with LDAP) and 20 per client address per 5 minutes (the effective address, see `server.trusted_proxies`); beyond that the answer is `429` with `Retry-After` and no hash is computed. A success hands its attempt back to the per-address counter, so only failures count against an address. Passwords and hashes are never logged. Clusters must be `basic` or `none` (the local password is not an Elasticsearch password).
 
 **The default.** Nothing needs to be configured to start: without `auth.provider` and without an `[auth.ldap]` section the provider is `none`, there is no login screen, and every cluster takes an Elasticsearch account typed for it (cluster mode `basic`, section 4.8). **Compatibility rule:** when an `[auth.ldap]` section exists and `auth.provider` is not set, the provider stays `ldap`, so a file written for an earlier version keeps its login screen. Before, a file with neither `[auth]` nor `[auth.ldap]` refused to start ("no login method configured"); now it starts with provider `none`. With an explicit `provider = "ldap"`, without an `[auth.ldap]` section and without `--dev-auth`, the server still refuses to start ("no login method configured"). With provider `none` an `[auth.ldap]` section is ignored (with a warning). `--auth` / `APERIO_AUTH` and `--dev-auth` keep their precedence over the file. The start warns about a server without an application login only when a predefined cluster has mode `none` (no credentials at all); a `basic` cluster needs an account, so there is nothing to warn about. LDAP timeouts are fixed: 10 s to connect, 15 s for a whole login. The LDAP login is the advanced option, see section 6 and the examples in section 4.8.
 
@@ -113,6 +181,8 @@ When a presented cookie is rejected the server logs one `info` line per reason p
 | `clusters[].url` | string, required | base URL of Elasticsearch, `http` or `https`, no user info, a path prefix is allowed (`https://es.example.com:9200`) |
 | `clusters[].insecure` | bool, `false` | do not verify the certificate, like `curl --insecure`; flagged visibly in the UI. Conflicts with `safeguards.allow_insecure = false` (start fails) |
 | `clusters[].ca_file` | string, `""` | PEM file with the CA(s) to trust for this cluster (added to the platform store, which stays trusted) |
+| `clusters[].client_cert_file` | string, `""` | PEM client certificate (chain, leaf first) for **mutual TLS**: presented to the cluster when it asks for one (`xpack.security.http.ssl.client_authentication: required` or `optional`). Set together with `client_key_file`; the url must be `https`. Works with `insecure` and with `ca_file`. Only predefined clusters get one: a typed URL never does (the files are on the server, and a user must not be able to send the server's identity to a host of their choice) |
+| `clusters[].client_key_file` | string, `""` | PEM private key (PKCS#8, PKCS#1, or SEC1) of the client certificate. **A passphrase-protected key is not supported** (decrypt it first: `openssl pkey -in encrypted.key -out client.key`, then `chmod 600`). Both files are read once at start and checked (readable, certificate and key match); a key readable by group or others starts with a warning; the key is never logged |
 | `clusters[].auth` | string, unset | where the cluster's credentials come from: `"login"`, `"basic"`, or `"none"` (section 4.8). Unset: `basic` without an application login (the default setup), `login` when an application login exists (LDAP or `--dev-auth`). `login` without an application login stops the start, naming the cluster |
 | `clusters[].auth_check` | string, `"authenticate"` | how the account typed for a `basic` cluster is verified at sign-in: `"authenticate"` calls `GET /_security/_authenticate` (Elasticsearch's own security); `"root"` calls `GET /` and treats a 200 as accepted and a 401 as refused, for a cluster whose access control sits in front of Elasticsearch (the ReadonlyREST plugin or a proxy) and that has no `_security` API. Any other value, or `"root"` on a cluster whose mode is not `basic`, stops the start. A typed URL chooses the same check in the Connect form ("Account check", sent as `auth_check` in `POST /api/connect`) |
 | `clusters[].prefetch` | bool, unset | `false` turns the browser's background prefetch off for this cluster (a fragile production cluster); unset follows `ui.prefetch`. `true` does not override `ui.prefetch = false` |
@@ -312,7 +382,9 @@ One request reads at most the 1,000 most recent slow-log documents of the chosen
 
 A 32-byte secret that encrypts the session cookie and the tab cookies (XChaCha20-Poly1305) and, through derived sub-keys, signs manual-connection tokens and keys the per-user caches. Generate it with `openssl rand -base64 32`. Sources, first match wins: `APERIO_SESSION_KEY`, then `server.session_key_file`, then **a random key generated in memory at start, with a warning** ("no session key configured: using a random key; sessions end at restart and replicas will not share them"): fine for a one-line `docker run` or a single process, not for replicas or a service that restarts. A configured but malformed key stops the start. All replicas must share it; rotating it logs every user out once and invalidates tab cookies and connection tokens (`DEPLOYMENT.md` section 5).
 
-## 6. LDAP and Active Directory login
+## 6. Application login: LDAP, Active Directory, and OpenID Connect
+
+### 6.1 LDAP and Active Directory login
 
 Login is a **simple bind as the user**: the server builds the identity from `auth.ldap.user_dn_template` by replacing `{username}` with the typed name and binds with the typed password. A successful bind is the whole login check. There is no service account, no search, and no group filter; authorization is Elasticsearch's job, so the same credentials must be valid there (an LDAP/AD realm in Elasticsearch). An empty password is refused before the directory is asked (a bind with an empty password is an anonymous bind that "succeeds"). Wrong password and unknown user are indistinguishable to the client (same 401), a directory outage is a 503, and failed logins are throttled (5 per user per 5 minutes).
 
@@ -340,13 +412,121 @@ Known limits:
 - **Certificates:** `ldaps://` verifies the server certificate against the platform trust store plus `ca_file`; there is no option to skip verification for LDAP.
 - No referral following, no paged search, no attribute lookup (group names are not shown anywhere).
 
+### 6.2 Single sign-on with OpenID Connect
+
+`auth.provider = "oidc"` signs users in at an OpenID Connect identity provider (Keycloak, Microsoft Entra ID, Okta, Google, dex, and others) instead of asking for a password. The flow is the authorization code flow with PKCE (`S256`), `state`, and `nonce`, always; the ID token is verified with the provider's published keys (`ARCHITECTURE.md` 4.1.3 has the steps and the cookie handling).
+
+**What it does and does not give you.** It decides **who may open Aperio** (and, with `allowed_groups`, which of them). It does **not** give Aperio an Elasticsearch password: requests to Elasticsearch run under an Elasticsearch account, so the clusters use `auth = "basic"` (the user types an Elasticsearch account for the cluster) or `auth = "none"`. A cluster with `auth = "login"` cannot work, because there is no password to forward: the server refuses to start with a message that names the cluster, and `POST /api/connect` refuses a typed URL that asks for it. A cluster that names no mode is `basic`.
+
+```toml
+[auth]
+provider = "oidc"
+
+[auth.oidc]
+issuer = "https://keycloak.example.com/realms/aperio"
+client_id = "aperio"
+client_secret_file = "/run/secrets/aperio_oidc_secret"     # or APERIO_OIDC_CLIENT_SECRET
+external_url = "https://aperio.example.com"                 # how the browser reaches Aperio
+display_name = "Company SSO"
+groups_claim = "groups"
+allowed_groups = ["aperio-admins"]
+
+[[clusters]]
+id = "prod"
+name = "Production"
+url = "https://es-prod.example.com:9200"
+auth = "basic"
+```
+
+**At the provider** register a confidential client (a public client works with PKCE and no secret) of the type "web application / authorization code" with:
+
+- the redirect URI `<external_url>/api/auth/oidc/callback` exactly (scheme, host, port, path prefix);
+- with `logout_redirect = true`, the post-logout redirect URI `<external_url>/`;
+- the scopes `openid profile email` (and the one that carries groups, if used).
+
+**Behind a reverse proxy** set `external_url` to the address in the browser's address bar, with the path prefix if there is one. The callback, the post-login redirect, and the `Path` of the sign-in cookie all follow it. When the proxy passes the path through unchanged (the rule of `DEPLOYMENT.md` section 7) nothing else is needed.
+
+**The cookies.** Two cookies are involved, and they differ on purpose:
+
+| Cookie | Lives | Attributes | Content |
+|---|---|---|---|
+| `ap_oidc` (sign-in in progress) | 10 minutes, deleted by the callback | `HttpOnly`, `Secure` (as the session cookie), **`SameSite=Lax`**, `Path` = the directory of the callback (`<prefix>/api/auth/oidc/`) | `state`, `nonce`, the PKCE verifier, the callback URL, and the return page, encrypted (XChaCha20-Poly1305, key derived from the server secret, associated data of its own) |
+| `ap_session` | `session.idle_timeout` and `session.max_age` | `HttpOnly`, `Secure`, `SameSite=Strict` (unchanged) | the user name, an empty password; no groups, no tokens |
+
+The identity provider sends the browser back with a **cross-site top-level GET**, and a `SameSite=Strict` cookie is not sent on that request; that is why the short-lived cookie is `Lax`. It carries nothing the application trusts after the callback: the callback checks `state` against it, trades the code for tokens, verifies the ID token, and answers with the normal `Strict` session cookie. The ID token, access token, and authorization code are used inside that one request and discarded; nothing is stored on the server.
+
+**Return page.** `GET /api/auth/oidc/login?next=%23%2Fc%2Fprod%2Findices` remembers the page (the login screen passes it). Only an in-app route (`#/...`, printable ASCII, no `#/login`) is kept; anything else, an absolute URL included, is dropped, so the redirect after sign-in cannot leave the application.
+
+**Sign-out** ends the Aperio session (the cookie is deleted). With `logout_redirect = true` and a provider that advertises an `end_session_endpoint`, the browser is then sent there with `client_id` and `post_logout_redirect_uri`. **No `id_token_hint` is sent:** keeping the ID token would put a kilobyte or more into the session cookie of every request (against the 4 KiB limit) or require server-side state, and OpenID Connect RP-Initiated Logout 1.0 only recommends the hint. Some providers then ask the user to confirm the sign-out; that is the provider's choice.
+
+**Startup check.** At start the discovery document and the key set are fetched once; a failure is logged as a warning with its code and hint (the server starts anyway, and the login retries). The documents are cached for an hour; the key set is fetched again at once when a token names a `kid` it does not have (at most every 30 seconds), so key rotation needs no restart.
+
+**Sign-in errors.** A failed sign-in redirects to `#/login?error=<code>`; the login screen shows the message for the code, and the server log has the same code with the detail that is not safe to show (`single sign-on failed: ...`). The log never contains a token, an authorization code, the state, or the secret.
+
+#### Single sign-on error codes
+
+| Code | Meaning and what to check |
+|---|---|
+| `discovery_failed` | the discovery document or the key set could not be read or is incomplete: check `issuer` and that `<issuer>/.well-known/openid-configuration` answers from the Aperio server |
+| `issuer_mismatch` | the issuer announced by the provider, or the `iss` of the token, is not `auth.oidc.issuer`: copy it exactly (Entra ID v1 versus v2, trailing slash) |
+| `token_exchange_failed` | the provider refused the authorization code or the client: check `client_id`, the secret, and that the client allows PKCE; a code works once |
+| `invalid_signature` | the signature did not verify against the provider's keys, or no key matches the token |
+| `invalid_token` | the ID token is malformed, uses an algorithm that is not accepted (`none`, HMAC), or lacks `sub`, `exp`, `iss`, or `aud` |
+| `audience_mismatch` | the token was issued for another client: `aud` (and `azp`) must be `client_id` |
+| `nonce_mismatch` | the `nonce` of the token is not the one of this sign-in |
+| `state_mismatch` | the sign-in could not be matched to this browser: the `ap_oidc` cookie is missing, expired (10 minutes), or another one; cookies must be on, and one address must be used from start to end |
+| `expired_token` | the token has expired: the sign-in took too long, or the Aperio server's clock is ahead |
+| `clock_skew` | the clocks of the server and the provider differ by more than `clock_skew_secs` (the `Date` of the provider's answer, `nbf`, or `iat` says so) |
+| `missing_username_claim` | the token has no usable user name: set `username_claim` or the scopes |
+| `missing_groups_claim` | `allowed_groups` is set and the provider announces a groups overage (too many groups for the token, Entra ID): assign groups to the application or use app roles |
+| `not_in_allowed_groups` | the user is in none of `allowed_groups`; a token without the groups claim counts as no groups (Keycloak leaves the claim out for a user without groups), the log line then says so: if every user is refused, check `groups_claim` and the groups mapper |
+| `redirect_uri_mismatch` | the provider does not accept the callback URL: register `<external_url>/api/auth/oidc/callback` exactly |
+| `idp_unreachable_tls` | the TLS certificate of the provider is not trusted: add its CA with `auth.oidc.ca_file` |
+| `idp_unreachable` | the provider could not be reached (network, proxy, timeout, 10 s) |
+| `access_denied` | the user cancelled, or the provider denied the sign-in |
+| `idp_error` | the provider answered `error=...` for another reason (its code is in the server log) |
+| `bad_callback` | the callback has no code or is malformed |
+
+#### Identity providers
+
+**Tested here: to be completed after the live test.**
+
+| Provider | Status |
+|---|---|
+| Keycloak | |
+| Microsoft Entra ID | not tested |
+| Okta | not tested |
+| Google | not tested |
+
+**Not tested here.** The notes on Entra ID, Okta, and Google below come from the providers' documentation and have not been tried against those providers; treat them as the first things to look at when a sign-in fails, not as verified facts.
+
+- **Microsoft Entra ID.** There are two issuer forms: `https://login.microsoftonline.com/<tenant>/v2.0` (v2.0 endpoints, the one to use) and `https://sts.windows.net/<tenant>/` (v1.0 tokens). The `iss` of the token follows the version of the *endpoint and the app registration's `accessTokenAcceptedVersion`*, so a v2.0 issuer with a manifest that issues v1.0 tokens gives `issuer_mismatch`; set the app registration to issue v2.0 tokens. Groups: the `groups` claim holds object IDs, not names, and a user in more than about 200 groups gets no `groups` claim but `_claim_names` (a *groups overage*, `missing_groups_claim`); assign groups to the application or use app roles (the `roles` claim) with `groups_claim = "roles"`. Entra ID has no `groups` scope: set `scopes = ["openid", "profile", "email"]`. `preferred_username` is the UPN.
+- **Okta.** Use the issuer of the authorization server (`https://<org>.okta.com/oauth2/default`, not the org URL) for a custom authorization server. A `groups` claim has to be added to the ID token (a claim of type "Groups" with a filter), and the scope `groups` has to exist; Okta limits the number of groups in a token.
+- **Google.** Issuer `https://accounts.google.com`. Google sends no groups and `preferred_username` is absent: set `username_claim = "email"` and do not set `allowed_groups`. Restrict who may sign in by the OAuth consent screen's user type, or with `allowed_groups` on another provider in front.
+- **Keycloak** (the one provider with a ready test setup in `docker/oidc/`; the details of this bullet are to be confirmed by the live test). The issuer is `https://<host>/realms/<realm>` (a Keycloak behind a proxy announces the address it was reached at: start it with `KC_HOSTNAME` set so the issuer is the same for the browser and for Aperio). Groups need a "Group Membership" mapper on the client with "Add to ID token" on (and "Full group path" off to get `aperio-admins` rather than `/aperio-admins`); roles are in `realm_access.roles`.
+
+`docker/oidc/` has a Keycloak 26 realm for trying the login on a workstation: see `docs/DEPLOYMENT.md` section 3.2.3.
+
 ## 7. Clusters, TLS trust, and the CA settings
 
 - **Public CAs** come from the platform store (the image's `/etc/ssl/certs/ca-certificates.crt`, or the OS store on a workstation).
 - **A private CA for one cluster:** `clusters[].ca_file`. It must contain the CA that signed the cluster's HTTP certificate, and the certificate's names must match the host in `url` (a hostname mismatch fails verification even with the right CA; `insecure = true` is the escape hatch and is flagged in the UI).
 - **A private CA for LDAPS:** `auth.ldap.ca_file`.
+- **A private CA for the single sign-on provider:** `auth.oidc.ca_file`.
 - **A private CA for manually typed URLs:** declare it in `[[ca_bundles]]`; the Connect form then offers it by name.
 - **`insecure`:** per cluster in the file, or the checkbox on the Connect form for a manual URL. It disables certificate and host name checks for that connection only. `safeguards.allow_insecure = false` forbids it everywhere.
+- **A client certificate (mutual TLS) for one cluster:** `clusters[].client_cert_file` and `clusters[].client_key_file` (PEM, no passphrase). Use it when the cluster's HTTP layer asks for one (`xpack.security.http.ssl.client_authentication: required`, typically with a PKI realm that maps the certificate to a role). The identity is built once at start from the two files, so a changed certificate needs a restart. It works together with `ca_file` and with `insecure = true`. A typed URL never gets one. The Test connection button and the connection doctor include the certificate and say "the server requires a client certificate", "the server rejected the client certificate", or "the client certificate has expired" (hints in `ARCHITECTURE.md` 5.42). The certificate is sent at the TLS level for every request to that cluster; the cluster's `auth` mode is a separate choice (with a PKI realm that maps the certificate to a role it is usually `none`; this combination is not yet tested against a live Elasticsearch).
+
+  ```toml
+  [[clusters]]
+  id = "prod"
+  name = "Production (mutual TLS)"
+  url = "https://es.example.com:9200"
+  ca_file = "/etc/aperio/es-ca.pem"
+  client_cert_file = "/etc/aperio/client.crt"
+  client_key_file = "/etc/aperio/client.key"     # unencrypted PKCS#8 / PKCS#1 / SEC1 PEM, chmod 600
+  auth = "none"
+  ```
 - Redirects from a cluster are never followed (a 3xx becomes a 502 for the client).
 
 ## 8. Startup errors you may meet
@@ -362,5 +542,12 @@ Known limits:
 | `no login method configured` | provider `ldap` (set explicitly or by `--auth ldap`) without an `[auth.ldap]` section and without `--dev-auth` |
 | `cluster ... sets auth = "login" but there is no application login`, `--dev-auth and --auth none contradict each other`, `unsupported auth.provider ...` | cluster credentials without an application login to forward, contradicting flags, an unknown provider name |
 | `auth.ldap.url must start with ldap:// or ldaps://`, `auth.ldap.user_dn_template must contain {username}` | LDAP section mistakes |
+| `no login method configured: provider oidc needs an [auth.oidc] section`, `auth.oidc.issuer is required`, `auth.oidc.issuer must be an https:// URL`, `auth.oidc.client_id is required`, `auth.oidc.allowed_groups needs auth.oidc.groups_claim`, `auth.oidc.redirect_url must end with /api/auth/oidc/callback`, `cannot read auth.oidc.ca_file ...`, `cannot read auth.oidc.client_secret_file ...` | single sign-on section mistakes |
+| `cluster ... sets auth = "login" but auth.provider is "oidc"` (or `"local"`, `"proxy"`) | a cluster asks to forward a password the login does not have (single sign-on, a local account, or a proxy login): use `basic` or `none` |
+| `cannot read client_cert_file ...`, `cannot read client_key_file ...`, `... (client_cert_file ..., client_key_file ...)` | a client certificate or key file is missing, holds no certificate or no usable key (a passphrase-protected key is not supported), or the key does not belong to the certificate |
+| `cannot read server.tls_cert_file ...`, `... (server.tls_cert_file ..., server.tls_key_file ...)`, `cannot start the TLS listener` | the built-in TLS files are missing, unusable, or do not match |
+| `auth.proxy ... trusted_proxies`, `server.trusted_proxies ...` | the proxy provider without any trusted proxy, an entry that is not an IP address or CIDR range, or a range that matches everything |
+| `auth.provider "proxy" needs an [auth.proxy] section`, `[auth.proxy] is present but auth.provider is not set` | the sections of the proxy and local providers need the provider named explicitly |
+| `... password_hash ...` | a local account whose hash is not an Argon2id PHC string (make one with `aperio hash-password`) |
 | `invalid listen address`, `cannot listen on ...` | bad `server.listen` / `--listen`, or the port is taken |
 | `... key ...` | `APERIO_SESSION_KEY` or the key file is not 32 bytes of base64 or raw data |

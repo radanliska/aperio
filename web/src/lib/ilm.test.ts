@@ -18,6 +18,7 @@ import {
   moveProblem,
   moveWrite,
   orderPolicy,
+  ilmUnmanagedHash,
   parseIlmArg,
   phaseChipLabel,
   phaseTimeline,
@@ -41,9 +42,11 @@ describe('route argument', () => {
     expect(parseIlmArg('indices')).toEqual({ tab: 'indices', index: undefined });
     expect(parseIlmArg('indices:logs-000001')).toEqual({ tab: 'indices', index: 'logs-000001' });
     expect(parseIlmArg('indices:')).toEqual({ tab: 'indices', index: undefined });
+    expect(parseIlmArg('unmanaged')).toEqual({ tab: 'indices', index: undefined, unmanaged: true });
     expect(parseIlmArg('nonsense')).toEqual({ tab: 'policies', index: undefined });
   });
   it('builds the links', () => {
+    expect(ilmUnmanagedHash('c1')).toBe('#/c/c1/ilm/unmanaged');
     expect(ilmHash('c1', 'policies')).toBe('#/c/c1/ilm');
     expect(ilmHash('c1', 'indices')).toBe('#/c/c1/ilm/indices');
     expect(ilmHash('c1', 'indices', 'a.b')).toBe('#/c/c1/ilm/indices%3Aa.b');
@@ -85,6 +88,13 @@ describe('list queries', () => {
       only_errors: true,
       only_managed: false,
     });
+  });
+  it('sends only_unmanaged instead of only_managed', () => {
+    const q = emptyIndexQuery();
+    q.includeUnmanaged = true;
+    q.onlyUnmanaged = true;
+    expect(hasIndexFilters(q)).toBe(true);
+    expect(indexParams(q, 0, 10)).toMatchObject({ only_unmanaged: true, only_managed: undefined });
   });
 });
 
