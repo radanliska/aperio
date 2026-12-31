@@ -23,8 +23,9 @@ native_es() { docker compose "${NATIVE[@]}" ps -a --format '{{.Service}}' 2>/dev
 stop_native() {
   local svc
   svc=$(native_es | tr '\n' ' ')
+  # The mutual-TLS stack (docker/compose.pki.yaml) is part of the same project, so name its file too.
   # shellcheck disable=SC2086
-  [ -z "$svc" ] || docker compose "${NATIVE[@]}" stop $svc >/dev/null
+  [ -z "$svc" ] || docker compose "${NATIVE[@]}" -f docker/compose.pki.yaml --profile pki stop $svc >/dev/null
 }
 
 stop_ror() {

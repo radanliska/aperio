@@ -12,6 +12,9 @@
 #   ES_URL            base URL of the cluster (required)
 #   ES_USER, ES_PASSWORD   basic authentication, or ES_API_KEY (the encoded key)
 #   INSECURE=1        accept a self-signed certificate (like curl --insecure)
+#   RESTART_CMD       a command that brings the cluster back when a probe makes it exit (an Elasticsearch bug seen
+#                     on 8.19.12 with a null value in a script query), e.g. "scripts/stack.sh es8". Such probes are
+#                     listed as CRASH and skipped.
 #   PROBE_WRITES=1    also probe POST, PUT, and DELETE routes and write bodies (default: GET routes and
 #                     read bodies only). See the safety note below.
 #   PROBE_DEPTH       how deep body keys are probed (default 3), MAX_PROBES (default 10000),

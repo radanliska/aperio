@@ -12,6 +12,7 @@
 // By default only GET routes are probed; PROBE_WRITES=1 also probes POST, PUT, and DELETE routes
 // and write bodies. That relies on the parameter check coming first: run it on a throwaway
 // cluster the first time.
+import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,8 +78,41 @@ function headers() {
   return h;
 }
 
+// Requests that made the cluster exit (an Elasticsearch bug, not a catalog error). The probe is recorded, the
+// script waits for the cluster to come back (the container restarts), and goes on.
+const crashed = [];
+async function waitForCluster() {
+  // RESTART_CMD brings the cluster back when it does not restart by itself (for example `scripts/stack.sh es8`).
+  if (env.RESTART_CMD) {
+    try {
+      execSync(env.RESTART_CMD, { stdio: 'ignore' });
+    } catch {
+      /* the wait below decides */
+    }
+  }
+  for (let i = 0; i < 90; i++) {
+    try {
+      const r = await fetch(`${BASE}/`, { headers: headers() });
+      if (r.status < 500) return true;
+    } catch {
+      /* still down */
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  return false;
+}
 async function call(method, url, body) {
-  const res = await fetch(BASE + url, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) });
+  if (env.TRACE) console.error(`> ${method} ${url} ${body === undefined ? '' : JSON.stringify(body)}`);
+  let res;
+  try {
+    res = await fetch(BASE + url, { method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch (e) {
+    if (url === '/') throw e;
+    const what = `${method} ${url.replace(/\?.*/, '')} ${body === undefined ? '' : JSON.stringify(body)}`;
+    if (!(await waitForCluster())) throw new Error(`the cluster did not answer after: ${what}`);
+    crashed.push(what);
+    return { status: 599, text: 'the cluster exited on this request' };
+  }
   return { status: res.status, text: await res.text() };
 }
 
@@ -169,8 +203,11 @@ function descOf(a) {
   return a.k === 'obj' ? `obj:${a.id}` : 'any';
 }
 function leafValue(desc) {
+  // A list-typed key probed with null is read as "not supported" by several query parsers, so send an empty list.
+  if (typeof desc === 'string' && desc.startsWith('arr:')) return [];
   const a = alts(desc)[0];
-  return a && (a.k === 'obj' || a.k === 'map') ? {} : null;
+  if (a && (a.k === 'obj' || a.k === 'map')) return {};
+  return null;
 }
 
 function bodyFor(p) {
@@ -199,6 +236,10 @@ async function pool(items, worker) {
 async function main() {
   let paths = pathProbes();
   let bodies = bodyProbes();
+  // Elasticsearch 8.19.12 exits (AssertionError "Impossible token received: VALUE_NULL") when a script query
+  // carries a null boost or _name; those probes would only restart the cluster, so they are left out.
+  const KNOWN_CRASH = (b) => b.chain[b.chain.length - 1] === 'script' && (b.key === 'boost' || b.key === '_name');
+  bodies = bodies.filter((b) => !KNOWN_CRASH(b));
   let truncated = false;
   if (paths.length + bodies.length > MAX_PROBES) {
     truncated = true;
@@ -221,6 +262,7 @@ async function main() {
 
   await pool(paths, async (p) => {
     const r = await call(p.method, p.url);
+    if (r.status === 599) return;
     if (r.status === 401 || r.status === 403) return void unsure.push(`${p.method} ${p.template} -> ${r.status}`);
     const missing = MISSING.test(r.text);
     const expected = (p.mask & bit) !== 0;
@@ -231,6 +273,7 @@ async function main() {
 
   await pool(bodies, async (p) => {
     const r = await call(p.method, p.url, bodyFor(p));
+    if (r.status === 599) return;
     if (r.status === 401 || r.status === 403) return void unsure.push(`body ${p.name} ${[...p.chain, p.key].join('.')} -> ${r.status}`);
     const text = reasons(r.text);
     const missingRoute = MISSING.test(r.text);
@@ -247,7 +290,8 @@ async function main() {
   maskMismatch.sort();
   for (const l of fails) console.log(l);
   for (const l of maskMismatch) console.log(l);
-  console.log(`\nok ${ok}, FAIL ${fails.length}, mask mismatch ${maskMismatch.length}, could not tell (401/403, route missing for a body probe) ${unsure.length}`);
+  for (const c of crashed) console.log(`CRASH the cluster exited on: ${c}`);
+  console.log(`\nok ${ok}, FAIL ${fails.length}, mask mismatch ${maskMismatch.length}, could not tell (401/403, route missing for a body probe) ${unsure.length}, cluster exited ${crashed.length}`);
   if (unsure.length > 0 && env.SHOW_UNSURE === '1') for (const l of unsure) console.log(`  ? ${l}`);
   process.exit(fails.length > 0 ? 1 : 0);
 }
