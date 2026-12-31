@@ -1,7 +1,7 @@
 # Elasticsearch 8 that REQUIRES a client certificate (mutual TLS) and maps it to a role through a PKI
 # realm, for trying the `client_cert_file` / `client_key_file` settings of a cluster. A TEST stack: it
 # is an overlay of compose.yaml (same project), behind the profile `pki`, so the plain
-# `docker compose -f docker/compose.yaml up -d` is unaffected. Run against Elasticsearch 8.19.12
+# `docker compose -f docker/compose.yaml up -d` is unaffected. Run against Elasticsearch 8.19.26
 # (see the notes in docs/DEPLOYMENT.md 7.4).
 #
 # Only ONE Elasticsearch cluster runs at a time (the Docker VM is small): stop the dev stack first
@@ -21,7 +21,7 @@ name: aperio-dev
 services:
   es8-pki:
     profiles: ["pki"]
-    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.12
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.26
     environment:
       discovery.type: single-node
       ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-changeme}

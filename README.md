@@ -278,7 +278,7 @@ APERIO_BACKEND=http://127.0.0.1:9100 npm --prefix web run dev      # http://loca
 
 ### Against real Elasticsearch 8 and 9 and LDAP
 
-A Docker Compose stack with ES 8.19 (one node), ES 9.3 (eight nodes in data tiers; security on, trial license) and an LDAP server (glauth):
+A Docker Compose stack with ES 8.19 (one node), ES 9.4 (eight nodes in data tiers; security on, trial license) and an LDAP server (glauth):
 
 ```bash
 colima start                                          # macOS, once per boot (Linux: sudo sysctl -w vm.max_map_count=262144, once per boot; Elasticsearch needs it)
@@ -288,7 +288,7 @@ docker/setup.sh                                # once: maps the LDAP users to th
 
 ES 8 is on https://localhost:9201, ES 9 on https://localhost:9202 (self-signed certificate, user `elastic`, password `changeme`), LDAP on ldap://localhost:3893 (users `alice` and `bob`, password `secret`). Point a config at them (`insecure = true` for the self-signed certificates) or run the app container on top of the stack: `docs/DEPLOYMENT.md` section 3.2.
 
-Two more single-node stacks put the access control in the ReadonlyREST plugin instead of X-Pack security (`ror8`: Elasticsearch 8.15.1 with ReadonlyREST 1.59.0, `ror9`: 9.4.8 with 1.72.0; `docker/ror/`, the plugin archives are downloaded by hand). They use the same ports, so only one Elasticsearch cluster runs at a time: `scripts/stack.sh es8|es9|ror8|ror9|down` (`native` starts the native ES 8 and ES 9 together), and `scripts/real-matrix.sh es8 es9 ror8 ror9` runs the real tests one cluster per turn and prints one table (`docs/DEPLOYMENT.md` section 3.2.1). The same two version pairs also run as 10-node, two-zone clusters (`ror8m`, `ror9m`: three masters with a voting-only one, two hot, two warm and two cold nodes, one coordinating node, 1,000 seeded indices; section 3.2.2) for the tests that need tiers, zones and several nodes.
+Two more single-node stacks put the access control in the ReadonlyREST plugin instead of X-Pack security (`ror8`: Elasticsearch 8.19.26 with ReadonlyREST 1.73.1, `ror9`: 9.4.10 with 1.73.1; `docker/ror/`, built on the vendor's prebuilt ReadonlyREST images). They use the same ports, so only one Elasticsearch cluster runs at a time: `scripts/stack.sh es8|es9|ror8|ror9|down` (`native` starts the native ES 8 and ES 9 together), and `scripts/real-matrix.sh es8 es9 ror8 ror9` runs the real tests one cluster per turn and prints one table (`docs/DEPLOYMENT.md` section 3.2.1). The same two version pairs also run as 10-node, two-zone clusters (`ror8m`, `ror9m`: three masters with a voting-only one, two hot, two warm and two cold nodes, one coordinating node, 1,000 seeded indices; section 3.2.2) for the tests that need tiers, zones and several nodes.
 
 An optional Elasticsearch 8 **without security** (profile `open`, http://localhost:9203) is there to try the no-authentication mode against a real cluster. It does not fit in the Docker VM next to the whole stack, so stop `es8` first; the commands are in the comment of `docker/compose.yaml`.
 

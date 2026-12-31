@@ -1,15 +1,15 @@
 # Test stacks with ReadonlyREST instead of X-Pack security: one single-node Elasticsearch each,
-#   ror8: Elasticsearch 8.15.1 + ReadonlyREST 1.59.0 on https://localhost:9201
-#   ror9: Elasticsearch 9.4.8  + ReadonlyREST 1.72.0 on https://localhost:9202
+#   ror8: Elasticsearch 8.19.26 + ReadonlyREST 1.73.1 on https://localhost:9201
+#   ror9: Elasticsearch 9.4.10 + ReadonlyREST 1.73.1 on https://localhost:9202
 # They use the SAME host ports and the same `elastic` / `changeme` account as the native dev
 # stack (docker/compose.yaml), so the real tests run unchanged. Test accounts (readonlyrest.yml):
 # elastic / changeme (everything), reader / secret (read only), limited / secret (indices aplimited-*), dataadmin / secret (indices apda-a-* and apda-b-*, almost no cluster action).
 #
 # MEMORY: never run two stacks at once (the Docker VM has 11 GB). Use scripts/stack.sh, which stops
 # every other stack first: `scripts/stack.sh es8|es9|ror8|ror9|native|down|status`.
-# The plugin archives are not in the repository: put readonlyrest-1.59.0_es8.15.1.zip and
-# readonlyrest-1.72.0_es9.4.8.zip into docker/ror/zips/ (git-ignored). The services are behind
-# profiles; the images are built on the first start.
+# The images are built on the first start from the vendor's prebuilt images
+# beshultd/elasticsearch-readonlyrest:8.19.26-ror-1.73.1 and :9.4.10-ror-1.73.1 (plugin installed
+# and patched), so no plugin archive is needed. The services are behind profiles.
 name: aperio-ror
 
 x-ror-common: &ror-common
@@ -43,8 +43,7 @@ services:
     build:
       context: .
       args:
-        ES_VERSION: 8.15.1
-        ROR_ZIP: readonlyrest-1.59.0_es8.15.1.zip
+        BASE_IMAGE: beshultd/elasticsearch-readonlyrest:8.19.26-ror-1.73.1
     image: aperio-ror8:dev
     depends_on:
       ror-backups-init: { condition: service_completed_successfully }
@@ -59,8 +58,7 @@ services:
     build:
       context: .
       args:
-        ES_VERSION: 9.4.8
-        ROR_ZIP: readonlyrest-1.72.0_es9.4.8.zip
+        BASE_IMAGE: beshultd/elasticsearch-readonlyrest:9.4.10-ror-1.73.1
     image: aperio-ror9:dev
     depends_on:
       ror-backups-init: { condition: service_completed_successfully }
