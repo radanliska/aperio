@@ -406,3 +406,37 @@ test('data streams: the rollover confirmation', async ({ page }) => {
   await page.mouse.move(720, 5);
   await shot(page, 'data-streams-rollover');
 });
+
+test('REST console: suggestions across methods with the method badge', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await goToTab(page, 'REST console');
+  await expect(page.getByTestId('console')).toBeVisible();
+  await page.getByTestId('console-method').selectOption('PUT');
+  const path = page.getByTestId('console-path');
+  await path.fill('');
+  await path.pressSequentially('/_cat/ind');
+  const row = page.getByTestId('console-path-option').filter({ hasText: /^indices/ });
+  await expect(row).toHaveCount(1);
+  await expect(row.getByRole('img', { name: /Needs method GET/ })).toHaveText('GET');
+  await noBanner(page);
+  await shot(page, 'console-method-badge');
+});
+
+test('nodes: a widened column and the reset bar', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/nodes`);
+  await expect(page.locator('.count')).toHaveText(/\d+ (of \d+ )?nodes/);
+  const handle = page.getByTestId('col-resize-name');
+  await expect(handle).toBeVisible();
+  const box = await handle.boundingBox();
+  if (!box) throw new Error('no resize handle');
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 5; i++) await page.mouse.move(x + (120 * i) / 5, y);
+  await page.mouse.up();
+  await expect(page.getByTestId('col-reset-all')).toBeVisible();
+  await page.mouse.move(720, 5);
+  await noBanner(page);
+  await shot(page, 'columns-resized');
+});

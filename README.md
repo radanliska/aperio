@@ -148,6 +148,7 @@ The backend is a single static Rust binary (axum, rustls, 12.6 MB on macOS arm64
 | ![Test connection: a failed sign-in with the diagnosis](docs/img/connect-test.png) | ![Snapshots, Policies: snapshot lifecycle management](docs/img/slm-policies.png) |
 | ![REST console: endpoint suggestions in the path box](docs/img/console-autocomplete.png) | ![REST console: field names from the mapping](docs/img/console-fields.png) |
 | ![ILM: the unmanaged filter and the bulk policy change](docs/img/ilm-bulk-move.png) | ![Data Streams: the rollover confirmation with a dry run](docs/img/data-streams-rollover.png) |
+| ![REST console: with PUT selected, an endpoint that needs GET is suggested with a GET badge](docs/img/console-method-badge.png) | ![Nodes: a widened Name column and the Reset column widths bar](docs/img/columns-resized.png) |
 
 Left to right, top to bottom:
 
