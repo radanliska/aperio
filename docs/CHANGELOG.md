@@ -2,7 +2,7 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
-## 0.9.1 (unreleased)
+## 0.9.1 (2026-12-31)
 
 ### Added
 - **REST console: autocomplete across methods:** the path box also suggests endpoints that exist only for another method than the selected one, marked with a badge that names the method(s) (accessible label "Needs method ..."). Accepting such a suggestion with Enter, Tab, or a click inserts the path and switches the method selector (the current method is kept when the endpoint supports it, otherwise GET, POST, PUT, DELETE in that order). Suggestions for the selected method stay first; names of indices, aliases, and so on, body keys, and field names are unchanged.
