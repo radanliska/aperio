@@ -15,7 +15,7 @@
 # or `docker compose -f docker/compose.yaml -f docker/compose.pki.yaml --profile pki stop es8-pki`.
 #
 # Test the connection doctor against it with the other certificates of gen-pki-certs.sh: none
-# (server requires a certificate), untrusted.crt (rejected), expired.crt (refused like an untrusted one on Elasticsearch 8.19).
+# (server requires a certificate), untrusted.crt (rejected), expired.crt (Elasticsearch 8.19 refuses it like an untrusted one, but Test connection reads the dates itself and says it expired, with the notAfter date).
 name: aperio-dev
 
 services:

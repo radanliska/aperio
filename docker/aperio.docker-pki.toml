@@ -20,7 +20,7 @@ client_key_file = "docker/certs/pki/client.key"
 auth = "none"
 
 # The same cluster with a certificate it must refuse (Test connection should say the server rejected the
-# client certificate), and one that expired (Elasticsearch 8.19 answers it with the same alert as an untrusted one, so Test connection says the certificate was refused; check its dates).
+# client certificate), and one that expired (Elasticsearch 8.19 answers it with the same alert as an untrusted one, but Aperio reads the validity dates itself: Test connection says the certificate expired, with its notAfter date).
 [[clusters]]
 id = "es8-pki-untrusted"
 name = "Elasticsearch 8 (untrusted client certificate)"
