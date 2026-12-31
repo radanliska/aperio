@@ -18,6 +18,7 @@ fn small(seed: u64) -> Cluster {
         nodes: 40,
         seed,
         es_version: "8.15.0".to_owned(),
+        shard_factor: 1,
     })
 }
 
@@ -70,6 +71,7 @@ fn elected_master_is_master_eligible_even_in_tiny_clusters() {
             nodes,
             seed: 1,
             es_version: "8.15.0".to_owned(),
+            shard_factor: 1,
         });
         assert_eq!(c.nodes.len(), nodes);
         assert_eq!(c.nodes.iter().filter(|n| n.elected_master).count(), 1);

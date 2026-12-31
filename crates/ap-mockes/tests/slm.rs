@@ -15,6 +15,7 @@ fn router() -> Router {
         nodes: 3,
         seed: 3,
         es_version: "8.15.0".to_owned(),
+        shard_factor: 1,
     });
     app(AppState::new(cluster, None))
 }

@@ -1,5 +1,5 @@
 import { expect, test, type CDPSession } from '@playwright/test';
-import { CLUSTER, counts, login, scroller, waitForRows, goToTab } from './helpers';
+import { CLUSTER, MIN_INDICES, counts, login, scroller, waitForRows, goToTab } from './helpers';
 
 const HEAP_LIMIT_BYTES = 100 * 1024 * 1024;
 
@@ -44,8 +44,8 @@ test('50k indices: scrolling the whole list, refresh ticks and filtering stay wi
   await page.getByLabel('Refresh interval').selectOption({ label: 'Every 5 s' });
   // 50,000 synthetic indices plus the dated groups and data stream backing indices of the mock
   const total = (await counts(page)).total;
-  expect(total).toBeGreaterThanOrEqual(50_000);
-  expect(total).toBeLessThan(50_500);
+  expect(total).toBeGreaterThanOrEqual(MIN_INDICES);
+  expect(total).toBeLessThan(MIN_INDICES * 1.01);
 
   // Scroll through the whole list, one animation frame at a time, 900 px per frame (~32 rows).
   const scrollStats = await scroller(page).evaluate(async (el) => {

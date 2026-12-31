@@ -396,7 +396,7 @@ test('cat: pick APIs, sort, filter, remember the API, page deep into shards on 5
     await route.fulfill({ response: res, json: body });
   });
   await select.selectOption('indices');
-  await expect(page.getByTestId('cat-truncated')).toContainText('200,000');
+  await expect(page.getByTestId('cat-truncated')).toContainText('1,000,000');
 });
 
 test('node detail from the node list: gauges, thread pools, GC, breakers, info', async ({ page }) => {

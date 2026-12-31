@@ -18,6 +18,7 @@ fn cluster() -> Cluster {
         nodes: 12,
         seed: 11,
         es_version: "8.15.0".to_owned(),
+        shard_factor: 1,
     })
 }
 

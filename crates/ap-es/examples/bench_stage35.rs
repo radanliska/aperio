@@ -46,16 +46,24 @@ fn gzip_len(bytes: &[u8]) -> usize {
     e.finish().expect("gzip").len()
 }
 
+fn env_usize(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
 #[tokio::main]
 async fn main() {
     println!("rss at start {:.1} MB", rss_mb());
     let started = Instant::now();
     let cluster = tokio::task::spawn_blocking(|| {
         generate(&GenOptions {
-            indices: 50_000,
-            nodes: 200,
+            indices: env_usize("APERIO_BENCH_INDICES", 50_000),
+            nodes: env_usize("APERIO_BENCH_NODES", 200),
             seed: 42,
             es_version: "8.15.0".to_owned(),
+            shard_factor: 1,
         })
     })
     .await

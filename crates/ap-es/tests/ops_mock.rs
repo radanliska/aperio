@@ -17,6 +17,7 @@ async fn start(creds: Option<(&str, &str)>) -> (EsClient, Arc<AppState>) {
             nodes: 6,
             seed: 11,
             es_version: "8.15.0".to_owned(),
+            shard_factor: 1,
         })
     })
     .await

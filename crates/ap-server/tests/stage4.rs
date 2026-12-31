@@ -35,6 +35,7 @@ async fn start(forbid_stats: bool, creds: Option<(&str, &str)>) -> Mock {
         nodes: 12,
         seed: 21,
         es_version: "8.15.0".to_owned(),
+        shard_factor: 1,
     });
     cluster.indices[1].name = "huge-mapping".to_owned();
     cluster.indices[2].name = "wide-mapping".to_owned();

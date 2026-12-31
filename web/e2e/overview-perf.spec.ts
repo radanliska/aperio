@@ -1,5 +1,5 @@
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
-import { login } from './helpers';
+import { login, SCALE_NODES } from './helpers';
 import { cards, matrixScroller, matrixState, openMatrix, waitMatrix } from './overviewhelpers';
 
 /**
@@ -95,7 +95,7 @@ test('overview at 50k indices x 200 nodes x 40 columns: heap, long tasks, scroll
   const first = await openMatrix(page);
   const firstMs = Date.now() - t0;
   expect(first.size).toBe(40);
-  expect(first.rows).toBe(201);
+  expect(first.rows).toBe(SCALE_NODES + 1);
   expect(first.matched).toBeGreaterThan(40_000);
   expect(await cards(page).count()).toBe(40);
   const baseline = await heapUsed(client);
