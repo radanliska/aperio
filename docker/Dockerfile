@@ -12,6 +12,9 @@
 # store (rustls-native-certs for LDAPS, the rustls platform verifier for Elasticsearch), which
 # `scratch` would not have.
 
+# The base images below are also pinned by digest (the tag stays for readability); when a version
+# here changes, update the matching @sha256 (docker buildx imagetools inspect <image>:<tag>).
+# ZIG_VERSION must match the wheel hashes in the pip step of stage 2.
 ARG NODE_VERSION=24.22.2
 ARG RUST_VERSION=1.99.1
 ARG ZIG_VERSION=0.15.2
@@ -20,7 +23,7 @@ ARG ZIGBUILD_VERSION=0.24.0
 # ---------------------------------------------------------------------------------------------
 # Stage 1: frontend (output is architecture independent, so it always runs on the build host)
 # ---------------------------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-bookworm-slim AS web
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9 AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm,id=ap-npm \
@@ -32,14 +35,16 @@ RUN npm run build && find dist -exec touch -h -d @0 {} +
 # ---------------------------------------------------------------------------------------------
 # Stage 2: Rust toolchain with zig as the cross linker/C compiler (needed by ring's C parts)
 # ---------------------------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-bookworm AS toolchain
+FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c AS toolchain
 ARG ZIG_VERSION
 ARG ZIGBUILD_VERSION
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/zig \
-    && /opt/zig/bin/pip install --no-cache-dir "ziglang==${ZIG_VERSION}" \
+    && printf '%s\n' \
+         "ziglang==${ZIG_VERSION} --hash=sha256:806316453d1ede7174ed3fefb8e5348154629089c3bb5fe812dfd0e172fac130 --hash=sha256:edc0aa60ec964a4cf462d40f68d7de242ddf37fd9a80f2afaee6397059463230" \
+       | /opt/zig/bin/pip install --no-cache-dir --require-hashes -r /dev/stdin \
     && ln -s /opt/zig/bin/python-zig /usr/local/bin/zig \
     && rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=ap-cargo-registry \
