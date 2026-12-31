@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { CLUSTER, PASS, USER, counts, loadedRows, login, scroller, waitForRows, goToTab } from './helpers';
+import { CLUSTER, MIN_INDICES, SCALE_NODES, PASS, USER, counts, loadedRows, login, scroller, waitForRows, goToTab } from './helpers';
 
 test('login, connect, indices (scroll, filter, sort, select), nodes, logout', async ({ page }) => {
   await login(page);
@@ -28,8 +28,8 @@ test('login, connect, indices (scroll, filter, sort, select), nodes, logout', as
   await expect(page.getByTestId('summary-strip')).toContainText('Indices');
   // 50,000 synthetic indices plus the dated groups and data stream backing indices of the mock
   const total = (await counts(page)).total;
-  expect(total).toBeGreaterThanOrEqual(50_000);
-  expect(total).toBeLessThan(50_500);
+  expect(total).toBeGreaterThanOrEqual(MIN_INDICES);
+  expect(total).toBeLessThan(MIN_INDICES * 1.01);
   expect(await loadedRows(page).count()).toBeGreaterThan(10);
   expect(await page.locator('.body [role="row"]').count()).toBeLessThan(80); // virtualized
   await page.screenshot({ path: 'e2e/screenshots/indices.png' });
@@ -90,7 +90,7 @@ test('login, connect, indices (scroll, filter, sort, select), nodes, logout', as
   // Nodes.
   await page.getByRole('link', { name: 'Nodes', exact: true }).click();
   await expect(page).toHaveURL(/\/nodes$/);
-  await expect.poll(async () => (await counts(page)).total).toBe(200);
+  await expect.poll(async () => (await counts(page)).total).toBe(SCALE_NODES);
   await waitForRows(page);
   await expect(page.locator('.body .pct').first()).toBeVisible();
   await page.screenshot({ path: 'e2e/screenshots/nodes.png' });

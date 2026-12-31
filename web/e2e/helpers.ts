@@ -2,6 +2,10 @@ import { expect, type Page } from '@playwright/test';
 
 export const USER = process.env['APERIO_E2E_USER'] ?? 'elastic';
 export const PASS = process.env['APERIO_E2E_PASS'] ?? 'changeme';
+/** Smallest index count the scale specs expect (50,000 by default; `scripts/e2e.sh --scale` sets 100,000). */
+export const MIN_INDICES = Number(process.env['APERIO_E2E_MIN_INDICES'] ?? '50000');
+/** Node count of the scale mock (rows or columns of the matrices are this plus one for "Unassigned"). */
+export const SCALE_NODES = Number(process.env['APERIO_E2E_NODES'] ?? '200');
 export const CLUSTER = process.env['APERIO_E2E_CLUSTER'] ?? 'mock';
 
 export async function login(page: Page): Promise<void> {

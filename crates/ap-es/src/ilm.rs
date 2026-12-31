@@ -31,7 +31,7 @@ use crate::snapshot::{ClusterSnapshot, now_ms};
 use crate::ttlcache::TtlCache;
 
 /// Explain rows kept; more are dropped and the window says `truncated`.
-pub const MAX_ROWS: usize = 50_000;
+pub const MAX_ROWS: usize = 250_000;
 /// Names kept in each "in use by" list of one policy (the totals stay exact).
 pub const IN_USE_CAP: usize = 200;
 /// Characters of a step's reason or message kept in the table.

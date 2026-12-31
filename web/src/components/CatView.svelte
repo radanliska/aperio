@@ -173,7 +173,7 @@
 
   {#if source.truncated}
     <div class="trunc" role="status" data-testid="cat-truncated">
-      Elasticsearch returned more rows than the 200,000 the server keeps. Only the first 200,000 are shown; filtering and
+      Elasticsearch returned more rows than the 1,000,000 the server keeps. Only the first 1,000,000 are shown; filtering and
       sorting apply to these.
     </div>
   {/if}

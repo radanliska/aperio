@@ -220,6 +220,80 @@ Measured by the Playwright spec `console-perf` (`scripts/e2e.sh --only console-p
 
 The console adds about 0.5 MB when opened and about 6 MB after the workout, far below the 100 MB budget of the tab (the spec asserts it). The code is a lazy chunk: `ConsoleView` is 31 KB (11.2 KB gzip) with 6.5 KB of CSS (gzip 1.6 KB), and the endpoint and body catalog `consolecatalog` is 512 KB (68.2 KB gzip, 52 KB brotli), loaded only when the console is opened; no other screen pays for it. One run, not repeated; the 6 MB growth was not checked for a plateau beyond 30 rounds.
 
+### 2.10 Scale check at 100,000 indices (0.9.1)
+
+The stated target of this project stays 50,000 indices / 200 nodes (see the open observation 6 below); this section records what was measured when the synthetic cluster was doubled.
+
+**Machine and method.** macOS 26.7.3, Apple M5, 10 cores, 16 GB, arm64. Release binaries of `ap-server`, `ap-mockes`, and `ap-loadtest`; loopback; the mock started with `ap-mockes --indices 100000 --nodes 250 --ilm-managed 100000` (100,109 indices, 658,833 shards, 250 nodes, unique names; generation takes 80 ms and the mock holds about 73 MB idle) and, as the same-day baseline, the default mock (50,000 / 200). The server ran with `refresh_interval = "10s"`, mock on 9500, server on 9501. Snapshot and memory figures come from `scripts/bench/rss.mjs` (phases a 30 s, b 180 s, c 240 s, d 150 s, one run per size), the in-process figures from `cargo run --release -p ap-es --example bench_stage35` (`APERIO_BENCH_INDICES` / `APERIO_BENCH_NODES`, three runs), the per-screen figures from a Node script that logs in once and times each endpoint cold (first call) and 20 times warm, the load figures from `scripts/loadtest.sh` (90 s steady state), and the browser figures from `scripts/e2e.sh --scale` (system Chrome, one worker). The macOS swap file showed 9.7 GB used before the first run and did not grow during the runs (free memory stayed at 42 percent), so the runs are not swap-bound, but the machine was not idle: other applications were open. Throughput and memory figures are single runs of the long scripts, so treat differences under 10 percent as noise (macOS compressed memory moves RSS by tens of MB, see 2.1).
+
+| metric | 50k / 200 | 100k / 250 |
+|---|---:|---:|
+| snapshot fetch and parse in process (bench_stage35, median of 3) | 246 ms | 475 ms |
+| snapshot size in memory (bench_stage35) | 34.8 MB | 69.5 MB |
+| snapshot refresh through the server, p50 / p95 / max (phase b, 19 refreshes) | 255 / 271 / 271 ms | 478 / 550 / 550 ms |
+| same, 10 users (phase c, about 250 refreshes) | 254 / 272 / 532 ms | 492 / 520 / 572 ms |
+| server RSS, 1 user: right after the first snapshot / quiet again | 143 / 143 MB | 268 / 110 MB |
+| server RSS peak, 1 user with a stream and polling, 3 min | 217 MB | 438 MB |
+| 10 distinct users: RSS steady (median of last quarter) / peak | 382 / 592 MB | 751 / 963 MB |
+| same, `footprint` steady / peak | 325 / 610 MB | 779 / 975 MB |
+| RSS after everybody left (phase d, 150 s) | 14 MB | 13 MB |
+| windows during the 10-user phase (indices, nodes, grid) p50 / p95 | 1.7 / 4.8, 0.5 / 2.6, 1.0 / 2.9 ms | 1.5 / 6.8, 0.7 / 4.6, 1.2 / 6.7 ms |
+| diff of two snapshots, one busy step (352 events), cold / signatures cached | 4.0 ms / n/a | 8.1 ms / 4.2 ms |
+| change message after closing or opening one index | n/a | 288 bytes (arrives with the next 10 s refresh) |
+
+The per-user cost of a snapshot rises from about 24 MB (50k) to about 64 MB (100k, steady: (751 - 110) / 10), so 100 distinct accounts need roughly 6.4 GB of snapshots at this size; that run was not done (a 16 GB machine shared with the mock and the load driver). The design (one snapshot per user, 3.3) is unchanged.
+
+**Per screen, server side** (one login, cold = first call, warm = 20 further calls; 100,109 indices):
+
+| screen | cold | warm p50 / p95 |
+|---|---:|---:|
+| indices window (default sort / first sort of another column) | 0.5 ms / 1.6-1.7 ms | 0.3-0.4 / 0.3-0.9 ms |
+| indices `q=nginx` | 6.2 ms | 1.5 / 1.6 ms |
+| nodes, overview page, grid slice, grid aggregate | 0.4-3.5 ms | 0.4-0.5 / 0.4-1.2 ms |
+| `_cat/shards` (658,568 rows, not truncated): first call / sorted / text filter | 597 / 33 / 7.5 ms | 0.3 / 0.5 ms |
+| rates (indices) | 171 ms | 16.6 / 222 ms |
+| hot spots (nodes / shards / placement) | 481 / 300 / 32 ms | 1.9 / 26 / 29 ms (p50) |
+| health check | 189 ms | 0.4 / 0.6 ms |
+| relocating, planned (3,000 moving, 4,000 planned) | 2 ms, 373 ms | 0.5 / 3 ms |
+| force merge advice | 869 ms | 0.4 / 0.9 ms |
+| ILM explain (100,000 managed, not truncated) | 1.0 ms | 0.5 / 1.8 ms |
+| data streams, aliases, allocation problems | 0.3-9.7 ms | 0.3-1.3 / 0.7-1.6 ms |
+
+At 50,000 indices the same cold calls were 245 ms (summary), 296 ms (`_cat/shards`), 87 ms (rates), 401 ms (force merge advice); every cold figure at 100k is between 1.3 and 2.2 times the 50k one. The server's RSS after this whole tour (including the full `_cat/shards` table) was 468 MB for one user.
+
+**Load test** (`scripts/loadtest.sh`, 90 s steady, 6 changes per user and hour; "mock" is the number of requests that reached the mock):
+
+| run | 50k: p95 / failed / RSS peak | 100k: p95 / failed / RSS peak |
+|---|---|---|
+| none, 1 user | 243 ms / 0 / 264 MB | 453 ms / 0 / 647 MB |
+| none, 10 users | 17 ms / 0 / 415 MB | 26 ms / 0 / 1,177 MB |
+| none, 100 users | 19 ms / 0 / 797 MB | 28 ms / 0 / 1,405 MB |
+| login, 1 user | 240 ms / 0 / 558 MB | 485 ms / 0 / 412 MB |
+| login, 10 users | 27 ms / 0 / 1,159 MB | 84 ms / 0 / 1,393 MB |
+| mix, 1 user | 238 ms / 0 / 456 MB | 471 ms / 0 / 569 MB |
+| mix, 10 users | 66 ms / 0 / 862 MB | 95 ms / 0 / 1,698 MB |
+
+(The none rows, the 50k login and mix rows, and the 100k login and mix rows were three separate script runs; the p95 of the one-user rows is the cold first request and varies between runs.) There were no failed requests and no stream problems in any run. In the 100-user run 2,911 of 7,837 requests reached the mock at 100k (2,983 of 7,856 at 50k).
+
+**Browser** (`scripts/e2e.sh --scale`, production build in system Chrome, 100,109 indices x 250 nodes; the specs assert the 100 MB heap, the 50 ms long-task limit, and the frame limits):
+
+| measure | 50k / 200 | 100k / 250 |
+|---|---:|---:|
+| JS heap, largest value of any spec | 12.2 MB (console workout) | 14.9 MB (list scroll) |
+| first rows of Indices after login, cold snapshot / warm | 321 ms / 115-139 ms | 833 ms / 111-116 ms |
+| first Overview card after login, warm | 113-117 ms | 116-117 ms |
+| Overview matrix first complete paint | 404 ms | 906 ms |
+| Overview page first paint (40 cards) | 317 ms | 836 ms |
+| frame p95 while scrolling, worst frame | 18.4-18.7 ms, 20.7 ms | 18.7 ms, 23.4 ms |
+| long tasks over 50 ms (1x CPU) | 0 | 0 |
+| held tiles / cells peak (fixed limits 50,000 / 20,000) | 49,958 / 19,851 | 49,561 / 19,808 |
+
+With a 4x CPU throttle `grid-memory` passes at 100k, but `overview-perf` fails at both sizes: 100k shows one to two long tasks of 54 to 56 ms in three runs, 50k shows one of 56 to 73 ms in two runs on the same day. The long task is therefore not caused by the size, but the limit (no long task over 50 ms at 4x CPU) is not met at either size; see open observation 6.
+
+**Fixed while doing this.** The row caps that a 100k cluster exceeds were raised: `_cat` tables 200,000 to 1,000,000 rows (a 100k cluster has about 658,000 shard rows; at 50k the table was already cut at 200,000 of 329,000), Rates per-index rows 100,000 to 250,000, ILM explain rows 50,000 to 250,000. Memory stays bounded by `cache.cat_max_bytes`; the `truncated` flag and its banner remain. Measured above: none of these screens is truncated at 100k and all stay within their latency. A test of the `relocating-perf` spec no longer loops forever when the list shrinks during the sweep (the spec read the scroll end once; it hung at 100k, in about two of three runs, because a refresh removed a row while it scrolled).
+
+**Not run.** 100 distinct login accounts at 100k (about 6.4 GB of snapshots on a 16 GB machine); `--shard-factor 2` and `--nodes 500`; one run of each long script instead of three (the in-process figures are medians of 3); the 4x CPU throttle runs were 1 (100k) and 2 (50k) per spec.
+
 ## 3. Problems found, and fixed
 
 1. **Only 16 users of an open cluster got live updates** (fixed in this branch). The limit of 16 event streams belongs to the event hub, and a hub belongs to a cache key; a cluster in mode `none` has one key for every visitor, so the 17th browser tab of the whole server was answered `429`. The first 100-user run in mode `none` opened 22 streams and got 5,754 refusals as the clients retried. `MAX_ANONYMOUS_STREAMS` (512) now applies to the shared anonymous key; named users keep 16. People who sign in with one shared account, to a `basic` cluster or to the application, still share 16 (ARCHITECTURE 5.5); the same holds for one `login` account used by many people (the `--shared-account` run, above). Regression test: `visitors_of_an_open_cluster_do_not_share_the_sixteen_streams_of_one_user` (`crates/ap-server/tests/events.rs`).
@@ -238,6 +312,7 @@ These are measured, not fixed: each is either a design decision recorded elsewhe
 3. **One snapshot per user is the memory and CPU limit** (3.3). 100 distinct users on a 50,000-index cluster took 2.2 to 3.6 GB and three cores here and need `cache.refresh_interval` raised on a real cluster, where each refresh also costs Elasticsearch a `_cat/shards` of 330,000 rows. The decision not to share snapshots (DLS) stands; the numbers are the price.
 4. **Peak memory follows the number of refreshes that coincide.** A bound on concurrent snapshot builds (two per cluster, half the cap, taken before the fetch) was tried and **did not** lower the peaks (eleven runs of 10 users before and after: 0.7 to 2.5 GB and 0.7 to 1.8 GB, within the noise of the allocator), so it was not kept.
 5. **Cold start storm.** 100 users with 100 snapshots to build at once take 6 s for the last one (about 16 builds per second); acceptable, and unrelated to the steady state.
+6. **The 4x CPU throttle run of the Overview perf spec has a 54 to 73 ms long task at both sizes.** `APERIO_E2E_CPU_THROTTLE=4 scripts/e2e.sh --only overview-perf` fails its "no long task over 50 ms" assertion at 50,000 and at 100,000 indices alike (one to two tasks, 54 to 73 ms), so it is not a scale effect; it was found while checking 100,000 indices and not investigated further. Until it is fixed, the documented size stays 50,000 indices and 200 nodes; the 100,000 figures of 2.10 are recorded as measured, with this limit.
 
 ## 5. What the numbers describe
 

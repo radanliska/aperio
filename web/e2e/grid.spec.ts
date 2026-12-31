@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { CLUSTER, counts, login, waitForRows } from './helpers';
+import { CLUSTER, MIN_INDICES, SCALE_NODES, counts, login, waitForRows } from './helpers';
 import { cellAreaPoint, gridState, openGrid, scrollerOf, waitGridComplete, zoomAt } from './gridhelpers';
 
 test.describe.configure({ mode: 'serial' });
@@ -27,10 +27,10 @@ test('the Overview tab is the default (on the Shards view); the density map rend
   const s0 = await waitGridComplete(page);
   console.log(`grid first complete paint: ${Date.now() - t0} ms after navigation`);
   expect(s0.mode).toBe('aggregate');
-  expect(s0.matched).toBeGreaterThan(49_000); // 50,000 on a fresh mock; the ops tests delete a few
-  expect(s0.cols).toBe(201);
+  expect(s0.matched).toBeGreaterThan(MIN_INDICES - 1_000); // 50,000 on a fresh mock; the ops tests delete a few
+  expect(s0.cols).toBe(SCALE_NODES + 1);
   expect(s0.heldTiles).toBeLessThanOrEqual(50_000);
-  await expect(page.getByTestId('grid-summary')).toContainText(/\d\d,\d{3} indices by 200 nodes/);
+  await expect(page.getByTestId('grid-summary')).toContainText(new RegExp(`\\d\\d,\\d{3} indices by ${SCALE_NODES} nodes`));
   await expect(page.getByTestId('grid-summary')).toContainText('Zoomed out');
   // The scale label says what a row stands for, with a tooltip that explains the aggregation.
   await expect(page.getByTestId('grid-scale')).toContainText(/each row = [\d,]+ indices/);

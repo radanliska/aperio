@@ -24,7 +24,12 @@ use crate::query::{DEFAULT_LIMIT, MAX_LIMIT, QueryError};
 use crate::snapshot::now_ms;
 
 /// Rows kept per table; more are dropped and the window says `truncated`.
-pub const MAX_ROWS: usize = 200_000;
+pub const MAX_ROWS: usize = 1_000_000;
+
+/// The row cap in force; unit tests use a small one so the cap tests stay fast in debug builds.
+fn row_cap() -> usize {
+    if cfg!(test) { 5_000 } else { MAX_ROWS }
+}
 /// Default lifetime of a fetched table.
 pub const DEFAULT_TTL: Duration = Duration::from_secs(5);
 /// Tables nobody asked for during this time are dropped.
@@ -513,7 +518,7 @@ impl<'de> Visitor<'de> for RowSeed<'_> {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         let b = self.0;
-        if b.rows >= MAX_ROWS || b.data.len() > (u32::MAX as usize) - (16 << 20) {
+        if b.rows >= row_cap() || b.data.len() > (u32::MAX as usize) - (16 << 20) {
             // Stops the whole parse; the caller treats it as a truncated table.
             b.capped = true;
             return Err(A::Error::custom("row cap reached"));
@@ -1499,7 +1504,7 @@ mod tests {
     #[test]
     fn row_cap_truncates() {
         let mut json = String::from("[");
-        for i in 0..(MAX_ROWS + 10) {
+        for i in 0..(row_cap() + 10) {
             if i > 0 {
                 json.push(',');
             }
@@ -1507,16 +1512,16 @@ mod tests {
         }
         json.push(']');
         let t = table(&json);
-        assert_eq!(t.len(), MAX_ROWS);
+        assert_eq!(t.len(), row_cap());
         assert!(t.truncated);
         let w = t.window("x", &q(|c| c.sort = Some("i".into()))).unwrap();
-        assert!(w.truncated && w.total as usize == MAX_ROWS);
+        assert!(w.truncated && w.total as usize == row_cap());
     }
 
     #[test]
     fn a_shards_table_is_compact() {
         let mut json = String::from("[");
-        for i in 0..MAX_ROWS {
+        for i in 0..row_cap() {
             if i > 0 {
                 json.push(',');
             }

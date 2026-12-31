@@ -17,6 +17,10 @@ struct Args {
     /// Number of generated indices.
     #[arg(long, default_value_t = 50_000)]
     indices: usize,
+
+    /// Multiply the primary shard count of every non-system index (1 to 40 primaries each).
+    #[arg(long, default_value_t = 1)]
+    shard_factor: u16,
     /// Number of generated nodes.
     #[arg(long, default_value_t = 200, value_parser = clap::value_parser!(u64).range(1..))]
     nodes: u64,
@@ -153,6 +157,7 @@ async fn main() -> std::io::Result<()> {
         nodes: args.nodes as usize,
         seed: args.seed,
         es_version: args.es_version.clone(),
+        shard_factor: args.shard_factor,
     };
     let relocating = args.relocating;
     let broken = args.broken;

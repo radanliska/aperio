@@ -225,6 +225,10 @@ None of these is a failed criterion; they are the limits of what was run.
 - **Elasticsearch 9.4 reports `created_date_millis` and `modified_date_millis` for a stored template and refuses them in a request** ("provided a template property which is managed by the system"), so editing, saving or simulating a template loaded in the editor failed. The detail endpoint now strips the four system-managed properties (`created_date`, `modified_date` and their `_millis` forms). Pinned by `the_body_to_edit_has_no_system_managed_dates_and_can_be_saved_and_simulated` (the mock now reports and refuses them like 9.4) and a unit test.
 - **Behavior that stays as it is, worth knowing:** an account that sees only some indices (the `limited` account) cannot use the Indices screen, because the screens start from the cluster summary (health, nodes), which that account may not read; the screen shows the refusal. With `_cat/indices` alone it could list its indices; that would be a new feature, not a fix. `GET /_index_template/_simulate` leaves the aliases of a template body out on 8.15.1 and 9.4.8 (they are there in `_simulate_index`); the application passes the answer through.
 
+### 3.2 Measured at 100,000 indices (0.9.1)
+
+The criteria above are stated and met at 50,000 indices and 200 nodes. A measurement of the same commands on a synthetic 100,000-index, 658,833-shard, 250-node cluster is in PERFORMANCE.md 2.10: snapshot refresh p50 478 ms (50k: 255 ms), 10 users 751 MB steady / 963 MB peak (50k: 382 / 592 MB), first rows after login 833 ms cold / 116 ms warm, grid first complete paint 906 ms, largest tab heap 14.9 MB, no long task at 1x CPU, no failed request in the load runs up to 100 users. Result: met, with one limit: the 4x CPU throttle run of the Overview spec has a 54 to 73 ms long task at both sizes (open observation 6), so the stated target stays 50,000 indices.
+
 ## 4. Definitions of done per stage (PLAN.md)
 
 | Stage | Definition of done | Result | Evidence |

@@ -17,6 +17,7 @@ fn router() -> (Router, Arc<AppState>) {
         nodes: 8,
         seed: 3,
         es_version: "8.15.0".to_owned(),
+        shard_factor: 1,
     });
     let state = AppState::new(c, None);
     (app(Arc::clone(&state)), state)

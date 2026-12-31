@@ -31,6 +31,7 @@ async fn healthy_cluster_is_green_in_every_source() {
         nodes: 24,
         seed: 3,
         es_version: "8.15.0".to_owned(),
+        shard_factor: 1,
     });
     let before = cluster.counts();
     assert!(
@@ -102,6 +103,7 @@ async fn healthy_cluster_with_relocations_stays_green() {
         nodes: 12,
         seed: 3,
         es_version: "8.15.0".to_owned(),
+        shard_factor: 1,
     });
     cluster.make_healthy();
     settle(&mut cluster);
