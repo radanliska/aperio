@@ -482,6 +482,7 @@ MOCK_EXTRA="${SMALL}" group credential-save 10s
 group memory 10s
 group grid-memory 10s
 group overview-perf 10s
+group console-perf 10s
 group grid 10s
 group overview 10s
 group overview-filters 10s
@@ -1306,6 +1307,7 @@ echo
 echo "Key numbers (JS heap, long tasks, frame times, latencies):"
 key memory 'JS heap:|frame time while scrolling|long tasks|time to first rows|DOM nodes'
 key overview-perf 'overview '
+key console-perf 'console-perf'
 key grid-memory 'JS heap:|frame time during pan|canvas draw cost|long tasks \(>50 ms\) during zoom|time to first complete paint|held data peak'
 key node-type-perf 'grid request latency|slice, |aggregate K|JS heap after|long tasks'
 key node-shards 'node shards '

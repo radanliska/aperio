@@ -208,6 +208,18 @@ Reading: a read that arrives while the snapshot is stale used to cost the whole 
 
 **Not measured here:** a real cluster (the cost of a slow `_cat/shards` on production hardware), 100 users (section 2.1 stands; the refresh storm after a change is observation 2 below), and the Linux builds.
 
+### 2.9 REST console (0.9.0)
+
+Measured by the Playwright spec `console-perf` (`scripts/e2e.sh --only console-perf`) on a fresh 50,000-index / 200-node mock and a release `ap-server`, in system Chrome on macOS arm64; the JS heap is `JSHeapUsedSize` after two forced garbage collections. The workout is 30 rounds of: typing a path that opens the endpoint list, typing a body that opens the body-key popup, typing a `match` body that opens the field-name popup (the mapping of `explorer-demo`, one `mapping-fields` call in all 30 rounds because the answer is cached), and every sixth round sending `GET /_cluster/health`.
+
+| point | JS heap |
+|---|---:|
+| Indices screen, 50,000 indices loaded | 5.9 MB |
+| REST console opened | 6.4 MB |
+| after the 30 autocomplete rounds | 12.1 MB |
+
+The console adds about 0.5 MB when opened and about 6 MB after the workout, far below the 100 MB budget of the tab (the spec asserts it). The code is a lazy chunk: `ConsoleView` is 31 KB (11.2 KB gzip) with 6.5 KB of CSS (gzip 1.6 KB), and the endpoint and body catalog `consolecatalog` is 512 KB (68.2 KB gzip, 52 KB brotli), loaded only when the console is opened; no other screen pays for it. One run, not repeated; the 6 MB growth was not checked for a plateau beyond 30 rounds.
+
 ## 3. Problems found, and fixed
 
 1. **Only 16 users of an open cluster got live updates** (fixed in this branch). The limit of 16 event streams belongs to the event hub, and a hub belongs to a cache key; a cluster in mode `none` has one key for every visitor, so the 17th browser tab of the whole server was answered `429`. The first 100-user run in mode `none` opened 22 streams and got 5,754 refusals as the clients retried. `MAX_ANONYMOUS_STREAMS` (512) now applies to the shared anonymous key; named users keep 16. People who sign in with one shared account, to a `basic` cluster or to the application, still share 16 (ARCHITECTURE 5.5); the same holds for one `login` account used by many people (the `--shared-account` run, above). Regression test: `visitors_of_an_open_cluster_do_not_share_the_sixteen_streams_of_one_user` (`crates/ap-server/tests/events.rs`).
