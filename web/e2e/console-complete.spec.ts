@@ -129,6 +129,8 @@ test('body keys come from the catalog and Enter accepts, Escape closes without l
   await page.keyboard.type('{"sort": [{"id": {"order": "');
   await expect(popupLabels(page).filter({ hasText: /^desc$/ })).toHaveCount(1);
   await page.keyboard.press('ArrowDown');
+  // Under load the key can be handled before the list settles: accept only once "desc" is the selected row.
+  await expect(popup(page).locator('[aria-selected="true"]')).toContainText('desc');
   await page.keyboard.press('Tab');
   await expect(text).toContainText('"order": "desc"');
 });
