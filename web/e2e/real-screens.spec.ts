@@ -588,7 +588,8 @@ test.describe('every screen as an account with every right', () => {
     await row.getByTestId('repo-delete').click();
     await dialog(page).getByRole('button', { name: 'Delete repository' }).click();
     await expect(page.getByTestId('repo-row').filter({ has: page.getByText(repo, { exact: true }) })).toHaveCount(0);
-    expect((await es('GET', `/_snapshot/${repo}`)).status).toBe(404);
+    // The repository leaves the cluster state of every node a moment after the answer (10-node stacks).
+    await expect.poll(async () => (await es('GET', `/_snapshot/${repo}`)).status, { timeout: 15_000 }).toBe(404);
     await expectClean(page);
     expectHealthy(w);
   });
