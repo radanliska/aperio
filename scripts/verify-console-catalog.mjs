@@ -16,6 +16,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { alts, bodyFor, concrete as concreteWith, knownCrash, MISSING, probeValue, unknownKey } from './catalog-probe-lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -36,39 +37,6 @@ if (!DRY && !BASE) {
 
 const catalog = JSON.parse(fs.readFileSync(CATALOG, 'utf8'));
 const types = catalog.types;
-
-// ---- type descriptors (same grammar as web/src/lib/consolecatalog.ts) --------------------------
-function splitTop(s, sep) {
-  const out = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (c === '(') depth++;
-    else if (c === ')') depth--;
-    else if (c === sep && depth === 0) {
-      out.push(s.slice(start, i));
-      start = i + 1;
-    }
-  }
-  out.push(s.slice(start));
-  return out;
-}
-const unwrap = (s) => (s.startsWith('(') && s.endsWith(')') ? s.slice(1, -1) : s);
-function alts(desc) {
-  if (!desc) return [];
-  return splitTop(desc, '~').flatMap((p) => one(p));
-}
-function one(p) {
-  if (p.startsWith('(')) return alts(unwrap(p));
-  if (p.startsWith('arr:')) return alts(unwrap(p.slice(4)));
-  if (p.startsWith('obj:')) return [{ k: 'obj', id: p.slice(4) }];
-  if (p.startsWith('map:')) {
-    const rest = p.slice(4);
-    return [{ k: 'map', of: alts(unwrap(rest.slice(rest.indexOf(':') + 1))) }];
-  }
-  return [{ k: 'leaf' }];
-}
 
 // ---- the live cluster ----------------------------------------------------------------------------
 function headers() {
@@ -134,12 +102,8 @@ function reasons(text) {
   }
 }
 
-const MISSING = /no handler found|Incorrect HTTP method|no endpoint|unrecognized path/i;
-
 // ---- path probes -----------------------------------------------------------------------------------
-function concrete(template) {
-  return template.replace(/\{[^}]+\}/g, PROBE);
-}
+const concrete = (template) => concreteWith(template, PROBE);
 
 function pathProbes() {
   const out = [];
@@ -183,9 +147,9 @@ function bodyProbes() {
           if (!t || visiting.has(a.id)) continue;
           for (const p of t.p) {
             const pmask = typeof p[3] === 'number' ? p[3] : 3;
-            out.push({ kind: 'body', ...base, chain, key: p[0], leaf: leafValue(p[1]), mask: base.mask & pmask || pmask });
+            out.push({ kind: 'body', ...base, chain, key: p[0], leaf: probeValue(p[1]), mask: base.mask & pmask || pmask });
             for (const alias of p[4] || []) {
-              out.push({ kind: 'body', ...base, chain, key: alias, leaf: leafValue(p[1]), mask: base.mask & pmask || pmask });
+              out.push({ kind: 'body', ...base, chain, key: alias, leaf: probeValue(p[1]), mask: base.mask & pmask || pmask });
             }
             const next = new Set(visiting).add(a.id);
             visit(p[1], [...chain, p[0]], depth + 1, next);
@@ -202,25 +166,6 @@ function bodyProbes() {
 function descOf(a) {
   return a.k === 'obj' ? `obj:${a.id}` : 'any';
 }
-function leafValue(desc) {
-  // A list-typed key probed with null is read as "not supported" by several query parsers, so send an empty list.
-  if (typeof desc === 'string' && desc.startsWith('arr:')) return [];
-  const a = alts(desc)[0];
-  if (a && (a.k === 'obj' || a.k === 'map')) return {};
-  return null;
-}
-
-function bodyFor(p) {
-  let cur = { [p.key]: p.leaf };
-  for (let i = p.chain.length - 1; i >= 0; i--) cur = { [p.chain[i]]: cur };
-  return cur;
-}
-
-function unknownKey(text, key) {
-  const k = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(unknown field \\[${k}\\]|does not support \\[${k}\\]|unknown query \\[${k}\\]|Unknown aggregation type \\[${k}\\]|unknown key \\[${k}\\]|Unrecognized field \\[${k}\\])`, 'i').test(text);
-}
-
 // ---- run -----------------------------------------------------------------------------------------------
 async function pool(items, worker) {
   let i = 0;
@@ -238,8 +183,7 @@ async function main() {
   let bodies = bodyProbes();
   // Elasticsearch 8.19.12 exits (AssertionError "Impossible token received: VALUE_NULL") when a script query
   // carries a null boost or _name; those probes would only restart the cluster, so they are left out.
-  const KNOWN_CRASH = (b) => b.chain[b.chain.length - 1] === 'script' && (b.key === 'boost' || b.key === '_name');
-  bodies = bodies.filter((b) => !KNOWN_CRASH(b));
+  bodies = bodies.filter((b) => !knownCrash(b));
   let truncated = false;
   if (paths.length + bodies.length > MAX_PROBES) {
     truncated = true;
@@ -247,7 +191,15 @@ async function main() {
   }
   console.log(`catalog ${CATALOG}`);
   console.log(`probes: ${paths.length} paths, ${bodies.length} body keys${truncated ? ` (cut at MAX_PROBES=${MAX_PROBES})` : ''}; writes ${WRITES ? 'ON' : 'off'}; depth ${MAX_DEPTH}`);
-  if (DRY) return;
+  if (DRY) {
+    const kinds = {};
+    for (const b of bodies) {
+      const t = Array.isArray(b.leaf) ? 'list' : b.leaf === null ? 'null' : typeof b.leaf;
+      kinds[t] = (kinds[t] || 0) + 1;
+    }
+    console.log(`probe value types: ${JSON.stringify(kinds)}`);
+    return;
+  }
 
   const info = JSON.parse((await call('GET', '/')).text);
   const version = info.version?.number || '?';

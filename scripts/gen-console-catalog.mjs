@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Generates the REST console catalog (web/src/lib/consolecatalog.json) from the official
 // machine-readable Elasticsearch specification (elastic/elasticsearch-specification,
-// output/schema/schema.json), one schema per major: branch 8.19 and branch 9.0.
+// output/schema/schema.json), one schema per major: branch 8.19 and branch 9.3.
 //
 //   node scripts/gen-console-catalog.mjs [--spec-dir DIR] [--out FILE] [--refresh]
 //
@@ -10,7 +10,7 @@
 // - Nothing is written by hand: every endpoint, path, body key, enum value, and description comes
 //   from the specification. What this script chooses is only WHICH endpoints get a body catalog
 //   (BODY_ENDPOINTS) and how much text is kept (one sentence per description).
-// - Every entry carries a version mask `v`: 1 = only in 8.19, 2 = only in 9.0; absent = both.
+// - Every entry carries a version mask `v`: 1 = only in 8.19, 2 = only in 9.x; absent = both.
 //   The console shows a single-major entry as "8 only" / "9 only".
 // - The output is bounded (see MAX_* below); the generator fails when a bound is exceeded.
 //
@@ -23,7 +23,24 @@ import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const SPEC_BRANCHES = { 8: '8.19', 9: '9.0' };
+// Newest minor of each supported major: a catalog entry is "9" when the 9.x specification has it.
+const SPEC_BRANCHES = { 8: '8.19', 9: '9.3' };
+/** Highest minor a major's specification describes; an item that starts later is not in that major. */
+const MAX_VERSION = { 8: [8, 19], 9: [9, 3] };
+
+/** Deprecated endpoints that clusters still serve and users still type (kept although the spec deprecates them). */
+export const KEEP_DEPRECATED = new Set(['indices.put_template', 'indices.get_template', 'indices.delete_template']);
+
+/**
+ * Corrections found by scripts/verify-console-catalog.sh against live clusters, for facts the specification does not
+ * carry (a key backported to 8.19 without an availability tag). Key: `<TypeName>.<property>` (the specification
+ * interface name); value: the mask to use (1 = 8.19 only, 2 = 9.x only, 3 = both).
+ */
+export const MASK_OVERRIDES = {
+  'MoreLikeThisQuery.routing': 3,
+  'MoreLikeThisQuery.version': 3,
+  'MoreLikeThisQuery.version_type': 3,
+};
 
 /** Endpoints whose request body gets a key catalog; every other endpoint only gets its path. */
 export const BODY_ENDPOINTS = [
@@ -133,10 +150,45 @@ const key = (n) => `${n.namespace}.${n.name}`;
 // ---------------------------------------------------------------------------------------------
 // one version: schema -> model
 // ---------------------------------------------------------------------------------------------
-function inStack(av) {
+/** Parses "8.19.0" to [8, 19]; null when absent. */
+function ver(v) {
+  const m = /^(\d+)\.(\d+)/.exec(v || '');
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
+/** True when `since` starts after the newest minor of `major`. */
+export function startsAfter(since, major) {
+  const v = ver(since);
+  if (!v) return false;
+  const [mm, mn] = MAX_VERSION[major];
+  return v[0] > mm || (v[0] === mm && v[1] > mn);
+}
+
+/**
+ * Whether an item is part of the stack API of `major`: it has stack availability, is public (not private, not behind
+ * a feature flag), and does not start after the newest minor of that major. Serverless-only items have no `stack`.
+ */
+export function inStack(av, major) {
   if (!av) return true;
   if (!av.stack) return false;
-  return av.stack.visibility !== 'private';
+  if (av.stack.visibility === 'private' || av.stack.visibility === 'feature_flag') return false;
+  return !startsAfter(av.stack.since, major);
+}
+
+/** True when the only thing keeping a stack item out is `visibility: private`. */
+function onlyPrivate(av, major) {
+  return !!av?.stack && av.stack.visibility === 'private' && !startsAfter(av.stack.since, major);
+}
+
+/** The path parameters that must be present, from the request definition. */
+export function requiredParams(req) {
+  return (req?.path || []).filter((p) => p.required).map((p) => p.name);
+}
+
+/** A url is usable only when it names every required path parameter (and only parameters the request declares). */
+export function urlComplete(url, req) {
+  const used = new Set([...url.path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]));
+  return requiredParams(req).every((n) => used.has(n));
 }
 
 function paramKind(endpoint, param) {
@@ -159,8 +211,9 @@ function paramKind(endpoint, param) {
 }
 
 class Builder {
-  constructor(schema) {
+  constructor(schema, major) {
     this.schema = schema;
+    this.major = major;
     this.byKey = new Map();
     for (const t of schema.types) this.byKey.set(key(t.name), t);
     /** key -> {c, desc, props:[{name, aliases, desc, d}], extra} */
@@ -283,11 +336,11 @@ class Builder {
     const seen = new Set();
     for (const p of this.propsOf(def)) {
       if (t.props.length >= MAX_PROPS) break;
-      if (!inStack(p.availability) || p.deprecation) continue;
+      if (!inStack(p.availability, this.major)) continue;
       if (p.containerProperty && p.name === 'meta') continue;
       if (seen.has(p.name)) continue;
       seen.add(p.name);
-      t.props.push({ name: p.name, aliases: p.aliases || [], desc: oneLine(p.description), d: this.desc(p.type) });
+      t.props.push({ name: p.name, aliases: p.aliases || [], desc: oneLine(p.description), d: this.desc(p.type), since: ver(p.availability?.stack?.since), owner: def.name.name, dep: !!p.deprecation });
     }
     const ap = (def.behaviors || []).find((b) => b.type.name === 'AdditionalProperty' && b.generics);
     if (ap) {
@@ -305,21 +358,22 @@ class Builder {
   endpoints() {
     const out = [];
     for (const e of this.schema.endpoints) {
-      if (!inStack(e.availability)) continue;
+      if (!inStack(e.availability, this.major) && !(this.keepPrivate?.has(e.name) && !e.deprecation && onlyPrivate(e.availability, this.major)))
+        continue;
       if (e.name.startsWith('_internal')) continue;
       const req = e.request ? this.byKey.get(key(e.request)) : null;
       const kinds = {};
       for (const p of req?.path || []) kinds[p.name] = paramKind(e.name, p.name);
-      const urls = (e.urls || []).filter((u) => !u.deprecation);
+      const urls = (e.urls || []).filter((u) => !u.deprecation && urlComplete(u, req));
       if (urls.length === 0) continue;
       let body = null;
       if (req && BODY_ENDPOINTS.includes(e.name) && req.body) {
         if (req.body.kind === 'properties') {
           const synth = `body.${e.name}`;
           const props = (req.body.properties || [])
-            .filter((p) => inStack(p.availability) && !p.deprecation)
+            .filter((p) => inStack(p.availability, this.major))
             .slice(0, MAX_PROPS)
-            .map((p) => ({ name: p.name, aliases: p.aliases || [], desc: oneLine(p.description), d: this.desc(p.type) }));
+            .map((p) => ({ name: p.name, aliases: p.aliases || [], desc: oneLine(p.description), d: this.desc(p.type), since: ver(p.availability?.stack?.since), owner: synth, dep: !!p.deprecation }));
           this.types.set(synth, { c: false, desc: '', props, extra: null });
           body = { k: 'obj', t: synth };
         } else if (req.body.kind === 'value') {
@@ -329,6 +383,8 @@ class Builder {
       }
       out.push({
         name: e.name,
+        deprecated: !!e.deprecation,
+        since: ver(e.availability?.stack?.since),
         desc: oneLine(e.description),
         privilege: e.privileges || null,
         urls: urls.map((u) => ({ m: u.methods, p: u.path })),
@@ -348,10 +404,24 @@ function mergeMask(a, b) {
   return (a ? 1 : 0) | (b ? 2 : 0);
 }
 
+/**
+ * The mask after the two corrections the specification itself supports: an item the 9.x specification dates to a
+ * release at or before 8.19 exists in 8.19 as well (a backport the 8.19 specification missed), and a manual override
+ * from a live check wins over both.
+ */
+export function fixMask(mask, since, overrideKey) {
+  if (overrideKey in MASK_OVERRIDES) return MASK_OVERRIDES[overrideKey];
+  if (mask === 2 && since && !startsAfter(since.join('.'), 8)) return 3;
+  return mask;
+}
+
 function build(schemas) {
   const models = {};
   for (const major of [8, 9]) {
-    const b = new Builder(schemas[major]);
+    const b = new Builder(schemas[major], major);
+    // The 9.x specification marks some endpoints that 8.19 documents (node shutdown, autoscaling) as private: they
+    // are not documented for 9, but the cluster still serves them. Keep them unless the endpoint is deprecated.
+    if (major === 9) b.keepPrivate = new Set(models[8].endpoints.filter((e) => !e.deprecated).map((e) => e.name));
     models[major] = { b, endpoints: b.endpoints(), types: b.types };
   }
 
@@ -419,12 +489,15 @@ function build(schemas) {
     for (const [major, t] of [[8, a], [9, b]]) {
       if (!t) continue;
       for (const p of t.props) {
-        const cur = props.get(p.name) || { p, mask: 0, major };
+        const cur = props.get(p.name) || { p, mask: 0, major, dep: true };
         cur.mask |= major === 8 ? 1 : 2;
+        // Deprecated in every major that has it: dropped. Deprecated in one major only: still served by the other.
+        cur.dep = cur.dep && p.dep;
         props.set(p.name, cur);
       }
     }
-    entry.p = [...props.values()].map(({ p, mask: m, major }) => {
+    for (const cur of props.values()) cur.mask = fixMask(cur.mask, cur.p.since, `${cur.p.owner}.${cur.p.name}`);
+    entry.p = [...props.values()].filter((c) => !c.dep).map(({ p, mask: m, major }) => {
       const row = [p.name, str(p.d, major), p.desc];
       if (m !== 3) row.push(m);
       else if (p.aliases.length) row.push(3);
@@ -438,8 +511,17 @@ function build(schemas) {
 
   // ---- endpoints
   const merged = new Map();
+  const deprecatedIn = new Map();
   for (const major of [8, 9]) {
     for (const e of models[major].endpoints) {
+      if (e.deprecated) deprecatedIn.set(e.name, (deprecatedIn.get(e.name) || 0) + 1);
+    }
+  }
+  for (const major of [8, 9]) {
+    for (const e of models[major].endpoints) {
+      // Deprecated in every major that has it: clusters may still answer, but the console does not suggest it.
+      const present = models[8].endpoints.some((x) => x.name === e.name) + models[9].endpoints.some((x) => x.name === e.name);
+      if (deprecatedIn.get(e.name) === present && !KEEP_DEPRECATED.has(e.name)) continue;
       const cur = merged.get(e.name) || { e, mask: 0, urls: new Map(), body: null };
       cur.mask |= major === 8 ? 1 : 2;
       for (const u of e.urls) {
