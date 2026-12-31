@@ -333,6 +333,15 @@ impl EsClient {
         self.inner.target.client_identity.is_some()
     }
 
+    /// The date problem (expired, not yet valid) of the client certificate, if it has one.
+    pub fn client_cert_date_problem(&self) -> Option<crate::identity::CertDateProblem> {
+        self.inner
+            .target
+            .client_identity
+            .as_ref()
+            .and_then(crate::identity::ClientIdentity::current_date_problem)
+    }
+
     /// True when certificate verification is disabled for this cluster.
     pub fn insecure(&self) -> bool {
         self.inner.insecure
