@@ -78,6 +78,16 @@ fn guidance_ror(action: &str) -> String {
 /// A refused write: 403 `forbidden` with a message. When ReadonlyREST names the action in its
 /// answer, the guidance of `guidance_action` must cover it; the answer is printed either way.
 fn assert_refused(label: &str, r: &Resp, guidance_action: &str) {
+    let v = r.value();
+    // ReadonlyREST hides indices the account may not see: an edit or delete by id on such an index
+    // is answered like a missing index (404, with a mangled index name) and never reaches the document.
+    let hidden = r.status == StatusCode::NOT_FOUND
+        && v["error"]["kind"] == "not_found"
+        && text(r).contains("_ROR_");
+    if hidden {
+        eprintln!("404 (hidden by ReadonlyREST) {label} [{}]", real_stack());
+        return;
+    }
     assert_eq!(
         r.status,
         StatusCode::FORBIDDEN,
@@ -85,7 +95,6 @@ fn assert_refused(label: &str, r: &Resp, guidance_action: &str) {
         r.status,
         text(r)
     );
-    let v = r.value();
     assert_eq!(v["error"]["kind"], "forbidden", "{label}: {}", text(r));
     assert!(
         v["error"]["message"]
