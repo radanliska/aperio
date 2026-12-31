@@ -1,8 +1,8 @@
 # Elasticsearch 8 that REQUIRES a client certificate (mutual TLS) and maps it to a role through a PKI
 # realm, for trying the `client_cert_file` / `client_key_file` settings of a cluster. A TEST stack: it
 # is an overlay of compose.yaml (same project), behind the profile `pki`, so the plain
-# `docker compose -f docker/compose.yaml up -d` is unaffected. Written, but not yet run against a
-# live Elasticsearch: see the notes in docs/DEPLOYMENT.md (7.4).
+# `docker compose -f docker/compose.yaml up -d` is unaffected. Run against Elasticsearch 8.19.12
+# (see the notes in docs/DEPLOYMENT.md 7.4).
 #
 # Only ONE Elasticsearch cluster runs at a time (the Docker VM is small): stop the dev stack first
 # (`scripts/stack.sh down`), then
@@ -15,7 +15,7 @@
 # or `docker compose -f docker/compose.yaml -f docker/compose.pki.yaml --profile pki stop es8-pki`.
 #
 # Test the connection doctor against it with the other certificates of gen-pki-certs.sh: none
-# (server requires a certificate), untrusted.crt (rejected), expired.crt (expired).
+# (server requires a certificate), untrusted.crt (rejected), expired.crt (refused like an untrusted one on Elasticsearch 8.19).
 name: aperio-dev
 
 services:
@@ -28,6 +28,9 @@ services:
       ES_JAVA_OPTS: -Xms512m -Xmx512m
       xpack.license.self_generated.type: trial
       # TLS of the HTTP layer asks every client for a certificate and trusts the CA of docker/certs/pki.
+      xpack.security.http.ssl.enabled: "true"
+      xpack.security.http.ssl.key: /usr/share/elasticsearch/config/pki/server.key
+      xpack.security.http.ssl.certificate: /usr/share/elasticsearch/config/pki/server.crt
       xpack.security.http.ssl.client_authentication: required
       xpack.security.http.ssl.certificate_authorities: /usr/share/elasticsearch/config/pki/client-ca.pem
       # The PKI realm turns the certificate's CN into the user name (`aperio-client`).
@@ -43,6 +46,8 @@ services:
       - ./certs/pki/client-ca.pem:/usr/share/elasticsearch/config/pki/client-ca.pem:ro
       - ./certs/pki/client.crt:/usr/share/elasticsearch/config/pki/client.crt:ro
       - ./certs/pki/client.key:/usr/share/elasticsearch/config/pki/client.key:ro
+      - ./certs/pki/server.crt:/usr/share/elasticsearch/config/pki/server.crt:ro
+      - ./certs/pki/server.key:/usr/share/elasticsearch/config/pki/server.key:ro
     healthcheck:
       # The health check needs the certificate as well, now that the server requires one.
       test: ["CMD-SHELL", "curl -sk --cert /usr/share/elasticsearch/config/pki/client.crt --key /usr/share/elasticsearch/config/pki/client.key -u elastic:$${ELASTIC_PASSWORD} https://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]

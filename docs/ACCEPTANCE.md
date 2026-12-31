@@ -154,7 +154,7 @@ What was checked for 0.8.0, by the test files that exist in the repository. The 
 
 ### 1.5 Login, TLS, and mutual TLS (0.9.0)
 
-Checked by the test files in the repository, against local test servers and the mock only: nothing here has run against a real Elasticsearch with client authentication or a real reverse proxy yet (the compiled binary was run by hand with `openssl` certificates for the https listener, `--healthcheck` over TLS, and `SIGHUP` reload) (see the notes in `docs/CHANGELOG.md`).
+Checked by the test files in the repository, against local test servers and the mock, plus a live run of mutual TLS on Elasticsearch 8.19.12 (a PKI realm: the certificate signs in alone, an untrusted one is rejected, none is `client_cert_required`; an expired one is reported as rejected because Elasticsearch sends the same alert) and of the proxy login behind nginx 1.31 (401 without an account, the user header overwritten, a header from an untrusted peer dropped); Caddy, Traefik and the like are not run (the compiled binary was run by hand with `openssl` certificates for the https listener, `--healthcheck` over TLS, and `SIGHUP` reload) (see the notes in `docs/CHANGELOG.md`).
 
 | Feature | Criterion | Verified by |
 |---|---|---|

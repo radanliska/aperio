@@ -1468,7 +1468,7 @@ Two features share one catalog. The **connection doctor** turns a failure into a
 | `tls_expired` | U1 | the certificate has expired |
 | `client_cert_required` | U2 | the server's TLS layer asks for a client certificate and the cluster has none configured (`certificate required` alert) |
 | `client_cert_rejected` | U3 | the server did not accept the configured client certificate (`unknown ca` or `bad certificate` alert: the issuer is not in the server's trust store, or the certificate is not valid for it) |
-| `client_cert_expired` | U1 | the server says the client certificate has expired (`certificate expired` alert) |
+| `client_cert_expired` | U1 | the server says the client certificate has expired (`certificate expired` alert); Elasticsearch 8.19 does not send it, an expired client certificate is `client_cert_rejected` there |
 | `https_to_http` | U2 | an https request to a port that answers something that is not TLS |
 | `empty_reply` | U3 (U2 for `http`) | the connection closed before an answer, typically http sent to a TLS port |
 | `connection_reset` | U3 | the other side reset the connection (a restarting node does this) |

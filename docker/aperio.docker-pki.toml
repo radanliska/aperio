@@ -4,7 +4,7 @@
 #   cargo run -p ap-server -- --config docker/aperio.docker-pki.toml --insecure-cookies
 # or mount docker/certs into the container (compose.app.yaml does: ./certs at /etc/aperio/certs) and
 # change the paths below to /etc/aperio/certs/pki/...
-# Written, but not yet run against a live Elasticsearch.
+# Run against a live Elasticsearch 8.19.12 (client certificate accepted, untrusted and expired ones refused, none required).
 
 [server]
 listen = "127.0.0.1:9190"
@@ -20,7 +20,7 @@ client_key_file = "docker/certs/pki/client.key"
 auth = "none"
 
 # The same cluster with a certificate it must refuse (Test connection should say the server rejected the
-# client certificate), and one that expired (should say the certificate has expired).
+# client certificate), and one that expired (Elasticsearch 8.19 answers it with the same alert as an untrusted one, so Test connection says the certificate was refused; check its dates).
 [[clusters]]
 id = "es8-pki-untrusted"
 name = "Elasticsearch 8 (untrusted client certificate)"

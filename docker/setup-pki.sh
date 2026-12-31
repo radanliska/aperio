@@ -3,7 +3,7 @@
 # `pki1` (the client certificate CN=aperio-client) to the superuser role, as docker/setup.sh does for
 # the LDAP realm. The request itself needs the client certificate at the TLS level and the password
 # of `elastic` at the HTTP level, because the stack refuses connections without a certificate.
-# Written, but not yet run against a live Elasticsearch.
+# Run against a live Elasticsearch 8.19.12 (client certificate accepted, untrusted and expired ones refused, none required).
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"

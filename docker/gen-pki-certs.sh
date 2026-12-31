@@ -6,6 +6,7 @@
 #   client.crt, client.key        the certificate Aperio presents (CN=aperio-client), signed by client-ca
 #   other-ca.pem                  a second CA that Elasticsearch does NOT trust
 #   untrusted.crt, untrusted.key  a client certificate signed by other-ca (Elasticsearch must refuse it)
+#   server.crt, server.key        the HTTPS certificate of the Elasticsearch container (signed by client-ca)
 #   expired.crt, expired.key      a client certificate signed by client-ca that expired in January 2020
 # The keys are PKCS#8 PEM without a passphrase (Aperio does not support passphrases) and mode 0644
 # so the Elasticsearch container user can read the ones it needs; they are test keys.
@@ -37,6 +38,17 @@ make_client() { # name ca [days]   (a certificate that is valid for 825 days fro
   openssl pkcs8 -topk8 -nocrypt -in "${tmp}/${name}.rsa.key" -out "${OUT}/${name}.key"
   openssl x509 -req -in "${tmp}/${name}.csr" -CA "${OUT}/${ca}-ca.pem" -CAkey "${OUT}/.${ca}-ca.key" -CAcreateserial \
     -CAserial "${tmp}/ca.srl" -days 825 -extfile "${tmp}/client.ext" -out "${OUT}/${name}.crt" 2>/dev/null
+}
+
+make_server() { # ca: the HTTPS certificate of the Elasticsearch container (localhost, 127.0.0.1)
+  local ca="$1"
+  [[ -f "${OUT}/server.crt" ]] && return
+  echo "Generating the server certificate (CA ${ca})"
+  printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,DNS:es8-pki,IP:127.0.0.1\n' >"${tmp}/server.ext"
+  openssl req -new -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout "${tmp}/server.rsa.key" -out "${tmp}/server.csr" 2>/dev/null
+  openssl pkcs8 -topk8 -nocrypt -in "${tmp}/server.rsa.key" -out "${OUT}/server.key"
+  openssl x509 -req -in "${tmp}/server.csr" -CA "${OUT}/${ca}-ca.pem" -CAkey "${OUT}/.${ca}-ca.key" -CAcreateserial \
+    -CAserial "${tmp}/ca.srl" -days 825 -extfile "${tmp}/server.ext" -out "${OUT}/server.crt" 2>/dev/null
 }
 
 make_expired_client() { # name ca: `openssl ca` is the portable way to choose the validity period
@@ -76,6 +88,7 @@ make_ca client
 make_ca other
 make_client client client
 make_client untrusted other
+make_server client
 make_expired_client expired client
 
 chmod 644 "${OUT}"/*.pem "${OUT}"/*.crt "${OUT}"/*.key # test keys only

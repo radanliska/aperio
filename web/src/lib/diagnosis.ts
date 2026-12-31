@@ -84,7 +84,7 @@ const ENTRIES: Record<string, Entry> = {
     fix: 'Ask the administrator of Aperio to set client_cert_file and client_key_file for this cluster in the configuration. A typed address cannot present a client certificate: use a predefined cluster.',
   },
   client_cert_rejected: {
-    cause: 'The cluster refused the client certificate that Aperio presented (not signed by an authority the cluster trusts, revoked, or not allowed).',
+    cause: 'The cluster refused the client certificate that Aperio presented (not signed by an authority the cluster trusts, revoked, expired, or not allowed). Elasticsearch 8.19 answers the same way for an expired client certificate, so check its dates as well.',
     fix: 'Check that the cluster trusts the CA that signed the client certificate (xpack.security.http.ssl.certificate_authorities), that the certificate has the client-authentication usage, and that the cluster maps it to a role (a PKI realm).',
   },
   client_cert_expired: {
