@@ -26,7 +26,7 @@ Nothing is pushed anywhere by the scripts; section 3.5 shows how to publish the 
 
 ```bash
 colima start                 # macOS only, once per boot
-scripts/build-linux.sh        # or: scripts/build-linux.sh registry.example.com/aperio:0.9.0
+scripts/build-linux.sh        # or: scripts/build-linux.sh registry.example.com/aperio:0.9.1
 ```
 
 The whole build runs inside Docker (BuildKit); nothing is installed on the host. `docker/Dockerfile` has four stages:
@@ -275,8 +275,8 @@ PrivateTmp=true
 ### 3.5 Publishing the image and handing it to a colleague
 
 ```bash
-scripts/build-linux.sh registry.example.com/team/aperio:0.9.0     # builds and tags the image
-docker push registry.example.com/team/aperio:0.9.0                # after `docker login registry.example.com`
+scripts/build-linux.sh registry.example.com/team/aperio:0.9.1     # builds and tags the image
+docker push registry.example.com/team/aperio:0.9.1                # after `docker login registry.example.com`
 ```
 
 A colleague then needs Docker, a config file, and a session key. A minimal `aperio.toml` for one cluster whose users type their own Elasticsearch account (no LDAP):
@@ -303,12 +303,12 @@ auth = "basic"
 ```
 
 ```bash
-docker pull registry.example.com/team/aperio:0.9.0
+docker pull registry.example.com/team/aperio:0.9.1
 openssl rand -base64 32 > session_key
 docker run -d --name aperio --restart unless-stopped --read-only --cap-drop ALL --user 10001:10001 \
   -p 127.0.0.1:9000:9000 --stop-timeout 15 \
   -v "$PWD/aperio.toml:/etc/aperio/aperio.toml:ro" -v "$PWD/session_key:/run/secrets/session_key:ro" \
-  registry.example.com/team/aperio:0.9.0
+  registry.example.com/team/aperio:0.9.1
 # open http://localhost:9000 and sign in to the cluster with your Elasticsearch account
 ```
 

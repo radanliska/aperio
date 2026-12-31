@@ -10,8 +10,8 @@ argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "pa
 async-trait = "0.1.92"
 base64 = "0.23"
 chacha20poly1305 = "0.11"
-ap-config = { version = "0.9.0", path = "../ap-config" }
-ap-debug = { version = "0.9.0", path = "../ap-debug" }
+ap-config = { version = "0.9.1", path = "../ap-config" }
+ap-debug = { version = "0.9.1", path = "../ap-debug" }
 hmac = "0.13.0"
 ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -29,6 +29,6 @@ url = "2.5.8"
 zeroize = "1"
 
 [dev-dependencies]
-ap-mockidp = { version = "0.9.0", path = "../ap-mockidp" }
+ap-mockidp = { version = "0.9.1", path = "../ap-mockidp" }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "net"] }

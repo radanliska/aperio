@@ -14,6 +14,14 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 
 ### Fixed
 - **Expired client certificate (mutual TLS):** Elasticsearch 8.19 sends the same TLS alert for an expired and for an untrusted client certificate, so both were reported as `client_cert_rejected`. Aperio now reads the validity dates of the configured client certificate itself: an expired or not yet valid certificate logs a warning at start (dates only) and the connection test and doctor report the new `client_cert_not_yet_valid` or the existing `client_cert_expired` with the `notAfter` or `notBefore` date, whatever alert the cluster sent.
+- **REST console catalog:** the generated catalog is checked live against Elasticsearch 8.19.26 and 9.4.10 with typed probe values: 0 rejected keys or paths and 0 version-mask differences on both (0.9.0 had 128 rejected entries on each version and 27 / 86 mask differences). The generator now reads the 9.4 specification for major 9, drops serverless-only, private and deprecated entries, applies backports to 8.19, and keeps a small table of corrections found live; `scripts/verify-console-catalog.sh` skips child keys of a key that does not exist on the tested major.
+- **Documentation:** the README and the Argo CD guide said the Docker Hub image is `linux/amd64` only; it is a multi-arch image (`linux/amd64` and `linux/arm64`).
+
+### Development
+- **Test stacks:** the local stacks run Elasticsearch 8.19.26 and 9.4.10 and ReadonlyREST 1.73.1 (built on the prebuilt ReadonlyREST images, so no plugin zip is downloaded).
+- **ReadonlyREST document writes:** `real_ror_docs_write.rs` checks on the ReadonlyREST stacks that Data explorer insert, edit, and delete by a read-only or restricted account are refused (403, or the 404 ReadonlyREST gives for an index the account cannot see) and leave the documents unchanged.
+- **Dependencies:** `async-trait` 0.1.95 and `flate2` 1.2.0.
+- **Scale tooling:** `ap-mockes --shard-factor`, `scripts/e2e.sh --scale` (100,000 indices, 250 nodes), `APERIO_BENCH_INDICES` and `APERIO_BENCH_NODES` for `bench_stage35`.
 
 ## 0.9.0 (2026-12-31)
 
