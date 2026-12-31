@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { SearchShapesResponse } from '../api-types/SearchShapesResponse';
@@ -129,7 +130,7 @@
       <p class="state" data-testid="shapes-empty">{TEXT.empty}</p>
     {:else}
       <div class="scroll">
-        <table aria-label={TEXT.table} data-testid="shapes-table">
+        <table use:resizableTable={{ id: 'search.shapes' }} aria-label={TEXT.table} data-testid="shapes-table">
           <thead>
             <tr>
               <SortTh label={TEXT.cols.shape} {...ts.col('shape')} />
@@ -225,5 +226,8 @@
     .detail {
       grid-template-columns: minmax(0, 1fr);
     }
+  }
+  .scroll {
+    overflow-x: auto;
   }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   // The per-tier table of a policy estimate (the ILM what-if and the policy switch): indices and
   // data before and after, the change, days in tier, steady state, and the daily ingest line.
   import type { CapacityIlmTier } from '../api-types/CapacityIlmTier';
@@ -36,7 +37,7 @@
 </p>
 
 <div class="wrap">
-  <table data-testid={`${prefix}-tier-table`}>
+  <table use:resizableTable={{ id: `capacity.${prefix}` }} data-testid={`${prefix}-tier-table`}>
     <thead>
       <tr>
         {#each TEXT.cols as c, i (c)}<SortTh label={c} {...ts.col(KEYS[i]!, i > 0 ? 'number' : 'text')} title={i === 3 ? TEXT.changeTitle : i === 5 ? TEXT.ingestTitle : undefined} />{/each}

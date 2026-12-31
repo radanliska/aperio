@@ -29,9 +29,9 @@
 </script>
 
 {#if exempt}
-  <th scope="col" class="{isNumericKind(kind) ? 'num' : ''} {extra}" data-sort-exempt={exempt} {title}>{label}{@render children?.()}</th>
+  <th scope="col" class="{isNumericKind(kind) ? 'num' : ''} {extra}" data-col={key || label} data-sort-exempt={exempt} {title}>{label}{@render children?.()}</th>
 {:else}
-  <th scope="col" class="{isNumericKind(kind) ? 'num' : ''} {extra}" aria-sort={ariaSortOf(current, key)} {title}>
+  <th scope="col" class="{isNumericKind(kind) ? 'num' : ''} {extra}" data-col={key || label} aria-sort={ariaSortOf(current, key)} {title}>
     <button type="button" class="sortbtn" data-sort-key={key} onclick={() => onsort?.(nextSortState(current, key, kind))}>
       {label}<span class="arrow" aria-hidden="true" data-dir={sort === key ? dir : undefined}></span>
     </button>

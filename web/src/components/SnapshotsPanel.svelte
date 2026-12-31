@@ -318,7 +318,7 @@
 
     <div class="main">
       <div class="tablearea">
-        <VirtualTable {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={980} {emptyText} {selection}>
+        <VirtualTable tableId="snapshots" {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={980} {emptyText} {selection}>
           {#snippet cell(row: SnapshotRow, col: Column)}
             {#if col.key === 'name'}
               <button type="button" class="namebtn mono" title={TEXT.detailsTitle(row.name)} onclick={() => (detail = row.name)} data-testid="snap-name">{row.name}</button>

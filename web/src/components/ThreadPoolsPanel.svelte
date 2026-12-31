@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { OpsFinding } from '../api-types/OpsFinding';
@@ -247,7 +248,7 @@
       <p class="state" data-testid="pools-empty">{TEXT.empty}</p>
     {:else}
       <div class="scroll">
-        <table aria-label={TEXT.table} data-testid="pools-table">
+        <table use:resizableTable={{ id: 'threadpools' }} aria-label={TEXT.table} data-testid="pools-table">
           <thead>
             <tr>
               {#each COLUMNS as c (c.key)}
@@ -358,5 +359,8 @@
     .cards {
       padding: 8px;
     }
+  }
+  .scroll {
+    overflow-x: auto;
   }
 </style>

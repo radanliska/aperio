@@ -236,7 +236,7 @@
       <p class="state" data-testid="fm-empty">{TEXT.empty}</p>
     {:else}
       <div class="list" role="region" aria-label={TEXT.list} tabindex="-1">
-        <table data-testid="fm-table">
+        <table data-resize-exempt="scrolls inside a fixed layout, not resizable yet" data-testid="fm-table">
           <thead>
             <tr>
               <SortTh label={TEXT.select} exempt="The selection checkboxes, not data" />

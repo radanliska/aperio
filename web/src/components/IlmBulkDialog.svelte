@@ -274,7 +274,7 @@
       {#if pv.by_policy.length > 0}
         <h3>{TEXT.sourcesTitle}</h3>
         <div class="wrap">
-          <table data-testid="ilm-bulk-sources">
+          <table data-resize-exempt="dialog, drawer, popup or nested table" data-testid="ilm-bulk-sources">
             <thead>
               <tr>
                 <SortTh label={TEXT.columns.policy} key="policy" sort={sourceSort.sort} dir={sourceSort.dir} onsort={(n) => (sourceSort = n as typeof sourceSort)} />
@@ -301,7 +301,7 @@
           {#each impactSentences(pv.tiers) as s (s)}<li>{s}</li>{/each}
         </ul>
         <div class="wrap">
-          <table data-testid="ilm-bulk-tiers">
+          <table data-resize-exempt="dialog, drawer, popup or nested table" data-testid="ilm-bulk-tiers">
             <thead>
               <tr>
                 <SortTh label={TEXT.columns.tier} key="tier" sort={tierSort.sort} dir={tierSort.dir} onsort={(n) => (tierSort = n as typeof tierSort)} />
@@ -349,7 +349,7 @@
       {#if pv.sample.length > 0}
         <h3>{TEXT.sampleTitle(pv.sample.length, pv.to_change)}</h3>
         <div class="wrap">
-          <table data-testid="ilm-bulk-sample">
+          <table data-resize-exempt="dialog, drawer, popup or nested table" data-testid="ilm-bulk-sample">
             <thead>
               <tr>
                 <SortTh label={TEXT.columns.index} key="index" sort={sampleSort.sort} dir={sampleSort.dir} onsort={(n) => (sampleSort = n as typeof sampleSort)} />

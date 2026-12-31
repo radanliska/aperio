@@ -256,7 +256,7 @@
       <p class="state" data-testid="alloc-empty">{filtered ? TEXT.emptyFiltered : TEXT.empty}</p>
     {:else}
       <div class="list" role="region" aria-label={TEXT.list} tabindex="-1">
-        <table data-testid="alloc-table">
+        <table data-resize-exempt="scrolls inside a fixed layout, not resizable yet" data-testid="alloc-table">
           <thead>
             <tr>
               <SortTh label="Index" {...{ key: 'index', sort: view.sort, dir: view.dir, onsort }} />

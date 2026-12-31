@@ -124,7 +124,7 @@
     {#each visible as g (g.title)}
       <section>
         <h3>{g.title}</h3>
-        <table>
+        <table data-resize-exempt="dialog, drawer, popup or nested table">
           <thead>
             <tr>
               <SortTh label="Metric" {...ts.col('metric')} />

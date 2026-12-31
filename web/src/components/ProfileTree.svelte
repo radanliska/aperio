@@ -57,7 +57,7 @@
     </div>
   {/if}
   <div class="scroll">
-    <table aria-label={label}>
+    <table data-resize-exempt="dialog, drawer, popup or nested table" aria-label={label}>
       <thead>
         <tr>
           <SortTh label={TEXT.cols.node} {...ts.col('node')} />

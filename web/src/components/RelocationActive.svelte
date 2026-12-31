@@ -297,6 +297,7 @@
     {:else}
     <VirtualTable
       {list}
+      tableId="relocating.active"
       {columns}
       sort={view.sort}
       dir={view.dir}

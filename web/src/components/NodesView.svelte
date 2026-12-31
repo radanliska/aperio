@@ -403,6 +403,7 @@
 
   <VirtualTable
     {list}
+    tableId="nodes"
     {columns}
     sort={view.sort}
     dir={view.dir}

@@ -241,6 +241,7 @@
 
       <VirtualTable
         {list}
+        tableId="relocating.planned"
         {columns}
         sort={view.sort}
         dir={view.dir}

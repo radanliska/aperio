@@ -224,7 +224,7 @@
                   <DatedStreamsPanel {ctx} />
                 {:else if c.detail}
                   <div class="scroll">
-                    <table aria-label="{TEXT.offenders}: {c.title}">
+                    <table data-resize-exempt="at most four columns" aria-label="{TEXT.offenders}: {c.title}">
                       <thead>
                         <tr>{#each c.detail.columns as col, j (col)}<SortTh label={col} {...sortFor(c.id).col(String(j), columnKind(c.detail.rows, j))} />{/each}</tr>
                       </thead>

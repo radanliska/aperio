@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import Loading from './Loading.svelte';
   import type { RepositoryCleanup } from '../api-types/RepositoryCleanup';
   import type { RepositoryRow } from '../api-types/RepositoryRow';
@@ -177,7 +178,7 @@
       <p class="state" data-testid="repo-empty">{TEXT.empty}</p>
     {:else}
       <div class="scroll">
-        <table aria-label={TEXT.table} data-testid="repo-table">
+        <table use:resizableTable={{ id: 'repositories' }} aria-label={TEXT.table} data-testid="repo-table">
           <thead>
             <tr>
               <SortTh label={TEXT.columns.name} {...ts.col('name')} />

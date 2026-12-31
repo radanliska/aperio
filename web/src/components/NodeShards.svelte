@@ -149,7 +149,7 @@
   <span class="count" role="status" aria-live="polite" data-testid="ns-count">{countText}</span>
 </div>
 
-<VirtualTable {list} {columns} sort={query.sort} dir={query.dir} {onsort} label={tableLabel} minWidth={query.view === 'shards' ? 900 : 700} {emptyText}>
+<VirtualTable tableId="node.shards.{query.view}" {list} {columns} sort={query.sort} dir={query.dir} {onsort} label={tableLabel} minWidth={query.view === 'shards' ? 900 : 700} {emptyText}>
   {#snippet cell(row: Row, col: Column)}
     {#if col.key === 'index'}
       <a class="mono strong link" href={entityHref(ctx.id, 'index', row.index)} title={TEXT.openIndex(row.index)} data-testid="ns-index">{row.index}</a>
