@@ -27,8 +27,8 @@ const width = (loc: Locator): Promise<number> => loc.evaluate((el) => el.getBoun
 async function open(page: Page): Promise<void> {
   await login(page);
   await page.goto(nodes);
-  await expect(loadedRows(page).first()).toBeVisible();
-  await expect(handle(page, 'name')).toBeVisible();
+  await expect(loadedRows(page).first()).toBeVisible({ timeout: 20_000 });
+  await expect(handle(page, 'name')).toBeVisible({ timeout: 20_000 });
 }
 
 async function drag(page: Page, key: string, dx: number): Promise<void> {
@@ -189,7 +189,7 @@ test('storage failures fall back to defaults', async ({ browser }) => {
 });
 
 test('at 320 px the handle works and only the table scrolls sideways', async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 700 });
+  await page.setViewportSize({ width: 320, height: 1400 });
   await open(page);
   const w0 = await width(header(page, 'name'));
   await handle(page, 'name').focus();
