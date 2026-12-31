@@ -216,14 +216,24 @@ async fn scenario(port: u16) {
     assert_eq!(t["matched"], 1, "{t}");
     assert_eq!(t["rows"][0]["index"], INDEX);
     assert_eq!(t["rows"][0]["policy"], POLICY);
-    let t = ok(
-        &h,
-        &format!(
-            "/api/c/es/ilm/indices?q=ap-ilm-test-*&policy={POLICY}&phase={}",
-            s["phase"].as_str().unwrap()
-        ),
-    )
-    .await;
+    // The index may move to its next phase between the two calls (the ILM poll runs on its own
+    // clock), so the phase is read again until a table filtered by it finds the index.
+    let mut t = json!(null);
+    for _ in 0..10 {
+        let now = summary_with_phase(&h).await;
+        t = ok(
+            &h,
+            &format!(
+                "/api/c/es/ilm/indices?q=ap-ilm-test-*&policy={POLICY}&phase={}",
+                now["phase"].as_str().unwrap()
+            ),
+        )
+        .await;
+        if t["matched"] == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
     assert_eq!(t["matched"], 1, "{t}");
     let list = ok(&h, &format!("/api/c/es/ilm/policies?q={POLICY}")).await;
     assert_eq!(list["rows"][0]["in_use_indices"], 1, "{list}");
