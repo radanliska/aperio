@@ -2,6 +2,11 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.9.1 (unreleased)
+
+### Changed
+- **Certainty badge:** the badge shows only the level word (for example "Confirmed"); the level code (U1 to U5) moved into the tooltip.
+
 ## 0.9.0 (2026-12-31)
 
 ### Added
