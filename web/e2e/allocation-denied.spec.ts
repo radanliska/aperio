@@ -32,7 +32,7 @@ test('refused explain and desired balance leave the list and name the privileges
   await expect(rows.first().locator('td.reason')).not.toBeEmpty();
   const badges = await rows.getByTestId('alloc-certainty').allInnerTexts();
   expect(badges.length).toBeGreaterThan(0);
-  for (const t of badges) expect(t).toMatch(/^U4 Possible$/);
+  for (const t of badges) expect(t).toMatch(/^Possible$/);
   await expect(page.getByTestId('alloc-summary')).toContainText(/unassigned/);
 
   // an error screen would hide the table: neither an error view nor a page error appears, and a row still expands

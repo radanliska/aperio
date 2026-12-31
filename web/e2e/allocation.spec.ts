@@ -28,7 +28,7 @@ test('lists the unassigned shards with a reason and a certainty in words', async
   expect(await rows(page).count()).toBeLessThanOrEqual(25);
   const badges = await rows(page).getByTestId('alloc-certainty').allInnerTexts();
   expect(badges.length).toBeGreaterThan(0);
-  for (const t of badges) expect(t).toMatch(/^U[1-5] (Confirmed|Very likely|Likely|Possible|Guess)$/);
+  for (const t of badges) expect(t).toMatch(/^(Confirmed|Very likely|Likely|Possible|Guess)$/);
   await expect(rows(page).first().locator('td.reason')).not.toBeEmpty();
 });
 
