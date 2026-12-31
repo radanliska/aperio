@@ -10,7 +10,7 @@ const d = doc as unknown as CatalogDoc;
 
 describe('the generated console catalog', () => {
   it('names the two specification branches', () => {
-    expect(d.spec).toEqual({ '8': '8.19', '9': '9.3' });
+    expect(d.spec).toEqual({ '8': '8.19', '9': '9.4' });
   });
 
   it('stays bounded', () => {
