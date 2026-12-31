@@ -1,0 +1,10 @@
+{
+  "name": "aperio-demo-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pinned tools for scripts/make-demo.sh (GIF assembly)",
+  "dependencies": {
+    "gifenc": "1.0.3",
+    "pngjs": "7.0.0"
+  }
+}
