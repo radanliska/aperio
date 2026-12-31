@@ -9,6 +9,7 @@
     applyLiteral,
     suggestMethod,
     suggestPath,
+    methodFor,
     type PathSuggestion,
   } from '../lib/consolepath';
 
@@ -17,6 +18,7 @@
     loading: 'Loading names…',
     empty: 'No suggestion',
     version8: '8 only',
+    badgeLabel: (methods: string[]) => `Needs method ${methods.join(' or ')}; accepting switches the method`,
   };
 
   /**
@@ -50,6 +52,8 @@
     id: string;
     label: string;
     detail: string;
+    /** Methods of an endpoint that is not for the selected method (shown as a badge). */
+    badge?: string[];
     apply: () => void;
   }
 
@@ -102,9 +106,11 @@
           id: `s-${o.label}`,
           label: o.label,
           detail: [o.detail, o.version].filter(Boolean).join(' \u00b7 '),
+          badge: o.foreign ? o.methods : undefined,
           apply: () => {
             value = value.slice(0, parts.offset) + applyLiteral(rest, s, o);
-            if (parts.word) method = parts.word;
+            const current = parts.word ?? method;
+            method = (o.foreign ? methodFor(o.methods, current) : current) as ConsoleMethod;
           },
         });
       }
@@ -260,6 +266,9 @@
           }}
         >
           <span class="name">{r.label}</span>
+          {#if r.badge}
+            <span class="badge" role="img" aria-label={TEXT.badgeLabel(r.badge)}>{r.badge.join(' ')}</span>
+          {/if}
           <span class="what">{r.detail}</span>
         </li>
       {/each}
@@ -312,6 +321,15 @@
     flex: 0 0 auto;
     max-width: 100%;
     overflow-wrap: anywhere;
+  }
+  .badge {
+    flex: 0 0 auto;
+    padding: 0 5px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 11px;
   }
   .what {
     margin-left: auto;
