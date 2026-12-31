@@ -22,7 +22,7 @@
 - **Elasticsearch 8.x and 9.x**, with the screens an operator needs: shard matrix and density map, bulk index operations, edits staged and reviewed as a diff before anything is written, ILM, snapshots, data streams, a health check, a force merge advisor with a running merge monitor, an allocation screen that explains unassigned and misplaced shards, a connection test, search analysis, a data explorer for the documents of an index, and a REST console.
 
 <p align="center">
-  <img src="docs/img/demo.gif" alt="Animated demo of Aperio: connecting to a cluster and signing in, the Overview with the shard matrix and density map, the Indices list, Rates, ILM policies, and Search analysis" width="900">
+  <img src="docs/img/demo.gif" alt="Animated demo of Aperio: connecting to a cluster and signing in, the Overview with the shard matrix and density map, the Indices list, Rates, ILM policies, Search analysis, the snapshot policies, and the REST console with autocomplete" width="900">
 </p>
 
 > **License in short.** Aperio is **source-available**, under the [PolyForm Noncommercial License 1.0.0](LICENSE) (it is not open source). You may read it, run it, and modify it for noncommercial purposes at no cost: personal use, and noncommercial organizations such as charities, schools, public research, and government. Companies get a free 14-day evaluation; continued commercial use needs a commercial license from IT Bay, s.r.o. See [COMMERCIAL.md](COMMERCIAL.md) or write to **aperio@it-bay.cz**. The license text is authoritative.
@@ -145,7 +145,9 @@ The backend is a single static Rust binary (axum, rustls, 12.6 MB on macOS arm64
 | ![Node detail](docs/img/node-detail.png) | ![Cluster settings filtered to shard allocation](docs/img/cluster-settings.png) |
 | ![Allocation: why shards are unassigned or stay put](docs/img/allocation.png) | ![Relocating, Planned: the master's planned moves with a time to balance](docs/img/relocating-planned.png) |
 | ![Force merge: running merges above the advisor](docs/img/force-merge-running.png) | ![Nodes: network traffic columns](docs/img/nodes-network.png) |
-| ![Test connection: a failed sign-in with the diagnosis](docs/img/connect-test.png) | |
+| ![Test connection: a failed sign-in with the diagnosis](docs/img/connect-test.png) | ![Snapshots, Policies: snapshot lifecycle management](docs/img/slm-policies.png) |
+| ![REST console: endpoint suggestions in the path box](docs/img/console-autocomplete.png) | ![REST console: field names from the mapping](docs/img/console-fields.png) |
+| ![ILM: the unmanaged filter and the bulk policy change](docs/img/ilm-bulk-move.png) | ![Data Streams: the rollover confirmation with a dry run](docs/img/data-streams-rollover.png) |
 
 Left to right, top to bottom:
 
@@ -178,6 +180,11 @@ Left to right, top to bottom:
 27. Force merge: the running merges shown above the advisor.
 28. Nodes: node-to-node traffic as rates and totals.
 29. Test connection: a failed sign-in, with the diagnosis and what to try.
+30. Snapshots, Policies: the SLM status and statistics, and every policy with its schedule, retention, last success and failure, and next run.
+31. REST console: the path box suggests endpoints from the catalog as you type.
+32. REST console: the body editor suggests field names from the mapping of the index in the path.
+33. ILM, Indices, only unmanaged: change the policy of every matching index, with an impact preview before anything is written.
+34. Data Streams: a rollover asks for confirmation, names the write index, and can run a dry run first.
 
 ## Features
 

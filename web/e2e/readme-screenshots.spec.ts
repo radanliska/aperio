@@ -332,3 +332,77 @@ test('connect: a failed test connection with the diagnosis', async ({ page }) =>
   await page.mouse.move(720, 5);
   await shot(page, 'connect-test');
 });
+
+test('snapshots: the lifecycle policies (SLM)', async ({ page }) => {
+  // wide enough for the Next run column
+  await page.setViewportSize({ width: 1680, height: 900 });
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await goToTab(page, 'Snapshots');
+  await expect(page.getByTestId('snapshots-view')).toBeVisible();
+  await page.getByTestId('sub-policies').click();
+  await expect(page.getByTestId('slm-policies')).toBeVisible();
+  await expect(page.getByTestId('slm-mode')).toHaveText(/RUNNING|STOPPED/);
+  await expect(page.getByTestId('slm-policy-count')).toHaveText(/\d+ (of \d+ )?polic/);
+  await expect(page.getByTestId('slm-schedule').first()).toBeVisible();
+  await page.mouse.move(720, 5);
+  await noBanner(page);
+  await shot(page, 'slm-policies');
+});
+
+test('REST console: endpoint and field name suggestions', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await goToTab(page, 'REST console');
+  await expect(page.getByTestId('console')).toBeVisible();
+  const path = page.getByTestId('console-path');
+  await path.fill('');
+  await path.pressSequentially('/_cat/ind');
+  await expect(page.getByTestId('console-path-option').first()).toBeVisible();
+  await noBanner(page);
+  await shot(page, 'console-autocomplete');
+
+  await path.press('Escape');
+  await page.getByTestId('console-method').selectOption('GET');
+  await path.fill('/explorer-demo/_search');
+  const body = page.getByTestId('console-body');
+  await expect(body).toHaveAttribute('data-engine', 'codemirror');
+  await body.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Delete');
+  // a valid body with the cursor inside a field name, so no syntax error is shown
+  await page.keyboard.type('{"query": {"match": {"title": "kibana"}}}');
+  for (let i = 0; i < 17; i++) await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('i');
+  await expect(body.locator('.cm-tooltip-autocomplete .cm-completionLabel').filter({ hasText: /^title$/ })).toHaveCount(1);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await shot(page, 'console-fields');
+});
+
+test('ILM: the unmanaged filter and the bulk policy dialog', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/ilm/unmanaged`);
+  await expect(page.getByTestId('ilm-indices')).toBeVisible();
+  await expect(page.getByTestId('ilm-index-count')).toContainText(/[\d,]+ (of [\d,]+ )?(index|indices)/);
+  await page.getByTestId('ilm-bulk-open').click();
+  await expect(page.getByTestId('ilm-bulk-choose')).toBeVisible();
+  const names = ((await (await page.request.get(`./api/c/${CLUSTER}/ilm/policies?limit=50&sort=name`)).json()) as { rows: { name: string }[] }).rows.map((p) => p.name);
+  const target = names.find((n) => n === 'ap-hot-warm-delete') ?? names[0]!;
+  await page.getByTestId('ilm-bulk-policy-input').fill(target);
+  await expect(page.getByTestId('ilm-bulk-policy-option').first()).toBeVisible();
+  await page.mouse.move(720, 5);
+  await shot(page, 'ilm-bulk-move');
+  await page.getByTestId('confirm-cancel').click();
+});
+
+test('data streams: the rollover confirmation', async ({ page }) => {
+  await page.goto(`./#/c/${CLUSTER}/grid`);
+  await goToTab(page, 'Data Streams');
+  await expect(page.getByTestId('ds-open').first()).toBeVisible();
+  await page.getByTestId('ds-rollover').first().click();
+  const dialog = page.getByTestId('ds-rollover-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(page.getByTestId('ds-rollover-write-index')).toContainText('.ds-');
+  await page.getByTestId('ds-rollover-preview').click();
+  await expect(page.getByTestId('ds-rollover-preview-result')).toContainText('Dry run');
+  await page.mouse.move(720, 5);
+  await shot(page, 'data-streams-rollover');
+});

@@ -173,6 +173,43 @@ await quiet(() => page.getByTestId('shape-row').first().waitFor({ timeout: 60_00
 await hold(1500);
 await move(640, 420, 800);
 await hold(1800);
+console.log('scene 7: Snapshots > Policies (SLM).', Date.now() - t0);
+await openMenu('data', 'snapshots');
+await page.getByTestId('snapshots-view').waitFor();
+await hold(900);
+await clickAt(page.getByTestId('sub-policies'), 700);
+await quiet(() => page.getByTestId('slm-schedule').first().waitFor({ timeout: 60_000 }));
+await hold(1200);
+await move(640, 330, 800);
+await hold(1800);
+
+console.log('scene 8: the REST console and its autocomplete.', Date.now() - t0);
+await clickAt(page.getByTestId('nav').getByRole('link', { name: 'REST console', exact: true }), 700);
+await quiet(() => page.getByTestId('console').waitFor());
+await hold(700);
+const cpath = page.getByTestId('console-path');
+await clickAt(cpath, 700);
+await cpath.fill('');
+await cpath.pressSequentially('/_cat/ind', { delay: 110 });
+await quiet(() => page.getByTestId('console-path-option').first().waitFor());
+await hold(1800);
+await cpath.press('ArrowDown');
+await cpath.press('Enter');
+await hold(600);
+await quiet(async () => {
+  await page.getByTestId('console-method').selectOption('GET');
+  await cpath.fill('/explorer-demo/_search');
+});
+const cbody = page.getByTestId('console-body');
+await clickAt(cbody.locator('.cm-content'), 700);
+await page.keyboard.press('ControlOrMeta+a');
+await page.keyboard.press('Delete');
+await page.keyboard.type('{"query": {"match": {"title": "kibana"}}}', { delay: 50 });
+for (let i = 0; i < 17; i++) await page.keyboard.press('ArrowLeft');
+await page.keyboard.press('Backspace');
+await page.keyboard.type('i');
+await quiet(() => cbody.locator('.cm-tooltip-autocomplete .cm-completionLabel').first().waitFor());
+await hold(2200);
 // Back to Overview > Shards, so the loop closes on the first screen after sign-in.
 await quiet(async () => {
   await page.goto(url('grid'));
