@@ -37,14 +37,15 @@ export const KEEP_DEPRECATED = new Set(['indices.put_template', 'indices.get_tem
  * interface name); value: the mask to use (1 = 8.19 only, 2 = 9.x only, 3 = both).
  */
 export const MASK_OVERRIDES = {
-  // Query DSL `kql`, the `diversify` retriever and the chunk rescorer were backported to 8.19 (the live 8.19.26 accepts them).
+  // Backported to 8.19 (the live 8.19.26 accepts them; it rejects the `diversify` retriever and `chunk_rescorer`).
   'QueryContainer.kql': 3,
-  'RetrieverContainer.diversify': 3,
-  'TextSimilarityReranker.chunk_rescorer': 3,
+  'QueryVectorBuilder.embedding': 3,
+  'QueryVectorBuilder.lookup': 3,
+  'FunctionScoreContainer._name': 3,
 };
 
 /** Whole types the live 8.19 accepts although only the 9.x specification has them (mask 3 for the type and its keys). */
-export const TYPE_MASK_OVERRIDES = new Set(['KqlQuery', 'DiversifyRetriever', 'ChunkRescorer', 'ChunkRescorerChunkingSettings']);
+export const TYPE_MASK_OVERRIDES = new Set(['KqlQuery', 'LookupQueryVectorBuilder', 'Embedding']);
 
 /**
  * Keys the specification lists that live 8.19.26 and 9.4.10 both reject (found by scripts/verify-console-catalog.sh).

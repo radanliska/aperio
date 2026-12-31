@@ -143,7 +143,7 @@ function bodyProbes() {
     const ndjson = name === 'bulk' || name === 'msearch';
     if (ndjson) continue; // line-delimited bodies are not probed
     const base = { method, template: String(row[1]), name, mask, url: `${concrete(String(row[1]))}?${PARAM}` };
-    const visit = (desc, chain, depth, visiting) => {
+    const visit = (desc, chain, depth, visiting, amask = 3) => {
       if (depth > MAX_DEPTH) return;
       for (const a of alts(desc)) {
         if (a.k === 'obj') {
@@ -151,15 +151,15 @@ function bodyProbes() {
           if (!t || visiting.has(a.id)) continue;
           for (const p of t.p) {
             const pmask = typeof p[3] === 'number' ? p[3] : 3;
-            out.push({ kind: 'body', ...base, chain, key: p[0], leaf: probeValue(p[1]), mask: base.mask & pmask || pmask });
+            out.push({ kind: 'body', ...base, chain, key: p[0], leaf: probeValue(p[1]), mask: base.mask & pmask || pmask, amask });
             for (const alias of p[4] || []) {
-              out.push({ kind: 'body', ...base, chain, key: alias, leaf: probeValue(p[1]), mask: base.mask & pmask || pmask });
+              out.push({ kind: 'body', ...base, chain, key: alias, leaf: probeValue(p[1]), mask: base.mask & pmask || pmask, amask });
             }
             const next = new Set(visiting).add(a.id);
-            visit(p[1], [...chain, p[0]], depth + 1, next);
+            visit(p[1], [...chain, p[0]], depth + 1, next, amask & pmask);
           }
         } else if (a.k === 'map') {
-          for (const o of a.of) visit(descOf(o), [...chain, 'probe'], depth + 1, visiting);
+          for (const o of a.of) visit(descOf(o), [...chain, 'probe'], depth + 1, visiting, amask);
         }
       }
     };
@@ -228,6 +228,8 @@ async function main() {
   });
 
   await pool(bodies, async (p) => {
+    // The parent key does not exist on this major, so the cluster never reaches the child key: nothing to judge.
+    if (((p.amask ?? 3) & bit) === 0) return;
     const r = await call(p.method, p.url, bodyFor(p));
     if (r.status === 599) return;
     if (r.status === 401 || r.status === 403) return void unsure.push(`body ${p.name} ${[...p.chain, p.key].join('.')} -> ${r.status}`);
