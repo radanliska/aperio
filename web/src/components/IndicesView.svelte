@@ -303,6 +303,7 @@
 
   <VirtualTable
     {list}
+    tableId="indices"
     {columns}
     sort={view.sort}
     dir={view.dir}

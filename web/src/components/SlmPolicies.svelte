@@ -279,7 +279,7 @@
     <div class="problem" role="alert" data-testid="slm-problem">{problem}</div>
   {/if}
 
-  <VirtualTable {list} {columns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={1620} {emptyText}>
+  <VirtualTable tableId="slm" {list} {columns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={1620} {emptyText}>
     {#snippet cell(row: SlmPolicyRow, col: Column)}
       {#if col.key === 'name'}
         <button type="button" class="name mono" title={TEXT.viewTitle(row.name)} onclick={() => void open(row.name, 'view')} data-testid="slm-policy-open">{row.name}</button>

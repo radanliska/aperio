@@ -213,7 +213,7 @@
   {#if asOf}<span class="asof" title={TEXT.asOfTitle}>{TEXT.asOf(asOf)}</span>{/if}
 </div>
 
-<VirtualTable {list} {columns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} {minWidth} {emptyText}>
+<VirtualTable tableId="datastreams" {list} {columns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} {minWidth} {emptyText}>
   {#snippet cell(row: DataStreamRow, col: Column)}
     {#if col.key === 'name'}
       <a class="mono strong name" href={entityHref(ctx.id, 'datastream', row.name)} title={TEXT.open(row.name)} data-testid="ds-open">{row.name}</a>
