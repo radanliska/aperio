@@ -23,6 +23,11 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 - **Dependencies:** `async-trait` 0.1.95 and `flate2` 1.2.0.
 - **Scale tooling:** `ap-mockes --shard-factor`, `scripts/e2e.sh --scale` (100,000 indices, 250 nodes), `APERIO_BENCH_INDICES` and `APERIO_BENCH_NODES` for `bench_stage35`.
 
+### Tests
+- **Stacks this release was tested on (2026-12-31), one at a time** (real Playwright specs passed/failed/skipped; real Rust tests passed/failed): Elasticsearch 8.19.26 (55, 0, 7; 84, 0), Elasticsearch 9.4.10 with 8 nodes (55, 0, 7; 84, 0), ReadonlyREST 1.73.1 on Elasticsearch 8.19.26 (50, 0, 4; 84, 0), ReadonlyREST 1.73.1 on Elasticsearch 9.4.10 (50, 0, 4; 84, 0), and the 10-node variants of both ReadonlyREST stacks (see ACCEPTANCE.md 1.7 for the final numbers). The run on ReadonlyREST 1.73.1 found that it leaves the aliases of a template body out of `_index_template/_simulate` (the native stacks return them); Aperio passes the answer through and the test accepts both. Two tests were made independent of timing after they failed once on a multi-node stack (an index moving to its next ILM phase between two calls; the repository leaving every node's cluster state after a delete).
+- **Also run live:** the console catalog against Elasticsearch 8.19.26 and 9.4.10 (0 rejected, 0 mask differences), sign-in against Keycloak 26.0 (4 specs), mutual TLS against Elasticsearch 8.19.26 with a PKI realm (including the expired certificate), the Helm chart and the OpenID Connect sign-in in a kind cluster, and Argo CD 3.6.7 on kind. The proxy login behind nginx was not run again: nothing in the sign-in or proxy code changed since 0.9.0.
+- **Measured:** the same commands on a synthetic cluster of 100,000 indices and 250 nodes (PERFORMANCE.md 2.10).
+
 ## 0.9.0 (2026-12-31)
 
 ### Added

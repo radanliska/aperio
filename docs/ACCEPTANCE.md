@@ -189,6 +189,25 @@ Every feature has a mock test (`scripts/e2e.sh`, `cargo test`) and a run against
 
 The Docker image `aperio:dev` could not be built on the development machine for this release (a corporate TLS inspection certificate is not trusted inside build containers, and verification is not disabled); the image is built by the release workflow on GitHub.
 
+### 1.7 Features of 0.9.1 and how each was checked
+
+The real runs on 2026-12-31 used `scripts/test-all-stacks.sh` on `es8` (Elasticsearch 8.19.26), `es9` (9.4.10, 8 nodes), `ror8` (8.19.26 with ReadonlyREST 1.73.1), `ror9` (9.4.10 with ReadonlyREST 1.73.1), and the 10-node variants `ror8m` and `ror9m`, one stack at a time.
+
+| Feature | Criterion | Mock | Real |
+|---|---|---|---|
+| REST console catalog | the generated catalog agrees with the live cluster: no key or path it rejects, no version mask that differs | `scripts/catalog-scripts.test.mjs`, `web/src/lib/consolecatalog.test.ts` | `scripts/verify-console-catalog.sh` on Elasticsearch 8.19.26 (ok 6,482, FAIL 0, MASK 0) and 9.4.10 (ok 6,556, FAIL 0, MASK 0); typed probe values; child keys of a key that does not exist on the tested major are not probed |
+| Console: endpoints of other methods | a suggestion for another method carries a badge; accepting it switches the method | `web/src/lib/consolepath.test.ts`, `web/e2e/console-complete.spec.ts` | mock only (client behavior) |
+| Resizable table columns | drag, keyboard, double click and reset; stored per table; windowed tables and the listed plain tables | `web/src/lib/columnWidths.test.ts`, `tableIds.test.ts`, `resizableTables.test.ts`, `web/e2e/resizable-columns.spec.ts` (14 tests, axe in both themes) | mock only (client behavior) |
+| Expired client certificate | Test connection reads the validity dates itself and says `client_cert_expired` (or `client_cert_not_yet_valid`) with the date | `crates/ap-es/src/identity.rs` and `connprobe.rs` tests (generated certificates) | Elasticsearch 8.19.26 with a PKI realm (`docker/compose.pki.yaml`): valid certificate signs in as `aperio-client`; the expired one gives `client_cert_expired` with `2020-01-02 00:00:00 UTC` (U1) where Elasticsearch itself sends the same alert as for an untrusted one (`client_cert_rejected`, U3, still reported for that one); no certificate gives `client_cert_required` |
+| ReadonlyREST document writes | insert, edit and delete in Data explorer by a read-only or restricted account are refused and change nothing | none (ReadonlyREST behavior) | `real_ror_docs_write.rs` on `ror8` and `ror9`: 403 `forbidden`, or the 404 ReadonlyREST gives for an index the account cannot see; the ReadonlyREST answer names no action, so the guidance comes from `docs.insert`, `docs.edit` and `docs.delete` in `access.ts` |
+| Certainty badge shows the level word only | the word replaces "word + label"; the level code is in the tooltip | `web/e2e/allocation.spec.ts`, `allocation-denied.spec.ts`, `connection-test.spec.ts` | same specs on all stacks |
+| Larger clusters | measured on a synthetic cluster of 100,000 indices, 658,833 shards, 250 nodes | `bench_stage35`, `scripts/e2e.sh --scale` | see PERFORMANCE.md 2.10 |
+| Helm chart on Kubernetes | the chart installs and runs under its security context; OIDC sign-in works against a Keycloak in the cluster with a private CA | `helm lint`, `kubeconform` in CI | kind (arm64 node): `radan16/aperio:0.9.0` image with this chart, minimal values (pod ready, `/healthz` ok, user 10001, read-only root filesystem) and `oidc-values`-style values (provider reachable through `extraCA`, full authorization code flow ends in a session for `alice`) |
+| Argo CD | an Application from the Git source syncs the chart and heals drift | `deploy/argocd/*.yaml` | Argo CD 3.6.7 on kind: Synced and Healthy, a manual scale to 3 replicas was reverted |
+| Dependencies | `async-trait` 0.1.95, `flate2` 1.2.0 | `cargo test --workspace` | all stacks above |
+
+The Helm and Argo CD runs used the published 0.9.0 image (the 0.9.1 image does not exist before the release); the chart templates are the ones of this release. Container images were loaded into the kind node from the host; Argo CD read the chart from the public Git repository (tag `v0.9.0`).
+
 ## 3. Limits of the evidence
 
 None of these is a failed criterion; they are the limits of what was run.
