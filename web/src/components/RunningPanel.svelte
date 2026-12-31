@@ -149,7 +149,7 @@
             <ProgressBar value={r.bytes_percent} label={TEXT.restoreBar(r.index)} detail={TEXT.bytes(r.bytes_recovered, r.bytes_total)} />
             <details>
               <summary>{TEXT.shardTable(r.index)}</summary>
-              <table aria-label={TEXT.shardTable(r.index)}>
+              <table data-resize-exempt="scrolls inside a fixed layout, not resizable yet" aria-label={TEXT.shardTable(r.index)}>
                 <thead>
                   <tr>
                     <SortTh label={TEXT.shardCols.shard} {...shardSort.col('shard', 'number')} />

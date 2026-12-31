@@ -92,6 +92,8 @@ docker compose logs -f
 
 Open `https://aperio.example.com:9000` (the name and port you chose), pick a cluster, and sign in with your Elasticsearch account. `--start` does the first step for you. Proxy settings for other proxies (nginx, Traefik, ingress) and sub-path hosting are in [DEPLOYMENT.md](DEPLOYMENT.md) section 7.
 
+**Tip, tables.** Click a column header to sort by it. Drag the right edge of a header to resize a column (the arrow keys work on the same handle: 10 px a step, Shift for 50 px; Home or a double click restores the default width). Widths are remembered per table in the browser, and a *Reset column widths* bar appears above a table whose widths were changed.
+
 ## 6. First-run troubleshooting
 
 | Symptom | Cause and fix |

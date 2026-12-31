@@ -148,7 +148,7 @@
     {:else}
       <h2 class="sec">{TEXT.slowShards}</h2>
       <div class="scroll">
-        <table aria-label={TEXT.slowShards} data-testid="inspector-slow-shards">
+        <table data-resize-exempt="dialog, drawer, popup or nested table" aria-label={TEXT.slowShards} data-testid="inspector-slow-shards">
           <thead>
             <tr>
               <SortTh label={TEXT.cols.shard} {...shardSort.col('shard')} />
@@ -170,7 +170,7 @@
 
       <h2 class="sec">{TEXT.slowNodes}</h2>
       <div class="scroll">
-        <table aria-label={TEXT.slowNodes} data-testid="inspector-slow-nodes">
+        <table data-resize-exempt="dialog, drawer, popup or nested table" aria-label={TEXT.slowNodes} data-testid="inspector-slow-nodes">
           <thead>
             <tr>
               <SortTh label={TEXT.cols.node} {...nodeSort.col('node')} />

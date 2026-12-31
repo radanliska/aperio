@@ -324,7 +324,7 @@
       <p class="muted">{TEXT.noTiers}</p>
     {:else}
       <div class="wrap">
-        <table data-testid="cap-tier-table">
+        <table data-resize-exempt="at most four columns" data-testid="cap-tier-table">
           <thead>
             <tr>
               {#each TEXT.tierCols as c, i (c)}
@@ -401,7 +401,7 @@
     {#if r.top.length > 0}
       <h2>{TEXT.topTitle}</h2>
       <div class="wrap">
-        <table data-testid="cap-top-table">
+        <table data-resize-exempt="at most four columns" data-testid="cap-top-table">
           <thead>
             <tr>
               {#each TEXT.topCols as c, i (c)}<SortTh label={c} {...topSort.col(TOP_KEYS[i]!, i === 1 || i === 2 || i === 3 || i === 5 ? 'number' : 'text')} />{/each}

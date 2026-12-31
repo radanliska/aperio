@@ -228,3 +228,73 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join('; ')}`)).toEqual([]);
   });
 }
+
+test.describe('a plain table (thread pools by node)', () => {
+  const url = `./#/c/${CLUSTER}/ops/pools/nodes`;
+  async function openPools(page: Page) {
+    await login(page);
+    await page.goto(url);
+    const table = page.getByTestId('pools-table');
+    await expect(table).toBeVisible();
+    await expect(page.getByTestId('pools-row').first()).toBeVisible();
+    return table;
+  }
+  const firstHandle = (table: Locator) => table.locator('.rt-handle').first();
+  const th = (table: Locator) => table.locator('thead th').first();
+  async function dragHandle(page: Page, h: Locator, dx: number) {
+    const box = await h.boundingBox();
+    if (!box) throw new Error('no handle');
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 5; i++) await page.mouse.move(x + (dx * i) / 5, y);
+    await page.mouse.up();
+  }
+
+  test('drag, persist, keyboard, reset, sorting', async ({ page }) => {
+    const table = await openPools(page);
+    const w0 = await width(th(table));
+    await dragHandle(page, firstHandle(table), 70);
+    await expect.poll(() => width(th(table))).toBeGreaterThan(w0 + 66);
+    expect(Math.abs((await width(th(table))) - (w0 + 70))).toBeLessThanOrEqual(2);
+    const cell = table.locator('tbody tr').first().locator('td').first();
+    expect(Math.abs((await width(cell)) - (await width(th(table))))).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId('col-reset-all')).toBeVisible();
+    const px = Math.round(await width(th(table)));
+    // persists across a reload and stays put
+    await page.reload();
+    await expect(page.getByTestId('pools-row').first()).toBeVisible();
+    await page.waitForTimeout(1500);
+    expect(Math.abs((await width(th(page.getByTestId('pools-table')))) - px)).toBeLessThanOrEqual(1);
+    // keyboard
+    const t2 = page.getByTestId('pools-table');
+    await firstHandle(t2).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(async () => Math.round(await width(th(t2)))).toBe(px + 10);
+    await page.keyboard.press('Shift+ArrowLeft');
+    await expect.poll(async () => Math.round(await width(th(t2)))).toBe(px - 40);
+    await page.keyboard.press('Home');
+    await expect.poll(async () => Math.abs((await width(th(t2))) - w0)).toBeLessThanOrEqual(2);
+    // sorting still works after a resize
+    await dragHandle(page, firstHandle(t2), 30);
+    await t2.locator('thead th').first().locator('button.sortbtn').click();
+    await expect(t2.locator('thead th').first()).toHaveAttribute('aria-sort', /ascending|descending/);
+    // reset all
+    await page.getByTestId('col-reset-all').click();
+    await expect(page.getByTestId('col-reset-all')).toHaveCount(0);
+    await expect.poll(async () => Math.abs((await width(th(t2))) - w0)).toBeLessThanOrEqual(2);
+    expect(await stored(page)).toBeNull();
+  });
+
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`${scheme} theme: no axe violations with a resized column`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      const table = await openPools(page);
+      await dragHandle(page, firstHandle(table), 30);
+      await firstHandle(table).focus();
+      const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).include('main').analyze();
+      expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join('; ')}`)).toEqual([]);
+    });
+  }
+});

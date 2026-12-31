@@ -146,7 +146,7 @@
       <p class="muted">{TEXT.noTokens}</p>
     {:else}
       <div class="tablewrap">
-        <table data-testid="analysis-table">
+        <table data-resize-exempt="dialog, drawer, popup or nested table" data-testid="analysis-table">
           <thead>
             <tr>
               <SortTh label={TEXT.token} {...ts.col('token')} />

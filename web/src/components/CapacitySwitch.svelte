@@ -259,7 +259,7 @@
     {#if r.by_policy.length > 0}
       <h2>{TEXT.policiesTitle}</h2>
       <div class="wrap">
-        <table data-testid="cap-sw-policies">
+        <table data-resize-exempt="at most four columns" data-testid="cap-sw-policies">
           <thead>
             <tr>{#each TEXT.cols as c, i (c)}<SortTh label={c} {...policySort.col(POLICY_KEYS[i]!, i > 0 ? 'number' : 'text')} />{/each}</tr>
           </thead>

@@ -97,7 +97,7 @@
     <p class="empty" data-testid="index-alias-empty">{TEXT.empty}</p>
   {:else}
     <div class="scroll">
-      <table aria-label={TEXT.table}>
+      <table data-resize-exempt="dialog, drawer, popup or nested table" aria-label={TEXT.table}>
         <thead>
           <tr>
             <SortTh label={TEXT.columns.alias} {...ts.col('alias')} />

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import Loading from './Loading.svelte';
   // Every group of dated data streams, a window at a time from the server (the check itself lists
   // only the first ten): the groups that still grow first, filters, sorting by every column, a list
@@ -152,7 +153,7 @@
       <p class="note" data-testid="dated-empty">{TEXT.empty}</p>
     {:else}
       <div class="scroll" aria-busy={loading}>
-        <table aria-label={TEXT.title} data-testid="dated-table">
+        <table use:resizableTable={{ id: 'datedstreams' }} aria-label={TEXT.title} data-testid="dated-table">
           <thead>
             <tr>
               {#each COLUMNS as c (c.key)}

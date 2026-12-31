@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import EntityLink from './EntityLink.svelte';
   import { entityHref } from '../lib/entityLinks';
   import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
@@ -278,7 +279,7 @@
           <p class="state" data-testid="rates-nodes-empty">{nodeFiltered && data.nodes_total > 0 ? TEXT.emptyNodesFiltered : TEXT.emptyNodes}</p>
         {:else}
           <div class="scroll">
-            <table aria-label={TEXT.nodesTable} data-testid="rates-nodes">
+            <table use:resizableTable={{ id: 'rates.nodes' }} aria-label={TEXT.nodesTable} data-testid="rates-nodes">
               <thead>
                 <tr>
                   <SortTh label={TEXT.cols.node} key="name" sort={nq.sort} dir={nq.dir} kind="text" onsort={(n) => changeNodes({ sort: n.sort as NodeRateSortKey, dir: n.dir })} />
@@ -346,7 +347,7 @@
           <p class="state" data-testid="busiest-empty">{b.q.trim() ? TEXT.emptyFiltered : TEXT.emptyBusiest}</p>
         {:else}
           <div class="scroll">
-            <table aria-label={TEXT.busiestTable} data-testid="busiest-table">
+            <table use:resizableTable={{ id: 'rates.busiest' }} aria-label={TEXT.busiestTable} data-testid="busiest-table">
               <thead>
                 <tr>
                   <SortTh label={TEXT.cols.name} key="name" sort={b.sort} dir={b.dir} kind={rateSortKind('name')} onsort={(n) => changeBusiest({ sort: n.sort as RateSortKey, dir: n.dir })} />
@@ -480,5 +481,8 @@
     .cards {
       padding: 8px;
     }
+  }
+  .scroll {
+    overflow-x: auto;
   }
 </style>

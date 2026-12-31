@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { SearchShape } from '../api-types/SearchShape';
@@ -163,7 +164,7 @@
         <p class="state" data-testid="slowlog-empty">{TEXT.empty}</p>
       {:else}
         <div class="scroll">
-          <table aria-label={TEXT.table} data-testid="slowlog-table">
+          <table use:resizableTable={{ id: 'search.slowlog' }} aria-label={TEXT.table} data-testid="slowlog-table">
             <thead>
               <tr>
                 <SortTh label={TEXT.cols.shape} {...ts.col('shape')} />
@@ -260,5 +261,8 @@
     .detail {
       grid-template-columns: minmax(0, 1fr);
     }
+  }
+  .scroll {
+    overflow-x: auto;
   }
 </style>

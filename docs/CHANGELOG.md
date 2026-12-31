@@ -2,6 +2,11 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.9.1 (unreleased)
+
+### Added
+- **Resizable table columns:** drag the right edge of a column header to widen or narrow the column (for example the node names on a small laptop screen). The handle is a keyboard-focusable separator: Left and Right arrows change the width by 10 px (Shift: 50 px), Home and a double click restore the default, and a *Reset column widths* bar appears above a table whose widths were changed. Widths are kept per table in `localStorage` (`ap.colw`), between 48 and 1000 px, survive a changed column set, and a corrupt or blocked storage falls back to the defaults. A drag never sorts the column. Default widths are unchanged. This covers every windowed table (Indices, Nodes, Aliases, Templates, Data streams, ILM, Snapshots, SLM, Relocating, Cat, Node shards, Data explorer) and the main plain tables (thread pools, tasks, repositories, master queue, indexing pressure, search slow log, search shapes, search statistics, Rates, Hot spots, dated streams, running force merges, data stream backing indices). Tables in dialogs and drawers, tables with at most four columns, and the allocation, force merge advisor, node detail, and snapshot restore progress tables keep fixed widths for now.
+
 ## 0.9.0 (2026-12-31)
 
 ### Added

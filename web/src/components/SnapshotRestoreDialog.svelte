@@ -215,7 +215,7 @@
             {#if summary.replacing > 0}<p class="muted">{TEXT.replacing(summary.replacing)}</p>{/if}
             {#if summary.matched > 0}
               <div class="tablewrap">
-                <table aria-label={TEXT.table} data-testid="restore-table">
+                <table data-resize-exempt="dialog, drawer, popup or nested table" aria-label={TEXT.table} data-testid="restore-table">
                   <thead>
                     <tr>
                       <SortTh label={TEXT.columns.source} {...ts.col('source')} />
