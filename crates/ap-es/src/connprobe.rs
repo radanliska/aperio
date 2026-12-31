@@ -93,6 +93,9 @@ pub struct Facts {
     /// Whether the client presents a certificate to the cluster (mutual TLS,
     /// `clusters[].client_cert_file`).
     pub client_cert: bool,
+    /// Set when that certificate is expired or not valid yet (Aperio checks the dates itself:
+    /// Elasticsearch 8.19 sends the same alert as for an untrusted certificate).
+    pub client_cert_problem: Option<crate::identity::CertDateProblem>,
 }
 
 /// What the test learned about the account it was given.
@@ -232,6 +235,24 @@ fn is_tls_family(t: Transport) -> bool {
 
 /// Adds what the server knows about its own rules to a TLS diagnosis: whether skipping
 /// verification is allowed.
+/// A client certificate that is outside its validity window explains a client-certificate alert
+/// (`required`, `rejected`, or `expired`) better than the alert does, whatever its wording: the
+/// dates were checked locally and are named in the cause.
+fn client_cert_dates(d: Diagnosis, facts: &Facts) -> Diagnosis {
+    let Some(problem) = facts.client_cert_problem else {
+        return d;
+    };
+    if !facts.client_cert
+        || !matches!(
+            d.primary.code.as_str(),
+            "client_cert_required" | "client_cert_rejected" | "client_cert_expired"
+        )
+    {
+        return d;
+    }
+    crate::diagnosis::client_cert_date_diagnosis(problem)
+}
+
 fn annotate_tls(mut d: Diagnosis, facts: &Facts) -> Diagnosis {
     if matches!(
         d.primary.code.as_str(),
@@ -302,7 +323,10 @@ pub fn interpret_root(
                 || (https
                     && (message.starts_with("connection failed") || class == Transport::Timeout));
             let diagnosis = annotate_tls(
-                diagnose_transport_with(&message, Some(https), facts.client_cert),
+                client_cert_dates(
+                    diagnose_transport_with(&message, Some(https), facts.client_cert),
+                    facts,
+                ),
                 facts,
             );
             let mut stage_failed = failed(
@@ -724,6 +748,7 @@ pub async fn run(client: &EsClient, auth: &BasicAuth, facts: &Facts, limits: &Li
     // Whether the client has a certificate is a fact of the client, not of the caller.
     let facts = &Facts {
         client_cert: client.has_client_identity(),
+        client_cert_problem: client.client_cert_date_problem(),
         ..*facts
     };
     let remaining = || limits.total.saturating_sub(started.elapsed());
@@ -860,6 +885,7 @@ mod tests {
     const FACTS: Facts = Facts {
         insecure_allowed: true,
         client_cert: false,
+        client_cert_problem: None,
     };
 
     fn root(
@@ -1213,6 +1239,7 @@ mod tests {
         let forbidden = Facts {
             insecure_allowed: false,
             client_cert: false,
+            client_cert_problem: None,
         };
         let r = interpret_root(
             Err(EsError::Unavailable(text.to_owned())),
@@ -1351,6 +1378,7 @@ mod tests {
             let facts = Facts {
                 insecure_allowed: true,
                 client_cert: with_cert,
+                client_cert_problem: None,
             };
             let r = interpret_root(
                 Err(EsError::Unavailable(text.to_owned())),
@@ -1369,10 +1397,54 @@ mod tests {
     }
 
     #[test]
+    fn a_locally_found_date_problem_replaces_the_client_certificate_alert() {
+        use crate::identity::CertDateProblem;
+        for (problem, code, name) in [
+            (
+                CertDateProblem::Expired(1_614_816_000),
+                "client_cert_expired",
+                "not_after",
+            ),
+            (
+                CertDateProblem::NotYetValid(1_614_816_000),
+                "client_cert_not_yet_valid",
+                "not_before",
+            ),
+        ] {
+            for alert in ["UnknownCA", "BadCertificate", "CertificateExpired"] {
+                let facts = Facts {
+                    insecure_allowed: true,
+                    client_cert: true,
+                    client_cert_problem: Some(problem),
+                };
+                let text = format!("request failed: received fatal alert: {alert}");
+                let d = client_cert_dates(diagnose_transport_with(&text, Some(true), true), &facts);
+                assert_eq!(d.primary.code, code, "{alert}");
+                assert!(
+                    d.primary
+                        .params
+                        .iter()
+                        .any(|p| p.name == name && p.value == "2021-03-04 00:00:00 UTC"),
+                    "{alert}"
+                );
+            }
+        }
+        // Without a problem, or for an unrelated failure, nothing changes.
+        let facts = Facts {
+            insecure_allowed: true,
+            client_cert: true,
+            client_cert_problem: Some(CertDateProblem::Expired(0)),
+        };
+        let d = client_cert_dates(diagnose_transport("connection refused", Some(true)), &facts);
+        assert_ne!(d.primary.code, "client_cert_expired");
+    }
+
+    #[test]
     fn the_tls_stage_notes_that_a_client_certificate_was_presented() {
         let facts = Facts {
             insecure_allowed: true,
             client_cert: true,
+            client_cert_problem: None,
         };
         let reply = ProbeReply {
             status: 200,

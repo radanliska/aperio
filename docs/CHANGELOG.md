@@ -7,6 +7,12 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 ### Added
 - **REST console: autocomplete across methods:** the path box also suggests endpoints that exist only for another method than the selected one, marked with a badge that names the method(s) (accessible label "Needs method ..."). Accepting such a suggestion with Enter, Tab, or a click inserts the path and switches the method selector (the current method is kept when the endpoint supports it, otherwise GET, POST, PUT, DELETE in that order). Suggestions for the selected method stay first; names of indices, aliases, and so on, body keys, and field names are unchanged.
 
+### Changed
+- **Certainty badge:** the badge shows only the level word (for example "Confirmed"); the level code (U1 to U5) moved into the tooltip.
+
+### Fixed
+- **Expired client certificate (mutual TLS):** Elasticsearch 8.19 sends the same TLS alert for an expired and for an untrusted client certificate, so both were reported as `client_cert_rejected`. Aperio now reads the validity dates of the configured client certificate itself: an expired or not yet valid certificate logs a warning at start (dates only) and the connection test and doctor report the new `client_cert_not_yet_valid` or the existing `client_cert_expired` with the `notAfter` or `notBefore` date, whatever alert the cluster sent.
+
 ## 0.9.0 (2026-12-31)
 
 ### Added

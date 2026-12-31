@@ -164,12 +164,12 @@ Two more real test stacks put the access control in the ReadonlyREST plugin inst
 
 | Stack | Elasticsearch | ReadonlyREST | URL |
 |---|---|---|---|
-| `ror8` | 8.15.1 | 1.59.0 | `https://localhost:9201` |
-| `ror9` | 9.4.8 | 1.72.0 | `https://localhost:9202` |
+| `ror8` | 8.19.26 | 1.73.1 | `https://localhost:9201` |
+| `ror9` | 9.4.10 | 1.73.1 | `https://localhost:9202` |
 
 Each is one node (1 GB heap, HTTPS with a self-signed certificate made at image build, the `fs` repository path `/usr/share/elasticsearch/backups` on a volume) on the **same host ports and with the same `elastic` / `changeme` account** as the native dev stack, so the real tests run unchanged. Test accounts (`docker/ror/readonlyrest.yml`, plain text on purpose): `elastic` / `changeme` (everything), `reader` / `secret` (reads and searches, no writes), `limited` / `secret` (indices `aplimited-*` only; cluster, node, ILM and snapshot actions are refused), `dataadmin` / `secret` (a data administrator: broad index actions on `apda-a-*` and `apda-b-*`, and of the cluster actions only `cluster:monitor/main`). ReadonlyREST answers a refused action with the status it uses for a wrong password (401 in 1.59, 403 in 1.72), which the application tells apart (`docs/CONFIGURATION.md` 4.8, `auth_check = "root"`). The application was verified with exactly these two version pairs on single nodes.
 
-The plugin archives are not in the repository (`docker/ror/zips/` is git-ignored): download `readonlyrest-1.59.0_es8.15.1.zip` and `readonlyrest-1.72.0_es9.4.8.zip` from the vendor into it. The Dockerfile installs the plugin, applies the patch the plugin needs in the Elasticsearch libraries (`ror-tools patch`, checked with `verify`; the confirmation is given as an option or on stdin, depending on the plugin version), and enables HTTPS (`http.type: ssl_netty4`, the keystore settings must be in `elasticsearch.yml`; X-Pack security is switched off there too).
+The images are built from the vendor's prebuilt images `beshultd/elasticsearch-readonlyrest:8.19.26-ror-1.73.1` and `:9.4.10-ror-1.73.1` (the plugin is installed and the Elasticsearch libraries are patched; `BASE_IMAGE` selects the base), so no plugin archive is needed. The Dockerfile adds a self-signed keystore, the test accounts, and HTTPS (`http.type: ssl_netty4`, the keystore settings must be in `elasticsearch.yml`; X-Pack security is switched off there too).
 
 **Only one Elasticsearch cluster runs at a time** (the Docker VM has 11 GB): the native ES 8 and the native ES 9 are separate turns (`es8`, `es9`), as is every ReadonlyREST cluster; `native` starts both together and is not part of the normal sequence. `scripts/stack.sh` stops every other stack's Elasticsearch containers (containers and volumes stay) before it starts the wanted one and waits until it answers:
 
@@ -193,8 +193,8 @@ The two ReadonlyREST version pairs also exist as **10-node clusters that mirror 
 
 | Stack | Elasticsearch | ReadonlyREST | URL (the coordinating node) |
 |---|---|---|---|
-| `ror8m` | 8.15.1 | 1.59.0 | `https://localhost:9201` |
-| `ror9m` | 9.4.8 | 1.72.0 | `https://localhost:9202` |
+| `ror8m` | 8.19.26 | 1.73.1 | `https://localhost:9201` |
+| `ror9m` | 9.4.10 | 1.73.1 | `https://localhost:9202` |
 
 Topology (the same for both):
 
@@ -428,7 +428,7 @@ For a few people, with no directory or proxy: accounts in the config file, hashe
 
 ### 7.4 A cluster that requires a client certificate
 
-`clusters[].client_cert_file` and `client_key_file` (PEM, no passphrase) make Aperio present a client certificate to that cluster (`xpack.security.http.ssl.client_authentication: required`, usually with a PKI realm). Mount both files read-only in the container, readable by user 10001; the key warns at start when group or others can read it. Typed URLs never get one. To try it, `docker/gen-pki-certs.sh` makes test certificates (a trusted client certificate, one from an unknown CA, an expired one), `docker/compose.pki.yaml` describes a single Elasticsearch 8 on port 9204 with `client_authentication: required` and a PKI realm, `docker/setup-pki.sh` maps the certificate to a role, and `docker/aperio.docker-pki.toml` has clusters for each certificate. Only the certificate script and the Aperio file have been run (the certificates verify with `openssl`, and Aperio starts with the good pair and refuses a mismatched one); the compose file and the realm settings have **not yet been run against a live Elasticsearch**.
+`clusters[].client_cert_file` and `client_key_file` (PEM, no passphrase) make Aperio present a client certificate to that cluster (`xpack.security.http.ssl.client_authentication: required`, usually with a PKI realm). Mount both files read-only in the container, readable by user 10001; the key warns at start when group or others can read it. Typed URLs never get one. Aperio reads the validity dates of the certificate itself (Elasticsearch 8.19 answers an expired and an untrusted client certificate with the same TLS alert): an expired or not yet valid certificate logs a warning at start (dates only), and the connection test names it as `client_cert_expired` or `client_cert_not_yet_valid` with the `notAfter` or `notBefore` date. To try it, `docker/gen-pki-certs.sh` makes test certificates (a trusted client certificate, one from an unknown CA, an expired one), `docker/compose.pki.yaml` describes a single Elasticsearch 8 on port 9204 with `client_authentication: required` and a PKI realm, `docker/setup-pki.sh` maps the certificate to a role, and `docker/aperio.docker-pki.toml` has clusters for each certificate. Only the certificate script and the Aperio file have been run (the certificates verify with `openssl`, and Aperio starts with the good pair and refuses a mismatched one); the compose file and the realm settings have **not yet been run against a live Elasticsearch**.
 
 ## 8. Sub-path hosting (`base_path`)
 
