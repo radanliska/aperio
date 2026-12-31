@@ -8,14 +8,14 @@
 # Not included: ingest-only, transform, ml and frozen nodes (memory and licensing).
 #
 # One variant at a time, selected by the V environment variable (scripts/stack.sh sets everything):
-#   ror8m: V=8  Elasticsearch 8.15.1 + ReadonlyREST 1.59.0 on https://localhost:9201
-#   ror9m: V=9  Elasticsearch 9.4.8  + ReadonlyREST 1.72.0 on https://localhost:9202
+#   ror8m: V=8  Elasticsearch 8.19.26 + ReadonlyREST 1.73.1 on https://localhost:9201
+#   ror9m: V=9  Elasticsearch 9.4.10 + ReadonlyREST 1.73.1 on https://localhost:9202
 # Only the coordinating node (coord-1) publishes the host port; every other node is internal. The
 # transport between the nodes is plain (test data only). The image is the one of docker/ror/compose.yaml
-# (Dockerfile with the plugin and the patch on every node, same readonlyrest.yml and test accounts).
+# (Dockerfile on the vendor's prebuilt ReadonlyREST image on every node, same readonlyrest.yml and test accounts).
 # MEMORY: never run two stacks at once; use scripts/stack.sh (`ror8m`, `ror9m`, `down`, `status`).
 # Run it by hand (V=8 shown; the project name keeps the volumes of both variants apart):
-#   V=8 ES_VERSION=8.15.1 ROR_ZIP=readonlyrest-1.59.0_es8.15.1.zip HOST_PORT=9201 \
+#   V=8 BASE_IMAGE=beshultd/elasticsearch-readonlyrest:8.19.26-ror-1.73.1 HOST_PORT=9201 \
 #     docker compose -p aperio-ror8m -f docker/ror/compose-multi.yaml up -d --build
 # Heaps: masters 256 MB, data nodes 512 MB, coordinating 384 MB (override with HEAP_MASTER, HEAP_DATA, HEAP_COORD).
 name: aperio-rorm
@@ -52,8 +52,7 @@ services:
     build:
       context: .
       args:
-        ES_VERSION: ${ES_VERSION:-8.15.1}
-        ROR_ZIP: ${ROR_ZIP:-readonlyrest-1.59.0_es8.15.1.zip}
+        BASE_IMAGE: ${BASE_IMAGE:-beshultd/elasticsearch-readonlyrest:8.19.26-ror-1.73.1}
     environment: { <<: *env, node.name: master-1, node.roles: master, node.attr.zone: dc1, ES_JAVA_OPTS: "-Xms${HEAP_MASTER:-256m} -Xmx${HEAP_MASTER:-256m}" }
     volumes: [m1-data:/usr/share/elasticsearch/data, backups:/usr/share/elasticsearch/backups]
     depends_on: { backups-init: { condition: service_completed_successfully } }

@@ -4,7 +4,7 @@
 #   cargo run -p ap-server -- --config docker/aperio.docker-pki.toml --insecure-cookies
 # or mount docker/certs into the container (compose.app.yaml does: ./certs at /etc/aperio/certs) and
 # change the paths below to /etc/aperio/certs/pki/...
-# Run against a live Elasticsearch 8.19.12 (client certificate accepted, untrusted and expired ones refused, none required).
+# Run against a live Elasticsearch 8.19.26 (client certificate accepted, untrusted and expired ones refused, none required).
 
 [server]
 listen = "127.0.0.1:9190"

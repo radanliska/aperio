@@ -7,6 +7,9 @@ What changed in each release of Aperio, newest first. The versions follow [Seman
 ### Changed
 - **Certainty badge:** the badge shows only the level word (for example "Confirmed"); the level code (U1 to U5) moved into the tooltip.
 
+### Fixed
+- **Expired client certificate (mutual TLS):** Elasticsearch 8.19 sends the same TLS alert for an expired and for an untrusted client certificate, so both were reported as `client_cert_rejected`. Aperio now reads the validity dates of the configured client certificate itself: an expired or not yet valid certificate logs a warning at start (dates only) and the connection test and doctor report the new `client_cert_not_yet_valid` or the existing `client_cert_expired` with the `notAfter` or `notBefore` date, whatever alert the cluster sent.
+
 ## 0.9.0 (2026-12-31)
 
 ### Added
