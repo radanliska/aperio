@@ -13,6 +13,8 @@
 #   --jobs N      number of parallel workers for the mock-backed specs (default 3, or $APERIO_E2E_JOBS; 1 = one after
 #                 the other, as before). With fewer than two specs selected by --only it is always 1.
 #                 Measured peak with 3 workers: about 5.5 GB in total (Chrome and Playwright the most, mocks under 0.5 GB).
+#   --scale       give the scale specs a 100,000 index / 250 node mock (ap-mockes --indices 100000 --nodes 250) and
+#                 expect that size (APERIO_E2E_MIN_INDICES, APERIO_E2E_NODES); groups with their own --indices stay small
 #   --full-mock   give every spec the 50,000 index / 200 node mock (the old behavior), not only the scale specs
 #   --real        also run the real-Elasticsearch specs (detail-real, overview-real, events, cluster-auth-real) against
 #                 whichever of ES 8 / ES 9 of the docker dev stack is up (https://localhost:9201 / 9202,
@@ -91,6 +93,7 @@ ES_PASS="${ELASTIC_PASSWORD:-changeme}"
 REAL=0
 BUILD=1
 FULL_MOCK=0
+SCALE_MOCK=
 JOBS="${APERIO_E2E_JOBS:-3}"
 ONLY=()
 while [[ $# -gt 0 ]]; do
@@ -98,9 +101,10 @@ while [[ $# -gt 0 ]]; do
     --real) REAL=1 ;;
     --skip-build) BUILD=0 ;;
     --full-mock) FULL_MOCK=1 ;;
+    --scale) SCALE_MOCK="--indices 100000 --nodes 250"; export APERIO_E2E_MIN_INDICES=100000 APERIO_E2E_NODES=250 ;;
     --jobs) shift; JOBS="${1:?--jobs needs a number}" ;;
     --only) shift; ONLY+=("${1:?--only needs a spec name}") ;;
-    -h|--help) sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -206,8 +210,10 @@ wait_http() { # url, label, [curl args...]
 start_mock() { # log name
   require_free "${MOCK_PORT}" APERIO_E2E_MOCK_PORT
   # MOCK_EXTRA (word-split on purpose): extra flags of one group, for example "--relocating 300".
+  local scale=""
+  [[ "${MOCK_EXTRA:-}" != *--indices* ]] && scale="${SCALE_MOCK}"
   # shellcheck disable=SC2086
-  "${MOCK_BIN}" --listen "127.0.0.1:${MOCK_PORT}" --user "${ES_USER}" --password "${ES_PASS}" ${MOCK_EXTRA:-} \
+  "${MOCK_BIN}" --listen "127.0.0.1:${MOCK_PORT}" --user "${ES_USER}" --password "${ES_PASS}" ${scale} ${MOCK_EXTRA:-} \
     > "${WORK}/$1-mock.log" 2>&1 &
   echo $! > "${WORK}/mock.pid"
   wait_http "http://127.0.0.1:${MOCK_PORT}/" "the mock" -u "${ES_USER}:${ES_PASS}"
@@ -411,6 +417,7 @@ if [[ "${JOBS}" -gt 1 && -z "${APERIO_E2E_QUEUE:-}" && "${APERIO_E2E_REAL_ONLY:-
   rm -rf "${QUEUE}"; mkdir -p "${QUEUE}"
   ARGS=(--skip-build --jobs 1)
   [[ "${FULL_MOCK}" == 1 ]] && ARGS+=(--full-mock)
+  [[ -n "${SCALE_MOCK}" ]] && ARGS+=(--scale)
   for o in ${ONLY[@]+"${ONLY[@]}"}; do ARGS+=(--only "$o"); done
   WPIDS=()
   echo ">> ${JOBS} parallel workers (ports ${OFF}+100*k, logs ${WORK}/job-k.log)"
@@ -548,6 +555,8 @@ MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60 --ilm-stop-delay-ms 1500" 
 # The size and document columns of the ILM index table and the retention view of the policy table.
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group ilm-columns 10s
 MOCK_EXTRA="--indices 300 --nodes 12 --ilm-managed 60" group ilm-usage 10s
+# Resizable table columns: drag, keyboard, persistence, storage failures.
+MOCK_EXTRA="--indices 300 --nodes 12" group resizable-columns 10s
 # Create index (backlog item 18): the mock implements PUT /{index}, the index definition reads, and _simulate_index over three fixed templates.
 MOCK_EXTRA="--indices 300 --nodes 12" group create-index 10s
 # Templates (backlog item 20): the mock keeps composable, component, and legacy templates in memory (seeded with a few, fresh per group).

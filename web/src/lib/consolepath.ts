@@ -21,6 +21,10 @@ export interface PathOption {
   last: boolean;
   /** "8 only", "9 only" or an empty string. */
   version: string;
+  /** The methods of the endpoints this segment belongs to (catalog order, e.g. `GET`, `PUT`). */
+  methods: string[];
+  /** True when none of those endpoints accepts the selected method: accepting it switches the method. */
+  foreign: boolean;
 }
 
 export interface PathSuggestion {
@@ -69,6 +73,18 @@ export function suggestMethod(text: string): MethodSuggestion | null {
   return methods.length > 0 ? { from: 0, methods } : null;
 }
 
+const METHOD_PREFERENCE = ['GET', 'POST', 'PUT', 'DELETE', 'HEAD'];
+
+/**
+ * The method to use after accepting `methods` while `current` is selected: the current one when the
+ * endpoint supports it, else the most natural (GET, POST, PUT, DELETE, HEAD).
+ */
+export function methodFor(methods: readonly string[], current: string): string {
+  if (methods.length === 0 || methods.includes(current)) return current;
+  for (const m of METHOD_PREFERENCE) if (methods.includes(m)) return m;
+  return methods[0]!;
+}
+
 function matches(e: Endpoint, method: string | null): boolean {
   return method === null || e.methods.includes(method);
 }
@@ -90,11 +106,12 @@ export function suggestPath(catalog: Catalog, text: string, method: string | nul
   const entityFrom = from + comma + 1;
 
   const byLabel = new Map<string, PathOption>();
-  const ends = new Map<string, { more: boolean; terminal: boolean }>();
+  const ends = new Map<string, { more: boolean; terminal: boolean; own: boolean }>();
   const entities = new Set<EntityKind>();
   let repository: string | undefined;
   for (const e of catalog.endpoints) {
-    if (!matches(e, method) || e.segments.length <= done.length) continue;
+    if (e.segments.length <= done.length) continue;
+    const own = matches(e, method);
     let ok = true;
     for (let i = 0; i < done.length && ok; i++) {
       const seg = e.segments[i]!;
@@ -106,6 +123,7 @@ export function suggestPath(catalog: Catalog, text: string, method: string | nul
     const terminal = !more;
     const param = paramOf(next);
     if (param) {
+      if (!own) continue;
       if (param.kind && !partial.startsWith('_')) {
         entities.add(param.kind);
         if (param.kind === 'snapshot') {
@@ -118,10 +136,17 @@ export function suggestPath(catalog: Catalog, text: string, method: string | nul
     if (comma < 0 && literalFits(partial, next)) {
       const have = byLabel.get(next);
       if (!have) {
-        byLabel.set(next, { label: next, detail: e.description, last: false, version: maskLabel(e.mask) });
-        ends.set(next, { more, terminal });
+        byLabel.set(next, { label: next, detail: e.description, last: false, version: maskLabel(e.mask), methods: [...e.methods], foreign: !own });
+        ends.set(next, { more, terminal, own });
       } else {
         const t = ends.get(next)!;
+        for (const m of e.methods) if (!have.methods.includes(m)) have.methods.push(m);
+        if (own && !t.own) {
+          t.own = true;
+          have.foreign = false;
+          have.detail = e.description;
+          have.version = maskLabel(e.mask);
+        }
         t.more ||= more;
         t.terminal ||= terminal;
       }
@@ -129,7 +154,7 @@ export function suggestPath(catalog: Catalog, text: string, method: string | nul
   }
   for (const [label, t] of ends) byLabel.get(label)!.last = t.terminal || !t.more;
   const options = [...byLabel.values()]
-    .sort((a, b) => a.label.localeCompare(b.label))
+    .sort((a, b) => Number(a.foreign) - Number(b.foreign) || a.label.localeCompare(b.label))
     .slice(0, MAX_OPTIONS);
   if (options.length === 0 && entities.size === 0) return null;
   return { from, partial, options, entities: [...entities], entityPrefix, entityFrom, repository };

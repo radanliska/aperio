@@ -39,7 +39,7 @@
   {#if settingRows.length === 0}
     <p class="muted">{TEXT.noSettings}</p>
   {:else}
-    <table class="settings" data-testid="tpl-sim-settings">
+    <table data-resize-exempt="dialog, drawer, popup or nested table" class="settings" data-testid="tpl-sim-settings">
       <thead>
         <tr><SortTh label={TEXT.key} {...ts.col('key')} /><SortTh label={TEXT.value} {...ts.col('value')} /></tr>
       </thead>

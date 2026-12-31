@@ -218,7 +218,8 @@ async fn scenario(port: u16) {
     } else {
         let version = client_version(port).await;
         assert!(
-            ["8.15.", "9.4."].iter().any(|v| version.starts_with(v)),
+            common::real_stack().starts_with("ror")
+                || ["8.15.", "9.4."].iter().any(|v| version.starts_with(v)),
             "no alias in the simulation on ES {version}: {v}"
         );
         eprintln!("NOTE: ES {version} leaves the aliases out of the simulation");

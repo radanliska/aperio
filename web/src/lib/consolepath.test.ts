@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildCatalog, type CatalogDoc } from './consolecatalog';
 import doc from './consolecatalog.json';
-import { applyEntity, applyLiteral, matchEndpoint, paramOf, suggestMethod, suggestPath } from './consolepath';
+import { applyEntity, applyLiteral, matchEndpoint, methodFor, paramOf, suggestMethod, suggestPath } from './consolepath';
 
 const catalog = buildCatalog(doc as unknown as CatalogDoc);
 
@@ -65,9 +65,9 @@ describe('suggestPath', () => {
   it('respects the method', () => {
     const put = suggestPath(catalog, '/_ilm/policy/x/', 'PUT');
     expect(put).toBeNull();
-    const del = suggestPath(catalog, '/', 'DELETE')!.options.map((o) => o.label);
-    expect(del).toContain('_ilm');
-    expect(del).not.toContain('_cat');
+    const del = suggestPath(catalog, '/', 'DELETE')!.options;
+    expect(del.find((o) => o.label === '_ilm')!.foreign).toBe(false);
+    expect(del.find((o) => o.label === '_cat')!.foreign).toBe(true);
   });
 
   it('is bounded', () => {
@@ -88,5 +88,40 @@ describe('matchEndpoint', () => {
     expect(paramOf('{index:index}')).toEqual({ name: 'index', kind: 'index' });
     expect(paramOf('{id}')).toEqual({ name: 'id', kind: '' });
     expect(paramOf('_search')).toBeNull();
+  });
+});
+
+describe('suggestPath across methods', () => {
+  it('still offers a path that exists only for another method, marked as foreign', () => {
+    const s = suggestPath(catalog, '/_cat/ind', 'PUT')!;
+    const o = s.options.find((x) => x.label === 'indices')!;
+    expect(o.foreign).toBe(true);
+    expect(o.methods).toEqual(['GET']);
+    expect(suggestPath(catalog, '/_cat/ind', 'GET')!.options[0]!.foreign).toBe(false);
+  });
+
+  it('ranks the options of the selected method first', () => {
+    const s = suggestPath(catalog, '/_', 'PUT')!;
+    const flags = s.options.map((o) => o.foreign);
+    expect(flags).toContain(false);
+    expect(flags).toContain(true);
+    expect(flags.indexOf(true)).toBeGreaterThan(flags.lastIndexOf(false));
+  });
+
+  it('collects the methods of every endpoint behind a segment', () => {
+    const s = suggestPath(catalog, '/_ilm/pol', 'GET')!;
+    const o = s.options.find((x) => x.label === 'policy')!;
+    expect(o.methods).toEqual(expect.arrayContaining(['GET', 'PUT', 'DELETE']));
+    expect(o.foreign).toBe(false);
+  });
+});
+
+describe('methodFor', () => {
+  it('keeps the current method when supported, else prefers GET, POST, PUT, DELETE', () => {
+    expect(methodFor(['GET', 'PUT'], 'PUT')).toBe('PUT');
+    expect(methodFor(['PUT', 'GET'], 'DELETE')).toBe('GET');
+    expect(methodFor(['PUT', 'POST'], 'GET')).toBe('POST');
+    expect(methodFor(['DELETE', 'PUT'], 'GET')).toBe('PUT');
+    expect(methodFor(['DELETE'], 'GET')).toBe('DELETE');
   });
 });

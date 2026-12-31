@@ -633,6 +633,9 @@ pub struct GenOptions {
     pub nodes: usize,
     pub seed: u64,
     pub es_version: String,
+    /// Multiplier for the primary shard count of every non-system index (clamped to 40 primaries).
+    /// 1 keeps the output byte-identical to earlier versions.
+    pub shard_factor: u16,
 }
 
 impl Default for GenOptions {
@@ -642,6 +645,7 @@ impl Default for GenOptions {
             nodes: 200,
             seed: 42,
             es_version: "8.15.0".to_owned(),
+            shard_factor: 1,
         }
     }
 }
@@ -1028,7 +1032,9 @@ pub fn generate(opts: &GenOptions) -> Cluster {
             };
             let day = NOW_DAY - rng.range(lo, hi) as i64;
             let name = namer.unique(&mut rng, day, kind);
-            let pri = pick_primaries(&mut rng, kind);
+            let pri = pick_primaries(&mut rng, kind)
+                .saturating_mul(opts.shard_factor.max(1))
+                .min(40);
             (
                 name,
                 tier,

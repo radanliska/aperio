@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import EntityLink from './EntityLink.svelte';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
@@ -258,7 +259,7 @@
       <p class="state" data-testid="tasks-empty">{TEXT.empty}</p>
     {:else}
       <div class="scroll">
-        <table aria-label={TEXT.table} data-testid="tasks-table">
+        <table use:resizableTable={{ id: 'tasks' }} aria-label={TEXT.table} data-testid="tasks-table">
           <thead>
             <tr>
               <SortTh label={TEXT.cols.node} key="node" sort={q.sort} dir={q.dir} onsort={sortBy} />
@@ -421,5 +422,8 @@
       padding-left: 8px;
       padding-right: 8px;
     }
+  }
+  .scroll {
+    overflow-x: auto;
   }
 </style>

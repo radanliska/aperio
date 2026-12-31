@@ -236,7 +236,7 @@
     <div class="trunc" role="status" data-testid="alias-truncated">{TEXT.truncated}</div>
   {/if}
 
-  <VirtualTable {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={1040} {emptyText}>
+  <VirtualTable tableId="aliases" {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={1040} {emptyText}>
     {#snippet cell(row: AliasRow, col: Column)}
       {#if col.key === 'alias'}
         <span class="mono strong" title={row.alias}>{row.alias}</span>

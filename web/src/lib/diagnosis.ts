@@ -88,8 +88,17 @@ const ENTRIES: Record<string, Entry> = {
     fix: 'Check that the cluster trusts the CA that signed the client certificate (xpack.security.http.ssl.certificate_authorities), that the certificate has the client-authentication usage, and that the cluster maps it to a role (a PKI realm).',
   },
   client_cert_expired: {
-    cause: 'The client certificate that Aperio presents has expired, or is not valid yet.',
-    fix: 'Issue a new client certificate, replace client_cert_file and client_key_file, and restart Aperio. If it is brand new, check the clock of the Aperio server and of the cluster.',
+    cause: (c) => {
+      const d = p(c, 'not_after');
+      return d === EM_DASH
+        ? 'The client certificate that Aperio presents has expired, or is not valid yet.'
+        : `The client certificate that Aperio presents expired on ${d} (its notAfter date). Aperio checked the date itself: the cluster only reports a refused certificate.`;
+    },
+    fix: 'Issue a new client certificate, replace client_cert_file and client_key_file, and restart Aperio. If the date looks wrong, check the clock of the Aperio server.',
+  },
+  client_cert_not_yet_valid: {
+    cause: (c) => `The client certificate that Aperio presents is not valid before ${p(c, 'not_before')} (its notBefore date). Aperio checked the date itself: the cluster only reports a refused certificate.`,
+    fix: 'Wait until that moment, or issue a certificate that is valid now. If the date looks wrong, check the clock of the Aperio server.',
   },
   https_to_http: {
     cause: 'The address starts with https://, but the port answers plain http (or something else that does not speak TLS).',

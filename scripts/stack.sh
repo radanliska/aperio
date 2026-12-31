@@ -3,10 +3,10 @@
 # Docker VM is small): every other stack is stopped first, then the wanted one is started and
 # awaited. Containers and volumes are kept (never removed).
 #   scripts/stack.sh es8      ES 8.19 alone (single node, LDAP), https://localhost:9201
-#   scripts/stack.sh es9      ES 9.3 alone (8 nodes in hot/warm/cold tiers, LDAP), https://localhost:9202
+#   scripts/stack.sh es9      ES 9.4 alone (8 nodes in hot/warm/cold tiers, LDAP), https://localhost:9202
 #   scripts/stack.sh native   both of the above together (the dev stack of docker/compose.yaml; needs about 10 GB of the Docker VM)
-#   scripts/stack.sh ror8     Elasticsearch 8.15.1 + ReadonlyREST 1.59.0 on https://localhost:9201
-#   scripts/stack.sh ror9     Elasticsearch 9.4.8 + ReadonlyREST 1.72.0 on https://localhost:9202
+#   scripts/stack.sh ror8     Elasticsearch 8.19.26 + ReadonlyREST 1.73.1 on https://localhost:9201
+#   scripts/stack.sh ror9     Elasticsearch 9.4.10 + ReadonlyREST 1.73.1 on https://localhost:9202
 #   scripts/stack.sh ror8m    ror8 as a 10-node cluster (3 masters, one voting-only; 2 hot, 2 warm, 2 cold in zones dc1/dc2; coordinating node), https://localhost:9201
 #   scripts/stack.sh ror9m    ror9 as the same 10-node cluster, https://localhost:9202
 #   scripts/stack.sh down     stop every ES container (the small ldap and app containers stay)
@@ -39,9 +39,9 @@ stop_ror() {
 # Multi-node variants (docker/ror/compose-multi.yaml): ror8m (V=8) and ror9m (V=9).
 multi_env() {
   if [ "$1" = ror8m ]; then
-    export V=8 ES_VERSION=8.15.1 ROR_ZIP=readonlyrest-1.59.0_es8.15.1.zip HOST_PORT=9201
+    export V=8 BASE_IMAGE=beshultd/elasticsearch-readonlyrest:8.19.26-ror-1.73.1 HOST_PORT=9201
   else
-    export V=9 ES_VERSION=9.4.8 ROR_ZIP=readonlyrest-1.72.0_es9.4.8.zip HOST_PORT=9202
+    export V=9 BASE_IMAGE=beshultd/elasticsearch-readonlyrest:9.4.10-ror-1.73.1 HOST_PORT=9202
   fi
 }
 

@@ -93,7 +93,8 @@ APERIO_SESSION_KEY="$(printf 'demo-fixed-session-key-32-bytes!' | base64)" \
 PIDS+=($!)
 wait_http "http://127.0.0.1:${SERVER_PORT}/healthz" "ap-server"
 
-(cd "${TMP}" && npm init -y > /dev/null && npm install --silent gifenc pngjs > /dev/null)
+cp scripts/demo/package.json scripts/demo/package-lock.json "${TMP}/"
+(cd "${TMP}" && npm ci --silent --no-audit --no-fund > /dev/null)
 APERIO_DEMO_URL="http://127.0.0.1:${SERVER_PORT}/" node scripts/demo/capture.mjs "${TMP}/frames"
 mkdir -p docs/img
 node scripts/demo/assemble.mjs "${TMP}/frames" docs/img/demo.gif "${TMP}/node_modules"

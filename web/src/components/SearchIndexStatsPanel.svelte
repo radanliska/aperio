@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import EntityLink from './EntityLink.svelte';
   import { entityHref } from '../lib/entityLinks';
   import { FILTER_HINT_LABEL, filterHint, filterPlaceholder } from '../lib/filterText';
@@ -130,7 +131,7 @@
       <p class="state" data-testid="searchstats-empty">{q.q.trim() ? TEXT.emptyFiltered : TEXT.empty}</p>
     {:else}
       <div class="scroll">
-        <table aria-label={TEXT.indicesTable} data-testid="searchstats-table">
+        <table use:resizableTable={{ id: 'search.stats.indices' }} aria-label={TEXT.indicesTable} data-testid="searchstats-table">
           <thead>
             <tr>
               <SortTh label={TEXT.cols.index} key="index" sort={q.sort} dir={q.dir} onsort={setSort} />
@@ -166,7 +167,7 @@
       <p class="note" role="status" data-testid="searchstats-nodes-error">{TEXT.nodesError(data.nodes_error ?? '')}</p>
     {:else}
       <div class="scroll">
-        <table aria-label={TEXT.nodesTable} data-testid="searchstats-nodes">
+        <table use:resizableTable={{ id: 'search.stats.nodes' }} aria-label={TEXT.nodesTable} data-testid="searchstats-nodes">
           <thead>
             <tr>
               <SortTh label={TEXT.nodeCols.node} {...nodeSort.col('node')} />
@@ -209,5 +210,8 @@
   .word {
     color: var(--text-muted);
     font-size: 12px;
+  }
+  .scroll {
+    overflow-x: auto;
   }
 </style>

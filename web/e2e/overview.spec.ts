@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { CLUSTER, counts, login, waitForRows, goToTab } from './helpers';
+import { CLUSTER, MIN_INDICES, SCALE_NODES, counts, login, waitForRows, goToTab } from './helpers';
 import { cardNames, cards, matrixScroller, matrixState, openMatrix, scrollMatrix, scrollToSquares, summaryNumbers, waitMatrix } from './overviewhelpers';
 import { waitGridComplete } from './gridhelpers';
 
@@ -26,8 +26,8 @@ test('the default view draws nodes x indices with numbered shard squares, light 
   const s = await waitMatrix(page);
   expect(s.size).toBeGreaterThanOrEqual(5);
   expect(s.size).toBeLessThanOrEqual(40);
-  expect(s.matched).toBeGreaterThan(49_000);
-  expect(s.rows).toBe(201); // 200 nodes plus the "Unassigned" row
+  expect(s.matched).toBeGreaterThan(MIN_INDICES - 1_000);
+  expect(s.rows).toBe(SCALE_NODES + 1); // 200 nodes plus the "Unassigned" row
   expect(s.renderedRows).toBeLessThan(40); // virtualized vertically
   expect(await cards(page).count()).toBe(s.size);
 
@@ -409,7 +409,7 @@ test('a snapshot change refreshes the page in place; a page that vanished clamps
   await login(page);
   await openMatrix(page);
   await page.getByTestId('grid-filter').fill('logs-nginx*');
-  await expect.poll(async () => (await matrixState(page)).matched).toBeLessThan(10_000);
+  await expect.poll(async () => (await matrixState(page)).matched).toBeLessThan(MIN_INDICES / 5);
   await waitMatrix(page);
 
   // a refresh without a change keeps the page, and the matrix never blanks out while it runs

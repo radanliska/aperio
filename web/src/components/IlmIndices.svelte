@@ -200,7 +200,7 @@
   {/if}
 
   <div class="tablewrap">
-    <VirtualTable {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={1400} {emptyText}>
+    <VirtualTable tableId="ilm.indices" {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={1400} {emptyText}>
       {#snippet cell(row: IlmIndexRow, col: Column)}
         {#if col.key === 'index'}
           <button

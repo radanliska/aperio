@@ -48,6 +48,7 @@ pub const CODES: &[&str] = &[
     "client_cert_required",
     "client_cert_rejected",
     "client_cert_expired",
+    "client_cert_not_yet_valid",
     "https_to_http",
     "empty_reply",
     "connection_reset",
@@ -90,6 +91,8 @@ const TABLE: &[(&str, Uncertainty)] = &[
     ("client_cert_required", U2),
     ("client_cert_rejected", U3),
     ("client_cert_expired", U1),
+    // Found by reading the dates of the certificate itself, not by guessing from an alert.
+    ("client_cert_not_yet_valid", U1),
     ("https_to_http", U2),
     ("empty_reply", U3),
     ("connection_reset", U3),
@@ -159,6 +162,19 @@ fn with_also(primary: DiagnosisCause, also: Vec<DiagnosisCause>) -> Diagnosis {
         primary,
         also_possible: also,
     }
+}
+
+/// The diagnosis for a client certificate whose own dates put it outside its validity window
+/// (checked by Aperio, so the date is a fact: `not_after` or `not_before`, UTC).
+pub fn client_cert_date_diagnosis(problem: crate::identity::CertDateProblem) -> Diagnosis {
+    let name = match problem {
+        crate::identity::CertDateProblem::Expired(_) => "not_after",
+        crate::identity::CertDateProblem::NotYetValid(_) => "not_before",
+    };
+    one(cause_with(
+        problem.code(),
+        vec![param(name, problem.date())],
+    ))
 }
 
 /// The diagnosis of a failure the catalog has no entry for: the raw text stays visible where the

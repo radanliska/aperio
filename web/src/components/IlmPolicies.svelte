@@ -375,7 +375,7 @@
     <div class="notice" role="status" data-testid="ilm-usage-note"><span>{usageNote}</span></div>
   {/if}
 
-  <VirtualTable {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={tableMinWidth} {emptyText}>
+  <VirtualTable tableId="ilm.policies.{policyView === 'usage' ? 'usage' : retentionView}" {list} columns={tableColumns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table} minWidth={tableMinWidth} {emptyText}>
     {#snippet cell(row: IlmPolicyRow, col: Column)}
       {#if col.key === 'name'}
         <button type="button" class="name mono" title={TEXT.viewTitle(row.name)} onclick={() => void open(row, 'view')} data-testid="ilm-policy-open">{row.name}</button>

@@ -1,7 +1,7 @@
 # Elasticsearch 8 that REQUIRES a client certificate (mutual TLS) and maps it to a role through a PKI
 # realm, for trying the `client_cert_file` / `client_key_file` settings of a cluster. A TEST stack: it
 # is an overlay of compose.yaml (same project), behind the profile `pki`, so the plain
-# `docker compose -f docker/compose.yaml up -d` is unaffected. Run against Elasticsearch 8.19.12
+# `docker compose -f docker/compose.yaml up -d` is unaffected. Run against Elasticsearch 8.19.26
 # (see the notes in docs/DEPLOYMENT.md 7.4).
 #
 # Only ONE Elasticsearch cluster runs at a time (the Docker VM is small): stop the dev stack first
@@ -15,13 +15,13 @@
 # or `docker compose -f docker/compose.yaml -f docker/compose.pki.yaml --profile pki stop es8-pki`.
 #
 # Test the connection doctor against it with the other certificates of gen-pki-certs.sh: none
-# (server requires a certificate), untrusted.crt (rejected), expired.crt (refused like an untrusted one on Elasticsearch 8.19).
+# (server requires a certificate), untrusted.crt (rejected), expired.crt (Elasticsearch 8.19 refuses it like an untrusted one, but Test connection reads the dates itself and says it expired, with the notAfter date).
 name: aperio-dev
 
 services:
   es8-pki:
     profiles: ["pki"]
-    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.12
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.26
     environment:
       discovery.type: single-node
       ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-changeme}

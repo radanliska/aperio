@@ -193,7 +193,7 @@
               &middot; {n(stats.jvm?.threads?.count)} JVM threads (peak {n(stats.jvm?.threads?.peak_count)})
             </p>
             <div class="scroll">
-              <table>
+              <table data-resize-exempt="scrolls inside a fixed layout, not resizable yet">
                 <thead>
                   <tr>
                     <SortTh label="Pool" {...poolSort.col('pool')} />
@@ -223,7 +223,7 @@
           <section class="card" aria-labelledby="h-gc">
             <h2 id="h-gc">Garbage collection</h2>
             <p class="muted small">JVM uptime {formatDuration(stats.jvm?.uptime_in_millis)}</p>
-            <table>
+            <table data-resize-exempt="scrolls inside a fixed layout, not resizable yet">
               <thead>
                 <tr>
                   <SortTh label="Collector" {...gcSort.col('collector')} />

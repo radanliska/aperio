@@ -244,6 +244,7 @@ mod tests {
             nodes: 6,
             seed: 7,
             es_version: "8.15.0".to_owned(),
+            shard_factor: 1,
         })
     }
 

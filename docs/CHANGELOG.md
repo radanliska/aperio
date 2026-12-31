@@ -2,6 +2,33 @@
 
 What changed in each release of Aperio, newest first. The versions follow [Semantic Versioning](https://semver.org/); a release is a git tag `vX.Y.Z` that matches the workspace version. The configuration keys, flags, and environment variables mentioned here are described in [CONFIGURATION.md](CONFIGURATION.md).
 
+## 0.9.1 (unreleased)
+
+### Added
+- **REST console: autocomplete across methods:** the path box also suggests endpoints that exist only for another method than the selected one, marked with a badge that names the method(s) (accessible label "Needs method ..."). Accepting such a suggestion with Enter, Tab, or a click inserts the path and switches the method selector (the current method is kept when the endpoint supports it, otherwise GET, POST, PUT, DELETE in that order). Suggestions for the selected method stay first; names of indices, aliases, and so on, body keys, and field names are unchanged.
+- **Resizable table columns:** drag the right edge of a column header to widen or narrow the column (for example the node names on a small laptop screen). The handle is a keyboard-focusable separator: Left and Right arrows change the width by 10 px (Shift: 50 px), Home and a double click restore the default, and a *Reset column widths* bar appears above a table whose widths were changed. Widths are kept per table in `localStorage` (`ap.colw`), between 48 and 1000 px, survive a changed column set, and a corrupt or blocked storage falls back to the defaults. A drag never sorts the column. Default widths are unchanged. This covers every windowed table (Indices, Nodes, Aliases, Templates, Data streams, ILM, Snapshots, SLM, Relocating, Cat, Node shards, Data explorer) and the main plain tables (thread pools, tasks, repositories, master queue, indexing pressure, search slow log, search shapes, search statistics, Rates, Hot spots, dated streams, running force merges, data stream backing indices). Tables in dialogs and drawers, tables with at most four columns, and the allocation, force merge advisor, node detail, and snapshot restore progress tables keep fixed widths for now.
+
+### Changed
+- **Higher row caps for big clusters:** the `_cat` tables keep up to 1,000,000 rows (was 200,000, which cut `_cat/shards` of a 50,000-index cluster), Rates per-index rows up to 250,000 (was 100,000), and ILM explain rows up to 250,000 (was 50,000). Memory stays bounded by `cache.cat_max_bytes`; the truncation banner now names the new limit.
+- **Certainty badge:** the badge shows only the level word (for example "Confirmed"); the level code (U1 to U5) moved into the tooltip.
+
+### Fixed
+- **Expired client certificate (mutual TLS):** Elasticsearch 8.19 sends the same TLS alert for an expired and for an untrusted client certificate, so both were reported as `client_cert_rejected`. Aperio now reads the validity dates of the configured client certificate itself: an expired or not yet valid certificate logs a warning at start (dates only) and the connection test and doctor report the new `client_cert_not_yet_valid` or the existing `client_cert_expired` with the `notAfter` or `notBefore` date, whatever alert the cluster sent.
+- **REST console catalog:** the generated catalog is checked live against Elasticsearch 8.19.26 and 9.4.10 with typed probe values: 0 rejected keys or paths and 0 version-mask differences on both (0.9.0 had 128 rejected entries on each version and 27 / 86 mask differences). The generator now reads the 9.4 specification for major 9, drops serverless-only, private and deprecated entries, applies backports to 8.19, and keeps a small table of corrections found live; `scripts/verify-console-catalog.sh` skips child keys of a key that does not exist on the tested major.
+- **Documentation:** the README and the Argo CD guide said the Docker Hub image is `linux/amd64` only; it is a multi-arch image (`linux/amd64` and `linux/arm64`).
+
+### Development
+- **Test stacks:** the local stacks run Elasticsearch 8.19.26 and 9.4.10 and ReadonlyREST 1.73.1 (built on the prebuilt ReadonlyREST images, so no plugin zip is downloaded).
+- **ReadonlyREST document writes:** `real_ror_docs_write.rs` checks on the ReadonlyREST stacks that Data explorer insert, edit, and delete by a read-only or restricted account are refused (403, or the 404 ReadonlyREST gives for an index the account cannot see) and leave the documents unchanged.
+- **Dependencies:** `async-trait` 0.1.95 and `flate2` 1.2.0.
+- **Scale tooling:** `ap-mockes --shard-factor`, `scripts/e2e.sh --scale` (100,000 indices, 250 nodes), `APERIO_BENCH_INDICES` and `APERIO_BENCH_NODES` for `bench_stage35`.
+
+### Tests
+- **Stacks this release was tested on (2026-12-31), one at a time** (real Playwright specs passed/failed/skipped; real Rust tests passed/failed): Elasticsearch 8.19.26 (55, 0, 7; 84, 0), Elasticsearch 9.4.10 with 8 nodes (55, 0, 7; 84, 0), ReadonlyREST 1.73.1 on Elasticsearch 8.19.26 (50, 0, 4; 84, 0), ReadonlyREST 1.73.1 on Elasticsearch 9.4.10 (50, 0, 4; 84, 0), and the 10-node variants of both ReadonlyREST stacks (51, 0, 3; 84, 0 on each). The run on ReadonlyREST 1.73.1 found that it leaves the aliases of a template body out of `_index_template/_simulate` (the native stacks return them); Aperio passes the answer through and the test accepts both. Two tests were made independent of timing after they failed once on a multi-node stack (an index moving to its next ILM phase between two calls; the repository leaving every node's cluster state after a delete).
+- **Also run live:** the console catalog against Elasticsearch 8.19.26 and 9.4.10 (0 rejected, 0 mask differences), sign-in against Keycloak 26.0 (4 specs), mutual TLS against Elasticsearch 8.19.26 with a PKI realm (including the expired certificate), the Helm chart and the OpenID Connect sign-in in a kind cluster, and Argo CD 3.6.7 on kind. The proxy login behind nginx was not run again: nothing in the sign-in or proxy code changed since 0.9.0.
+- **Mock suite (`scripts/e2e.sh`):** every spec passed in a full run. On a development machine under heavy memory pressure (swap nearly full) five time-sensitive specs failed once each in different full runs (`work-progress`, `console-complete`, `branding`, `grid`, `resizable-columns`) and passed on every rerun alone; the waits in `console-complete` and `resizable-columns` were made independent of timing.
+- **Measured:** the same commands on a synthetic cluster of 100,000 indices and 250 nodes (PERFORMANCE.md 2.10).
+
 ## 0.9.0 (2026-12-31)
 
 ### Added

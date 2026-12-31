@@ -40,7 +40,7 @@ x-es-common: &es-common
 # es9, started from a copy of its transport TLS setup (es9-config-init).
 x-es9-node: &es9-node
   <<: *es-common
-  image: docker.elastic.co/elasticsearch/elasticsearch:9.3.4
+  image: docker.elastic.co/elasticsearch/elasticsearch:9.4.10
   # Not "es9 healthy": after a restart es9 alone has no quorum and becomes healthy only once the
   # other master eligible nodes are up as well.
   depends_on:
@@ -69,7 +69,7 @@ x-es9-cold-env: &es9-cold-env
 services:
   es8:
     <<: *es-common
-    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.12
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.26
     ports: ["127.0.0.1:9201:9200"]
     # The config volume keeps the auto-generated TLS setup, which would otherwise be lost
     # (while the data volume survives) whenever the container is recreated.
@@ -87,7 +87,7 @@ services:
   #   docker stop aperio-dev-es8-open-1 && docker start aperio-dev-es8-1
   es8-open:
     profiles: ["open"]
-    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.12
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.26
     environment:
       discovery.type: single-node
       ES_JAVA_OPTS: -Xms512m -Xmx512m
@@ -105,7 +105,7 @@ services:
   # (data_content) indices and are master eligible.
   es9:
     <<: *es-common
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.3.4
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.4.10
     ports: ["127.0.0.1:9202:9200"]
     environment:
       <<: *es-env

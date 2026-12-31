@@ -212,7 +212,7 @@
   <p class="note" data-testid="tpl-legacy-note">{TEXT.legacyNote}</p>
 {/if}
 
-<VirtualTable {list} {columns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table[kind]} {minWidth} {emptyText}>
+<VirtualTable tableId="templates.{kind}" {list} {columns} sort={query.sort} dir={query.dir} {onsort} label={TEXT.table[kind]} {minWidth} {emptyText}>
   {#snippet cell(row: TemplateRow, col: Column)}
     {#if col.key === 'name'}
       <span class="mono strong" title={row.name}>{row.name}</span>

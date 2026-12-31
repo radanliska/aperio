@@ -38,3 +38,13 @@ updates:
     ignore:
       # The proposed toolchain 1.120.0 does not exist; bump the compiler by hand.
       - dependency-name: dtolnay/rust-toolchain
+
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: monthly
+
+  - package-ecosystem: npm
+    directory: /scripts/demo
+    schedule:
+      interval: monthly

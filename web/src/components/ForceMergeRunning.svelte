@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import EntityLink from './EntityLink.svelte';
   import Loading from './Loading.svelte';
   // The force merges running now, one row per index, from GET forcemerge/running. It refreshes
@@ -143,7 +144,7 @@
 
     {#if rows.length > 0}
       <div class="scroll">
-        <table aria-label={TEXT.table} data-testid="fm-running-table">
+        <table use:resizableTable={{ id: 'forcemerge.running' }} aria-label={TEXT.table} data-testid="fm-running-table">
           <thead>
             <tr>
               <SortTh label="Index" {...ts.col('index')} />

@@ -8,6 +8,7 @@ A mock Elasticsearch HTTP server over deterministically generated synthetic data
 export PATH=/opt/homebrew/opt/rustup/bin:$PATH
 cargo run --release -p ap-mockes                      # 127.0.0.1:9200, 50k indices, 200 nodes
 cargo run --release -p ap-mockes -- --indices 2000 --nodes 20 --user elastic --password changeme
+cargo run --release -p ap-mockes -- --indices 100000 --nodes 250   # 100k preset (about 660,000 shards)
 cargo test -p ap-mockes
 ```
 
@@ -16,6 +17,7 @@ cargo test -p ap-mockes
 | `--listen` | `127.0.0.1:9200` | listen address (plain HTTP) |
 | `--indices` | `50000` | number of generated indices |
 | `--nodes` | `200` | number of generated nodes |
+| `--shard-factor N` | `1` | multiply the primary shard count of every non-system index by `N` (at most 40 primaries per index); at `1` the output is identical to earlier versions. Shards per index is the dimension that costs the most memory in the server |
 | `--seed` | `42` | generator seed; the same seed always produces the same cluster |
 | `--user`, `--password` | unset | when set, HTTP basic auth is required (401 with an ES-style error otherwise, also for `GET /_security/_authenticate`, which answers the signed-in user as ES does); when unset, requests without credentials and with any credentials are accepted (a cluster in mode `none`) |
 | `--es-version` | `8.15.0` | version reported by `GET /` and in `_cat/nodes` |

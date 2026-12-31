@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import EntityLink from './EntityLink.svelte';
   import { entityHref } from '../lib/entityLinks';
   import Loading from './Loading.svelte';
@@ -170,7 +171,7 @@
       <h2 id="ds-backing-title">{TEXT.backingTitle}</h2>
       <p class="note">{TEXT.backingNote}</p>
       <div class="wrap">
-        <table data-testid="ds-backing">
+        <table use:resizableTable={{ id: 'datastream.backing' }} data-testid="ds-backing">
           <thead>
             <tr>
               {#each HEADERS as h (h.key)}

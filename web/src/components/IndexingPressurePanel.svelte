@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import EntityLink from './EntityLink.svelte';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
@@ -85,7 +86,7 @@
   {:else}
     {#if error}<ErrorView {error} compact onretry={() => void load()} />{/if}
     <div class="scroll">
-      <table aria-label={TEXT.table} data-testid="pressure-table">
+      <table use:resizableTable={{ id: 'indexingpressure' }} aria-label={TEXT.table} data-testid="pressure-table">
         <thead>
           <tr>
             <SortTh label={TEXT.cols.node} {...ts.col('node')} />
@@ -155,5 +156,8 @@
   }
   .muted {
     color: var(--text-muted);
+  }
+  .scroll {
+    overflow-x: auto;
   }
 </style>

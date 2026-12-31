@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import EntityLink from './EntityLink.svelte';
   import { entityHref } from '../lib/entityLinks';
   import Loading from './Loading.svelte';
@@ -315,7 +316,7 @@
         {#if rows.length > 0}
           <h3 class="tier">{tierHeading(tier.tier)} <span class="muted">({formatInt(tier.nodes)} {tier.nodes === 1 ? 'node' : 'nodes'}, average {formatDocsRate(tier.average_per_s)})</span></h3>
           <div class="scroll">
-            <table aria-label="{TEXT.nodesTable}: {tierHeading(tier.tier)}" data-testid="hotnodes-table">
+            <table use:resizableTable={{ id: 'hotspots.nodes' }} aria-label="{TEXT.nodesTable}: {tierHeading(tier.tier)}" data-testid="hotnodes-table">
               <thead>
                 <tr>
                   <SortTh label={TEXT.cols.node} key="node" sort={nodesSort.sort} dir={nodesSort.dir} onsort={(n) => (nodesSort = n)} />
@@ -410,7 +411,7 @@
     {:else}
       <p class="note" role="status">{windowNote(shards.window_s)} {formatInt(shards.rows.length)} of {formatInt(shards.matching)} shown, from {formatInt(shards.sampled_shards)} sampled shard copies.</p>
       <div class="scroll">
-        <table aria-label={TEXT.shardsTable} data-testid="hotshards-table">
+        <table use:resizableTable={{ id: 'hotspots.shards' }} aria-label={TEXT.shardsTable} data-testid="hotshards-table">
           <thead>
             <tr>
               <SortTh label={TEXT.shardCols.index} key="index" sort={shardsSort.sort} dir={shardsSort.dir} onsort={(n) => (shardsSort = n)} />
@@ -476,7 +477,7 @@
       {#if skew.findings.length === 0 && skew.primaries >= 2}No skew worth reporting.{/if}
     </p>
     <div class="scroll">
-      <table aria-label={TEXT.skewTable} data-testid="skew-table">
+      <table use:resizableTable={{ id: 'hotspots.skew' }} aria-label={TEXT.skewTable} data-testid="skew-table">
         <thead>
           <tr>
             <SortTh label={TEXT.skewCols.shard} key="shard" kind="number" sort={skewSort.sort} dir={skewSort.dir} onsort={(n) => (skewSort = n)} />
@@ -544,7 +545,7 @@
       {#each placement.tiers as t (t.tier)}
         <h3 class="tier">{tierHeading(t.tier)} <span class="muted">({TEXT.avg(t.average_shards)}, {formatInt(t.min_shards)} to {formatInt(t.max_shards)})</span></h3>
         <div class="scroll">
-          <table aria-label={TEXT.placeTable(tierHeading(t.tier))} data-testid="placement-table">
+          <table use:resizableTable={{ id: 'hotspots.placement' }} aria-label={TEXT.placeTable(tierHeading(t.tier))} data-testid="placement-table">
             <thead>
               <tr>
                 <SortTh label={TEXT.placeCols.node} key="node" sort={placeSort.sort} dir={placeSort.dir} onsort={(n) => (placeSort = n)} />
@@ -721,5 +722,8 @@
     .sources {
       padding-left: 24px;
     }
+  }
+  .scroll {
+    overflow-x: auto;
   }
 </style>

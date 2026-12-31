@@ -39,8 +39,9 @@ async function sweep(page: Page, frames: number): Promise<{ frames: number; p50:
     const step = Math.max(max / n, 20);
     const deltas: number[] = [];
     let last = performance.now();
-    while (el.scrollTop < max) {
-      el.scrollTop = Math.min(max, el.scrollTop + step);
+    // The list can shrink while sweeping (a refresh lands), so the end is re-read every frame.
+    while (el.scrollTop < el.scrollHeight - el.clientHeight - 1) {
+      el.scrollTop = Math.min(el.scrollHeight - el.clientHeight, el.scrollTop + step);
       await new Promise((r) => requestAnimationFrame(() => r(null)));
       const now = performance.now();
       deltas.push(now - last);

@@ -89,7 +89,7 @@
 
   {#if data}
     <div class="scroll">
-      <table aria-label={TEXT.table} data-testid="thresholds-table">
+      <table data-resize-exempt="dialog, drawer, popup or nested table" aria-label={TEXT.table} data-testid="thresholds-table">
         <thead>
           <tr>
             <SortTh label={TEXT.cols.key} {...ts.col('key')} />

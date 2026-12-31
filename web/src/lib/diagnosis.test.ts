@@ -47,6 +47,9 @@ describe('the wording of the connection doctor', () => {
     expect(fixText(cause('client_cert_required'))).toContain('client_cert_file');
     expect(causeText(cause('client_cert_rejected'))).toContain('refused the client certificate');
     expect(causeText(cause('client_cert_expired'))).toContain('expired');
+    expect(causeText(cause('client_cert_expired', [['not_after', '2026-01-02 03:04:05 UTC']]))).toContain('2026-01-02 03:04:05 UTC');
+    expect(DIAGNOSIS_CODES).toContain('client_cert_not_yet_valid');
+    expect(causeText(cause('client_cert_not_yet_valid', [['not_before', '2099-01-01 00:00:00 UTC']]))).toContain('2099-01-01 00:00:00 UTC');
   });
 
   it('says whether the administrator allows skipping the certificate check', () => {

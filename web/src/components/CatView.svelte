@@ -107,6 +107,15 @@
   const columnByName = $derived(new Map<string, CatColumn>(source.columns.map((c) => [c.name, c])));
   const defs = $derived(catColumnDefs(source.columns, source.widths));
   const tableColumns = $derived<Column[]>(defs.map((d) => ({ ...d })));
+  // Cat column keys are positions, and the columns change with the Elasticsearch version: the id carries a hash of the names.
+  const catTableId = $derived(`cat.${view.api}.${columnsHash(source.columns.map((c) => c.name))}`);
+  function columnsHash(names: string[]): string {
+    let h = 0x811c9dc5;
+    for (const ch of names.join('|')) {
+      h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+    }
+    return h.toString(36);
+  }
   const minWidth = $derived(Math.max(catMinWidth(source.widths), 300));
 
   const onsort = (next: SortState) => Object.assign(view, next);
@@ -164,7 +173,7 @@
 
   {#if source.truncated}
     <div class="trunc" role="status" data-testid="cat-truncated">
-      Elasticsearch returned more rows than the 200,000 the server keeps. Only the first 200,000 are shown; filtering and
+      Elasticsearch returned more rows than the 1,000,000 the server keeps. Only the first 1,000,000 are shown; filtering and
       sorting apply to these.
     </div>
   {/if}
@@ -176,6 +185,7 @@
   {:else if view.api !== ''}
     <VirtualTable
       {list}
+      tableId={catTableId}
       columns={tableColumns}
       sort={view.sort}
       dir={view.dir}

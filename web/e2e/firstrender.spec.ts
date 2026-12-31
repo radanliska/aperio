@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { CLUSTER, PASS, USER, waitForRows } from './helpers';
+import { cards } from './overviewhelpers';
 
 /**
  * Acceptance criterion "first render of the list after login with a warm cache: under 2 s"
@@ -35,4 +36,29 @@ test('time to first rows after login: cold snapshot and warm snapshot', async ({
 
   expect(worstWarm).toBeLessThan(2000);
   expect(cold).toBeLessThan(5000);
+});
+
+/**
+ * Time from the click on "Sign in" until the first index card of the Overview matrix is on screen:
+ * cold (the server builds the snapshot) and warm (cached).
+ */
+test('time to the first Overview matrix card after login: cold and warm', async ({ browser }) => {
+  const timeToCard = async (): Promise<number> => {
+    const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+    const page = await context.newPage();
+    await page.goto(`./#/login?next=${encodeURIComponent(`#/c/${CLUSTER}/grid`)}`);
+    await page.getByLabel('Username').fill(USER);
+    await page.getByLabel('Password').fill(PASS);
+    const t0 = Date.now();
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(cards(page).first()).toBeVisible({ timeout: 30_000 });
+    const ms = Date.now() - t0;
+    await context.close();
+    return ms;
+  };
+  const warm: number[] = [];
+  for (let i = 0; i < 3; i++) warm.push(await timeToCard());
+  const worstWarm = Math.max(...warm);
+  console.log(`first Overview card after login: warm snapshot ${warm.join(' / ')} ms (worst ${worstWarm} ms)`);
+  expect(worstWarm).toBeLessThan(2000);
 });

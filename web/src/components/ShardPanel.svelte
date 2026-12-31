@@ -129,7 +129,7 @@
         </p>
       {/if}
       <div class="scroll">
-        <table>
+        <table data-resize-exempt="dialog, drawer, popup or nested table">
           <thead>
             <tr>
               <SortTh label="Shard" {...ts.col('shard', 'number')} />

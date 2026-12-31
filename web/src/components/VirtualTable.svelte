@@ -47,9 +47,25 @@
   import ErrorView from './ErrorView.svelte';
   import { fitRequest, mergeGrow } from '../lib/columnFit';
   import Hint from './Hint.svelte';
+  import {
+    MAX_WIDTH,
+    MIN_WIDTH,
+    baseMin,
+    buildTemplate,
+    clampWidth,
+    innerMinWidth,
+    loadWidths,
+    resetAllWidths,
+    saveWidths,
+    stepWidth,
+    type TemplateInput,
+    type Widths,
+  } from '../lib/columnWidths';
 
   interface Props {
     list: WindowedList<Row, Q>;
+    /** Names this table for its stored column widths: stable, unique, includes whatever changes the column array. */
+    tableId: string;
     columns: Column[];
     sort: string;
     dir: SortDir;
@@ -64,7 +80,7 @@
     onrange?: (first: number, last: number) => void;
   }
 
-  let { list, columns, sort, dir, onsort, cell, label, minWidth = 900, selection, emptyText = 'Nothing to show.', onrange }: Props = $props();
+  let { list, tableId, columns, sort, dir, onsort, cell, label, minWidth = 900, selection, emptyText = 'Nothing to show.', onrange }: Props = $props();
 
   let scroller = $state<HTMLDivElement>();
 
@@ -124,19 +140,16 @@
     untrack(() => (grow = {}));
   });
 
-  function widened(c: Column): string {
-    const need = grow[c.key];
-    if (need === undefined) return c.width;
-    const fixed = /^(\d+(?:\.\d+)?)px$/.exec(c.width);
-    if (fixed) return `${Math.max(Number(fixed[1]), need)}px`;
-    const range = /^minmax\(\s*(\d+(?:\.\d+)?)px\s*,(.*)\)$/.exec(c.width);
-    if (range) return `minmax(${Math.max(Number(range[1]), need)}px,${range[2]})`;
-    return c.width;
-  }
-  function baseMin(c: Column): number {
-    const m = /^(?:minmax\(\s*)?(\d+(?:\.\d+)?)px/.exec(c.width);
-    return m ? Number(m[1]) : 0;
-  }
+  // Widths the user chose for this table (stored per table id) and the column being dragged right now.
+  let user = $state<Widths>({});
+  let live = $state<{ key: string; px: number } | null>(null);
+  $effect.pre(() => {
+    const id = tableId;
+    untrack(() => {
+      user = loadWidths(id);
+      live = null;
+    });
+  });
 
   function measureHeaders() {
     if (!headerEl) return;
@@ -145,7 +158,7 @@
     let changed = false;
     columns.forEach((c, i) => {
       const el = cells[i];
-      if (!el || el.scrollWidth <= el.clientWidth) return;
+      if (!el || user[c.key] !== undefined || el.scrollWidth <= el.clientWidth) return;
       const need = Math.ceil(el.scrollWidth) + 1;
       if (need > (next[c.key] ?? 0)) {
         next[c.key] = need;
@@ -171,13 +184,13 @@
     // A table that fits the window with the base widths keeps fitting it: a value may take the room that is left, no
     // more, so the table does not start to scroll sideways for one long chip. A table that already scrolls grows freely.
     const lead = selection ? 36 : 0;
-    const baseTotal = columns.reduce((sum, c) => sum + baseMin(c), lead);
+    const baseTotal = columns.reduce((sum, c) => sum + (user[c.key] ?? baseMin(c)), lead);
     const capped = baseTotal <= scroller.clientWidth;
-    const room = (c: Column) => scroller!.clientWidth - columns.reduce((sum, o) => (o === c ? sum : sum + Math.max(baseMin(o), next[o.key] ?? 0)), lead);
+    const room = (c: Column) => scroller!.clientWidth - columns.reduce((sum, o) => (o === c ? sum : sum + (user[o.key] ?? Math.max(baseMin(o), next[o.key] ?? 0))), lead);
     for (const row of Array.from(scroller.querySelectorAll<HTMLElement>('.body > .row'))) {
       const cells = row.children;
       columns.forEach((c, i) => {
-        if (!fits(c)) return;
+        if (!fits(c) || user[c.key] !== undefined) return;
         const el = cells[offset + i] as HTMLElement | undefined;
         if (!el || el.classList.contains('skeleton')) return;
         let extra = el.scrollWidth - el.clientWidth;
@@ -229,11 +242,110 @@
     ro.observe(scroller);
     return () => ro.disconnect();
   });
-  const extraWidth = $derived(columns.reduce((sum, c) => sum + Math.max(0, (grow[c.key] ?? 0) - baseMin(c)), 0));
+  const input = $derived<TemplateInput>({ columns, lead: selection ? 36 : 0, user, grow, live });
+  const template = $derived(buildTemplate(input));
+  const innerMin = $derived(innerMinWidth(minWidth, input));
+  const customized = $derived(columns.some((c) => user[c.key] !== undefined));
 
-  const template = $derived(
-    `${selection ? '36px ' : ''}${columns.map(widened).join(' ')}`,
-  );
+  // Column resizing. A drag writes `live` once per animation frame (rows only read `--cols`, so nothing else is touched);
+  // the width is stored when the pointer is released or a key is pressed.
+  let widths = $state<Record<string, number>>({});
+  let resizing = $state(false);
+  let drag: { key: string; startX: number; startW: number; handle: HTMLElement; id: number } | null = null;
+  let latestX = 0;
+  let frame = 0;
+
+  function drawnWidth(handle: HTMLElement): number {
+    const cell = handle.parentElement;
+    return cell ? Math.round(cell.getBoundingClientRect().width) : MIN_WIDTH;
+  }
+  function measureNow(e: Event, c: Column): number {
+    const w = drawnWidth(e.currentTarget as HTMLElement);
+    widths[c.key] = w;
+    return w;
+  }
+  function shownWidth(c: Column): number {
+    return live?.key === c.key ? live.px : (user[c.key] ?? widths[c.key] ?? baseMin(c));
+  }
+  function remeasure() {
+    void tick().then(() => {
+      measureHeaders();
+      measureCells();
+    });
+  }
+  function persist(next: Widths) {
+    user = next;
+    saveWidths(tableId, next);
+  }
+  function dragStart(e: PointerEvent, c: Column) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const handle = e.currentTarget as HTMLElement;
+    const startW = measureNow(e, c);
+    try {
+      handle.setPointerCapture(e.pointerId);
+    } catch {
+      // a synthetic pointer without capture support: the drag still works while the pointer stays over the handle
+    }
+    drag = { key: c.key, startX: e.clientX, startW, handle, id: e.pointerId };
+    latestX = e.clientX;
+    resizing = true;
+  }
+  function dragMove(e: PointerEvent) {
+    if (!drag) return;
+    latestX = e.clientX;
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (drag) live = { key: drag.key, px: clampWidth(drag.startW + latestX - drag.startX) };
+    });
+  }
+  function endDrag(commit: boolean) {
+    const d = drag;
+    if (!d) return;
+    drag = null;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    // The last pointer position counts even if its frame did not run yet.
+    if (commit && latestX !== d.startX) live = { key: d.key, px: clampWidth(d.startW + latestX - d.startX) };
+    if (commit && live) persist({ ...user, [live.key]: live.px });
+    live = null;
+    resizing = false;
+    try {
+      if (d.handle.hasPointerCapture(d.id)) d.handle.releasePointerCapture(d.id);
+    } catch {
+      // already released
+    }
+  }
+  function resizeKey(e: KeyboardEvent, c: Column) {
+    if (drag && e.key === 'Escape') {
+      e.preventDefault();
+      endDrag(false);
+      return;
+    }
+    if (e.key === 'Home') {
+      e.preventDefault();
+      resetOne(c);
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const w = measureNow(e, c);
+      const px = stepWidth(user[c.key] ?? w, e.key === 'ArrowLeft' ? -1 : 1, e.shiftKey);
+      persist({ ...user, [c.key]: px });
+      widths[c.key] = px;
+    }
+  }
+  function resetOne(c: Column) {
+    if (user[c.key] === undefined) return;
+    const { [c.key]: _gone, ...rest } = user;
+    persist(rest);
+    remeasure();
+  }
+  function resetAll() {
+    user = {};
+    resetAllWidths(tableId);
+    remeasure();
+  }
 
   const firstLoaded = $derived(list.matched !== null);
 
@@ -256,9 +368,15 @@
   }
 </script>
 
-<div class="table-wrap">
+<div class="table-wrap" class:resizing>
+  {#if customized}
+    <div class="widthbar" role="status">
+      <span>Column widths changed.</span>
+      <button type="button" class="linkbtn" data-testid="col-reset-all" onclick={resetAll}>Reset column widths</button>
+    </div>
+  {/if}
   <div class="scroller" bind:this={scroller} style:--cols={template}>
-    <div class="inner" role="table" aria-label={label} aria-rowcount={count + 1} style:min-width="{minWidth + extraWidth}px">
+    <div class="inner" role="table" aria-label={label} aria-rowcount={count + 1} style:min-width="{innerMin}px">
       <div class="header row-grid" bind:this={headerEl} role="row" style:height="{HEADER_HEIGHT}px">
         {#if selection}
           <div class="cell check" role="columnheader" data-sort-exempt="The selection checkboxes, not data">
@@ -285,6 +403,28 @@
               {c.label}
             {/if}
             {#if c.help}<span class="colhint"><Hint text={c.help.text} label={c.help.label} /></span>{/if}
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+            <div
+              class="resize"
+              role="separator"
+              aria-orientation="vertical"
+              tabindex="0"
+              aria-valuemin={MIN_WIDTH}
+              aria-valuemax={MAX_WIDTH}
+              aria-valuenow={shownWidth(c)}
+              aria-valuetext="{c.label} column, {shownWidth(c)} pixels wide; arrow keys resize, Home resets"
+              aria-roledescription="column resize handle"
+              data-testid="col-resize-{c.key}"
+              onpointerdown={(e) => dragStart(e, c)}
+              onpointermove={dragMove}
+              onpointerup={() => endDrag(true)}
+              onpointercancel={() => endDrag(false)}
+              onlostpointercapture={() => endDrag(false)}
+              onkeydown={(e) => resizeKey(e, c)}
+              ondblclick={() => resetOne(c)}
+              onclick={(e) => e.stopPropagation()}
+              onfocus={(e) => measureNow(e, c)}
+            ></div>
           </div>
         {/each}
       </div>
@@ -397,6 +537,69 @@
   }
   .cell.right {
     text-align: right;
+  }
+  .header .cell:not(.check) {
+    position: relative;
+  }
+  .resize {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 10px;
+    cursor: col-resize;
+    touch-action: none;
+    z-index: 1;
+  }
+  @media (pointer: coarse) {
+    .resize {
+      width: 20px;
+    }
+  }
+  .resize::after {
+    content: '';
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    right: 3px;
+    width: 2px;
+    background: var(--border);
+  }
+  .resize:hover::after,
+  .resize:focus-visible::after,
+  .resizing .resize::after {
+    background: var(--accent);
+  }
+  .resize:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .resizing {
+    user-select: none;
+    cursor: col-resize;
+  }
+  .widthbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 26px;
+    flex: none;
+    padding: 0 10px;
+    font-size: 12px;
+    color: var(--text-muted);
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .linkbtn {
+    all: unset;
+    cursor: pointer;
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .linkbtn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 2px;
   }
   .cell.check {
     padding: 0;

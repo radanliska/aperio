@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { CLUSTER, goToTab, login } from './helpers';
 
@@ -61,6 +62,33 @@ test('the path box suggests a method word and names of the cluster', async ({ pa
   await expect(page.getByTestId('console-path-list')).toHaveCount(0);
 });
 
+test('a path of another method is suggested with a badge and accepting it switches the method', async ({ page }) => {
+  await openConsole(page);
+  await page.getByTestId('console-method').selectOption('PUT');
+  await path(page).fill('');
+  await path(page).pressSequentially('/_cat/ind');
+  const row = options(page).filter({ hasText: /^indices/ });
+  await expect(row).toHaveCount(1);
+  const badge = row.getByRole('img', { name: /Needs method GET/ });
+  await expect(badge).toHaveText('GET');
+  const scan = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .include('[data-testid="console-path-list"]')
+    .analyze();
+  expect(scan.violations).toEqual([]);
+  await path(page).press('ArrowDown');
+  await path(page).press('Enter');
+  await expect(path(page)).toHaveValue(/^\/_cat\/indices\/?$/);
+  await expect(page.getByTestId('console-method')).toHaveValue('GET');
+
+  // Options of the selected method come first and carry no badge.
+  await page.getByTestId('console-method').selectOption('PUT');
+  await path(page).fill('');
+  await path(page).pressSequentially('/_');
+  await expect(options(page).first()).toBeVisible();
+  await expect(options(page).first().getByRole('img')).toHaveCount(0);
+});
+
 test('name lookups are debounced and cached, not one request per keystroke', async ({ page }) => {
   await openConsole(page);
   const lookups: string[] = [];
@@ -101,6 +129,8 @@ test('body keys come from the catalog and Enter accepts, Escape closes without l
   await page.keyboard.type('{"sort": [{"id": {"order": "');
   await expect(popupLabels(page).filter({ hasText: /^desc$/ })).toHaveCount(1);
   await page.keyboard.press('ArrowDown');
+  // Under load the key can be handled before the list settles: accept only once "desc" is the selected row.
+  await expect(popup(page).locator('[aria-selected="true"]')).toContainText('desc');
   await page.keyboard.press('Tab');
   await expect(text).toContainText('"order": "desc"');
 });

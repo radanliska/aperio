@@ -48,7 +48,7 @@ pub const INDEX_COUNTERS_TTL: Duration = Duration::from_secs(2);
 pub const MAX_INDEX_PAIRS: usize = 16;
 pub const MAX_INDEX_ONE_PAIRS: usize = 64;
 /// Index names kept per sample; further ones are ignored (the answer says so).
-pub const MAX_INDEX_ROWS: usize = 100_000;
+pub const MAX_INDEX_ROWS: usize = 250_000;
 pub const DEFAULT_LIMIT: u32 = 25;
 pub const MAX_LIMIT: u32 = 100;
 const MAX_QUERY_BYTES: usize = 255;

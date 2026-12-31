@@ -52,7 +52,7 @@ test('a wrong password fails at the account line with a confirmed diagnosis and 
   const auth = stage(page, 'auth');
   await expect(auth).toHaveAttribute('data-status', 'failed');
   await expect(auth.getByText('Failed', { exact: true })).toBeVisible();
-  await expect(auth.getByTestId('diagnosis-certainty')).toHaveText(/^U1 Confirmed$/);
+  await expect(auth.getByTestId('diagnosis-certainty')).toHaveText(/^Confirmed$/);
   await expect(auth.getByTestId('diagnosis-fix')).toBeVisible();
   await expect(auth.getByTestId('hint').first()).toBeVisible();
   // The stages after the failed one say they did not run.
@@ -68,7 +68,7 @@ test('a typed address with nothing listening fails at the connection line: refus
   const tcp = stage(page, 'tcp');
   await expect(tcp).toHaveAttribute('data-status', 'failed');
   await expect(tcp.getByTestId('diagnosis-cause')).toContainText('refused');
-  await expect(tcp.getByTestId('diagnosis-certainty')).toHaveText(/^U1 /);
+  await expect(tcp.getByTestId('diagnosis-certainty')).toHaveAttribute('data-level', 'U1');
   await expect(stage(page, 'dns')).toHaveAttribute('data-status', 'ok');
 });
 

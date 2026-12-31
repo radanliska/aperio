@@ -216,7 +216,7 @@
         <p class="flag" role="status" data-testid="explorer-beyond">{TEXT.beyond(DOC_REACHABLE)}</p>
       {/if}
 
-      <VirtualTable {list} {columns} {sort} {dir} {onsort} label="Documents" {minWidth} emptyText={text.trim() ? TEXT.empty : TEXT.emptyAll}>
+      <VirtualTable tableId="explorer" {list} {columns} {sort} {dir} {onsort} label="Documents" {minWidth} emptyText={text.trim() ? TEXT.empty : TEXT.emptyAll}>
         {#snippet cell(row: DocRow, col: Column)}
           {#if col.key === '_id'}
             <button type="button" class="idlink mono" title={row.id} aria-label={TEXT.openDoc(row.id)} onclick={() => (opened = { id: row.id, index: row.index, routing: row.routing })} data-testid="doc-open">{row.id}</button>

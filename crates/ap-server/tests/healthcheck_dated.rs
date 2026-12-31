@@ -19,6 +19,7 @@ async fn setup(extra: &str) -> Harness {
             nodes: 4,
             seed: 7,
             es_version: "8.15.0".to_owned(),
+            shard_factor: 1,
         });
         ap_mockes::dated::add_dated_streams(&mut c, false);
         c

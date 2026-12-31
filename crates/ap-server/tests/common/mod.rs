@@ -32,6 +32,7 @@ pub async fn start_mock(indices: usize, nodes: usize, creds: Option<(&str, &str)
             nodes,
             seed: 7,
             es_version: "8.15.0".to_owned(),
+            shard_factor: 1,
         })
     })
     .await
@@ -389,6 +390,7 @@ pub async fn start_mock_state(
             nodes,
             seed: 7,
             es_version: "8.15.0".to_owned(),
+            shard_factor: 1,
         })
     })
     .await

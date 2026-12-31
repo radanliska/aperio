@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resizableTable } from '../lib/resizableTable';
   import Loading from './Loading.svelte';
   import { untrack } from 'svelte';
   import type { PendingTaskRow } from '../api-types/PendingTaskRow';
@@ -92,7 +93,7 @@
       <p class="state" data-testid="queue-empty">{TEXT.empty}</p>
     {:else}
       <div class="scroll">
-        <table aria-label={TEXT.table} data-testid="queue-table">
+        <table use:resizableTable={{ id: 'masterqueue' }} aria-label={TEXT.table} data-testid="queue-table">
           <thead>
             <tr>
               <SortTh label={TEXT.cols.priority} {...ts.col('priority')} />
@@ -147,5 +148,8 @@
     .stats {
       padding: 8px;
     }
+  }
+  .scroll {
+    overflow-x: auto;
   }
 </style>
